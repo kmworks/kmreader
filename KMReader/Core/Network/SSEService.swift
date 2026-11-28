@@ -24,6 +24,7 @@ actor SSEService {
   private var isConnected = false
   private var streamTask: Task<Void, Never>?
   private var reconnectTask: Task<Void, Never>?
+  private var connectionID: UUID?
   private var lastEventID: String?
   private var cursorInstanceId: String?
 
@@ -66,15 +67,18 @@ actor SSEService {
       lastEventID = nil
       cursorInstanceId = instanceId
     }
+    let connectionID = UUID()
+    self.connectionID = connectionID
     let lastEventID = self.lastEventID
     streamTask = Task.detached(priority: .utility) {
       await SSEService.shared.handleSSEStream(
-        url: url, instanceId: instanceId, lastEventID: lastEventID)
+        url: url, instanceId: instanceId, connectionID: connectionID, lastEventID: lastEventID)
     }
     isConnected = true
   }
 
   func disconnect(notify: Bool = true, resettingCursor: Bool = false) {
+    connectionID = nil
     if resettingCursor {
       lastEventID = nil
       cursorInstanceId = nil
@@ -99,8 +103,13 @@ actor SSEService {
     }
   }
 
-  fileprivate func handleSSEStream(url: URL, instanceId: String, lastEventID: String?) async {
-    guard isStreamCurrent(url: url, instanceId: instanceId, lastEventID: lastEventID) else {
+  fileprivate func handleSSEStream(
+    url: URL,
+    instanceId: String,
+    connectionID: UUID,
+    lastEventID: String?
+  ) async {
+    guard isStreamCurrent(url: url, instanceId: instanceId, connectionID: connectionID) else {
       return
     }
     var request = URLRequest(url: url)
@@ -124,10 +133,7 @@ actor SSEService {
         (200...299).contains(httpResponse.statusCode)
       else {
         logger.error("SSE connection failed: \(response)")
-        if isStreamCurrent(url: url, instanceId: instanceId, lastEventID: lastEventID) {
-          self.isConnected = false
-        }
-        scheduleReconnectIfNeeded(url: url, instanceId: instanceId, lastEventID: lastEventID)
+        scheduleReconnectIfNeeded(url: url, instanceId: instanceId, connectionID: connectionID)
         return
       }
 
@@ -139,63 +145,45 @@ actor SSEService {
           message: String(localized: "notification.sse.connected"))
       }
 
-      var currentEventType: String?
-      var currentEventID: String?
-      var currentData: [String] = []
+      var parser = SSEEventParser()
 
-      for try await line in asyncBytes.lines {
-        guard isStreamCurrent(url: url, instanceId: instanceId, lastEventID: lastEventID) else {
+      for try await byte in asyncBytes {
+        guard isStreamCurrent(url: url, instanceId: instanceId, connectionID: connectionID) else {
           return
         }
 
-        if line.isEmpty {
-          if let eventType = currentEventType, !currentData.isEmpty {
-            if let currentEventID, !currentEventID.isEmpty,
-              cursorInstanceId == instanceId
-            {
-              self.lastEventID = currentEventID
-            }
-            await handleSSEEvent(type: eventType, data: currentData.joined(separator: "\n"))
-          }
-          currentEventType = nil
-          currentEventID = nil
-          currentData = []
-        } else if line.hasPrefix(":") {
-          continue
-        } else if let (field, value) = Self.parseField(line) {
-          switch field {
-          case "event":
-            currentEventType = value
-          case "id":
-            currentEventID = value
-          case "data":
-            currentData.append(value)
-          default:
-            break
-          }
+        guard let event = parser.consume(byte) else { continue }
+
+        if let id = event.id, cursorInstanceId == instanceId {
+          self.lastEventID = id
         }
+        await handleSSEEvent(type: event.type, data: event.data)
       }
 
       // Stream ended - connection closed
       logger.warning("SSE stream ended - connection closed")
-      scheduleReconnectIfNeeded(url: url, instanceId: instanceId, lastEventID: lastEventID)
+      scheduleReconnectIfNeeded(url: url, instanceId: instanceId, connectionID: connectionID)
     } catch {
       if !Task.isCancelled {
         logger.error("SSE stream error: \(error.localizedDescription)")
-        scheduleReconnectIfNeeded(url: url, instanceId: instanceId, lastEventID: lastEventID)
+        scheduleReconnectIfNeeded(url: url, instanceId: instanceId, connectionID: connectionID)
       }
     }
   }
 
-  private func isStreamCurrent(url: URL, instanceId: String, lastEventID: String?) -> Bool {
-    guard AppConfig.current.instanceId == instanceId,
+  // Connection identity is separate from lastEventID, which advances on every
+  // ID'd event received by the live stream.
+  private func isStreamCurrent(url: URL, instanceId: String, connectionID: UUID) -> Bool {
+    guard self.connectionID == connectionID,
+      cursorInstanceId == instanceId,
+      AppConfig.current.instanceId == instanceId,
       AppConfig.current.serverURL + "/sse/v1/events" == url.absoluteString
     else { return false }
-    return cursorInstanceId == instanceId && self.lastEventID == lastEventID
+    return true
   }
 
-  private func scheduleReconnectIfNeeded(url: URL, instanceId: String, lastEventID: String?) {
-    guard isStreamCurrent(url: url, instanceId: instanceId, lastEventID: lastEventID) else {
+  private func scheduleReconnectIfNeeded(url: URL, instanceId: String, connectionID: UUID) {
+    guard isStreamCurrent(url: url, instanceId: instanceId, connectionID: connectionID) else {
       return
     }
     isConnected = false
@@ -205,22 +193,12 @@ actor SSEService {
       try? await Task.sleep(nanoseconds: 5_000_000_000)
       guard !Task.isCancelled, AppConfig.isLoggedIn, !isConnected,
         AppConfig.enableSSE, !AppConfig.isOffline,
-        isStreamCurrent(url: url, instanceId: instanceId, lastEventID: lastEventID)
+        isStreamCurrent(url: url, instanceId: instanceId, connectionID: connectionID)
       else { return }
       reconnectTask = nil
       logger.info("Reconnecting SSE")
       connect()
     }
-  }
-
-  private static func parseField(_ line: String) -> (field: String, value: String)? {
-    guard let separator = line.firstIndex(of: ":") else { return (line, "") }
-    let field = String(line[..<separator])
-    var value = line[line.index(after: separator)...]
-    if value.hasPrefix(" ") {
-      value = value.dropFirst()
-    }
-    return (field, String(value))
   }
 
   private func handleSSEEvent(type: String, data: String) async {
@@ -249,8 +227,14 @@ actor SSEService {
         broadcastNotification(type: eventType, data: data)
         return
       }
-    case .bookAdded, .bookChanged, .bookDeleted, .bookImported:
-      guard await postBookDashboardRefresh(data: data) else {
+    case .bookAdded, .bookChanged, .bookDeleted:
+      guard await postBookDashboardRefresh(data: data, requiresSeriesID: true) else {
+        broadcastNotification(type: eventType, data: data)
+        return
+      }
+    case .bookImported:
+      // BookImportSSEDto carries no seriesId; failed imports carry no bookId.
+      guard await postBookDashboardRefresh(data: data, requiresSeriesID: false) else {
         broadcastNotification(type: eventType, data: data)
         return
       }
@@ -326,11 +310,9 @@ actor SSEService {
     return true
   }
 
-  private func postBookDashboardRefresh(data: String) async -> Bool {
-    guard
-      stringValue("bookId", from: data) != nil,
-      stringValue("seriesId", from: data) != nil
-    else { return false }
+  private func postBookDashboardRefresh(data: String, requiresSeriesID: Bool) async -> Bool {
+    guard stringValue("bookId", from: data) != nil else { return false }
+    if requiresSeriesID, stringValue("seriesId", from: data) == nil { return false }
 
     await DashboardSectionRefreshNotifier.post(
       sections: DashboardSectionRefreshNotifier.bookContentSections
