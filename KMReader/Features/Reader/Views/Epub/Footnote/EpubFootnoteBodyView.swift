@@ -70,8 +70,10 @@
       }
 
       func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        #if os(iOS)
         let contentHeight = webView.scrollView.contentSize.height
         reportHeight(contentHeight)
+        #endif
       }
 
       func webView(
