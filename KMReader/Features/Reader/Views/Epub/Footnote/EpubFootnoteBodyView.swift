@@ -24,6 +24,7 @@
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
       private(set) var loadedHTML: String?
+      private var lastReportedHeight: CGFloat = 0
       private var onContentHeightChange: (CGFloat) -> Void
       private var onOpenLink: (URL) -> Void
 
@@ -43,7 +44,14 @@
       func load(_ html: String, in webView: WKWebView) {
         guard loadedHTML != html else { return }
         loadedHTML = html
+        lastReportedHeight = 0
         webView.loadHTMLString(html, baseURL: nil)
+      }
+
+      private func reportHeight(_ height: CGFloat) {
+        guard height > 0, height >= lastReportedHeight else { return }
+        lastReportedHeight = height
+        onContentHeightChange(height)
       }
 
       func userContentController(
@@ -58,7 +66,12 @@
         else {
           return
         }
-        onContentHeightChange(CGFloat(height))
+        reportHeight(CGFloat(height))
+      }
+
+      func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let contentHeight = webView.scrollView.contentSize.height
+        reportHeight(contentHeight)
       }
 
       func webView(

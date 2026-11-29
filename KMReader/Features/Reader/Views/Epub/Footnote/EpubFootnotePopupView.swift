@@ -17,6 +17,9 @@
 
     private let maximumWidth: CGFloat = 460
     private let horizontalInset: CGFloat = 16
+    /// Vertical breathing room added on top of the measured body height so a
+    /// sub-pixel measurement shortfall does not clip the last line.
+    private let bodyHeightAllowance: CGFloat = 8
     /// Height estimates for the chrome around the note body, used only to cap
     /// the body so the card cannot grow past half the reading area.
     private let estimatedHeaderHeight: CGFloat = 40
@@ -48,7 +51,8 @@
 
     private func card(width: CGFloat, maximumHeight: CGFloat) -> some View {
       let reservedHeight = estimatedHeaderHeight + (footnote.truncated ? estimatedFooterHeight : 0)
-      let bodyHeight = min(max(contentHeight, 44), max(44, maximumHeight - reservedHeight))
+      let measuredBody = max(contentHeight + bodyHeightAllowance, 44)
+      let bodyHeight = min(measuredBody, max(44, maximumHeight - reservedHeight))
 
       return VStack(alignment: .leading, spacing: 0) {
         header
@@ -60,6 +64,8 @@
           },
           onOpenLink: onOpenLink
         )
+        .clipped()
+        .padding(.horizontal, horizontalInset)
         .frame(height: bodyHeight)
         if footnote.truncated {
           footer
@@ -74,6 +80,7 @@
         RoundedRectangle(cornerRadius: 16, style: .continuous)
           .strokeBorder(theme.textColor.opacity(0.12), lineWidth: 1)
       )
+      .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
       .shadow(color: .black.opacity(theme.isDark ? 0.5 : 0.18), radius: 18, x: 0, y: 8)
       .accessibilityElement(children: .contain)
     }

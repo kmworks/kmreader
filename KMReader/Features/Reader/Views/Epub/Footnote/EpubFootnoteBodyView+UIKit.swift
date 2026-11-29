@@ -17,9 +17,12 @@
       webView.navigationDelegate = context.coordinator
       webView.isOpaque = false
       webView.backgroundColor = .clear
+      webView.clipsToBounds = true
       webView.scrollView.backgroundColor = .clear
+      webView.scrollView.clipsToBounds = true
       webView.scrollView.contentInsetAdjustmentBehavior = .never
       webView.scrollView.showsHorizontalScrollIndicator = false
+      webView.scrollView.showsVerticalScrollIndicator = false
       context.coordinator.load(makeHTML(), in: webView)
       return webView
     }

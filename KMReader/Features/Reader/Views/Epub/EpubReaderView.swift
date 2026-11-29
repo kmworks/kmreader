@@ -515,6 +515,7 @@
               onOpenFullNote: { viewModel.revealFootnote(footnote) },
               onDismiss: { viewModel.dismissFootnote() }
             )
+            .id(footnote.id)
           }
 
           keyboardHelpOverlay
