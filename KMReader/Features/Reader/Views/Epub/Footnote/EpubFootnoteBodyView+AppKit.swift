@@ -17,6 +17,7 @@
       webView.navigationDelegate = context.coordinator
       webView.underPageBackgroundColor = .clear
       webView.allowsMagnification = false
+      webView.clipsToBounds = true
       context.coordinator.load(makeHTML(), in: webView)
       return webView
     }

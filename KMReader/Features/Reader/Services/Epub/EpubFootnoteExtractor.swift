@@ -67,12 +67,18 @@ nonisolated enum EpubFootnoteExtractor {
     return nil
   }
 
+  /// Resolves the single note addressed by `target`. When the target lives inside
+  /// a note collection (an endnotes section or a list of notes), the individual
+  /// item wins over the enclosing list so one reference never previews the whole chapter's notes.
   private static func noteContainer(startingAt target: Element) -> Element? {
-    if isNote(target) { return target }
-    var current = target.parent()
+    var current: Element? = target
     var depth = 0
-    while let element = current, depth < 3 {
+    while let element = current, depth < 4 {
+      let tag = element.tagName().lowercased()
+      if tag == "body" || tag == "html" { break }
       if isNote(element) { return element }
+      if isItemInNoteCollection(element) { return element }
+      if isNoteCollection(element) { return element }
       current = element.parent()
       depth += 1
     }
@@ -93,11 +99,26 @@ nonisolated enum EpubFootnoteExtractor {
 
   private static let noteClassTokens: Set<String> = [
     "footnote", "endnote", "note", "fnote", "note-text", "aside-note", "footnote-content",
-    "endnote-content", "note-content", "duokan-footnote-content", "calibre-footnote",
-    "calibre-footnote-content",
+    "endnote-content", "note-content", "duokan-footnote-content", "duokan-footnote-item",
+    "calibre-footnote", "calibre-footnote-content",
   ]
 
   private static let noteClassPrefixes = ["fnote", "fn", "footnote", "endnote"]
+
+  private static let collectionTypeTokens: Set<String> = ["footnotes", "endnotes", "rearnotes"]
+
+  private static let collectionRoleTokens: Set<String> = ["doc-endnotes"]
+
+  private static let collectionClassTokens: Set<String> = [
+    "footnotes", "endnotes", "rearnotes", "footnote-content", "endnote-content",
+    "note-content", "duokan-footnote-content", "calibre-footnote-content",
+  ]
+
+  private static let collectionItemTags: Set<String> = [
+    "li", "dd", "p", "div", "aside", "blockquote", "figure", "section",
+  ]
+
+  private static let listTags: Set<String> = ["ol", "ul", "dl"]
 
   private static func isNote(_ element: Element) -> Bool {
     guard noteTags.contains(element.tagName().lowercased()) else { return false }
@@ -113,6 +134,30 @@ nonisolated enum EpubFootnoteExtractor {
     }
 
     return false
+  }
+
+  private static func isNoteCollection(_ element: Element) -> Bool {
+    let tag = element.tagName().lowercased()
+    guard tag != "html", tag != "body" else { return false }
+
+    if !tokens((try? element.attr("epub:type")) ?? "").isDisjoint(with: collectionTypeTokens) {
+      return true
+    }
+    if !tokens((try? element.attr("role")) ?? "").isDisjoint(with: collectionRoleTokens) {
+      return true
+    }
+    return !tokens((try? element.attr("class")) ?? "").isDisjoint(with: collectionClassTokens)
+  }
+
+  private static func isItemInNoteCollection(_ element: Element) -> Bool {
+    let tag = element.tagName().lowercased()
+    guard collectionItemTags.contains(tag), let parent = element.parent() else { return false }
+    if tag == "li" || tag == "dd" {
+      guard listTags.contains(parent.tagName().lowercased()) else { return false }
+      if isNoteCollection(parent) { return true }
+      return parent.parent().map(isNoteCollection) ?? false
+    }
+    return isNoteCollection(parent)
   }
 
   private static func matchesNoteClass(_ name: String) -> Bool {

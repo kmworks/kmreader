@@ -60,6 +60,8 @@
           },
           onOpenLink: onOpenLink
         )
+        .clipped()
+        .padding(.horizontal, horizontalInset)
         .frame(height: bodyHeight)
         if footnote.truncated {
           footer
@@ -74,6 +76,7 @@
         RoundedRectangle(cornerRadius: 16, style: .continuous)
           .strokeBorder(theme.textColor.opacity(0.12), lineWidth: 1)
       )
+      .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
       .shadow(color: .black.opacity(theme.isDark ? 0.5 : 0.18), radius: 18, x: 0, y: 8)
       .accessibilityElement(children: .contain)
     }

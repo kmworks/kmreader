@@ -20,7 +20,7 @@ nonisolated enum EpubFootnoteDocument {
       <html><head><meta charset="utf-8">
       <meta name="viewport" content="width=device-width, initial-scale=1">
       <style>
-      html, body { margin: 0; padding: 0; background: transparent; }
+      html, body { margin: 0; padding: 0; background: transparent; box-sizing: border-box; }
       body {
         font-family: -apple-system, system-ui, sans-serif;
         font-size: 16px;
@@ -30,6 +30,7 @@ nonisolated enum EpubFootnoteDocument {
         overflow-wrap: anywhere;
         word-wrap: break-word;
       }
+      #kmreader-footnote { box-sizing: border-box; padding: 4px 0; }
       p { margin: 0 0 0.6em 0; }
       p:last-child { margin-bottom: 0; }
       a { color: \(linkColor); text-decoration: none; }
@@ -44,13 +45,28 @@ nonisolated enum EpubFootnoteDocument {
         var handlers = window.webkit && window.webkit.messageHandlers;
         var handler = handlers && handlers.\(scriptMessageHandler);
         if (!handler) { return; }
+        function measure() {
+          var node = document.getElementById('kmreader-footnote');
+          var height = node ? Math.ceil(node.getBoundingClientRect().height) : document.body.scrollHeight;
+          return height > 0 ? height : 0;
+        }
         function report() {
-          try { handler.postMessage({ type: "height", height: document.body.scrollHeight }); } catch (error) {}
+          var height = measure();
+          if (height <= 0) { return; }
+          try { handler.postMessage({ type: "height", height: height }); } catch (error) {}
+        }
+        if (window.ResizeObserver) {
+          var observer = new ResizeObserver(function () { report(); });
+          var node = document.getElementById('kmreader-footnote');
+          if (node) { observer.observe(node); }
         }
         document.addEventListener("load", function (event) {
           if (event.target && event.target.tagName === "IMG") { report(); }
         }, true);
         window.addEventListener("load", report);
+        if (document.fonts && document.fonts.ready) {
+          document.fonts.ready.then(function () { report(); });
+        }
         report();
       })();
       </script>
