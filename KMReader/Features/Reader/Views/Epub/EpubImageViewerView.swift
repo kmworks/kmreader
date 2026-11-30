@@ -17,6 +17,9 @@
     @State private var image: UIImage?
     @State private var loadFailed = false
 
+    /// Bounds the decoded long edge so a very large plate cannot exhaust memory.
+    nonisolated private static let maxPixelSize = 4096
+
     var body: some View {
       ZStack {
         Color.black.ignoresSafeArea()
@@ -37,12 +40,14 @@
           HStack {
             Spacer()
             Button(action: onDismiss) {
-              Image(systemName: "xmark")
+              Image(systemName: AppIcon.close)
                 .font(.headline)
                 .foregroundStyle(.white)
                 .padding(12)
                 .background(.black.opacity(0.45), in: Circle())
+                .contentShape(Rectangle())
             }
+            .adaptiveButtonStyle(.plain)
             .accessibilityLabel(Text("Close"))
             .padding()
           }
@@ -55,38 +60,32 @@
     }
 
     private func loadImage() async {
+      image = nil
+      loadFailed = false
       let fileURL = target.fileURL
-      do {
-        let data = try await Task.detached(priority: .userInitiated) {
-          try Data(contentsOf: fileURL)
-        }.value
-        let decoded = Self.decode(data: data)
-        if let decoded {
-          image = decoded
-        } else {
-          loadFailed = true
-        }
-      } catch {
+      let decoded = await Task.detached(priority: .userInitiated) {
+        Self.decodeCGImage(at: fileURL)
+      }.value
+      guard !Task.isCancelled else { return }
+      if let decoded {
+        image = UIImage(cgImage: decoded)
+      } else {
         loadFailed = true
       }
     }
 
-    /// Decodes at a bounded size so a very large plate cannot exhaust memory.
-    /// ImageIO has no vector decoder, so an SVG fails here and the viewer says so;
-    /// saving it can still work because that path copies the bytes untouched.
-    private static func decode(data: Data) -> UIImage? {
+    /// Decodes off the main actor at a bounded size. ImageIO has no vector decoder,
+    /// so an SVG fails here and the viewer says so; Share still exports its bytes.
+    nonisolated private static func decodeCGImage(at url: URL) -> CGImage? {
       let options: [CFString: Any] = [kCGImageSourceShouldCache: false]
-      guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) else { return nil }
+      guard let source = CGImageSourceCreateWithURL(url as CFURL, options as CFDictionary) else { return nil }
       let thumbnailOptions: [CFString: Any] = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceThumbnailMaxPixelSize: 4096,
+        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         kCGImageSourceShouldCacheImmediately: true,
       ]
-      guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary) else {
-        return nil
-      }
-      return UIImage(cgImage: cgImage)
+      return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
     }
   }
 
@@ -123,15 +122,16 @@
 
       let imageView = UIImageView(image: image)
       imageView.contentMode = .scaleAspectFit
-      imageView.isUserInteractionEnabled = true
       scrollView.addSubview(imageView)
       context.coordinator.imageView = imageView
 
-      let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
+      let doubleTap = UITapGestureRecognizer(
+        target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
       doubleTap.numberOfTapsRequired = 2
       scrollView.addGestureRecognizer(doubleTap)
 
-      let singleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSingleTap(_:)))
+      let singleTap = UITapGestureRecognizer(
+        target: context.coordinator, action: #selector(Coordinator.handleSingleTap(_:)))
       singleTap.require(toFail: doubleTap)
       scrollView.addGestureRecognizer(singleTap)
 
@@ -149,6 +149,7 @@
     final class Coordinator: NSObject, UIScrollViewDelegate {
       var onDismiss: () -> Void
       weak var imageView: UIImageView?
+      private var lastViewportSize: CGSize = .zero
 
       init(onDismiss: @escaping () -> Void) {
         self.onDismiss = onDismiss
@@ -166,11 +167,23 @@
         guard let imageView else { return }
         let size = scrollView.bounds.size
         guard size.width > 0, size.height > 0 else { return }
-        if imageView.bounds.size != size {
-          imageView.frame = CGRect(origin: .zero, size: size)
+
+        // Resizing while zoomed (rotation, Split View) invalidates the scaled
+        // frame; reset to 1x before writing identity-transform geometry.
+        if lastViewportSize != .zero, lastViewportSize != size, imageView.transform != .identity {
+          scrollView.setZoomScale(1, animated: false)
         }
-        if scrollView.zoomScale <= 1.01, scrollView.contentSize != size {
-          scrollView.contentSize = size
+        lastViewportSize = size
+
+        // Keep the zoom view's frame at the scroll view's bounds with a zero
+        // origin: UIScrollView derives contentSize and zoom(to:) offsets from it.
+        if imageView.transform == .identity {
+          if imageView.frame != CGRect(origin: .zero, size: size) {
+            imageView.frame = CGRect(origin: .zero, size: size)
+          }
+          if scrollView.contentSize != size {
+            scrollView.contentSize = size
+          }
         }
         centerImage(in: scrollView)
       }
@@ -185,21 +198,44 @@
       }
 
       @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
-        guard let scrollView = recognizer.view as? UIScrollView, let imageView else { return }
+        guard let scrollView = recognizer.view as? UIScrollView,
+          let imageView, let image = imageView.image
+        else { return }
         if scrollView.zoomScale > 1.01 {
           scrollView.setZoomScale(1, animated: true)
           return
         }
         let targetScale: CGFloat = 2.5
+        // Anchor to the painted image rect, not the letterbox bars, so edge taps
+        // clamp against the image rather than the off-image background.
+        let imageRect = Self.fittedImageRect(imageSize: image.size, in: imageView.bounds)
         let point = recognizer.location(in: imageView)
-        let size = imageView.bounds.size
+        let anchor = CGPoint(
+          x: min(max(point.x, imageRect.minX), imageRect.maxX),
+          y: min(max(point.y, imageRect.minY), imageRect.maxY)
+        )
+        let size = imageRect.size
         let rect = CGRect(
-          x: point.x - size.width / (2 * targetScale),
-          y: point.y - size.height / (2 * targetScale),
+          x: anchor.x - size.width / (2 * targetScale),
+          y: anchor.y - size.height / (2 * targetScale),
           width: size.width / targetScale,
           height: size.height / targetScale
         )
         scrollView.zoom(to: rect, animated: true)
+      }
+
+      private static func fittedImageRect(imageSize: CGSize, in bounds: CGRect) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, bounds.width > 0, bounds.height > 0 else {
+          return bounds
+        }
+        let scale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
+        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        return CGRect(
+          x: bounds.midX - size.width * 0.5,
+          y: bounds.midY - size.height * 0.5,
+          width: size.width,
+          height: size.height
+        )
       }
 
       private func centerImage(in scrollView: UIScrollView) {

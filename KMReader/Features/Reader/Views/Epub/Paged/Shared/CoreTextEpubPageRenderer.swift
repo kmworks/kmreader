@@ -257,10 +257,10 @@
       return true
     }
 
-    func requestImageTarget(
-      at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void
+    func requestImageHit(
+      at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageHit?) -> Void
     ) {
-      guard let host,
+      guard isContentLoaded, errorView == nil, let host,
         displayLists.indices.contains(host.currentSubPageIndex),
         let chapterURL = configuration.chapterURL,
         let rootURL = configuration.rootURL
@@ -269,15 +269,14 @@
         return
       }
       let contentPoint = displayView.convert(point, from: hostView)
-      let target = CoreTextImageHitTest.imageTarget(
+      let hit = CoreTextImageHitTest.hit(
         in: displayLists[host.currentSubPageIndex],
         at: contentPoint,
         chapterIndex: configuration.chapterIndex,
         chapterURL: chapterURL,
-        rootURL: rootURL,
-        mediaTypesByRelativePath: configuration.mediaTypesByRelativePath
+        rootURL: rootURL
       )
-      completion(target)
+      completion(hit)
     }
 
     func prepareForSnapshot() {

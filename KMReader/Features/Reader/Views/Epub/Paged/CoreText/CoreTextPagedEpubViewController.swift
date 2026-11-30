@@ -18,6 +18,7 @@
 
     private var pageViewController: UIPageViewController!
     private var loadingIndicator: UIActivityIndicatorView?
+    private var imageMenuInteraction: EpubImageMenuInteraction!
 
     private var layoutTask: Task<Void, Never>?
     private var layoutOperation: CoreTextEpubLayoutOperation?
@@ -194,12 +195,29 @@
       if let scrollView = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
         tapRecognizer.require(toFail: scrollView.panGestureRecognizer)
       }
-      let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-      longPressRecognizer.delegate = self
-      longPressRecognizer.cancelsTouchesInView = false
-      tapRecognizer.require(toFail: longPressRecognizer)
-      view.addGestureRecognizer(longPressRecognizer)
       view.addGestureRecognizer(tapRecognizer)
+
+      let menu = EpubImageMenuInteraction(hostView: pageViewController.view)
+      menu.hitTest = { [weak self] point in
+        guard let self, self.isContentReady, !self.chapterLoadFailed,
+          self.displayLists.indices.contains(self.currentPageIndex),
+          let chapterURL = self.viewModel.chapterURL(at: self.currentChapterIndex),
+          let rootURL = self.viewModel.resourceRootURL
+        else { return nil }
+        return CoreTextImageHitTest.hit(
+          in: self.displayLists[self.currentPageIndex],
+          at: point,
+          chapterIndex: self.currentChapterIndex,
+          chapterURL: chapterURL,
+          rootURL: rootURL
+        )
+      }
+      menu.previewView = { [weak self] in self?.pageViewController.view }
+      menu.onViewImage = { [weak self] target in self?.viewModel.presentImageViewer(target) }
+      menu.onMenuPresentationChanged = { [weak self] presented in
+        self?.viewModel.setImageMenuPresented(presented)
+      }
+      imageMenuInteraction = menu
     }
 
     private func showLoading() {
@@ -404,7 +422,7 @@
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
-      guard isContentReady else { return }
+      guard isContentReady, !imageMenuInteraction.isPresentingMenu else { return }
       let location = recognizer.location(in: view)
       let contentLocation = recognizer.location(in: pageViewController.view)
       if linkRegions.indices.contains(currentPageIndex),
@@ -433,25 +451,6 @@
       case .toggleControls:
         onCenterTap()
       }
-    }
-
-    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-      guard recognizer.state == .began, isContentReady,
-        displayLists.indices.contains(currentPageIndex),
-        let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
-        let rootURL = viewModel.resourceRootURL
-      else { return }
-      let target = CoreTextImageHitTest.imageTarget(
-        in: displayLists[currentPageIndex],
-        at: recognizer.location(in: pageViewController.view),
-        chapterIndex: currentChapterIndex,
-        chapterURL: chapterURL,
-        rootURL: rootURL,
-        mediaTypesByRelativePath: viewModel.mediaTypesByRelativePath
-      )
-      guard let target else { return }
-      HapticFeedback.light()
-      viewModel.presentImageMenu(target)
     }
 
     private var readingDirection: ReadingDirection {

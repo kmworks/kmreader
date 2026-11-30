@@ -98,7 +98,7 @@
 
       private var panRecognizer: UIPanGestureRecognizer?
       private var tapRecognizer: UITapGestureRecognizer?
-      private var longPressRecognizer: UILongPressGestureRecognizer?
+      private var imageMenuInteraction: EpubImageMenuInteraction?
 
       enum SlideDirection {
         case forward
@@ -181,14 +181,29 @@
         view.addGestureRecognizer(tap)
         tapRecognizer = tap
 
-        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        longPress.cancelsTouchesInView = false
-        longPress.delegate = self
-        tap.require(toFail: longPress)
         tap.require(toFail: pan)
-        view.addGestureRecognizer(longPress)
-        longPressRecognizer = longPress
-        pan.require(toFail: longPress)
+
+        let menu = EpubImageMenuInteraction(hostView: view)
+        menu.onViewImage = { [weak self] target in
+          self?.parent.viewModel.presentImageViewer(target)
+        }
+        menu.onMenuPresentationChanged = { [weak self] presented in
+          self?.parent.viewModel.setImageMenuPresented(presented)
+        }
+        menu.prefetchHit = { [weak self] point, completion in
+          guard let self, let current = self.currentController, !self.isAnimating else {
+            completion(nil)
+            return
+          }
+          current.requestImageHit(at: point, completion: completion)
+        }
+        menu.previewView = { [weak self] in
+          self?.currentController?.imagePreviewView
+        }
+        tap.onTouchBegan = { [weak self] point in
+          self?.imageMenuInteraction?.prefetch(at: point)
+        }
+        imageMenuInteraction = menu
       }
 
       // MARK: - Chapter hosts
@@ -787,7 +802,7 @@
       // MARK: - Gestures
 
       @objc func handlePan(_ recognizer: UIPanGestureRecognizer) {
-        guard !isAnimating else { return }
+        guard !isAnimating, !parent.viewModel.isImageMenuPresented else { return }
         guard let view = recognizer.view else { return }
 
         switch recognizer.state {
@@ -973,7 +988,7 @@
       // MARK: - Tap Handling
 
       @objc func handleTap(_ recognizer: WebPubTapGestureRecognizer) {
-        guard !isAnimating else { return }
+        guard !isAnimating, !parent.viewModel.isImageMenuPresented else { return }
         if let current = currentController,
           current.handleLinkTap(at: recognizer.location(in: current.view))
         {
@@ -1011,15 +1026,6 @@
         }
       }
 
-      @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began, !isAnimating, let current = currentController else { return }
-        current.requestImageTarget(at: recognizer.location(in: current.view)) { [weak self, weak current] target in
-          guard let self, let target, self.currentController === current, !self.isAnimating else { return }
-          HapticFeedback.light()
-          self.parent.viewModel.presentImageMenu(target)
-        }
-      }
-
       private func tapReadingDirection() -> ReadingDirection {
         switch parent.viewModel.publicationReadingProgression {
         case .rtl:
@@ -1043,12 +1049,12 @@
       // MARK: - UIGestureRecognizerDelegate
 
       func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === tapRecognizer || gestureRecognizer === longPressRecognizer {
-          return true
+        if gestureRecognizer === tapRecognizer {
+          return !parent.viewModel.isImageMenuPresented
         }
 
         guard gestureRecognizer === panRecognizer else { return true }
-        guard !isAnimating else { return false }
+        guard !isAnimating, !parent.viewModel.isImageMenuPresented else { return false }
 
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         let velocity = pan.velocity(in: pan.view)

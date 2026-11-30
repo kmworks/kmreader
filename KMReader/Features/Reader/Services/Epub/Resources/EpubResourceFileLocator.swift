@@ -18,6 +18,7 @@ nonisolated enum EpubResourceFileLocator {
 
   static func fileURL(forSource source: String, chapterURL: URL, rootURL: URL) -> URL? {
     let root = rootURL.standardizedFileURL.resolvingSymlinksInPath()
+    let source = source.trimmingCharacters(in: .whitespacesAndNewlines)
 
     if source.hasPrefix(EpubResourceScheme.scheme + "://"),
       let schemeURL = URL(string: source),
@@ -26,9 +27,10 @@ nonisolated enum EpubResourceFileLocator {
       return fileURL(forRelativePath: relativePath, rootURL: root)
     }
 
-    guard let resolved = URL(string: source, relativeTo: chapterURL)?.absoluteURL else { return nil }
-    let candidate = deletingFragment(from: resolved)
-    guard candidate.isFileURL else { return nil }
+    // `.path` ignores any fragment, so `chapter.xhtml#note` resolves to the file.
+    guard let candidate = URL(string: source, relativeTo: chapterURL)?.absoluteURL,
+      candidate.isFileURL
+    else { return nil }
 
     let standardized = candidate.standardizedFileURL.resolvingSymlinksInPath()
     guard isInsideRoot(standardized, rootURL: root) else { return nil }
@@ -61,9 +63,8 @@ nonisolated enum EpubResourceFileLocator {
     guard isInsideRoot(standardized, rootURL: rootURL) else { return nil }
     let rootPath = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
     let relativePath = standardized.path.dropFirst(rootPath.count)
-    let sanitizedComponents = relativePath.split(separator: "/").map {
-      FileNameHelper.sanitizedFileName(String($0), defaultBaseName: "resource")
-    }
+    let components = relativePath.split(separator: "/").map(String.init)
+    let sanitizedComponents = FileNameHelper.sanitizedWebPubComponents(components)
     guard !sanitizedComponents.isEmpty else { return nil }
     let sanitized = rootURL.appendingPathComponent(sanitizedComponents.joined(separator: "/"))
     return existingFile(at: sanitized, rootURL: rootURL)
@@ -72,11 +73,5 @@ nonisolated enum EpubResourceFileLocator {
   private static func isInsideRoot(_ fileURL: URL, rootURL: URL) -> Bool {
     let rootPath = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
     return fileURL.path.hasPrefix(rootPath)
-  }
-
-  private static func deletingFragment(from url: URL) -> URL {
-    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-    components.fragment = nil
-    return components.url ?? url
   }
 }

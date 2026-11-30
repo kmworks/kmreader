@@ -54,8 +54,10 @@
     var onPageCountReady: ((Int, Int, UUID) -> Void)?
     /// Registers in-book links before asynchronous navigation begins.
     var onLinkTap: ((URL) -> Void)?
-    /// A finger was held on a page image; the reader presents its image menu.
-    var onImagePress: ((EpubImageTarget) -> Void)?
+    /// Opens the full-screen viewer for a long-pressed page image.
+    var onViewImage: ((EpubImageTarget) -> Void)?
+    /// Reports image context-menu visibility so the reader can gate input.
+    var onImageMenuPresentationChanged: ((Bool) -> Void)?
     /// Exposes the current link command without consuming it.
     var requiresFullExtentProvider: ((Int) -> Bool)?
     var pendingAnchorProvider: ((Int) -> EpubAnchorNavigation?)?
@@ -85,7 +87,7 @@
     var onCenterTap: (() -> Void)?
     var onEndReached: (() -> Void)?
     private var tapGestureRecognizer: UITapGestureRecognizer?
-    private var longPressGestureRecognizer: UILongPressGestureRecognizer?
+    private var imageMenuInteraction: EpubImageMenuInteraction!
     private var isBoundaryTransitionInFlight = false
     private var boundaryReadyDirection: BoundaryDirection?
     private let documentBoundaryTolerance: CGFloat = 4
@@ -238,17 +240,36 @@
       tapRecognizer.cancelsTouchesInView = false
       view.addGestureRecognizer(tapRecognizer)
       self.tapGestureRecognizer = tapRecognizer
-
-      let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-      longPressRecognizer.delegate = self
-      longPressRecognizer.cancelsTouchesInView = false
-      tapRecognizer.require(toFail: longPressRecognizer)
       tapRecognizer.require(toFail: webView.scrollView.panGestureRecognizer)
-      view.addGestureRecognizer(longPressRecognizer)
-      self.longPressGestureRecognizer = longPressRecognizer
+
+      let menu = EpubImageMenuInteraction(hostView: view)
+      menu.onViewImage = { [weak self] target in self?.onViewImage?(target) }
+      menu.onMenuPresentationChanged = { [weak self] presented in
+        self?.onImageMenuPresentationChanged?(presented)
+      }
+      menu.prefetchHit = { [weak self] point, completion in
+        guard let self, self.isContentLoaded else {
+          completion(nil)
+          return
+        }
+        WebPubImageHitTest.hit(
+          in: self.webView,
+          at: self.webView.convert(point, from: self.view),
+          chapterIndex: self.chapterIndex,
+          chapterURL: self.chapterURL,
+          rootURL: self.rootURL,
+          completion: completion
+        )
+      }
+      menu.previewView = { [weak self] in self?.webView }
+      tapRecognizer.onTouchBegan = { [weak self] point in
+        self?.imageMenuInteraction.prefetch(at: point)
+      }
+      imageMenuInteraction = menu
     }
 
     @objc private func handleTap(_ recognizer: WebPubTapGestureRecognizer) {
+      guard !imageMenuInteraction.isPresentingMenu else { return }
       let location = recognizer.location(in: view)
       let size = view.bounds.size
       guard size.width > 0, size.height > 0 else { return }
@@ -274,22 +295,6 @@
         case .toggleControls:
           self.onCenterTap?()
         }
-      }
-    }
-
-    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-      guard recognizer.state == .began, isContentLoaded else { return }
-      WebPubImageHitTest.imageTarget(
-        in: webView,
-        at: recognizer.location(in: webView),
-        chapterIndex: chapterIndex,
-        chapterURL: chapterURL,
-        rootURL: rootURL,
-        mediaTypesByRelativePath: mediaTypesByRelativePath
-      ) { [weak self] target in
-        guard let self, let target, self.isContentLoaded, target.chapterIndex == self.chapterIndex else { return }
-        HapticFeedback.light()
-        self.onImagePress?(target)
       }
     }
 
@@ -951,6 +956,9 @@
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      if gestureRecognizer === tapGestureRecognizer, imageMenuInteraction.isPresentingMenu {
+        return false
+      }
       if let view = touch.view, view is UIControl {
         return false
       }

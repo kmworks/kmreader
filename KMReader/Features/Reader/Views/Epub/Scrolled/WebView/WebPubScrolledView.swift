@@ -76,8 +76,11 @@
       vc.onLinkTap = { [weak viewModel] url in
         viewModel?.navigateToURL(url)
       }
-      vc.onImagePress = { [weak viewModel] target in
-        viewModel?.presentImageMenu(target)
+      vc.onViewImage = { [weak viewModel] target in
+        viewModel?.presentImageViewer(target)
+      }
+      vc.onImageMenuPresentationChanged = { [weak viewModel] presented in
+        viewModel?.setImageMenuPresented(presented)
       }
       vc.requiresFullExtentProvider = { [weak viewModel] chapterIndex in
         viewModel?.navigationRequiresFullExtent(for: chapterIndex) ?? false

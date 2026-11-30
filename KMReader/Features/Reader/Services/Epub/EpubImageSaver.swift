@@ -8,7 +8,7 @@
   /// from, so a downloaded book saves offline. The add-only authorization is
   /// requested at the moment of saving, and `NSPhotoLibraryAddUsageDescription`
   /// already exists in InfoPlist.xcstrings.
-  enum EpubImageSaver {
+  nonisolated enum EpubImageSaver {
     enum SaveError: LocalizedError {
       case permissionDenied
       case unsupported
@@ -43,6 +43,8 @@
       } catch {
         // Photos only accepts formats it can ingest as an asset; a vector plate
         // (SVG) or an uncommon container fails here even though the bytes are fine.
+        AppLogger(.reader).error(
+          "Photos rejected EPUB image \(target.href): \(error.localizedDescription)")
         throw SaveError.unsupported
       }
     }

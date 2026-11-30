@@ -204,6 +204,10 @@
       committedContentLocation = nil
       footnoteProbeToken = nil
       footnote = nil
+      #if os(iOS)
+        presentedImageMenuCount = 0
+        viewingImage = nil
+      #endif
       endPagePreviousBook = nil
       endPageNextBook = nil
       sessionStartPosition = nil
@@ -799,27 +803,28 @@
       return chapterIndexForHref(bookmark.chapterHref)
     }
 
-    // MARK: - Image actions
+    // MARK: - Image viewer
 
     #if os(iOS)
-      /// Long-pressed page image awaiting a view/save choice. Presentation-only,
-      /// like the note bubble: the target is a resource of the chapter on screen,
-      /// so it dies with the next navigation request.
-      var imageMenuTarget: EpubImageTarget?
+      /// Full-screen viewer for the page image chosen from the context menu.
+      /// Presentation-only, like the note bubble: the target belongs to the
+      /// chapter on screen, so any position change or reload closes it.
       var viewingImage: EpubImageTarget?
+      /// Counts live image context menus from `willDisplayMenuFor` until the
+      /// dismissal animation ends, so the dismissing touch cannot turn the page.
+      var presentedImageMenuCount = 0
+      var isImageMenuPresented: Bool { presentedImageMenuCount > 0 }
 
-      func presentImageMenu(_ target: EpubImageTarget) {
+      func presentImageViewer(_ target: EpubImageTarget) {
         guard target.chapterIndex == currentChapterIndex else { return }
-        imageMenuTarget = target
-      }
-
-      func viewImage(_ target: EpubImageTarget) {
-        imageMenuTarget = nil
         viewingImage = target
       }
 
-      func closeImageOverlays() {
-        imageMenuTarget = nil
+      func setImageMenuPresented(_ presented: Bool) {
+        presentedImageMenuCount = max(0, presentedImageMenuCount + (presented ? 1 : -1))
+      }
+
+      func closeImageViewer() {
         viewingImage = nil
       }
     #endif
@@ -1188,6 +1193,9 @@
     func commitInteractiveNavigation(chapterIndex: Int, pageIndex: Int, layout: EpubPageLayout) {
       guard layout.pageCount != nil else { return }
       dismissFootnote()
+      #if os(iOS)
+        closeImageViewer()
+      #endif
       if navigationRequest != nil { navigationID = UUID() }
       navigationRequest = nil
       commitPosition(
@@ -1224,6 +1232,9 @@
       let pageIndex = max(0, min(landing.pageIndex, pageCount - 1))
       if landing.chapterIndex != currentChapterIndex || pageIndex != currentPageIndex {
         dismissFootnote()
+        #if os(iOS)
+          closeImageViewer()
+        #endif
       } else {
         footnote = nil
       }
@@ -1256,7 +1267,7 @@
       guard readingOrder.indices.contains(chapterIndex) else { return }
       dismissFootnote()
       #if os(iOS)
-        closeImageOverlays()
+        closeImageViewer()
       #endif
       navigationID = UUID()
       navigationRequest = EpubNavigationRequest(

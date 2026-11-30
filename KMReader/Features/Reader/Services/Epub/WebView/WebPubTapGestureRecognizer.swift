@@ -5,9 +5,14 @@
   final class WebPubTapGestureRecognizer: UITapGestureRecognizer {
     private var linkHitTest: WebPubLinkHitTest?
 
+    /// Reports each touch-down in the recognizer view's coordinates, so hosts can
+    /// prefetch hit tests (e.g. page images) before a tap or long-press resolves.
+    var onTouchBegan: ((CGPoint) -> Void)?
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
       linkHitTest = nil
       if let touch = touches.first {
+        onTouchBegan?(touch.location(in: view))
         var touchedView = touch.view
         while let candidate = touchedView {
           if let webView = candidate as? WKWebView {

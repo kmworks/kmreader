@@ -23,6 +23,34 @@ enum FileNameHelper {
     return "\(sanitizedBase).\(sanitizedExtension)"
   }
 
+  /// Sanitizes WebPub archive path components with the extraction fallbacks
+  /// (`"dir"` for directories, `"resource"` for the leaf).
+  nonisolated static func sanitizedWebPubComponents(_ components: [String]) -> [String] {
+    components.enumerated().map { index, component in
+      let fallback = index == components.count - 1 ? "resource" : "dir"
+      return sanitizedPathComponent(component, fallback: fallback)
+    }
+  }
+
+  /// Sanitizes one WebPub archive path component. Extraction and resource lookup
+  /// must share this exact rule so a sanitized file resolves to the bytes on disk.
+  nonisolated static func sanitizedPathComponent(_ value: String, fallback: String) -> String {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    let invalidCharacters = CharacterSet(charactersIn: "\\/:*?\"<>|")
+    var sanitized = trimmed.components(separatedBy: invalidCharacters).joined(separator: "-")
+    sanitized = sanitized.replacingOccurrences(of: " ", with: "-")
+
+    while sanitized.contains("--") {
+      sanitized = sanitized.replacingOccurrences(of: "--", with: "-")
+    }
+
+    if sanitized.isEmpty {
+      return fallback
+    }
+
+    return sanitized
+  }
+
   nonisolated private static func sanitizeComponent(_ value: String, fallback: String) -> String {
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
     let invalidCharacters = CharacterSet(charactersIn: "\\/:*?\"<>|")
