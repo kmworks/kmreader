@@ -6,74 +6,150 @@
   /// Full-screen viewer for a long-pressed EPUB image.
   ///
   /// Paged EPUB has no pinch zoom of its own (the injected viewport pins
-  /// `maximum-scale=1`), which is why this viewer carries the zoom, matching the
-  /// Android reader: double-tap toggles 1x/2.5x about the tapped point, pinch goes
-  /// to 5x, drag pans, and a single tap at 1x closes. The bytes come from the same
-  /// resource file the page was painted from, so an offline book works; the top
-  /// bar offers only Share (the system sheet saves to Photos or Files, including
-  /// vector plates ImageIO cannot decode) and Close.
+  /// `maximum-scale=1`), so this viewer carries the zoom: pinch up to 5x,
+  /// double-tap toggles 2.5x about the tapped point, drag pans while zoomed,
+  /// single tap toggles the chrome, and a vertical pull at fit-screen dismisses.
+  /// The top bar mirrors the EPUB reader (Close leading, Share trailing); Share
+  /// exports the untouched resource file through the system sheet, which saves
+  /// to Photos or Files, including vector plates ImageIO cannot decode.
   struct EpubImageViewerView: View {
+    private enum DragAxis {
+      case unknown
+      case vertical
+      case horizontal
+    }
+
     let target: EpubImageTarget
     let onDismiss: () -> Void
 
     @State private var image: UIImage?
     @State private var loadFailed = false
+    @State private var showControls = true
+    @State private var isZoomed = false
+    @State private var dragOffset: CGFloat = 0
+    @State private var dragAxis = DragAxis.unknown
 
     /// Bounds the decoded long edge so a very large plate cannot exhaust memory.
     nonisolated private static let maxPixelSize = 4096
 
     var body: some View {
-      ZStack {
-        Color.black.ignoresSafeArea()
+      GeometryReader { proxy in
+        let pageHeight = proxy.size.height
+        let dragAmount = abs(dragOffset)
+        let backgroundOpacity = max(0, 1 - dragAmount / 80)
+        let controlsDragOpacity = max(0, 1 - dragAmount / 50)
+        let hiddenTopOffset = -(proxy.safeAreaInsets.top + 80)
 
-        if let image {
-          ZoomableImageView(image: image, onDismiss: onDismiss)
+        ZStack {
+          Color.black
+            .opacity(backgroundOpacity)
             .ignoresSafeArea()
-        } else if loadFailed {
-          Text("Couldn't open this image")
-            .foregroundStyle(.white)
-            .padding()
-        } else {
-          ProgressView()
-            .tint(.white)
-        }
 
-        VStack {
-          HStack {
-            Button {
-              ShareHelper.share(items: [target.fileURL])
-            } label: {
-              Image(systemName: AppIcon.share)
-                .font(.headline)
-                .foregroundStyle(.white)
-                .padding(12)
-                .background(.black.opacity(0.45), in: Circle())
-                .contentShape(Rectangle())
+          content
+            .offset(y: dragOffset)
+
+          VStack {
+            HStack(spacing: 12) {
+              Button(action: onDismiss) {
+                EpubReaderControlGlyph(systemName: AppIcon.close)
+                  .contentShape(Circle())
+              }
+              .controlSize(.regular)
+              .buttonBorderShape(.circle)
+              .readerControlButtonStyle()
+              .accessibilityLabel(Text("Close"))
+
+              Spacer()
+
+              Button {
+                ShareHelper.share(items: [target.fileURL])
+              } label: {
+                EpubReaderControlGlyph(systemName: AppIcon.share)
+                  .contentShape(Circle())
+              }
+              .controlSize(.regular)
+              .buttonBorderShape(.circle)
+              .readerControlButtonStyle()
+              .accessibilityLabel(Text("Share"))
             }
-            .adaptiveButtonStyle(.plain)
-            .accessibilityLabel(Text("Share"))
-            .padding()
-
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
             Spacer()
-
-            Button(action: onDismiss) {
-              Image(systemName: AppIcon.close)
-                .font(.headline)
-                .foregroundStyle(.white)
-                .padding(12)
-                .background(.black.opacity(0.45), in: Circle())
-                .contentShape(Rectangle())
-            }
-            .adaptiveButtonStyle(.plain)
-            .accessibilityLabel(Text("Close"))
-            .padding()
           }
-          Spacer()
+          .padding(.top, proxy.safeAreaInsets.top)
+          .offset(y: showControls ? 0 : hiddenTopOffset)
+          .opacity(showControls ? controlsDragOpacity : 0)
+          .allowsHitTesting(showControls)
+          .accessibilityHidden(!showControls)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
+        .gesture(dismissGesture(height: pageHeight))
       }
       .task(id: target.id) {
         await loadImage()
       }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+      if let image {
+        ZoomableImageView(
+          image: image,
+          onSingleTap: toggleControls,
+          onZoomStateChange: { isZoomed = $0 }
+        )
+      } else if loadFailed {
+        VStack(spacing: 12) {
+          Image(systemName: AppIcon.loadError)
+            .font(.title2)
+          Text("Couldn't open this image")
+        }
+        .foregroundStyle(.white)
+      } else {
+        ProgressView()
+          .tint(.white)
+      }
+    }
+
+    private func toggleControls() {
+      withAnimation(.appSpring) {
+        showControls.toggle()
+      }
+    }
+
+    /// Telegram-style pull-to-dismiss at fit-screen scale, gated off while zoomed
+    /// so panning the zoomed image never moves the viewer underneath.
+    private func dismissGesture(height: CGFloat) -> some Gesture {
+      DragGesture(minimumDistance: 12)
+        .onChanged { value in
+          guard !isZoomed else { return }
+          let translation = value.translation
+          if dragAxis == .unknown {
+            dragAxis = abs(translation.height) > abs(translation.width) ? .vertical : .horizontal
+          }
+          guard dragAxis == .vertical else { return }
+          dragOffset = translation.height
+        }
+        .onEnded { value in
+          let axis = dragAxis
+          dragAxis = .unknown
+          guard axis == .vertical, !isZoomed else { return }
+          let drag = value.translation.height
+          let predicted = value.predictedEndTranslation.height
+          if abs(drag) > height / 4 || abs(predicted) > height / 2 {
+            let destination = predicted >= 0 ? height : -height
+            withAnimation(.appCurve(0.2), completionCriteria: .logicallyComplete) {
+              dragOffset = destination
+            } completion: {
+              onDismiss()
+            }
+          } else {
+            withAnimation(.appSpring) {
+              dragOffset = 0
+            }
+          }
+        }
     }
 
     private func loadImage() async {
@@ -117,29 +193,35 @@
 
   private struct ZoomableImageView: UIViewRepresentable {
     let image: UIImage
-    let onDismiss: () -> Void
+    let onSingleTap: () -> Void
+    let onZoomStateChange: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
-      Coordinator(onDismiss: onDismiss)
+      Coordinator(onSingleTap: onSingleTap, onZoomStateChange: onZoomStateChange)
     }
 
     func makeUIView(context: Context) -> UIScrollView {
       let scrollView = ZoomScrollView()
       scrollView.delegate = context.coordinator
-      scrollView.minimumZoomScale = 1
-      scrollView.maximumZoomScale = 5
-      scrollView.bouncesZoom = true
       scrollView.showsHorizontalScrollIndicator = false
       scrollView.showsVerticalScrollIndicator = false
       scrollView.contentInsetAdjustmentBehavior = .never
       scrollView.backgroundColor = .black
+      scrollView.alwaysBounceVertical = false
+      scrollView.alwaysBounceHorizontal = false
+      // At fit-screen scale scrolling stays off so a vertical drag drives
+      // pull-to-dismiss instead of rubber-banding; zooming re-enables panning.
+      scrollView.isScrollEnabled = false
       scrollView.onLayout = { [weak coordinator = context.coordinator] scrollView in
-        coordinator?.layoutImage(in: scrollView)
+        coordinator?.updateZoomScaleIfNeeded(in: scrollView)
       }
 
       let imageView = UIImageView(image: image)
       imageView.contentMode = .scaleAspectFit
+      imageView.clipsToBounds = true
+      imageView.frame = CGRect(origin: .zero, size: image.size)
       scrollView.addSubview(imageView)
+      scrollView.contentSize = image.size
       context.coordinator.imageView = imageView
 
       let doubleTap = UITapGestureRecognizer(
@@ -156,20 +238,22 @@
     }
 
     func updateUIView(_ scrollView: UIScrollView, context: Context) {
-      context.coordinator.onDismiss = onDismiss
-      guard context.coordinator.imageView?.image !== image else { return }
-      context.coordinator.imageView?.image = image
-      scrollView.setZoomScale(1, animated: false)
-      context.coordinator.layoutImage(in: scrollView)
+      context.coordinator.onSingleTap = onSingleTap
+      context.coordinator.onZoomStateChange = onZoomStateChange
+      context.coordinator.updateZoomScaleIfNeeded(in: scrollView)
     }
 
     final class Coordinator: NSObject, UIScrollViewDelegate {
-      var onDismiss: () -> Void
+      var onSingleTap: () -> Void
+      var onZoomStateChange: (Bool) -> Void
       weak var imageView: UIImageView?
-      private var lastViewportSize: CGSize = .zero
+      private var lastBoundsSize: CGSize = .zero
+      private var lastMinScale: CGFloat = 1
+      private var lastIsZoomed = false
 
-      init(onDismiss: @escaping () -> Void) {
-        self.onDismiss = onDismiss
+      init(onSingleTap: @escaping () -> Void, onZoomStateChange: @escaping (Bool) -> Void) {
+        self.onSingleTap = onSingleTap
+        self.onZoomStateChange = onZoomStateChange
       }
 
       func viewForZooming(in scrollView: UIScrollView) -> UIView? {
@@ -177,92 +261,77 @@
       }
 
       func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        centerImage(in: scrollView)
+        centerContent(in: scrollView)
+        let isZoomed = scrollView.zoomScale > scrollView.minimumZoomScale + 0.01
+        guard isZoomed != lastIsZoomed else { return }
+        lastIsZoomed = isZoomed
+        scrollView.isScrollEnabled = isZoomed
+        let callback = onZoomStateChange
+        // Defer past UIScrollView's layout pass before mutating SwiftUI state.
+        Task { @MainActor in callback(isZoomed) }
       }
 
-      func layoutImage(in scrollView: UIScrollView) {
-        guard let imageView else { return }
-        let size = scrollView.bounds.size
-        guard size.width > 0, size.height > 0 else { return }
+      func updateZoomScaleIfNeeded(in scrollView: UIScrollView) {
+        guard let image = imageView?.image else { return }
+        let boundsSize = scrollView.bounds.size
+        guard boundsSize.width > 0, boundsSize.height > 0, boundsSize != lastBoundsSize else { return }
 
-        // Resizing while zoomed (rotation, Split View) invalidates the scaled
-        // frame; reset to 1x before writing identity-transform geometry.
-        if lastViewportSize != .zero, lastViewportSize != size, imageView.transform != .identity {
-          scrollView.setZoomScale(1, animated: false)
-        }
-        lastViewportSize = size
+        let previousMinScale = lastMinScale
+        let wasZoomed = lastIsZoomed
+        lastBoundsSize = boundsSize
 
-        // Keep the zoom view's frame at the scroll view's bounds with a zero
-        // origin: UIScrollView derives contentSize and zoom(to:) offsets from it.
-        if imageView.transform == .identity {
-          if imageView.frame != CGRect(origin: .zero, size: size) {
-            imageView.frame = CGRect(origin: .zero, size: size)
-          }
-          if scrollView.contentSize != size {
-            scrollView.contentSize = size
-          }
+        let minScale = min(boundsSize.width / image.size.width, boundsSize.height / image.size.height)
+        let maxScale = max(5, minScale * 2.5)
+        lastMinScale = minScale
+        scrollView.minimumZoomScale = minScale
+        scrollView.maximumZoomScale = maxScale
+
+        // Recompute scales from the new viewport without touching the zoom view's
+        // transformed frame; fit-screen follows the new bounds, zoomed keeps its ratio.
+        let targetScale: CGFloat
+        if wasZoomed, previousMinScale > 0 {
+          let relativeZoom = scrollView.zoomScale / previousMinScale
+          targetScale = min(max(minScale * relativeZoom, minScale), maxScale)
+        } else {
+          targetScale = minScale
         }
-        centerImage(in: scrollView)
+        scrollView.zoomScale = targetScale
+        centerContent(in: scrollView)
+      }
+
+      private func centerContent(in scrollView: UIScrollView) {
+        let boundsSize = scrollView.bounds.size
+        let contentSize = scrollView.contentSize
+        let insetX = max((boundsSize.width - contentSize.width) * 0.5, 0)
+        let insetY = max((boundsSize.height - contentSize.height) * 0.5, 0)
+        let inset = UIEdgeInsets(top: insetY, left: insetX, bottom: insetY, right: insetX)
+        if scrollView.contentInset != inset {
+          scrollView.contentInset = inset
+        }
       }
 
       @objc func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
-        guard let scrollView = recognizer.view as? UIScrollView else { return }
-        if scrollView.zoomScale > 1.01 {
-          scrollView.setZoomScale(1, animated: true)
-        } else {
-          onDismiss()
-        }
+        onSingleTap()
       }
 
       @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
-        guard let scrollView = recognizer.view as? UIScrollView,
-          let imageView, let image = imageView.image
-        else { return }
-        if scrollView.zoomScale > 1.01 {
-          scrollView.setZoomScale(1, animated: true)
+        guard let scrollView = recognizer.view as? UIScrollView else { return }
+        let minScale = scrollView.minimumZoomScale
+        if scrollView.zoomScale > minScale + 0.01 {
+          scrollView.setZoomScale(minScale, animated: true)
           return
         }
-        let targetScale: CGFloat = 2.5
-        // Anchor to the painted image rect, not the letterbox bars, so edge taps
-        // clamp against the image rather than the off-image background.
-        let imageRect = Self.fittedImageRect(imageSize: image.size, in: imageView.bounds)
-        let point = recognizer.location(in: imageView)
-        let anchor = CGPoint(
-          x: min(max(point.x, imageRect.minX), imageRect.maxX),
-          y: min(max(point.y, imageRect.minY), imageRect.maxY)
-        )
-        let size = imageRect.size
+
+        let targetScale = min(minScale * 2.5, scrollView.maximumZoomScale)
+        let tapPoint = recognizer.location(in: imageView)
+        let size = scrollView.bounds.size
         let rect = CGRect(
-          x: anchor.x - size.width / (2 * targetScale),
-          y: anchor.y - size.height / (2 * targetScale),
+          x: tapPoint.x - size.width / (2 * targetScale),
+          y: tapPoint.y - size.height / (2 * targetScale),
           width: size.width / targetScale,
           height: size.height / targetScale
         )
         scrollView.zoom(to: rect, animated: true)
-      }
-
-      private static func fittedImageRect(imageSize: CGSize, in bounds: CGRect) -> CGRect {
-        guard imageSize.width > 0, imageSize.height > 0, bounds.width > 0, bounds.height > 0 else {
-          return bounds
-        }
-        let scale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
-        let size = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-        return CGRect(
-          x: bounds.midX - size.width * 0.5,
-          y: bounds.midY - size.height * 0.5,
-          width: size.width,
-          height: size.height
-        )
-      }
-
-      private func centerImage(in scrollView: UIScrollView) {
-        guard let imageView else { return }
-        let offsetX = max((scrollView.bounds.width - scrollView.contentSize.width) * 0.5, 0)
-        let offsetY = max((scrollView.bounds.height - scrollView.contentSize.height) * 0.5, 0)
-        imageView.center = CGPoint(
-          x: scrollView.contentSize.width * 0.5 + offsetX,
-          y: scrollView.contentSize.height * 0.5 + offsetY
-        )
       }
     }
   }
