@@ -30,7 +30,7 @@ nonisolated enum EpubFootnoteDocument {
         overflow-wrap: anywhere;
         word-wrap: break-word;
       }
-      #kmreader-footnote { box-sizing: border-box; padding: 3px 0; }
+      #kmreader-footnote { box-sizing: border-box; padding: 4px 0; }
       p { margin: 0 0 0.6em 0; }
       p:last-child { margin-bottom: 0; }
       a { color: \(linkColor); text-decoration: none; }
@@ -47,7 +47,7 @@ nonisolated enum EpubFootnoteDocument {
         if (!handler) { return; }
         function measure() {
           var node = document.getElementById('kmreader-footnote');
-          var height = node ? node.offsetHeight : document.body.scrollHeight;
+          var height = node ? Math.ceil(node.getBoundingClientRect().height) : document.body.scrollHeight;
           return height > 0 ? height : 0;
         }
         function report() {

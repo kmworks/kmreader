@@ -49,7 +49,7 @@
       }
 
       private func reportHeight(_ height: CGFloat) {
-        guard height > 0, height >= lastReportedHeight else { return }
+        guard height > 0, height != lastReportedHeight else { return }
         lastReportedHeight = height
         onContentHeightChange(height)
       }
@@ -67,13 +67,6 @@
           return
         }
         reportHeight(CGFloat(height))
-      }
-
-      func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        #if os(iOS)
-        let contentHeight = webView.scrollView.contentSize.height
-        reportHeight(contentHeight)
-        #endif
       }
 
       func webView(

@@ -22,7 +22,6 @@
       webView.scrollView.clipsToBounds = true
       webView.scrollView.contentInsetAdjustmentBehavior = .never
       webView.scrollView.showsHorizontalScrollIndicator = false
-      webView.scrollView.showsVerticalScrollIndicator = false
       context.coordinator.load(makeHTML(), in: webView)
       return webView
     }
@@ -30,6 +29,9 @@
     func updateUIView(_ webView: WKWebView, context: Context) {
       context.coordinator.update(onContentHeightChange: onContentHeightChange, onOpenLink: onOpenLink)
       context.coordinator.load(makeHTML(), in: webView)
+      if webView.scrollView.contentSize.height > webView.bounds.height + 1 {
+        webView.scrollView.flashScrollIndicators()
+      }
     }
   }
 #endif
