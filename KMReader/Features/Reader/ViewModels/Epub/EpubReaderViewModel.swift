@@ -205,7 +205,6 @@
       footnoteProbeToken = nil
       footnote = nil
       #if os(iOS)
-        presentedImageMenuCount = 0
         viewingImage = nil
       #endif
       endPagePreviousBook = nil
@@ -806,22 +805,14 @@
     // MARK: - Image viewer
 
     #if os(iOS)
-      /// Full-screen viewer for the page image chosen from the context menu.
-      /// Presentation-only, like the note bubble: the target belongs to the
-      /// chapter on screen, so any position change or reload closes it.
+      /// Full-screen viewer for a long-pressed page image. Presentation-only,
+      /// like the note bubble: the target belongs to the chapter on screen, so
+      /// any position change or reload closes it.
       var viewingImage: EpubImageTarget?
-      /// Counts live image context menus from `willDisplayMenuFor` until the
-      /// dismissal animation ends, so the dismissing touch cannot turn the page.
-      var presentedImageMenuCount = 0
-      var isImageMenuPresented: Bool { presentedImageMenuCount > 0 }
 
       func presentImageViewer(_ target: EpubImageTarget) {
         guard target.chapterIndex == currentChapterIndex else { return }
         viewingImage = target
-      }
-
-      func setImageMenuPresented(_ presented: Bool) {
-        presentedImageMenuCount = max(0, presentedImageMenuCount + (presented ? 1 : -1))
       }
 
       func closeImageViewer() {

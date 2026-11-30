@@ -10,14 +10,14 @@
   /// never hit-test.
   @MainActor
   enum CoreTextImageHitTest {
-    static func hit(
+    static func target(
       in displayList: DisplayList,
       at point: CGPoint,
       chapterIndex: Int,
       chapterURL: URL,
       rootURL: URL
-    ) -> EpubImageHit? {
-      var best: (hit: EpubImageHit, area: CGFloat)?
+    ) -> EpubImageTarget? {
+      var best: (target: EpubImageTarget, area: CGFloat)?
       for item in displayList.items {
         guard case .image(let image) = item, !image.isBackgroundPaint else { continue }
         let rect = image.rect.rawValue
@@ -35,10 +35,10 @@
         // image wins over a larger block-level illustration underneath it.
         let area = rect.width * rect.height
         if area < (best?.area ?? .greatestFiniteMagnitude) {
-          best = (EpubImageHit(target: target, rect: rect), area)
+          best = (target, area)
         }
       }
-      return best?.hit
+      return best?.target
     }
   }
 #endif

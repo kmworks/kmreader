@@ -42,8 +42,6 @@
     var onLinkTap: ((URL) -> Void)?
     /// Opens the full-screen viewer for a long-pressed page image.
     var onViewImage: ((EpubImageTarget) -> Void)?
-    /// Reports image context-menu visibility so the reader can gate input.
-    var onImageMenuPresentationChanged: ((Bool) -> Void)?
     /// Exposes the current link command without consuming it.
     var requiresFullExtentProvider: ((Int) -> Bool)?
     var pendingAnchorProvider: ((Int) -> EpubAnchorNavigation?)?
@@ -85,7 +83,9 @@
     var onCenterTap: (() -> Void)?
     var onEndReached: (() -> Void)?
     private var tapGestureRecognizer: UITapGestureRecognizer?
-    private var imageMenuInteraction: EpubImageMenuInteraction!
+    private var longPressGestureRecognizer: UILongPressGestureRecognizer?
+    private var prefetchedImageTarget: EpubImageTarget?
+    private var imageHitPrefetchToken = UUID()
     private var panGestureRecognizer: UIPanGestureRecognizer?
     private var interactivePanStartOffsetX: CGFloat = 0
     private let pageTurnVelocityThreshold: CGFloat = 450
@@ -245,34 +245,37 @@
       view.addGestureRecognizer(panRecognizer)
       self.panGestureRecognizer = panRecognizer
 
-      let menu = EpubImageMenuInteraction(hostView: view)
-      menu.onViewImage = { [weak self] target in self?.onViewImage?(target) }
-      menu.onMenuPresentationChanged = { [weak self] presented in
-        self?.onImageMenuPresentationChanged?(presented)
-      }
-      menu.prefetchHit = { [weak self] point, completion in
-        guard let self, self.isContentLoaded else {
-          completion(nil)
-          return
-        }
-        WebPubImageHitTest.hit(
-          in: self.webView,
-          at: self.webView.convert(point, from: self.view),
-          chapterIndex: self.chapterIndex,
-          chapterURL: self.chapterURL,
-          rootURL: self.rootURL,
-          completion: completion
-        )
-      }
-      menu.previewView = { [weak self] in self?.webView }
+      let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+      longPressRecognizer.delegate = self
+      // Cancel the web touch once an image long-press begins so releasing over
+      // a linked plate cannot activate the link underneath.
+      longPressRecognizer.cancelsTouchesInView = true
+      tapRecognizer.require(toFail: longPressRecognizer)
+      view.addGestureRecognizer(longPressRecognizer)
+      self.longPressGestureRecognizer = longPressRecognizer
       tapRecognizer.onTouchBegan = { [weak self] point in
-        self?.imageMenuInteraction.prefetch(at: point)
+        self?.prefetchImageTarget(at: point)
       }
-      imageMenuInteraction = menu
+    }
+
+    private func prefetchImageTarget(at point: CGPoint) {
+      let token = UUID()
+      imageHitPrefetchToken = token
+      prefetchedImageTarget = nil
+      guard isContentLoaded else { return }
+      WebPubImageHitTest.target(
+        in: webView,
+        at: webView.convert(point, from: view),
+        chapterIndex: chapterIndex,
+        chapterURL: chapterURL,
+        rootURL: rootURL
+      ) { [weak self] target in
+        guard let self, self.imageHitPrefetchToken == token else { return }
+        self.prefetchedImageTarget = target
+      }
     }
 
     @objc private func handleTap(_ recognizer: WebPubTapGestureRecognizer) {
-      guard !imageMenuInteraction.isPresentingMenu else { return }
       let location = recognizer.location(in: view)
       let size = view.bounds.size
       guard size.width > 0, size.height > 0 else { return }
@@ -301,8 +304,14 @@
       }
     }
 
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+      guard recognizer.state == .began, let target = prefetchedImageTarget else { return }
+      HapticFeedback.light()
+      onViewImage?(target)
+    }
+
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
-      guard isContentLoaded, !imageMenuInteraction.isPresentingMenu else { return }
+      guard isContentLoaded else { return }
       let pageWidth = webView.bounds.width
       guard pageWidth > 0 else { return }
 
@@ -953,7 +962,9 @@
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-      guard !imageMenuInteraction.isPresentingMenu else { return false }
+      if gestureRecognizer === longPressGestureRecognizer {
+        return isContentLoaded && prefetchedImageTarget != nil
+      }
       if let panGestureRecognizer,
         gestureRecognizer === panGestureRecognizer,
         let panGesture = gestureRecognizer as? UIPanGestureRecognizer

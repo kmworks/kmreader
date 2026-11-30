@@ -3,9 +3,9 @@
 
   /// An in-archive image the reader long-pressed.
   ///
-  /// `fileURL` is the resolved on-disk resource the page was painted from, so viewing,
-  /// saving, and sharing work offline. `href` is the archive-relative path of that
-  /// same file, used for identity and diagnostics.
+  /// `fileURL` is the resolved on-disk resource the page was painted from, so viewing
+  /// and sharing work offline. `href` is the archive-relative path of that same
+  /// file, used for identity and diagnostics.
   struct EpubImageTarget: Equatable, Identifiable, Sendable {
     var id: String { "\(chapterIndex):\(href)" }
 
@@ -13,13 +13,6 @@
     let href: String
     let alt: String
     let chapterIndex: Int
-  }
-
-  /// A resolved image plus its bounds in the hit-tested view's coordinate space,
-  /// used to lift just the image in the context-menu preview.
-  struct EpubImageHit: Sendable {
-    let target: EpubImageTarget
-    let rect: CGRect
   }
 
   /// Turns a raw image reference (DOM `currentSrc` or a CoreText display item's

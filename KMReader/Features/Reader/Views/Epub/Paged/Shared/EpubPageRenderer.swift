@@ -20,7 +20,7 @@
     func scrollToPageAndSettle(_ pageIndex: Int, completion: @escaping () -> Void)
     func scrollToAnchor(_ anchor: String, completion: @escaping (Int?) -> Void)
     func handleLinkTap(at point: CGPoint, in hostView: UIView) -> Bool
-    func requestImageHit(at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageHit?) -> Void)
+    func requestImageTarget(at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void)
     func prepareForSnapshot()
   }
 
@@ -29,8 +29,8 @@
       completion(nil)
     }
 
-    func requestImageHit(
-      at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageHit?) -> Void
+    func requestImageTarget(
+      at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void
     ) {
       completion(nil)
     }

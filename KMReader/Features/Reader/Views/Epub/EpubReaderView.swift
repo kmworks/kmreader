@@ -179,10 +179,10 @@
         || showingSettingsSheet
         || showingDetailSheet
       #if os(iOS)
-        // Image overlays hold the keyboard/volume-key paging gate shut for the
-        // same reason as the sheets: turning a page behind a full-screen image
-        // or a context menu would be invisible.
-        presenting = presenting || viewModel.viewingImage != nil || viewModel.isImageMenuPresented
+        // The full-screen image viewer holds the keyboard/volume-key paging
+        // gate shut for the same reason as the sheets: turning a page behind
+        // it would be invisible.
+        presenting = presenting || viewModel.viewingImage != nil
       #endif
       return presenting
     }

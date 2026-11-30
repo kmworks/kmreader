@@ -9,7 +9,9 @@
   /// `maximum-scale=1`), which is why this viewer carries the zoom, matching the
   /// Android reader: double-tap toggles 1x/2.5x about the tapped point, pinch goes
   /// to 5x, drag pans, and a single tap at 1x closes. The bytes come from the same
-  /// resource file the page was painted from, so an offline book works.
+  /// resource file the page was painted from, so an offline book works; the top
+  /// bar offers only Share (the system sheet saves to Photos or Files, including
+  /// vector plates ImageIO cannot decode) and Close.
   struct EpubImageViewerView: View {
     let target: EpubImageTarget
     let onDismiss: () -> Void
@@ -38,7 +40,22 @@
 
         VStack {
           HStack {
+            Button {
+              ShareHelper.share(items: [target.fileURL])
+            } label: {
+              Image(systemName: AppIcon.share)
+                .font(.headline)
+                .foregroundStyle(.white)
+                .padding(12)
+                .background(.black.opacity(0.45), in: Circle())
+                .contentShape(Rectangle())
+            }
+            .adaptiveButtonStyle(.plain)
+            .accessibilityLabel(Text("Share"))
+            .padding()
+
             Spacer()
+
             Button(action: onDismiss) {
               Image(systemName: AppIcon.close)
                 .font(.headline)

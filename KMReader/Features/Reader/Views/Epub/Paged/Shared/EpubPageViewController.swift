@@ -336,17 +336,12 @@
       renderer?.handleLinkTap(at: point, in: view) ?? false
     }
 
-    /// Content view that owns `EpubImageHit.rect` coordinates for preview lifting.
-    var imagePreviewView: UIView? {
-      renderer?.contentView
-    }
-
-    func requestImageHit(at point: CGPoint, completion: @escaping (EpubImageHit?) -> Void) {
+    func requestImageTarget(at point: CGPoint, completion: @escaping (EpubImageTarget?) -> Void) {
       guard let renderer, isContentLoaded else {
         completion(nil)
         return
       }
-      renderer.requestImageHit(at: point, in: view, completion: completion)
+      renderer.requestImageTarget(at: point, in: view, completion: completion)
     }
 
     func rendererWillPaginate() {

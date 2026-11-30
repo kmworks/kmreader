@@ -11,13 +11,13 @@
   /// file the reader actually painted.
   @MainActor
   enum WebPubImageHitTest {
-    static func hit(
+    static func target(
       in webView: WKWebView,
       at point: CGPoint,
       chapterIndex: Int,
       chapterURL: URL?,
       rootURL: URL?,
-      completion: @escaping (EpubImageHit?) -> Void
+      completion: @escaping (EpubImageTarget?) -> Void
     ) {
       guard let chapterURL, let rootURL,
         let expectedURL = EpubResourceScheme.url(for: chapterURL, rootURL: rootURL)
@@ -30,26 +30,14 @@
       webView.callAsyncJavaScript(
         """
         const viewport = window.visualViewport;
-        const offsetX = viewport ? viewport.offsetLeft : 0;
-        const offsetY = viewport ? viewport.offsetTop : 0;
-        const toClientX = viewport && width > 0 ? viewport.width / width : 1;
-        const toClientY = viewport && height > 0 ? viewport.height / height : 1;
-        const element = document.elementFromPoint(offsetX + x * toClientX, offsetY + y * toClientY);
+        const clientX = viewport ? viewport.offsetLeft + x * viewport.width / width : x;
+        const clientY = viewport ? viewport.offsetTop + y * viewport.height / height : y;
+        const element = document.elementFromPoint(clientX, clientY);
         const image = element && element.closest('img');
         if (!image) { return null; }
         const src = image.currentSrc || image.src || '';
         if (!src) { return null; }
-        const r = image.getBoundingClientRect();
-        return {
-          src: src,
-          alt: image.getAttribute('alt') || '',
-          rect: {
-            x: (r.left - offsetX) / toClientX,
-            y: (r.top - offsetY) / toClientY,
-            width: r.width / toClientX,
-            height: r.height / toClientY
-          }
-        };
+        return { src: src, alt: image.getAttribute('alt') || '' };
         """,
         arguments: ["x": point.x, "y": point.y, "width": webView.bounds.width, "height": webView.bounds.height],
         in: nil,
@@ -63,34 +51,23 @@
         }
         switch result {
         case .success(let value):
-          guard let payload = value as? [String: Any], let src = payload["src"] as? String,
-            let target = EpubImageTargetResolver.target(
+          guard let payload = value as? [String: Any], let src = payload["src"] as? String else {
+            completion(nil)
+            return
+          }
+          completion(
+            EpubImageTargetResolver.target(
               forSource: src,
               alt: payload["alt"] as? String,
               chapterIndex: chapterIndex,
               chapterURL: chapterURL,
               rootURL: rootURL
-            )
-          else {
-            completion(nil)
-            return
-          }
-          completion(EpubImageHit(target: target, rect: Self.rect(from: payload["rect"])))
+            ))
         case .failure(let error):
           AppLogger(.reader).error("EPUB image hit test failed: \(error.localizedDescription)")
           completion(nil)
         }
       }
-    }
-
-    private static func rect(from value: Any?) -> CGRect {
-      guard let dict = value as? [String: Any],
-        let x = (dict["x"] as? NSNumber)?.doubleValue,
-        let y = (dict["y"] as? NSNumber)?.doubleValue,
-        let width = (dict["width"] as? NSNumber)?.doubleValue,
-        let height = (dict["height"] as? NSNumber)?.doubleValue
-      else { return .zero }
-      return CGRect(x: x, y: y, width: width, height: height)
     }
   }
 #endif
