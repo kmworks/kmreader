@@ -99,6 +99,8 @@
       private var panRecognizer: UIPanGestureRecognizer?
       private var tapRecognizer: UITapGestureRecognizer?
       private var longPressRecognizer: UILongPressGestureRecognizer?
+      private var prefetchedImageTarget: EpubImageTarget?
+      private var imageHitPrefetchToken = UUID()
 
       enum SlideDirection {
         case forward
@@ -181,14 +183,33 @@
         view.addGestureRecognizer(tap)
         tapRecognizer = tap
 
+        tap.require(toFail: pan)
+
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        longPress.cancelsTouchesInView = false
+        // Cancel the web touch once an image long-press begins so releasing over
+        // a linked plate cannot activate the link underneath.
+        longPress.cancelsTouchesInView = true
         longPress.delegate = self
         tap.require(toFail: longPress)
-        tap.require(toFail: pan)
+        longPress.require(toFail: pan)
         view.addGestureRecognizer(longPress)
         longPressRecognizer = longPress
-        pan.require(toFail: longPress)
+        tap.onTouchBegan = { [weak self] point in
+          self?.prefetchImageTarget(at: point)
+        }
+      }
+
+      private func prefetchImageTarget(at point: CGPoint) {
+        let token = UUID()
+        imageHitPrefetchToken = token
+        prefetchedImageTarget = nil
+        guard !isAnimating, let current = currentController else { return }
+        current.requestImageTarget(at: point) { [weak self, weak current] target in
+          guard let self, let current, self.currentController === current,
+            self.imageHitPrefetchToken == token
+          else { return }
+          self.prefetchedImageTarget = target
+        }
       }
 
       // MARK: - Chapter hosts
@@ -1011,7 +1032,11 @@
         }
       }
 
-      @objc func handleLongPress(_: UILongPressGestureRecognizer) {}
+      @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began, !isAnimating, let target = prefetchedImageTarget else { return }
+        HapticFeedback.light()
+        parent.viewModel.presentImageViewer(target)
+      }
 
       private func tapReadingDirection() -> ReadingDirection {
         switch parent.viewModel.publicationReadingProgression {
@@ -1036,8 +1061,11 @@
       // MARK: - UIGestureRecognizerDelegate
 
       func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === tapRecognizer || gestureRecognizer === longPressRecognizer {
+        if gestureRecognizer === tapRecognizer {
           return true
+        }
+        if gestureRecognizer === longPressRecognizer {
+          return !isAnimating && prefetchedImageTarget != nil
         }
 
         guard gestureRecognizer === panRecognizer else { return true }

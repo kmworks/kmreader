@@ -281,11 +281,7 @@ actor OfflineManager {
       let normalizedPath = normalizeArchivePath(resourcePath)
     {
       let components = normalizedPath.split(separator: "/").map(String.init)
-      let sanitized =
-        components.enumerated().map { index, component in
-          let fallback = index == components.count - 1 ? "resource" : "dir"
-          return sanitizePathComponent(component, fallback: fallback)
-        }
+      let sanitized = FileNameHelper.sanitizedWebPubComponents(components)
       if !sanitized.isEmpty {
         return sanitized.joined(separator: "/")
       }
@@ -310,7 +306,7 @@ actor OfflineManager {
         return nil
       }
       let fallback = index == components.count - 1 ? "resource" : "dir"
-      return sanitizePathComponent(component, fallback: fallback)
+      return FileNameHelper.sanitizedPathComponent(component, fallback: fallback)
     }
 
     if sanitized.isEmpty {
@@ -319,28 +315,11 @@ actor OfflineManager {
 
     let query = URLComponents(string: cleaned)?.query
     if let query, !query.isEmpty {
-      let suffix = "--q-" + sanitizePathComponent(query, fallback: "q")
+      let suffix = "--q-" + FileNameHelper.sanitizedPathComponent(query, fallback: "q")
       sanitized[sanitized.count - 1] += suffix
     }
 
     return sanitized.joined(separator: "/")
-  }
-
-  private static func sanitizePathComponent(_ value: String, fallback: String) -> String {
-    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    let invalidCharacters = CharacterSet(charactersIn: "\\/:*?\"<>|")
-    var sanitized = trimmed.components(separatedBy: invalidCharacters).joined(separator: "-")
-    sanitized = sanitized.replacingOccurrences(of: " ", with: "-")
-
-    while sanitized.contains("--") {
-      sanitized = sanitized.replacingOccurrences(of: "--", with: "-")
-    }
-
-    if sanitized.isEmpty {
-      return fallback
-    }
-
-    return sanitized
   }
 
   // MARK: - Public API

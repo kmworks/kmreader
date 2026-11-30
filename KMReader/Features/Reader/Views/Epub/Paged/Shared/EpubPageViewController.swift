@@ -336,6 +336,14 @@
       renderer?.handleLinkTap(at: point, in: view) ?? false
     }
 
+    func requestImageTarget(at point: CGPoint, completion: @escaping (EpubImageTarget?) -> Void) {
+      guard let renderer, isContentLoaded else {
+        completion(nil)
+        return
+      }
+      renderer.requestImageTarget(at: point, in: view, completion: completion)
+    }
+
     func rendererWillPaginate() {
       layout = .loading
     }

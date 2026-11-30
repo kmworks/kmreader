@@ -54,6 +54,8 @@
     var onPageCountReady: ((Int, Int, UUID) -> Void)?
     /// Registers in-book links before asynchronous navigation begins.
     var onLinkTap: ((URL) -> Void)?
+    /// Opens the full-screen viewer for a long-pressed page image.
+    var onViewImage: ((EpubImageTarget) -> Void)?
     /// Exposes the current link command without consuming it.
     var requiresFullExtentProvider: ((Int) -> Bool)?
     var pendingAnchorProvider: ((Int) -> EpubAnchorNavigation?)?
@@ -84,6 +86,8 @@
     var onEndReached: (() -> Void)?
     private var tapGestureRecognizer: UITapGestureRecognizer?
     private var longPressGestureRecognizer: UILongPressGestureRecognizer?
+    private var prefetchedImageTarget: EpubImageTarget?
+    private var imageHitPrefetchToken = UUID()
     private var isBoundaryTransitionInFlight = false
     private var boundaryReadyDirection: BoundaryDirection?
     private let documentBoundaryTolerance: CGFloat = 4
@@ -236,14 +240,36 @@
       tapRecognizer.cancelsTouchesInView = false
       view.addGestureRecognizer(tapRecognizer)
       self.tapGestureRecognizer = tapRecognizer
+      tapRecognizer.require(toFail: webView.scrollView.panGestureRecognizer)
 
       let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
       longPressRecognizer.delegate = self
-      longPressRecognizer.cancelsTouchesInView = false
+      // Cancel the web touch once an image long-press begins so releasing over
+      // a linked plate cannot activate the link underneath.
+      longPressRecognizer.cancelsTouchesInView = true
       tapRecognizer.require(toFail: longPressRecognizer)
-      tapRecognizer.require(toFail: webView.scrollView.panGestureRecognizer)
       view.addGestureRecognizer(longPressRecognizer)
       self.longPressGestureRecognizer = longPressRecognizer
+      tapRecognizer.onTouchBegan = { [weak self] point in
+        self?.prefetchImageTarget(at: point)
+      }
+    }
+
+    private func prefetchImageTarget(at point: CGPoint) {
+      let token = UUID()
+      imageHitPrefetchToken = token
+      prefetchedImageTarget = nil
+      guard isContentLoaded else { return }
+      WebPubImageHitTest.target(
+        in: webView,
+        at: webView.convert(point, from: view),
+        chapterIndex: chapterIndex,
+        chapterURL: chapterURL,
+        rootURL: rootURL
+      ) { [weak self] target in
+        guard let self, self.imageHitPrefetchToken == token else { return }
+        self.prefetchedImageTarget = target
+      }
     }
 
     @objc private func handleTap(_ recognizer: WebPubTapGestureRecognizer) {
@@ -275,7 +301,11 @@
       }
     }
 
-    @objc private func handleLongPress(_: UILongPressGestureRecognizer) {}
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+      guard recognizer.state == .began, let target = prefetchedImageTarget else { return }
+      HapticFeedback.light()
+      onViewImage?(target)
+    }
 
     private func tapReadingDirection() -> ReadingDirection {
       .vertical
@@ -646,6 +676,9 @@
     }
 
     private func scrollDocument(to targetOffset: CGFloat, animated: Bool) {
+      // A programmatic scroll while a finger is held invalidates the touch-down hit.
+      imageHitPrefetchToken = UUID()
+      prefetchedImageTarget = nil
       let clampedOffset = max(0, targetOffset)
       lastKnownDocumentScrollTop = clampedOffset
       let offset = Double(clampedOffset)
@@ -931,6 +964,14 @@
       shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
       // Allow tap gesture to work alongside scroll view gestures
+      return true
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+      if gestureRecognizer === longPressGestureRecognizer {
+        return isContentLoaded && prefetchedImageTarget != nil
+          && webView.scrollView.panGestureRecognizer.state == .possible
+      }
       return true
     }
 

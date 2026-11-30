@@ -129,12 +129,7 @@ nonisolated func EpubResourceSafeRelativePath(_ path: String) -> String? {
 
     private func epubFileURL(for relativePath: String, rootURL: URL?) -> URL? {
       guard let rootURL else { return nil }
-
-      let candidate = rootURL.appendingPathComponent(relativePath).standardizedFileURL.resolvingSymlinksInPath()
-      let rootPath = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
-      guard candidate.path.hasPrefix(rootPath) || candidate.path == rootURL.path else { return nil }
-      guard FileManager.default.fileExists(atPath: candidate.path) else { return nil }
-      return candidate
+      return EpubResourceFileLocator.fileURL(forRelativePath: relativePath, rootURL: rootURL)
     }
 
     private func fontFileName(from relativePath: String) -> String? {

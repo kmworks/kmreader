@@ -270,6 +270,23 @@
       false
     }
 
+    func requestImageTarget(
+      at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void
+    ) {
+      guard isContentLoaded else {
+        completion(nil)
+        return
+      }
+      WebPubImageHitTest.target(
+        in: webView,
+        at: webView.convert(point, from: hostView),
+        chapterIndex: configuration.chapterIndex,
+        chapterURL: configuration.chapterURL,
+        rootURL: configuration.rootURL,
+        completion: completion
+      )
+    }
+
     func prepareForSnapshot() {}
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

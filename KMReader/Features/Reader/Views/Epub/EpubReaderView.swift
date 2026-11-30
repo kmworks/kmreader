@@ -173,10 +173,18 @@
     }
 
     private var isPresentingModalSheet: Bool {
-      showingChapterSheet
+      var presenting =
+        showingChapterSheet
         || showingThemeSheet
         || showingSettingsSheet
         || showingDetailSheet
+      #if os(iOS)
+        // The full-screen image viewer holds the keyboard/volume-key paging
+        // gate shut for the same reason as the sheets: turning a page behind
+        // it would be invisible.
+        presenting = presenting || viewModel.viewingImage != nil
+      #endif
+      return presenting
     }
 
     private var isKeyboardCaptureEnabled: Bool {
@@ -566,7 +574,23 @@
           book: currentBook,
           series: currentSeries
         )
+        #if os(iOS)
+          .fullScreenCover(item: $viewModel.viewingImage) { target in
+            EpubImageViewerView(target: target) {
+              viewModel.viewingImage = nil
+            }
+          }
+        #endif
       }
+    }
+
+    private func showEndPage() {
+      guard !showingEndPage else { return }
+      #if os(iOS)
+        viewModel.closeImageViewer()
+      #endif
+      viewModel.syncEndProgression()
+      showingEndPage = true
     }
 
     #if os(iOS)
@@ -706,12 +730,7 @@
               onCenterTap: {
                 toggleControls()
               },
-              onEndReached: {
-                if !showingEndPage {
-                  viewModel.syncEndProgression()
-                  showingEndPage = true
-                }
-              }
+              onEndReached: showEndPage
             )
           // Fade is DIVINA-only; EPUB falls back to its default paged scroll.
           case .scroll, .fade, .pageCurl:
@@ -726,12 +745,7 @@
               onCenterTap: {
                 toggleControls()
               },
-              onEndReached: {
-                if !showingEndPage {
-                  viewModel.syncEndProgression()
-                  showingEndPage = true
-                }
-              }
+              onEndReached: showEndPage
             )
           }
         case .scrolled:
@@ -747,12 +761,7 @@
             onCenterTap: {
               toggleControls()
             },
-            onEndReached: {
-              if !showingEndPage {
-                viewModel.syncEndProgression()
-                showingEndPage = true
-              }
-            }
+            onEndReached: showEndPage
           )
         }
       #else
@@ -769,12 +778,7 @@
                 onCenterTap: {
                   toggleControls()
                 },
-                onEndReached: {
-                  if !showingEndPage {
-                    viewModel.syncEndProgression()
-                    showingEndPage = true
-                  }
-                }
+                onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .cover:
               WebPubPagedCoverView(
@@ -786,12 +790,7 @@
                 onCenterTap: {
                   toggleControls()
                 },
-                onEndReached: {
-                  if !showingEndPage {
-                    viewModel.syncEndProgression()
-                    showingEndPage = true
-                  }
-                }
+                onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .pageCurl:
               WebPubPagedCurlView(
@@ -803,12 +802,7 @@
                 onCenterTap: {
                   toggleControls()
                 },
-                onEndReached: {
-                  if !showingEndPage {
-                    viewModel.syncEndProgression()
-                    showingEndPage = true
-                  }
-                }
+                onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             }
           case .scrolled:
@@ -821,12 +815,7 @@
               onCenterTap: {
                 toggleControls()
               },
-              onEndReached: {
-                if !showingEndPage {
-                  viewModel.syncEndProgression()
-                  showingEndPage = true
-                }
-              }
+              onEndReached: showEndPage
             ).readerIgnoresSafeArea()
           }
         } else {
@@ -842,12 +831,7 @@
                 onCenterTap: {
                   toggleControls()
                 },
-                onEndReached: {
-                  if !showingEndPage {
-                    viewModel.syncEndProgression()
-                    showingEndPage = true
-                  }
-                }
+                onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .cover:
               WebPubPagedCoverView(
@@ -858,12 +842,7 @@
                 onCenterTap: {
                   toggleControls()
                 },
-                onEndReached: {
-                  if !showingEndPage {
-                    viewModel.syncEndProgression()
-                    showingEndPage = true
-                  }
-                }
+                onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .pageCurl:
               WebPubPagedCurlView(
@@ -874,12 +853,7 @@
                 onCenterTap: {
                   toggleControls()
                 },
-                onEndReached: {
-                  if !showingEndPage {
-                    viewModel.syncEndProgression()
-                    showingEndPage = true
-                  }
-                }
+                onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             }
           case .scrolled:
@@ -892,12 +866,7 @@
               onCenterTap: {
                 toggleControls()
               },
-              onEndReached: {
-                if !showingEndPage {
-                  viewModel.syncEndProgression()
-                  showingEndPage = true
-                }
-              }
+              onEndReached: showEndPage
             ).readerIgnoresSafeArea()
           }
         }
@@ -1019,10 +988,7 @@
 
     private func goToNextEpubPage() {
       if isAtLastEpubPage {
-        if !showingEndPage {
-          viewModel.syncEndProgression()
-          showingEndPage = true
-        }
+        showEndPage()
         return
       }
       viewModel.goToNextPage()

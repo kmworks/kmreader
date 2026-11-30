@@ -21,6 +21,7 @@
     private var linkRegions: LinkInteractionRegionSet?
     private var loadingIndicator: UIActivityIndicatorView?
     private var errorView: CoreTextChapterErrorView?
+    private var longPressRecognizer: UILongPressGestureRecognizer?
 
     private var layoutTask: Task<Void, Never>?
     private var layoutOperation: CoreTextEpubLayoutOperation?
@@ -193,7 +194,27 @@
       tapRecognizer.delegate = self
       tapRecognizer.cancelsTouchesInView = false
       tapRecognizer.require(toFail: scrollView.panGestureRecognizer)
+      let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+      longPressRecognizer.delegate = self
+      longPressRecognizer.cancelsTouchesInView = true
+      tapRecognizer.require(toFail: longPressRecognizer)
+      view.addGestureRecognizer(longPressRecognizer)
       view.addGestureRecognizer(tapRecognizer)
+      self.longPressRecognizer = longPressRecognizer
+    }
+
+    private func imageTarget(at point: CGPoint) -> EpubImageTarget? {
+      guard isContentReady, errorView == nil, let document,
+        let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
+        let rootURL = viewModel.resourceRootURL
+      else { return nil }
+      return CoreTextImageHitTest.target(
+        in: document.displayList,
+        at: point,
+        chapterIndex: currentChapterIndex,
+        chapterURL: chapterURL,
+        rootURL: rootURL
+      )
     }
 
     private func showLoading() {
@@ -386,6 +407,14 @@
         ))
     }
 
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+      guard recognizer.state == .began,
+        let target = imageTarget(at: recognizer.location(in: documentView))
+      else { return }
+      HapticFeedback.light()
+      viewModel.presentImageViewer(target)
+    }
+
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
       guard isContentReady else { return }
       let tapLocation = recognizer.location(in: view)
@@ -460,6 +489,12 @@
       } else if currentOffset >= maximumOffset - 1, velocity.y < -0.8 {
         navigateChapter(offset: 1)
       }
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+      guard gestureRecognizer === longPressRecognizer else { return true }
+      // Hit-test synchronously so holding non-image content never blocks a tap.
+      return imageTarget(at: gestureRecognizer.location(in: documentView)) != nil
     }
 
     func gestureRecognizer(

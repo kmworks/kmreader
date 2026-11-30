@@ -204,6 +204,9 @@
       committedContentLocation = nil
       footnoteProbeToken = nil
       footnote = nil
+      #if os(iOS)
+        viewingImage = nil
+      #endif
       endPagePreviousBook = nil
       endPageNextBook = nil
       sessionStartPosition = nil
@@ -799,6 +802,24 @@
       return chapterIndexForHref(bookmark.chapterHref)
     }
 
+    // MARK: - Image viewer
+
+    #if os(iOS)
+      /// Full-screen viewer for a long-pressed page image. Presentation-only,
+      /// like the note bubble: the target belongs to the chapter on screen, so
+      /// any position change or reload closes it.
+      var viewingImage: EpubImageTarget?
+
+      func presentImageViewer(_ target: EpubImageTarget) {
+        guard target.chapterIndex == currentChapterIndex else { return }
+        viewingImage = target
+      }
+
+      func closeImageViewer() {
+        viewingImage = nil
+      }
+    #endif
+
     // MARK: - Footnotes
 
     /// Note preview for the reference the reader just tapped, when the link
@@ -1163,6 +1184,9 @@
     func commitInteractiveNavigation(chapterIndex: Int, pageIndex: Int, layout: EpubPageLayout) {
       guard layout.pageCount != nil else { return }
       dismissFootnote()
+      #if os(iOS)
+        closeImageViewer()
+      #endif
       if navigationRequest != nil { navigationID = UUID() }
       navigationRequest = nil
       commitPosition(
@@ -1199,6 +1223,9 @@
       let pageIndex = max(0, min(landing.pageIndex, pageCount - 1))
       if landing.chapterIndex != currentChapterIndex || pageIndex != currentPageIndex {
         dismissFootnote()
+        #if os(iOS)
+          closeImageViewer()
+        #endif
       } else {
         footnote = nil
       }
@@ -1230,6 +1257,9 @@
     ) {
       guard readingOrder.indices.contains(chapterIndex) else { return }
       dismissFootnote()
+      #if os(iOS)
+        closeImageViewer()
+      #endif
       navigationID = UUID()
       navigationRequest = EpubNavigationRequest(
         id: navigationID, chapterIndex: chapterIndex, destination: destination,

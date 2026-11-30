@@ -117,43 +117,7 @@
     }
 
     private func resourceURL(for source: String, relativeTo baseURL: URL) -> URL? {
-      if source.hasPrefix(EpubResourceScheme.scheme + "://"), let schemeURL = URL(string: source),
-        let relativePath = EpubResourceScheme.relativePath(from: schemeURL)
-      {
-        return existingFile(at: rootURL.appendingPathComponent(relativePath, isDirectory: false))
-      }
-
-      guard let candidate = URL(string: source, relativeTo: baseURL)?.absoluteURL.deletingFragment,
-        candidate.isFileURL
-      else {
-        return nil
-      }
-      let standardized = candidate.standardizedFileURL.resolvingSymlinksInPath()
-      guard isInsideRoot(standardized) else { return nil }
-      if let existing = existingFile(at: standardized) {
-        return existing
-      }
-
-      let relativePath = standardized.path.dropFirst(rootURL.path.count)
-      let sanitizedComponents = relativePath.split(separator: "/").map {
-        FileNameHelper.sanitizedFileName(String($0), defaultBaseName: "resource")
-      }
-      guard !sanitizedComponents.isEmpty else { return nil }
-      let sanitized = rootURL.appendingPathComponent(sanitizedComponents.joined(separator: "/"))
-      return existingFile(at: sanitized)
-    }
-
-    private func existingFile(at fileURL: URL) -> URL? {
-      let standardized = fileURL.standardizedFileURL.resolvingSymlinksInPath()
-      guard isInsideRoot(standardized), FileManager.default.fileExists(atPath: standardized.path) else {
-        return nil
-      }
-      return standardized
-    }
-
-    private func isInsideRoot(_ fileURL: URL) -> Bool {
-      let rootPath = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
-      return fileURL.path.hasPrefix(rootPath)
+      EpubResourceFileLocator.fileURL(forSource: source, chapterURL: baseURL, rootURL: rootURL)
     }
 
     private static let fontFaceExpression = try! NSRegularExpression(

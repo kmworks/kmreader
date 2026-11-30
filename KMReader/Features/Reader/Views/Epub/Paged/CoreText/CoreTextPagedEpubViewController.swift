@@ -18,6 +18,7 @@
 
     private var pageViewController: UIPageViewController!
     private var loadingIndicator: UIActivityIndicatorView?
+    private var longPressRecognizer: UILongPressGestureRecognizer?
 
     private var layoutTask: Task<Void, Never>?
     private var layoutOperation: CoreTextEpubLayoutOperation?
@@ -191,10 +192,33 @@
       let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
       tapRecognizer.delegate = self
       tapRecognizer.cancelsTouchesInView = false
+      let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+      longPressRecognizer.delegate = self
+      longPressRecognizer.cancelsTouchesInView = true
       if let scrollView = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
         tapRecognizer.require(toFail: scrollView.panGestureRecognizer)
+        longPressRecognizer.require(toFail: scrollView.panGestureRecognizer)
       }
+      tapRecognizer.require(toFail: longPressRecognizer)
+      view.addGestureRecognizer(longPressRecognizer)
       view.addGestureRecognizer(tapRecognizer)
+      self.longPressRecognizer = longPressRecognizer
+    }
+
+    private func imageTarget(at point: CGPoint) -> EpubImageTarget? {
+      guard isContentReady, !chapterLoadFailed,
+        let visiblePage = pageViewController.viewControllers?.first as? CoreTextPageViewController,
+        displayLists.indices.contains(visiblePage.pageIndex),
+        let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
+        let rootURL = viewModel.resourceRootURL
+      else { return nil }
+      return CoreTextImageHitTest.target(
+        in: displayLists[visiblePage.pageIndex],
+        at: point,
+        chapterIndex: currentChapterIndex,
+        chapterURL: chapterURL,
+        rootURL: rootURL
+      )
     }
 
     private func showLoading() {
@@ -430,6 +454,14 @@
       }
     }
 
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+      guard recognizer.state == .began,
+        let target = imageTarget(at: recognizer.location(in: pageViewController.view))
+      else { return }
+      HapticFeedback.light()
+      viewModel.presentImageViewer(target)
+    }
+
     private var readingDirection: ReadingDirection {
       switch viewModel.publicationReadingProgression {
       case .rtl:
@@ -518,6 +550,12 @@
         return
       }
       commitPage(at: pageController.pageIndex, notify: true)
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+      guard gestureRecognizer === longPressRecognizer else { return true }
+      // Hit-test synchronously so holding non-image content never blocks a tap.
+      return imageTarget(at: gestureRecognizer.location(in: pageViewController.view)) != nil
     }
 
     func gestureRecognizer(

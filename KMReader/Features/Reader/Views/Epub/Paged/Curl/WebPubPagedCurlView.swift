@@ -61,17 +61,23 @@
       pageVC.view.addGestureRecognizer(tapRecognizer)
       context.coordinator.tapGestureRecognizer = tapRecognizer
 
+      for case let panRecognizer as UIPanGestureRecognizer in pageVC.gestureRecognizers {
+        tapRecognizer.require(toFail: panRecognizer)
+      }
+
       let longPressRecognizer = UILongPressGestureRecognizer(
         target: context.coordinator,
         action: #selector(Coordinator.handleLongPress(_:))
       )
-      longPressRecognizer.cancelsTouchesInView = false
+      // Cancel the web touch once an image long-press begins so releasing over
+      // a linked plate cannot activate the link underneath.
+      longPressRecognizer.cancelsTouchesInView = true
       longPressRecognizer.delegate = context.coordinator
       tapRecognizer.require(toFail: longPressRecognizer)
       pageVC.view.addGestureRecognizer(longPressRecognizer)
       context.coordinator.longPressGestureRecognizer = longPressRecognizer
-      for case let panRecognizer as UIPanGestureRecognizer in pageVC.gestureRecognizers {
-        tapRecognizer.require(toFail: panRecognizer)
+      tapRecognizer.onTouchBegan = { [weak coordinator = context.coordinator] point in
+        coordinator?.prefetchImageTarget(at: point)
       }
 
       context.coordinator.installInitialLocation(in: pageVC)
@@ -151,6 +157,8 @@
       weak var pageViewController: UIPageViewController?
       weak var tapGestureRecognizer: UITapGestureRecognizer?
       weak var longPressGestureRecognizer: UILongPressGestureRecognizer?
+      private var prefetchedImageTarget: EpubImageTarget?
+      private var imageHitPrefetchToken = UUID()
       var hasCompletedInitialUpdate = false
 
       private(set) var currentChapterController: EpubPageViewController?
@@ -996,6 +1004,19 @@
 
       // MARK: - Tap Handling
 
+      func prefetchImageTarget(at point: CGPoint) {
+        let token = UUID()
+        imageHitPrefetchToken = token
+        prefetchedImageTarget = nil
+        guard !isAnimating, let current = currentChapterController else { return }
+        current.requestImageTarget(at: point) { [weak self, weak current] target in
+          guard let self, let current, self.currentChapterController === current,
+            self.imageHitPrefetchToken == token
+          else { return }
+          self.prefetchedImageTarget = target
+        }
+      }
+
       @objc func handleTap(_ recognizer: WebPubTapGestureRecognizer) {
         guard !isAnimating else { return }
         if let current = currentChapterController,
@@ -1035,7 +1056,11 @@
         }
       }
 
-      @objc func handleLongPress(_: UILongPressGestureRecognizer) {}
+      @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began, !isAnimating, let target = prefetchedImageTarget else { return }
+        HapticFeedback.light()
+        parent.viewModel.presentImageViewer(target)
+      }
 
       private func tapReadingDirection() -> ReadingDirection {
         switch parent.viewModel.publicationReadingProgression {
@@ -1078,8 +1103,11 @@
           return true
         }
 
-        if gestureRecognizer === tapGestureRecognizer || gestureRecognizer === longPressGestureRecognizer {
+        if gestureRecognizer === tapGestureRecognizer {
           return true
+        }
+        if gestureRecognizer === longPressGestureRecognizer {
+          return !isAnimating && prefetchedImageTarget != nil
         }
 
         // Check if this is UIPageViewController's internal gesture
