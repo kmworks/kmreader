@@ -1057,7 +1057,7 @@
       }
 
       @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began, let target = prefetchedImageTarget else { return }
+        guard recognizer.state == .began, !isAnimating, let target = prefetchedImageTarget else { return }
         HapticFeedback.light()
         parent.viewModel.presentImageViewer(target)
       }

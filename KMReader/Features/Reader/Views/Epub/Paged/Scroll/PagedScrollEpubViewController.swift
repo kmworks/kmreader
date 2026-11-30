@@ -251,6 +251,7 @@
       // a linked plate cannot activate the link underneath.
       longPressRecognizer.cancelsTouchesInView = true
       tapRecognizer.require(toFail: longPressRecognizer)
+      longPressRecognizer.require(toFail: panRecognizer)
       view.addGestureRecognizer(longPressRecognizer)
       self.longPressGestureRecognizer = longPressRecognizer
       tapRecognizer.onTouchBegan = { [weak self] point in
@@ -660,6 +661,9 @@
     }
 
     private func scrollToPage(_ pageIndex: Int, animated: Bool = true) {
+      // A programmatic turn while a finger is held invalidates the touch-down hit.
+      imageHitPrefetchToken = UUID()
+      prefetchedImageTarget = nil
       guard isContentLoaded else { return }
       let pageWidth = webView.bounds.width
       guard pageWidth > 0 else { return }
@@ -963,7 +967,7 @@
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       if gestureRecognizer === longPressGestureRecognizer {
-        return isContentLoaded && prefetchedImageTarget != nil
+        return isContentLoaded && prefetchedImageTarget != nil && panGestureRecognizer?.state == .possible
       }
       if let panGestureRecognizer,
         gestureRecognizer === panGestureRecognizer,

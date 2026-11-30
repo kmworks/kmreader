@@ -676,6 +676,9 @@
     }
 
     private func scrollDocument(to targetOffset: CGFloat, animated: Bool) {
+      // A programmatic scroll while a finger is held invalidates the touch-down hit.
+      imageHitPrefetchToken = UUID()
+      prefetchedImageTarget = nil
       let clampedOffset = max(0, targetOffset)
       lastKnownDocumentScrollTop = clampedOffset
       let offset = Double(clampedOffset)
@@ -967,6 +970,7 @@
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       if gestureRecognizer === longPressGestureRecognizer {
         return isContentLoaded && prefetchedImageTarget != nil
+          && webView.scrollView.panGestureRecognizer.state == .possible
       }
       return true
     }

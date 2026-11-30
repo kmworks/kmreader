@@ -192,12 +192,13 @@
       let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
       tapRecognizer.delegate = self
       tapRecognizer.cancelsTouchesInView = false
-      if let scrollView = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
-        tapRecognizer.require(toFail: scrollView.panGestureRecognizer)
-      }
       let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
       longPressRecognizer.delegate = self
       longPressRecognizer.cancelsTouchesInView = true
+      if let scrollView = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
+        tapRecognizer.require(toFail: scrollView.panGestureRecognizer)
+        longPressRecognizer.require(toFail: scrollView.panGestureRecognizer)
+      }
       tapRecognizer.require(toFail: longPressRecognizer)
       view.addGestureRecognizer(longPressRecognizer)
       view.addGestureRecognizer(tapRecognizer)
@@ -206,12 +207,13 @@
 
     private func imageTarget(at point: CGPoint) -> EpubImageTarget? {
       guard isContentReady, !chapterLoadFailed,
-        displayLists.indices.contains(currentPageIndex),
+        let visiblePage = pageViewController.viewControllers?.first as? CoreTextPageViewController,
+        displayLists.indices.contains(visiblePage.pageIndex),
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let rootURL = viewModel.resourceRootURL
       else { return nil }
       return CoreTextImageHitTest.target(
-        in: displayLists[currentPageIndex],
+        in: displayLists[visiblePage.pageIndex],
         at: point,
         chapterIndex: currentChapterIndex,
         chapterURL: chapterURL,

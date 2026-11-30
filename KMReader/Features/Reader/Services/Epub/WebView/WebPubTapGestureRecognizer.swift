@@ -11,7 +11,9 @@
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
       linkHitTest = nil
-      if let touch = touches.first {
+      // Only single-touch sequences drive tap zones and image prefetches; a
+      // second finger belongs to a pinch/scroll and must not replace the hit.
+      if event.allTouches?.count == 1, let touch = touches.first {
         onTouchBegan?(touch.location(in: view))
         var touchedView = touch.view
         while let candidate = touchedView {

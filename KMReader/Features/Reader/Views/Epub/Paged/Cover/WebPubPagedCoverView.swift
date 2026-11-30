@@ -191,6 +191,7 @@
         longPress.cancelsTouchesInView = true
         longPress.delegate = self
         tap.require(toFail: longPress)
+        longPress.require(toFail: pan)
         view.addGestureRecognizer(longPress)
         longPressRecognizer = longPress
         tap.onTouchBegan = { [weak self] point in
@@ -1032,7 +1033,7 @@
       }
 
       @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began, let target = prefetchedImageTarget else { return }
+        guard recognizer.state == .began, !isAnimating, let target = prefetchedImageTarget else { return }
         HapticFeedback.light()
         parent.viewModel.presentImageViewer(target)
       }

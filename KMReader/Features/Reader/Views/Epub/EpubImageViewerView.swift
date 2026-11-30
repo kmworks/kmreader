@@ -13,12 +13,6 @@
   /// exports the untouched resource file through the system sheet, which saves
   /// to Photos or Files, including vector plates ImageIO cannot decode.
   struct EpubImageViewerView: View {
-    private enum DragAxis {
-      case unknown
-      case vertical
-      case horizontal
-    }
-
     let target: EpubImageTarget
     let onDismiss: () -> Void
 
@@ -27,14 +21,12 @@
     @State private var showControls = true
     @State private var isZoomed = false
     @State private var dragOffset: CGFloat = 0
-    @State private var dragAxis = DragAxis.unknown
 
     /// Bounds the decoded long edge so a very large plate cannot exhaust memory.
     nonisolated private static let maxPixelSize = 4096
 
     var body: some View {
       GeometryReader { proxy in
-        let pageHeight = proxy.size.height
         let dragAmount = abs(dragOffset)
         let backgroundOpacity = max(0, 1 - dragAmount / 80)
         let controlsDragOpacity = max(0, 1 - dragAmount / 50)
@@ -84,7 +76,7 @@
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
-        .gesture(dismissGesture(height: pageHeight))
+        .accessibilityAction(.magicTap, toggleControls)
       }
       .task(id: target.id) {
         await loadImage()
@@ -98,7 +90,17 @@
           image: image,
           alt: target.alt,
           onSingleTap: toggleControls,
-          onZoomStateChange: { isZoomed = $0 }
+          onZoomStateChange: { zoomed in
+            isZoomed = zoomed
+            if zoomed, dragOffset != 0 { dragOffset = 0 }
+          },
+          onPullChanged: { translationY in
+            guard !isZoomed else { return }
+            dragOffset = translationY
+          },
+          onPullEnded: { translationY, velocityY, height in
+            settlePull(translationY: translationY, velocityY: velocityY, height: height)
+          }
         )
       } else if loadFailed {
         VStack(spacing: 12) {
@@ -119,38 +121,26 @@
       }
     }
 
-    /// Telegram-style pull-to-dismiss at fit-screen scale, gated off while zoomed
-    /// so panning the zoomed image never moves the viewer underneath.
-    private func dismissGesture(height: CGFloat) -> some Gesture {
-      DragGesture(minimumDistance: 12)
-        .onChanged { value in
-          guard !isZoomed else { return }
-          let translation = value.translation
-          if dragAxis == .unknown {
-            dragAxis = abs(translation.height) > abs(translation.width) ? .vertical : .horizontal
-          }
-          guard dragAxis == .vertical else { return }
-          dragOffset = translation.height
+    /// Settles a fit-screen vertical pull reported by the scroll view's own pan
+    /// recognizer: past a quarter screen (or half with fling) dismisses, else springs back.
+    private func settlePull(translationY: CGFloat, velocityY: CGFloat, height: CGFloat) {
+      guard !isZoomed, height > 0 else {
+        withAnimation(.appSpring) { dragOffset = 0 }
+        return
+      }
+      let predicted = translationY + velocityY * 0.2
+      if abs(translationY) > height / 4 || abs(predicted) > height / 2 {
+        let destination = predicted >= 0 ? height : -height
+        withAnimation(.appCurve(0.2), completionCriteria: .logicallyComplete) {
+          dragOffset = destination
+        } completion: {
+          onDismiss()
         }
-        .onEnded { value in
-          let axis = dragAxis
-          dragAxis = .unknown
-          guard axis == .vertical, !isZoomed else { return }
-          let drag = value.translation.height
-          let predicted = value.predictedEndTranslation.height
-          if abs(drag) > height / 4 || abs(predicted) > height / 2 {
-            let destination = predicted >= 0 ? height : -height
-            withAnimation(.appCurve(0.2), completionCriteria: .logicallyComplete) {
-              dragOffset = destination
-            } completion: {
-              onDismiss()
-            }
-          } else {
-            withAnimation(.appSpring) {
-              dragOffset = 0
-            }
-          }
+      } else {
+        withAnimation(.appSpring) {
+          dragOffset = 0
         }
+      }
     }
 
     private func loadImage() async {
@@ -197,9 +187,16 @@
     let alt: String
     let onSingleTap: () -> Void
     let onZoomStateChange: (Bool) -> Void
+    let onPullChanged: (CGFloat) -> Void
+    let onPullEnded: (CGFloat, CGFloat, CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator {
-      Coordinator(onSingleTap: onSingleTap, onZoomStateChange: onZoomStateChange)
+      Coordinator(
+        onSingleTap: onSingleTap,
+        onZoomStateChange: onZoomStateChange,
+        onPullChanged: onPullChanged,
+        onPullEnded: onPullEnded
+      )
     }
 
     func makeUIView(context: Context) -> UIScrollView {
@@ -208,12 +205,17 @@
       scrollView.showsHorizontalScrollIndicator = false
       scrollView.showsVerticalScrollIndicator = false
       scrollView.contentInsetAdjustmentBehavior = .never
-      scrollView.backgroundColor = .black
+      scrollView.backgroundColor = .clear
+      // No rubber-banding at fit-screen: a dedicated simultaneous pan recognizer
+      // drives pull-to-dismiss while UIScrollView keeps pinch-to-zoom enabled.
+      scrollView.bounces = false
       scrollView.alwaysBounceVertical = false
       scrollView.alwaysBounceHorizontal = false
-      // At fit-screen scale scrolling stays off so a vertical drag drives
-      // pull-to-dismiss instead of rubber-banding; zooming re-enables panning.
-      scrollView.isScrollEnabled = false
+      let pullPan = UIPanGestureRecognizer(
+        target: context.coordinator, action: #selector(Coordinator.handlePullPan(_:)))
+      pullPan.delegate = context.coordinator
+      scrollView.addGestureRecognizer(pullPan)
+      context.coordinator.pullPanRecognizer = pullPan
       scrollView.onLayout = { [weak coordinator = context.coordinator] scrollView in
         coordinator?.updateZoomScaleIfNeeded(in: scrollView)
       }
@@ -244,20 +246,32 @@
     func updateUIView(_ scrollView: UIScrollView, context: Context) {
       context.coordinator.onSingleTap = onSingleTap
       context.coordinator.onZoomStateChange = onZoomStateChange
+      context.coordinator.onPullChanged = onPullChanged
+      context.coordinator.onPullEnded = onPullEnded
       context.coordinator.updateZoomScaleIfNeeded(in: scrollView)
     }
 
-    final class Coordinator: NSObject, UIScrollViewDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
       var onSingleTap: () -> Void
       var onZoomStateChange: (Bool) -> Void
+      var onPullChanged: (CGFloat) -> Void
+      var onPullEnded: (CGFloat, CGFloat, CGFloat) -> Void
       weak var imageView: UIImageView?
+      weak var pullPanRecognizer: UIPanGestureRecognizer?
       private var lastBoundsSize: CGSize = .zero
       private var lastMinScale: CGFloat = 1
       private var lastIsZoomed = false
 
-      init(onSingleTap: @escaping () -> Void, onZoomStateChange: @escaping (Bool) -> Void) {
+      init(
+        onSingleTap: @escaping () -> Void,
+        onZoomStateChange: @escaping (Bool) -> Void,
+        onPullChanged: @escaping (CGFloat) -> Void,
+        onPullEnded: @escaping (CGFloat, CGFloat, CGFloat) -> Void
+      ) {
         self.onSingleTap = onSingleTap
         self.onZoomStateChange = onZoomStateChange
+        self.onPullChanged = onPullChanged
+        self.onPullEnded = onPullEnded
       }
 
       func viewForZooming(in scrollView: UIScrollView) -> UIView? {
@@ -269,7 +283,6 @@
         let isZoomed = scrollView.zoomScale > scrollView.minimumZoomScale + 0.01
         guard isZoomed != lastIsZoomed else { return }
         lastIsZoomed = isZoomed
-        scrollView.isScrollEnabled = isZoomed
         let callback = onZoomStateChange
         // Defer past UIScrollView's layout pass before mutating SwiftUI state.
         Task { @MainActor in callback(isZoomed) }
@@ -279,13 +292,22 @@
         guard let image = imageView?.image else { return }
         let boundsSize = scrollView.bounds.size
         guard boundsSize.width > 0, boundsSize.height > 0, boundsSize != lastBoundsSize else { return }
+        // Changing zoomScale mid-pinch desyncs UIScrollView's gesture state.
+        if let pinch = scrollView.pinchGestureRecognizer, pinch.state == .began || pinch.state == .changed {
+          Task { @MainActor [weak self, weak scrollView] in
+            guard let scrollView else { return }
+            self?.updateZoomScaleIfNeeded(in: scrollView)
+          }
+          return
+        }
 
         let previousMinScale = lastMinScale
         let wasZoomed = lastIsZoomed
         lastBoundsSize = boundsSize
 
         let minScale = min(boundsSize.width / image.size.width, boundsSize.height / image.size.height)
-        let maxScale = max(5, minScale * 2.5)
+        // zoomScale is relative to raw image pixels; 5x fit-screen is minScale * 5.
+        let maxScale = minScale * 5
         lastMinScale = minScale
         scrollView.minimumZoomScale = minScale
         scrollView.maximumZoomScale = maxScale
@@ -311,6 +333,45 @@
         let inset = UIEdgeInsets(top: insetY, left: insetX, bottom: insetY, right: insetX)
         if scrollView.contentInset != inset {
           scrollView.contentInset = inset
+        }
+      }
+
+      func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === pullPanRecognizer, let scrollView = gestureRecognizer.view as? UIScrollView else {
+          return true
+        }
+        guard scrollView.zoomScale <= scrollView.minimumZoomScale + 0.01 else { return false }
+        let velocity = pullPanRecognizer?.velocity(in: scrollView) ?? .zero
+        return abs(velocity.y) > abs(velocity.x)
+      }
+
+      func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+      ) -> Bool {
+        gestureRecognizer === pullPanRecognizer || otherGestureRecognizer === pullPanRecognizer
+      }
+
+      @objc func handlePullPan(_ recognizer: UIPanGestureRecognizer) {
+        guard let scrollView = recognizer.view as? UIScrollView else { return }
+        switch recognizer.state {
+        case .changed:
+          guard scrollView.zoomScale <= scrollView.minimumZoomScale + 0.01 else { return }
+          onPullChanged(recognizer.translation(in: scrollView).y)
+        case .ended:
+          guard scrollView.zoomScale <= scrollView.minimumZoomScale + 0.01 else {
+            onPullEnded(0, 0, scrollView.bounds.height)
+            return
+          }
+          onPullEnded(
+            recognizer.translation(in: scrollView).y,
+            recognizer.velocity(in: scrollView).y,
+            scrollView.bounds.height
+          )
+        case .cancelled, .failed:
+          onPullEnded(0, 0, scrollView.bounds.height)
+        default:
+          break
         }
       }
 
