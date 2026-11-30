@@ -20,11 +20,18 @@
     func scrollToPageAndSettle(_ pageIndex: Int, completion: @escaping () -> Void)
     func scrollToAnchor(_ anchor: String, completion: @escaping (Int?) -> Void)
     func handleLinkTap(at point: CGPoint, in hostView: UIView) -> Bool
+    func requestImageTarget(at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void)
     func prepareForSnapshot()
   }
 
   extension EpubPageRenderer {
     func scrollToAnchor(_ anchor: String, completion: @escaping (Int?) -> Void) {
+      completion(nil)
+    }
+
+    func requestImageTarget(
+      at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void
+    ) {
       completion(nil)
     }
   }

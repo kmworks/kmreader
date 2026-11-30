@@ -799,6 +799,31 @@
       return chapterIndexForHref(bookmark.chapterHref)
     }
 
+    // MARK: - Image actions
+
+    #if os(iOS)
+      /// Long-pressed page image awaiting a view/save choice. Presentation-only,
+      /// like the note bubble: the target is a resource of the chapter on screen,
+      /// so it dies with the next navigation request.
+      var imageMenuTarget: EpubImageTarget?
+      var viewingImage: EpubImageTarget?
+
+      func presentImageMenu(_ target: EpubImageTarget) {
+        guard target.chapterIndex == currentChapterIndex else { return }
+        imageMenuTarget = target
+      }
+
+      func viewImage(_ target: EpubImageTarget) {
+        imageMenuTarget = nil
+        viewingImage = target
+      }
+
+      func closeImageOverlays() {
+        imageMenuTarget = nil
+        viewingImage = nil
+      }
+    #endif
+
     // MARK: - Footnotes
 
     /// Note preview for the reference the reader just tapped, when the link
@@ -1230,6 +1255,9 @@
     ) {
       guard readingOrder.indices.contains(chapterIndex) else { return }
       dismissFootnote()
+      #if os(iOS)
+        closeImageOverlays()
+      #endif
       navigationID = UUID()
       navigationRequest = EpubNavigationRequest(
         id: navigationID, chapterIndex: chapterIndex, destination: destination,

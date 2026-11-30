@@ -1011,7 +1011,14 @@
         }
       }
 
-      @objc func handleLongPress(_: UILongPressGestureRecognizer) {}
+      @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began, !isAnimating, let current = currentController else { return }
+        current.requestImageTarget(at: recognizer.location(in: current.view)) { [weak self, weak current] target in
+          guard let self, let target, self.currentController === current, !self.isAnimating else { return }
+          HapticFeedback.light()
+          self.parent.viewModel.presentImageMenu(target)
+        }
+      }
 
       private func tapReadingDirection() -> ReadingDirection {
         switch parent.viewModel.publicationReadingProgression {

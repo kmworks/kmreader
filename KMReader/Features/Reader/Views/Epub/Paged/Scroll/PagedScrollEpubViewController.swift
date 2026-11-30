@@ -40,6 +40,8 @@
 
     /// Registers in-book links before asynchronous navigation begins.
     var onLinkTap: ((URL) -> Void)?
+    /// A finger was held on a page image; the reader presents its image menu.
+    var onImagePress: ((EpubImageTarget) -> Void)?
     /// Exposes the current link command without consuming it.
     var requiresFullExtentProvider: ((Int) -> Bool)?
     var pendingAnchorProvider: ((Int) -> EpubAnchorNavigation?)?
@@ -279,7 +281,21 @@
       }
     }
 
-    @objc private func handleLongPress(_: UILongPressGestureRecognizer) {}
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+      guard recognizer.state == .began, isContentLoaded else { return }
+      WebPubImageHitTest.imageTarget(
+        in: webView,
+        at: recognizer.location(in: webView),
+        chapterIndex: chapterIndex,
+        chapterURL: chapterURL,
+        rootURL: rootURL,
+        mediaTypesByRelativePath: mediaTypesByRelativePath
+      ) { [weak self] target in
+        guard let self, let target, self.isContentLoaded, target.chapterIndex == self.chapterIndex else { return }
+        HapticFeedback.light()
+        self.onImagePress?(target)
+      }
+    }
 
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
       guard isContentLoaded else { return }

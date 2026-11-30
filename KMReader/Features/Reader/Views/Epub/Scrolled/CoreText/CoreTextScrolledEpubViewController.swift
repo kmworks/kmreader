@@ -193,6 +193,11 @@
       tapRecognizer.delegate = self
       tapRecognizer.cancelsTouchesInView = false
       tapRecognizer.require(toFail: scrollView.panGestureRecognizer)
+      let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+      longPressRecognizer.delegate = self
+      longPressRecognizer.cancelsTouchesInView = false
+      tapRecognizer.require(toFail: longPressRecognizer)
+      view.addGestureRecognizer(longPressRecognizer)
       view.addGestureRecognizer(tapRecognizer)
     }
 
@@ -384,6 +389,24 @@
           layout: errorView != nil ? .failed : .content(pageCount: currentPageCount), navigationID: navigationID,
           resolvedAnchor: resolvedAnchor
         ))
+    }
+
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+      guard recognizer.state == .began, isContentReady, let document,
+        let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
+        let rootURL = viewModel.resourceRootURL
+      else { return }
+      let target = CoreTextImageHitTest.imageTarget(
+        in: document.displayList,
+        at: recognizer.location(in: documentView),
+        chapterIndex: currentChapterIndex,
+        chapterURL: chapterURL,
+        rootURL: rootURL,
+        mediaTypesByRelativePath: viewModel.mediaTypesByRelativePath
+      )
+      guard let target else { return }
+      HapticFeedback.light()
+      viewModel.presentImageMenu(target)
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {

@@ -194,6 +194,11 @@
       if let scrollView = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
         tapRecognizer.require(toFail: scrollView.panGestureRecognizer)
       }
+      let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+      longPressRecognizer.delegate = self
+      longPressRecognizer.cancelsTouchesInView = false
+      tapRecognizer.require(toFail: longPressRecognizer)
+      view.addGestureRecognizer(longPressRecognizer)
       view.addGestureRecognizer(tapRecognizer)
     }
 
@@ -428,6 +433,25 @@
       case .toggleControls:
         onCenterTap()
       }
+    }
+
+    @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+      guard recognizer.state == .began, isContentReady,
+        displayLists.indices.contains(currentPageIndex),
+        let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
+        let rootURL = viewModel.resourceRootURL
+      else { return }
+      let target = CoreTextImageHitTest.imageTarget(
+        in: displayLists[currentPageIndex],
+        at: recognizer.location(in: pageViewController.view),
+        chapterIndex: currentChapterIndex,
+        chapterURL: chapterURL,
+        rootURL: rootURL,
+        mediaTypesByRelativePath: viewModel.mediaTypesByRelativePath
+      )
+      guard let target else { return }
+      HapticFeedback.light()
+      viewModel.presentImageMenu(target)
     }
 
     private var readingDirection: ReadingDirection {
