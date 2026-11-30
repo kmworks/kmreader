@@ -22,7 +22,7 @@
   /// file this reader could re-fetch, so offering view/save for it would produce
   /// actions that fail. This mirrors the Android reader's `EpubImagePress`.
   enum EpubImageTargetResolver {
-    /// Matches the Android reader's cap: alt text is only a menu label, and a hostile
+    /// Matches the Android reader's cap: alt text is read by VoiceOver, and a hostile
     /// document could otherwise send megabytes of it.
     static let maxAltChars = 160
 

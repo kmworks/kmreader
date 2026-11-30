@@ -96,6 +96,7 @@
       if let image {
         ZoomableImageView(
           image: image,
+          alt: target.alt,
           onSingleTap: toggleControls,
           onZoomStateChange: { isZoomed = $0 }
         )
@@ -193,6 +194,7 @@
 
   private struct ZoomableImageView: UIViewRepresentable {
     let image: UIImage
+    let alt: String
     let onSingleTap: () -> Void
     let onZoomStateChange: (Bool) -> Void
 
@@ -219,6 +221,8 @@
       let imageView = UIImageView(image: image)
       imageView.contentMode = .scaleAspectFit
       imageView.clipsToBounds = true
+      imageView.isAccessibilityElement = true
+      imageView.accessibilityLabel = alt.isEmpty ? String(localized: "Image") : alt
       imageView.frame = CGRect(origin: .zero, size: image.size)
       scrollView.addSubview(imageView)
       scrollView.contentSize = image.size

@@ -20,7 +20,8 @@
       completion: @escaping (EpubImageTarget?) -> Void
     ) {
       guard let chapterURL, let rootURL,
-        let expectedURL = EpubResourceScheme.url(for: chapterURL, rootURL: rootURL)
+        let expectedURL = EpubResourceScheme.url(for: chapterURL, rootURL: rootURL),
+        webView.bounds.width > 0, webView.bounds.height > 0
       else {
         completion(nil)
         return
