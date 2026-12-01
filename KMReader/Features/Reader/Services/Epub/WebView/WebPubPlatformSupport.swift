@@ -61,12 +61,13 @@
   }
 
   extension WKWebView {
+    @discardableResult
     func loadEPUBDocument(
       url: URL,
       rootURL: URL
-    ) {
-      guard let schemeURL = EpubResourceScheme.url(for: url, rootURL: rootURL) else { return }
-      load(URLRequest(url: schemeURL))
+    ) -> WKNavigation? {
+      guard let schemeURL = EpubResourceScheme.url(for: url, rootURL: rootURL) else { return nil }
+      return load(URLRequest(url: schemeURL))
     }
   }
 

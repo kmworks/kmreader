@@ -136,7 +136,7 @@
         host.rendererStartLoading()
       }
 
-      webView.loadEPUBDocument(url: chapterURL, rootURL: rootURL)
+      documentNavigation = webView.loadEPUBDocument(url: chapterURL, rootURL: rootURL)
     }
 
     func prepareNavigation() {
@@ -288,6 +288,25 @@
     }
 
     func prepareForSnapshot() {}
+
+    private var documentNavigation: WKNavigation?
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+      reportDocumentFailure(error, navigation: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+      reportDocumentFailure(error, navigation: navigation)
+    }
+
+    private func reportDocumentFailure(_ error: Error, navigation: WKNavigation?) {
+      guard let navigation, navigation === documentNavigation else { return }
+      let failure = error as NSError
+      guard failure.domain != NSURLErrorDomain || failure.code != NSURLErrorCancelled else { return }
+      documentNavigation = nil
+      host?.rendererStopLoading()
+      host?.onDocumentLoadFailed?(error, configuration.chapterIndex, configuration.rootURL)
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
       guard let host else { return }

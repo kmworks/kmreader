@@ -473,7 +473,7 @@
       totalPagesInChapter = 1
       isAwaitingPaginationReady = true
       webView.alphaValue = 0.01
-      webView.loadEPUBDocument(url: chapterURL, rootURL: rootURL)
+      documentNavigation = webView.loadEPUBDocument(url: chapterURL, rootURL: rootURL)
     }
 
     private func installOverlayIfNeeded() {
@@ -703,6 +703,24 @@
           completion(result as? Int)
         }
       }
+    }
+
+    private var documentNavigation: WKNavigation?
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+      reportDocumentFailure(error, navigation: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+      reportDocumentFailure(error, navigation: navigation)
+    }
+
+    private func reportDocumentFailure(_ error: Error, navigation: WKNavigation?) {
+      guard let navigation, navigation === documentNavigation else { return }
+      let failure = error as NSError
+      guard failure.domain != NSURLErrorDomain || failure.code != NSURLErrorCancelled else { return }
+      documentNavigation = nil
+      parent.viewModel.reportDocumentLoadFailure(error, chapterIndex: chapterIndex, rootURL: rootURL)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

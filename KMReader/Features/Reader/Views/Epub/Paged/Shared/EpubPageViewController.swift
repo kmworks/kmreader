@@ -53,6 +53,7 @@
     var pendingAnchorProvider: ((Int) -> EpubAnchorNavigation?)?
     var onPositionSettled: ((EpubPageLanding) -> Void)?
     var onPaginationReady: (() -> Void)?
+    var onDocumentLoadFailed: ((Error, Int, URL?) -> Void)?
     var onChapterLoadFailed: (() -> Void)?
     // Fires when pagination re-runs on changed geometry (appearance or viewport
     // size), so page-index-keyed snapshots cached by the coordinator go stale.

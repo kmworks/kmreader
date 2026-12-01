@@ -1150,6 +1150,13 @@
       }
     }
 
+    func reportDocumentLoadFailure(_ error: Error, chapterIndex: Int, rootURL: URL?) {
+      guard !isLoading, let rootURL, rootURL == resourceRootURL else { return }
+      logger.error("EPUB document load failed: chapter=\(chapterIndex), error=\(error)")
+      markChapterLoadFailed(chapterIndex)
+      errorMessage = offlineEpubRecoveryMessage()
+    }
+
     func markChapterLoadFailed(_ chapterIndex: Int) {
       chapterPageCounts[chapterIndex] = 1
       failedChapterIndexes.insert(chapterIndex)
