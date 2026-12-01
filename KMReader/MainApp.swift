@@ -248,6 +248,11 @@ struct MainApp: App {
         }
 
         if state.supportsBookmarks {
+          Button("Bookmarks") {
+            readerPresentation.showBookmarksFromCommand()
+          }
+          .disabled(!state.isActive)
+
           Button {
             readerPresentation.toggleBookmarkFromCommand()
           } label: {

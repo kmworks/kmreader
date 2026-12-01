@@ -18,7 +18,6 @@
     @State private var scrubFraction: Double?
     @State private var pendingSeekFraction: Double?
     @State private var pendingSeekNavigationID: UUID?
-    @State private var lastHapticPage: Int?
 
     private static let restingMaxTrackWidth: CGFloat = 360
     private static let minimumTrackWidth: CGFloat = 80
@@ -193,7 +192,6 @@
       // Batch expansion and initial grab fraction in one transaction so the
       // outer frame, position, height, and fill animate together.
       withAnimation(.appCurve(0.24)) {
-        lastHapticPage = preview.bookPage
         scrubFraction = preview.fraction
         isScrubbing = true
       }
@@ -206,10 +204,6 @@
       withTransaction(transaction) {
         scrubFraction = preview.fraction
       }
-      if let last = lastHapticPage, last != preview.bookPage {
-        HapticFeedback.selectionChanged()
-      }
-      lastHapticPage = preview.bookPage
     }
 
     private func endScrub(_ preview: EpubScrubPreview?) {
@@ -220,19 +214,16 @@
         pendingSeekFraction = didSeek ? preview?.fraction : nil
         pendingSeekNavigationID = didSeek ? viewModel.navigationID : nil
         scrubFraction = nil
-        lastHapticPage = nil
         isScrubbing = false
       }
     }
 
     private func cancelScrub() {
       guard isScrubbing else { return }
-      HapticFeedback.light()
       withAnimation(.appCurve(0.24)) {
         pendingSeekFraction = nil
         pendingSeekNavigationID = nil
         scrubFraction = nil
-        lastHapticPage = nil
         isScrubbing = false
       }
     }

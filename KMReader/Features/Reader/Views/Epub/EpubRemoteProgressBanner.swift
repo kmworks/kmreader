@@ -2,47 +2,50 @@
   import SwiftUI
 
   struct EpubRemoteProgressBanner: View {
-    let viewModel: EpubReaderViewModel
+    let hasRemotePosition: Bool
+    let onJump: () -> Void
+    let onContinue: () -> Void
 
     var body: some View {
-      VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 8) {
+        Image(systemName: AppIcon.refresh)
+          .foregroundStyle(.secondary)
         Group {
-          if viewModel.remoteProgressionOffer != nil {
-            Text("A newer reading position is available.")
+          if hasRemotePosition {
+            Text("New reading position")
           } else {
-            Text("Unable to check the synced reading position.")
+            Text("Sync unavailable")
           }
         }
-        .font(.subheadline)
-        ViewThatFits(in: .horizontal) {
-          HStack {
-            keepButton
-            resumeButton
+        .lineLimit(1)
+        Spacer(minLength: 0)
+        if hasRemotePosition {
+          Button(action: onJump) {
+            Text("Jump")
+              .fontWeight(.semibold)
+              .fixedSize(horizontal: true, vertical: false)
+              .padding(8)
+              .contentShape(Rectangle())
           }
-          VStack(alignment: .leading) {
-            keepButton
-            resumeButton
-          }
+          .adaptiveButtonStyle(.plain)
+          .accessibilityLabel(Text("Go to Synced Position"))
         }
+        Button(action: onContinue) {
+          Image(systemName: AppIcon.close)
+            .foregroundStyle(.secondary)
+            .padding(8)
+            .contentShape(Rectangle())
+        }
+        .adaptiveButtonStyle(.plain)
+        .accessibilityLabel(Text("Continue Here"))
       }
-      .padding()
-      .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-      .padding()
-      .disabled(viewModel.navigationRequest != nil)
-    }
-
-    private var keepButton: some View {
-      Button("Continue Here") { viewModel.keepLocalProgression() }
-        .adaptiveButtonStyle(.bordered)
-    }
-
-    private var resumeButton: some View {
-      Group {
-        if viewModel.remoteProgressionOffer != nil {
-          Button("Go to Synced Position") { viewModel.acceptRemoteProgression() }
-            .adaptiveButtonStyle(.borderedProminent)
-        }
-      }
+      .font(.subheadline)
+      .padding(.leading)
+      .padding(.trailing, 4)
+      .padding(.vertical, 4)
+      .background(.regularMaterial, in: Capsule())
+      .padding(.horizontal)
+      .padding(.bottom, 8)
     }
   }
 #endif

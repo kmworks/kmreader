@@ -53,6 +53,7 @@
     @State private var showingSearchSheet = false
     @State private var searchModel = EpubSearchModel()
     @State private var showingChapterSheet = false
+    @State private var showingBookmarksSheet = false
     @State private var showingThemeSheet = false
     @State private var showingSettingsSheet = false
     @State private var showingDetailSheet = false
@@ -177,6 +178,7 @@
     private var isPresentingModalSheet: Bool {
       var presenting =
         showingChapterSheet
+        || showingBookmarksSheet
         || showingSearchSheet
         || showingThemeSheet
         || showingSettingsSheet
@@ -506,6 +508,7 @@
                 showsControls: showsReaderControls,
                 showingSearchSheet: $showingSearchSheet,
                 showingChapterSheet: $showingChapterSheet,
+                showingBookmarksSheet: $showingBookmarksSheet,
                 showingThemeSheet: $showingThemeSheet,
                 showingSettingsSheet: $showingSettingsSheet,
                 showingDetailSheet: $showingDetailSheet,
@@ -535,11 +538,6 @@
 
           keyboardHelpOverlay
         }
-        .overlay(alignment: .bottom) {
-          if !viewModel.isLoading, viewModel.remoteProgressionOffer != nil || viewModel.remoteProgressionCheckFailed {
-            EpubRemoteProgressBanner(viewModel: viewModel)
-          }
-        }
         .animation(.appCurve(0.24), value: viewModel.footnote)
         .sheet(isPresented: $showingSearchSheet) {
           EpubSearchSheetView(model: searchModel, chapters: viewModel.searchableChapters) { result in
@@ -551,14 +549,18 @@
           EpubTocSheetView(
             chapters: viewModel.tableOfContents,
             currentLink: currentChapterLink,
-            bookmarks: viewModel.bookmarks,
-            currentBookmarkID: viewModel.currentBookmark?.id,
             goToChapter: { link in
               showingChapterSheet = false
               viewModel.goToChapter(link: link)
-            },
+            }
+          )
+        }
+        .sheet(isPresented: $showingBookmarksSheet) {
+          EpubBookmarksSheetView(
+            bookmarks: viewModel.bookmarks,
+            currentBookmarkID: viewModel.currentBookmark?.id,
             goToBookmark: { bookmark in
-              showingChapterSheet = false
+              showingBookmarksSheet = false
               viewModel.goToBookmark(bookmark)
             },
             deleteBookmark: { bookmark in
@@ -626,6 +628,16 @@
 
     private func readerContentArea(for fallbackSize: CGSize) -> some View {
       contentView(for: fallbackSize, viewModel: viewModel)
+        .overlay(alignment: .bottom) {
+          if !viewModel.isLoading, viewModel.remoteProgressionOffer != nil || viewModel.remoteProgressionCheckFailed {
+            EpubRemoteProgressBanner(
+              hasRemotePosition: viewModel.remoteProgressionOffer != nil,
+              onJump: { viewModel.acceptRemoteProgression() },
+              onContinue: { viewModel.keepLocalProgression() }
+            )
+            .disabled(viewModel.navigationRequest != nil)
+          }
+        }
         .onAppear {
           viewModel.updateViewport(size: fallbackSize)
         }
@@ -1124,7 +1136,8 @@
             },
             toggleBookmark: {
               Task { await viewModel.toggleBookmark() }
-            }
+            },
+            showBookmarks: { showingBookmarksSheet = true }
           )
         )
       }

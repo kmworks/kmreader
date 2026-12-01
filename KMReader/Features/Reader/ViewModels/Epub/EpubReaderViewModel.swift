@@ -51,6 +51,7 @@
     var remoteProgressionCheckFailed: Bool { resumeSyncState.isUnavailable }
     private var downloadInfo: DownloadInfo? = nil
     private var readingOrder: [WebPubLink] = []
+    private var chapterIndexByHref: [String: Int] = [:]
     private var pageCountCache: [String: Int] = [:]
     private var chapterPageCounts: [Int: Int] = [:]
     // Precomputed on preference/viewport changes so scrubbing never serializes
@@ -61,6 +62,7 @@
     // not emit reading progress until a layout succeeds again.
     private var failedChapterIndexes: Set<Int> = []
     private var chapterURLCache: [Int: URL] = [:]
+    @ObservationIgnored private var resolvedChapterURLs: [Int: URL] = [:]
     private var textLengthCache: [String: Int] = [:]
     private var chapterTextWeights: [Int: Int] = [:]
     private var totalTextWeight: Int = 0
@@ -177,6 +179,7 @@
       downloadBytesReceived = 0
       downloadBytesExpected = nil
       tableOfContents = []
+      chapterIndexByHref = [:]
       currentChapterIndex = 0
       currentPageIndex = 0
       navigationRequest = nil
@@ -189,6 +192,7 @@
       measuredDisplayPageCounts = [:]
       scrubBoundaryChapterIndexes = []
       chapterURLCache = [:]
+      resolvedChapterURLs = [:]
       textLengthCache = [:]
       chapterTextWeights = [:]
       totalTextWeight = 0
@@ -253,6 +257,11 @@
         downloadProgress = 1.0
         loadingStage = .preparingReader
         readingOrder = manifest.readingOrder
+        chapterIndexByHref = [:]
+        for (index, link) in readingOrder.enumerated() {
+          let key = Self.normalizedHref(link.href ?? "")
+          if chapterIndexByHref[key] == nil { chapterIndexByHref[key] = index }
+        }
         tableOfContents = manifest.toc.isEmpty ? manifest.readingOrder : manifest.toc
         tocTitleByHref = buildTOCTitleMap(from: tableOfContents)
         scrubBoundaryChapterIndexes = resolveScrubBoundaryChapterIndexes()
@@ -261,7 +270,7 @@
         mediaTypesByRelativePath = Self.mediaTypeMap(from: manifest)
         loadTextLengthCache()
         loadPageCountCache()
-        try await cacheChapterURLs()
+        cacheChapterURLs()
 
         if !incognito {
           let stored = (try? await database.fetchEpubBookmarks(instanceId: instanceId, bookId: bookId)) ?? []
@@ -597,9 +606,12 @@
         return nil
       }
       guard let resourceURL else { return nil }
-      return chapterURLCache.first { _, chapterURL in
-        EpubResourceScheme.url(for: chapterURL, rootURL: rootURL) == resourceURL
-      }?.key
+      return readingOrder.indices.first { index in
+        guard let href = readingOrder[index].href else { return false }
+        let canonical = chapterURLCache[index].flatMap { EpubResourceScheme.url(for: $0, rootURL: rootURL) }
+        let legacy = OfflineManager.legacyWebPubResourceURL(root: rootURL, href: href)
+        return canonical == resourceURL || EpubResourceScheme.url(for: legacy, rootURL: rootURL) == resourceURL
+      }
     }
 
     private func navigateToChapterLink(chapterIndex: Int, fragment: String?) {
@@ -853,7 +865,7 @@
     }
 
     private func beginFootnoteProbe(chapterIndex: Int, fragment: String) {
-      guard let chapterURL = chapterURLCache[chapterIndex], let resourceRootURL else {
+      guard let chapterURL = chapterURL(at: chapterIndex), let resourceRootURL else {
         navigateToChapterLink(chapterIndex: chapterIndex, fragment: fragment)
         return
       }
@@ -1069,7 +1081,7 @@
       guard chapterIndex >= 0, chapterIndex < readingOrder.count else { return nil }
       let pageCount = max(1, chapterPageCounts[chapterIndex] ?? 1)
       guard pageIndex >= 0, pageIndex < pageCount else { return nil }
-      guard let cachedURL = chapterURLCache[chapterIndex] else { return nil }
+      guard let cachedURL = chapterURL(at: chapterIndex) else { return nil }
 
       let link = readingOrder[chapterIndex]
       guard let href = link.href else { return nil }
@@ -1087,7 +1099,13 @@
     }
 
     func chapterURL(at index: Int) -> URL? {
-      chapterURLCache[index]
+      if let resolved = resolvedChapterURLs[index] { return resolved }
+      guard let root = resourceRootURL, readingOrder.indices.contains(index),
+        let href = readingOrder[index].href
+      else { return nil }
+      let resolved = OfflineManager.resolvedWebPubResourceURL(root: root, href: href)
+      resolvedChapterURLs[index] = resolved
+      return resolved
     }
 
     func chapterMediaType(at index: Int) -> String? {
@@ -1424,12 +1442,26 @@
     private var scrubBoundaryChapterIndexes: [Int] = []
 
     var chapterBoundaryFractions: [Double] {
-      scrubBoundaryChapterIndexes.compactMap { index in
-        guard index > 0, let fraction = seekFraction(chapterIndex: index, pageIndex: 0),
-          fraction > 0, fraction < 1
-        else { return nil }
-        return fraction
+      let weights: [Int]
+      if hasFullTextWeights, totalTextWeight > 0 {
+        let textWeights = chapterTextWeights
+        weights = readingOrder.indices.map { textWeights[$0] ?? 0 }
+      } else {
+        let pageCounts = chapterPageCounts
+        weights = readingOrder.indices.map { max(1, pageCounts[$0] ?? 1) }
       }
+      let total = weights.reduce(0, +)
+      guard total > 0 else { return [] }
+      let boundaries = Set(scrubBoundaryChapterIndexes)
+      var offset = 0
+      var fractions: [Double] = []
+      for (index, weight) in weights.enumerated() {
+        if boundaries.contains(index), offset > 0, offset < total {
+          fractions.append(Double(offset) / Double(total))
+        }
+        offset += weight
+      }
+      return fractions
     }
 
     private func resolveScrubBoundaryChapterIndexes() -> [Int] {
@@ -1760,57 +1792,63 @@
     }
 
     private func computeMissingTextWeights() {
-      guard !readingOrder.isEmpty else { return }
+      guard !readingOrder.isEmpty, let root = resourceRootURL else { return }
       textLengthTask?.cancel()
 
       let readingOrder = self.readingOrder
-      let chapterURLCache = self.chapterURLCache
-      var localCache = textLengthCache
-
+      let cachedLengths = textLengthCache
+      let activeBookId = bookId
+      let activeInstanceId = instanceId
       textLengthTask = Task.detached(priority: .utility) { [weak self] in
-        guard let self else { return }
-
+        var lengths = cachedLengths
+        var pending: [Int: Int] = [:]
+        let clock = ContinuousClock()
+        var lastPublication: ContinuousClock.Instant?
         for (index, link) in readingOrder.enumerated() {
           if Task.isCancelled { return }
           let key = Self.normalizedHref(link.href ?? "")
-          if localCache[key] != nil { continue }
-          guard let url = chapterURLCache[index] else { continue }
-          guard let data = try? Data(contentsOf: url) else { continue }
-          let length = ReaderXHTMLParser.textLength(from: data, baseURL: url) ?? 0
-          let normalizedLength = max(1, length)
-          localCache[key] = normalizedLength
-
-          await MainActor.run {
-            self.textLengthCache[key] = normalizedLength
-            self.chapterTextWeights[index] = normalizedLength
-            self.recomputeTextWeightState()
-            self.saveTextLengthCache()
-            self.updateLocation(chapterIndex: self.currentChapterIndex, pageIndex: self.currentPageIndex)
+          if cachedLengths[key] != nil { continue }
+          if let length = lengths[key] {
+            pending[index] = length
+          } else {
+            guard let href = link.href else { continue }
+            let url = OfflineManager.resolvedWebPubResourceURL(root: root, href: href)
+            guard let data = try? Data(contentsOf: url) else { continue }
+            let length = max(1, ReaderXHTMLParser.textLength(from: data, baseURL: url) ?? 0)
+            lengths[key] = length
+            pending[index] = length
           }
+          if lastPublication.map({ clock.now - $0 >= .milliseconds(100) }) ?? true {
+            await self?.applyTextWeights(pending, lengths: lengths, bookId: activeBookId, instanceId: activeInstanceId)
+            pending.removeAll(keepingCapacity: true)
+            lastPublication = clock.now
+          }
+        }
+        guard !Task.isCancelled else { return }
+        await self?.applyTextWeights(pending, lengths: lengths, bookId: activeBookId, instanceId: activeInstanceId)
+        guard !Task.isCancelled, lengths != cachedLengths else { return }
+        let cacheURL = root.appendingPathComponent("text-length.json", isDirectory: false)
+        if let data = try? JSONEncoder().encode(lengths) {
+          try? data.write(to: cacheURL, options: [.atomic])
         }
       }
     }
 
-    private func cacheChapterURLs() async throws {
-      chapterURLCache = [:]
-      for (index, link) in readingOrder.enumerated() {
-        let normalizedHref = Self.normalizedHref(link.href ?? "")
-        guard
-          let href = link.href,
-          let cachedURL = await OfflineManager.shared.cachedOfflineWebPubResourceURL(
-            instanceId: AppConfig.current.instanceId,
-            bookId: bookId,
-            href: href
-          )
-        else {
-          let rootPath = resourceRootURL?.path ?? "unknown"
-          logger.error(
-            "❌ Offline WebPub resource missing for book \(bookId): chapterIndex=\(index), href=\(normalizedHref), originalHref=\(link.href ?? "<missing>"), root=\(rootPath)"
-          )
-          throw AppErrorType.unknown(message: offlineEpubRecoveryMessage())
-        }
-        chapterURLCache[index] = cachedURL
-      }
+    private func applyTextWeights(_ weights: [Int: Int], lengths: [String: Int], bookId: String, instanceId: String) {
+      guard !Task.isCancelled, self.bookId == bookId, self.instanceId == instanceId, !weights.isEmpty else { return }
+      textLengthCache = lengths
+      chapterTextWeights.merge(weights) { _, new in new }
+      recomputeTextWeightState()
+      updateLocation(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex)
+    }
+
+    private func cacheChapterURLs() {
+      guard let root = resourceRootURL else { return }
+      chapterURLCache = Dictionary(
+        uniqueKeysWithValues: readingOrder.enumerated().compactMap { index, link in
+          guard let href = link.href else { return nil }
+          return (index, OfflineManager.webPubResourceURL(root: root, href: href))
+        })
     }
 
     private func offlineEpubRecoveryMessage() -> String {
@@ -1845,21 +1883,13 @@
       }
     }
 
-    private func saveTextLengthCache() {
-      guard let rootURL = resourceRootURL else { return }
-      let cacheURL = rootURL.appendingPathComponent("text-length.json", isDirectory: false)
-      if let data = try? JSONEncoder().encode(textLengthCache) {
-        try? data.write(to: cacheURL, options: [.atomic])
-      }
-    }
-
     private func pageCountCacheKey(for href: String, viewport: CGSize) -> String {
       "\(href)|\(Int(viewport.width))x\(Int(viewport.height))|\(preferencesCacheKey)"
     }
 
     private func chapterIndexForHref(_ href: String) -> Int? {
       let normalized = Self.normalizedHref(href)
-      return readingOrder.firstIndex { Self.normalizedHref($0.href ?? "") == normalized }
+      return chapterIndexByHref[normalized]
     }
 
     private func syncRemoteProgressionToLocal(bookId: String, instanceId: String) async -> EpubProgressionSyncResult {
