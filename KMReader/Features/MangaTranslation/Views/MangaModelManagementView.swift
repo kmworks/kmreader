@@ -83,11 +83,11 @@ struct MangaModelManagementView: View {
         header: Text("Downloaded"),
         footer: Text("Downloaded models remain available when the catalog changes.")
       ) {
-        if downloadedArchives.isEmpty {
+        if selectableArchives.isEmpty {
           Text("No models downloaded")
             .foregroundStyle(.secondary)
         }
-        ForEach(downloadedArchives, id: \.storageKey) { archive in
+        ForEach(selectableArchives, id: \.storageKey) { archive in
           HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
               Text(archive.name)
