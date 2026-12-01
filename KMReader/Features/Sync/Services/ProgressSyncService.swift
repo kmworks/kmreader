@@ -20,7 +20,8 @@ actor ProgressSyncService {
   /// flight (e.g. the reconnect handler and the foreground handler fired
   /// together), waits for it instead of skipping, so every caller can treat
   /// the server state as converged once this returns and safely pull after.
-  func syncPendingProgress(instanceId: String) async {
+  func syncPendingProgress(instanceId: String, showsNotifications: Bool = true) async {
+    guard !Task.isCancelled, AppConfig.current.instanceId == instanceId else { return }
     logger.debug("🚀 Starting pending progress sync for instance \(instanceId)")
 
     if isSyncing {
@@ -32,9 +33,11 @@ actor ProgressSyncService {
           continuation.resume()
         }
       }
+      await syncPendingProgress(instanceId: instanceId, showsNotifications: showsNotifications)
       return
     }
 
+    guard AppConfig.current.instanceId == instanceId else { return }
     guard !AppConfig.isOffline else {
       logger.info("⏭️ Still offline, skipping progress sync")
       return
@@ -74,12 +77,13 @@ actor ProgressSyncService {
     var staleSkippedBookIds = Set<String>()
 
     for item in pending {
+      guard !Task.isCancelled, AppConfig.current.instanceId == instanceId else { return }
       logger.debug(
         "🧾 Sync pending item id=\(item.id), book=\(item.bookId), page=\(item.page), completed=\(item.completed), hasProgressionData=\(item.progressionData != nil), createdAt=\(item.createdAt.ISO8601Format())"
       )
       do {
         let outcome = try await syncProgressItem(item)
-        await database.deletePendingProgress(id: item.id)
+        try await database.deletePendingProgress(matching: item)
 
         switch outcome {
         case .replayed:
@@ -99,7 +103,11 @@ actor ProgressSyncService {
             logger.info(
               "⏭️ Ignored progress conflict (409) for book \(item.bookId) (pending id=\(item.id))"
             )
-            await database.deletePendingProgress(id: item.id)
+            do {
+              try await database.deletePendingProgress(matching: item)
+            } catch {
+              logger.error("Failed to remove rejected progress: \(error.localizedDescription)")
+            }
             ignoredConflictCount += 1
             if item.completed {
               completedBookIds.insert(item.bookId)
@@ -113,7 +121,24 @@ actor ProgressSyncService {
             logger.info(
               "⏭️ Ignored non-retryable progress error (\(statusCode)) for book \(item.bookId) (pending id=\(item.id))"
             )
-            await database.deletePendingProgress(id: item.id)
+            do {
+              try await database.deletePendingProgress(matching: item)
+            } catch {
+              logger.error("Failed to remove rejected progress: \(error.localizedDescription)")
+            }
+            if item.progressionData != nil,
+              case .badRequest(let message, _, _, _) = apiError,
+              message.lowercased().contains("epub extension not found")
+            {
+              await MainActor.run {
+                ErrorManager.shared.alert(
+                  error: AppErrorType.operationFailed(
+                    message: String(
+                      localized: "error.epubExtensionNotFound",
+                      defaultValue:
+                        "Failed to sync reading progress. This book may need to be re-analyzed on the server.")))
+              }
+            }
             ignoredNonRetryableCount += 1
             continue
           }
@@ -132,6 +157,7 @@ actor ProgressSyncService {
     var seriesIdsToRefresh = Set<String>()
     let booksToRefresh = completedBookIds.union(staleSkippedBookIds)
     for bookId in booksToRefresh {
+      guard !Task.isCancelled, AppConfig.current.instanceId == instanceId else { return }
       let isStaleSkip = staleSkippedBookIds.contains(bookId)
       logger.debug(
         "🔄 Refreshing book after progress sync: book=\(bookId), reason=\(isStaleSkip ? "stale-skip" : "completed")"
@@ -142,13 +168,14 @@ actor ProgressSyncService {
     }
 
     for seriesId in seriesIdsToRefresh {
+      guard !Task.isCancelled, AppConfig.current.instanceId == instanceId else { return }
       logger.debug("🔄 Refreshing series after progress sync: series=\(seriesId)")
       _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
     }
 
     if successCount > 0 {
       logger.info("✅ Successfully synced \(successCount) progress items")
-      if failureCount == 0 {
+      if failureCount == 0, showsNotifications {
         await ErrorManager.shared.notify(
           message: String(localized: "notification.progressSyncCompleted"))
       }
@@ -170,8 +197,9 @@ actor ProgressSyncService {
 
     if failureCount > 0 {
       logger.warning("⚠️ Failed to sync \(failureCount) progress items, will retry later")
-      await ErrorManager.shared.notify(
-        message: String(localized: "notification.progressSyncFailed"))
+      if showsNotifications {
+        await ErrorManager.shared.notify(message: String(localized: "notification.progressSyncFailed"))
+      }
     }
   }
 
@@ -214,12 +242,14 @@ actor ProgressSyncService {
       // offline). Best-effort: failures here are logged but do not fail the skip.
       if item.progressionData != nil {
         do {
+          try Task.checkCancellation()
+          guard AppConfig.current.instanceId == item.instanceId else { throw CancellationError() }
           let serverProgression = try await BookService.getWebPubProgression(
             bookId: item.bookId
           )
           if let database = try? await DatabaseOperator.database() {
             await database.updateBookEpubProgression(
-              bookId: item.bookId,
+              bookId: item.bookId, instanceId: item.instanceId,
               progression: serverProgression
             )
             logger.debug(
@@ -248,12 +278,14 @@ actor ProgressSyncService {
         return try decoder.decode(R2Progression.self, from: progressionData)
       }
 
+      try Task.checkCancellation()
+      guard AppConfig.current.instanceId == item.instanceId else { throw CancellationError() }
       try await BookService.updateWebPubProgression(
         bookId: item.bookId,
         progression: progression
       )
       try await DatabaseOperator.database().updateBookEpubProgression(
-        bookId: item.bookId,
+        bookId: item.bookId, instanceId: item.instanceId,
         progression: progression
       )
       logger.debug("✅ Synced EPUB progression for book \(item.bookId)")
@@ -263,6 +295,8 @@ actor ProgressSyncService {
         "📤 Sync page pending progress for book \(item.bookId), page=\(item.page), completed=\(item.completed)"
       )
       // Page-based progress
+      try Task.checkCancellation()
+      guard AppConfig.current.instanceId == item.instanceId else { throw CancellationError() }
       try await BookService.updatePageReadProgress(
         bookId: item.bookId,
         page: item.page,

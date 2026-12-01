@@ -528,6 +528,11 @@
 
           keyboardHelpOverlay
         }
+        .overlay(alignment: .bottom) {
+          if !viewModel.isLoading, viewModel.remoteProgressionOffer != nil || viewModel.remoteProgressionCheckFailed {
+            EpubRemoteProgressBanner(viewModel: viewModel)
+          }
+        }
         .animation(.appCurve(0.24), value: viewModel.footnote)
         .sheet(isPresented: $showingChapterSheet) {
           EpubTocSheetView(

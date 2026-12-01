@@ -16,11 +16,9 @@ actor ReaderProgressDispatchService {
   }
 
   private struct EpubUpdate: Sendable {
+    let instanceId: String
     let bookId: String
     let version: UInt64
-    let globalPageNumber: Int
-    let progression: R2Progression
-    let progressionData: Data?
   }
 
   private enum ProgressUpdateResult {
@@ -105,26 +103,38 @@ actor ReaderProgressDispatchService {
   }
 
   func submitEpubProgression(
-    bookId: String,
-    globalPageNumber: Int,
-    progression: R2Progression,
-    progressionData: Data?
-  ) {
-    let version = nextProgressVersion(for: bookId)
-    let update = EpubUpdate(
-      bookId: bookId,
-      version: version,
-      globalPageNumber: globalPageNumber,
-      progression: progression,
-      progressionData: progressionData
-    )
-    pendingEpubUpdates[bookId] = update
+    instanceId: String, bookId: String, globalPageNumber: Int,
+    progression: R2Progression, synchronize: Bool
+  ) async {
+    do {
+      let database = try await DatabaseOperator.database()
+      guard
+        try await database.saveLocalEpubProgression(
+          instanceId: instanceId, bookId: bookId, progression: progression,
+          page: globalPageNumber, synchronize: synchronize
+        )
+      else { return }
+      guard synchronize else { return }
+      let version = nextProgressVersion(for: bookId)
+      let update = EpubUpdate(
+        instanceId: instanceId, bookId: bookId, version: version)
+      pendingEpubUpdates[bookId] = update
+      sendPendingEpubProgression(for: bookId, trigger: "enqueue")
+    } catch {
+      await MainActor.run { ErrorManager.shared.alert(error: error) }
+    }
+  }
 
-    logger.debug(
-      "📝 [Progress/Epub] Queued update: book=\(bookId), version=\(version), href=\(progression.locator.href), globalPage=\(globalPageNumber), offline=\(AppConfig.isOffline)"
-    )
-
-    sendPendingEpubProgression(for: bookId, trigger: "enqueue")
+  func resumeEpubSynchronization(instanceId: String, bookId: String) async {
+    do {
+      let database = try await DatabaseOperator.database()
+      guard try await database.releaseLocalEpubProgression(instanceId: instanceId, bookId: bookId) else { return }
+      let version = nextProgressVersion(for: bookId)
+      pendingEpubUpdates[bookId] = EpubUpdate(instanceId: instanceId, bookId: bookId, version: version)
+      sendPendingEpubProgression(for: bookId, trigger: "resume")
+    } catch {
+      await MainActor.run { ErrorManager.shared.alert(error: error) }
+    }
   }
 
   func captureProgressCheckpoint(
@@ -449,10 +459,10 @@ actor ReaderProgressDispatchService {
     }
 
     logger.debug(
-      "📤 [Progress/Epub] Dispatching update: book=\(bookId), version=\(update.version), href=\(update.progression.locator.href), globalPage=\(update.globalPageNumber), trigger=\(trigger)"
+      "📤 [Progress/Epub] Dispatching update: book=\(bookId), version=\(update.version), trigger=\(trigger)"
     )
 
-    let result = await performEpubProgressionUpdateWithTimeoutHandling(update)
+    let result = await syncQueuedEpubProgression(update)
     switch result {
     case .serverUpdated:
       markProgressSettled(bookId: update.bookId, version: update.version, serverSynced: true)
@@ -549,56 +559,14 @@ actor ReaderProgressDispatchService {
     }
   }
 
-  private func performEpubProgressionUpdateWithTimeoutHandling(
+  private func syncQueuedEpubProgression(
     _ update: EpubUpdate
   ) async -> ProgressUpdateResult {
-    var timeoutRetryAttempt = 0
-
-    while true {
-      do {
-        try await Self.performEpubProgressionUpdate(
-          update,
-          timeout: progressRequestTimeout
-        )
-        if AppConfig.isOffline {
-          return .offlineQueued
-        }
-        return .serverUpdated
-      } catch {
-        if let apiError = error as? APIError, apiError.isConflict {
-          logger.info(
-            "⏭️ [Progress/Epub] Ignored conflict (409): book=\(update.bookId), version=\(update.version)"
-          )
-          return .serverUpdated
-        }
-
-        guard Self.isTimeoutError(error) else {
-          logger.error(
-            "❌ [Progress/Epub] Update failed: book=\(update.bookId), version=\(update.version), error=\(error.localizedDescription)"
-          )
-          return .failed
-        }
-
-        if pendingEpubUpdates[update.bookId] != nil {
-          logger.warning(
-            "⏭️ [Progress/Epub] Timeout and skipped outdated update: book=\(update.bookId), version=\(update.version)"
-          )
-          return .skipped
-        }
-
-        guard timeoutRetryAttempt < timeoutRetryLimit else {
-          logger.error(
-            "❌ [Progress/Epub] Timeout retries exhausted: book=\(update.bookId), version=\(update.version), retries=\(timeoutRetryLimit)"
-          )
-          return .failed
-        }
-
-        timeoutRetryAttempt += 1
-        logger.warning(
-          "⏱️ [Progress/Epub] Timeout, retrying: book=\(update.bookId), version=\(update.version), attempt=\(timeoutRetryAttempt)/\(timeoutRetryLimit)"
-        )
-      }
-    }
+    guard AppConfig.current.instanceId == update.instanceId else { return .offlineQueued }
+    await ProgressSyncService.shared.syncPendingProgress(instanceId: update.instanceId, showsNotifications: false)
+    guard let database = await DatabaseOperator.databaseIfConfigured() else { return .failed }
+    let pending = await database.fetchPendingProgress(instanceId: update.instanceId)
+    return pending.contains(where: { $0.bookId == update.bookId }) ? .offlineQueued : .serverUpdated
   }
 
   private nonisolated static func performPageProgressOfflineUpdate(_ update: PageUpdate) async throws {
@@ -648,88 +616,6 @@ actor ReaderProgressDispatchService {
     logger.debug(
       "✅ [Progress/Page] Server sync completed: book=\(update.bookId), version=\(update.version), page=\(update.page), completed=\(update.completed)"
     )
-  }
-
-  private nonisolated static func performEpubProgressionUpdate(
-    _ update: EpubUpdate,
-    timeout: TimeInterval
-  ) async throws {
-    let logger = AppLogger(.reader)
-    let database = try await DatabaseOperator.database()
-
-    do {
-      let totalProgression = update.progression.locator.locations?.totalProgression.map(Double.init)
-      let fallbackPage = max(0, update.globalPageNumber - 1)
-
-      if AppConfig.isOffline {
-        _ = await database.updateEpubReadingProgressFromTotalProgression(
-          bookId: update.bookId,
-          totalProgression: totalProgression,
-          fallbackPage: fallbackPage
-        )
-        logger.debug(
-          "💾 [Progress/Epub] Queue offline update: book=\(update.bookId), version=\(update.version), globalPage=\(update.globalPageNumber), totalProgression=\(totalProgression ?? 0)"
-        )
-        await database.queuePendingProgress(
-          instanceId: AppConfig.current.instanceId,
-          bookId: update.bookId,
-          page: update.globalPageNumber,
-          completed: false,
-          progressionData: update.progressionData
-        )
-        logger.debug(
-          "✅ [Progress/Epub] Queued offline sync item: book=\(update.bookId), version=\(update.version), globalPage=\(update.globalPageNumber)"
-        )
-      } else {
-        logger.debug(
-          "📨 [Progress/Epub] Start server sync: book=\(update.bookId), version=\(update.version), href=\(update.progression.locator.href), globalPage=\(update.globalPageNumber), timeout=\(timeout)s"
-        )
-        try await withHardTimeout(seconds: timeout) {
-          try await BookService.updateWebPubProgression(
-            bookId: update.bookId,
-            progression: update.progression,
-            timeout: timeout
-          )
-        }
-        logger.debug(
-          "✅ [Progress/Epub] Server sync completed: book=\(update.bookId), version=\(update.version), href=\(update.progression.locator.href), globalPage=\(update.globalPageNumber)"
-        )
-        _ = await database.updateEpubReadingProgressFromTotalProgression(
-          bookId: update.bookId,
-          totalProgression: totalProgression,
-          fallbackPage: fallbackPage
-        )
-      }
-
-      await database.updateBookEpubProgression(
-        bookId: update.bookId,
-        progression: update.progression
-      )
-      if AppConfig.isOffline {
-      } else {
-      }
-    } catch let apiError as APIError {
-      if case .badRequest(let message, _, _, _) = apiError,
-        message.lowercased().contains("epub extension not found")
-      {
-        logger.error(
-          "❌ [Progress/Epub] EPUB extension not found: book=\(update.bookId), version=\(update.version)"
-        )
-        await MainActor.run {
-          ErrorManager.shared.alert(
-            error: AppErrorType.operationFailed(
-              message: String(
-                localized: "error.epubExtensionNotFound",
-                defaultValue: "Failed to sync reading progress. This book may need to be re-analyzed on the server."
-              )
-            )
-          )
-        }
-      }
-      throw apiError
-    } catch {
-      throw error
-    }
   }
 
   /// Enforce a hard deadline by racing the operation against a sleep timer.

@@ -13,7 +13,7 @@ import Observation
 @MainActor
 @Observable
 final class ReaderPresentationManager {
-  typealias FlushHandler = @MainActor () -> Void
+  typealias FlushHandler = @MainActor () -> Task<Void, Never>?
 
   private(set) var currentSession: ReaderSession?
   private let logger = AppLogger(.reader)
@@ -140,7 +140,7 @@ final class ReaderPresentationManager {
       // Submit the flush regardless of whether iOS granted background time. In the
       // worst case (no time granted) the PATCH still has whatever foreground time
       // remains; that's strictly better than not flushing at all.
-      flushHandler()
+      let persistenceTask = flushHandler()
 
       // If no background time was granted, there is nothing more we can do — the
       // PATCH is best-effort under the remaining foreground window.
@@ -153,6 +153,8 @@ final class ReaderPresentationManager {
       // under the typical ~30s iOS background window.
       let bookIds = session.visitedBookIds.union([session.book.id])
       backgroundFlushAwaitTask = Task { [weak self] in
+        await persistenceTask?.value
+        guard !Task.isCancelled else { return }
         let checkpoint = await ReaderProgressDispatchService.shared.captureProgressCheckpoint(
           bookIds: bookIds,
           waitForRecentFlush: true
@@ -357,7 +359,7 @@ final class ReaderPresentationManager {
     postsContentProjectionChange: Bool,
     endsReaderActivity: Bool
   ) {
-    flushHandlers[session.id]?()
+    let persistenceTask = flushHandlers[session.id]?()
     flushHandlers.removeValue(forKey: session.id)
 
     guard syncVisited else {
@@ -379,6 +381,7 @@ final class ReaderPresentationManager {
     let bookIds = session.visitedBookIds
     let seriesIds = session.visitedSeriesIds
     Task(priority: .utility) {
+      await persistenceTask?.value
       logger.debug(
         "⏳ [Progress/Checkpoint] Wait before syncing visited items: books=\(bookIds.count), series=\(seriesIds.count)"
       )

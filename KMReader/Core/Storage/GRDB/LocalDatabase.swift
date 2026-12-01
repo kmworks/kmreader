@@ -163,6 +163,18 @@ nonisolated enum LocalDatabase {
       }
     }
 
+    migrator.registerMigration("00016_add_epub_local_positions") { db in
+      try db.create(table: "epub_local_positions") { table in
+        table.column("instance_id", .text).notNull()
+        table.column("book_id", .text).notNull()
+        table.column("progression", .blob).notNull()
+        table.column("modified", .datetime).notNull()
+        table.column("page", .integer).notNull()
+        table.column("needs_upload", .boolean).notNull()
+        table.primaryKey(["instance_id", "book_id"])
+      }
+    }
+
     try migrator.migrate(writer)
   }
 
