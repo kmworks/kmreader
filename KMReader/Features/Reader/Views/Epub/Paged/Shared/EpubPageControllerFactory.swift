@@ -76,6 +76,9 @@
       controller.requiresFullExtentProvider = { [weak viewModel] chapterIndex in
         viewModel?.navigationRequiresFullExtent(for: chapterIndex) ?? false
       }
+      controller.onDocumentLoadFailed = { [weak viewModel] error, index, rootURL in
+        viewModel?.reportDocumentLoadFailure(error, chapterIndex: index, rootURL: rootURL)
+      }
       controller.onChapterLoadFailed = { [weak viewModel] in
         viewModel?.markChapterLoadFailed(chapterIndex)
       }

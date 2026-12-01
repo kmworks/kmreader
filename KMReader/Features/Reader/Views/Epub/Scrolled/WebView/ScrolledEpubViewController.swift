@@ -53,6 +53,7 @@
     var onPageDidChange: ((EpubPageLanding) -> Void)?
     var onPageCountReady: ((Int, Int, UUID) -> Void)?
     /// Registers in-book links before asynchronous navigation begins.
+    var onDocumentLoadFailed: ((Error, Int, URL?) -> Void)?
     var onLinkTap: ((URL) -> Void)?
     /// Opens the full-screen viewer for a long-pressed page image.
     var onViewImage: ((EpubImageTarget) -> Void)?
@@ -482,7 +483,7 @@
       loadingIndicator?.startAnimating()
       refreshDocumentStartUserScript()
 
-      webView.loadEPUBDocument(url: chapterURL, rootURL: rootURL)
+      documentNavigation = webView.loadEPUBDocument(url: chapterURL, rootURL: rootURL)
     }
 
     /// Installs the CSS/theme payload as a document-start user script so the
@@ -558,6 +559,25 @@
 
       decisionHandler(.cancel)
       onLinkTap?(url)
+    }
+
+    private var documentNavigation: WKNavigation?
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+      reportDocumentFailure(error, navigation: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+      reportDocumentFailure(error, navigation: navigation)
+    }
+
+    private func reportDocumentFailure(_ error: Error, navigation: WKNavigation?) {
+      guard let navigation, navigation === documentNavigation else { return }
+      let failure = error as NSError
+      guard failure.domain != NSURLErrorDomain || failure.code != NSURLErrorCancelled else { return }
+      documentNavigation = nil
+      loadingIndicator?.stopAnimating()
+      onDocumentLoadFailed?(error, chapterIndex, rootURL)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

@@ -71,6 +71,9 @@
         guard let viewModel, viewModel.navigationID == navigationID else { return }
         viewModel.updateChapterPageCount(pageCount, for: chapterIndex)
       }
+      vc.onDocumentLoadFailed = { [weak viewModel] error, index, rootURL in
+        viewModel?.reportDocumentLoadFailure(error, chapterIndex: index, rootURL: rootURL)
+      }
       vc.onLinkTap = { [weak viewModel] url in
         viewModel?.navigateToURL(url)
       }

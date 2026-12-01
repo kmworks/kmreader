@@ -21,6 +21,7 @@
 
     @Binding var showingSearchSheet: Bool
     @Binding var showingChapterSheet: Bool
+    @Binding var showingBookmarksSheet: Bool
     @Binding var showingThemeSheet: Bool
     @Binding var showingSettingsSheet: Bool
     @Binding var showingDetailSheet: Bool

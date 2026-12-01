@@ -14,7 +14,15 @@
       } label: {
         Label(String(localized: "Contents"), systemImage: "list.bullet")
       }
-      .disabled(viewModel.tableOfContents.isEmpty && viewModel.bookmarks.isEmpty)
+      .disabled(viewModel.tableOfContents.isEmpty)
+
+      if !viewModel.incognito {
+        Button {
+          deferMenuActionPresentation { showingBookmarksSheet = true }
+        } label: {
+          Label(String(localized: "Bookmarks"), systemImage: AppIcon.bookmark)
+        }
+      }
 
       Button {
         deferMenuActionPresentation { showingSearchSheet = true }

@@ -23,6 +23,7 @@ struct ReaderCommandHandlers {
   // bookmark, or in-book link). Readers without jumps leave the default no-op.
   let returnToPreviousPosition: () -> Void
   let toggleBookmark: () -> Void
+  let showBookmarks: () -> Void
 
   init(
     showReaderSettings: @escaping () -> Void,
@@ -42,7 +43,8 @@ struct ReaderCommandHandlers {
     toggleMangaTranslation: @escaping () -> Void,
     showMangaTranslationSettings: @escaping () -> Void,
     returnToPreviousPosition: @escaping () -> Void = {},
-    toggleBookmark: @escaping () -> Void = {}
+    toggleBookmark: @escaping () -> Void = {},
+    showBookmarks: @escaping () -> Void = {}
   ) {
     self.showReaderSettings = showReaderSettings
     self.showBookDetails = showBookDetails
@@ -62,5 +64,6 @@ struct ReaderCommandHandlers {
     self.showMangaTranslationSettings = showMangaTranslationSettings
     self.returnToPreviousPosition = returnToPreviousPosition
     self.toggleBookmark = toggleBookmark
+    self.showBookmarks = showBookmarks
   }
 }

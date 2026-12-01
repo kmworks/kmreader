@@ -271,12 +271,12 @@ actor OfflineManager {
     bookDir.appendingPathComponent("webpub", isDirectory: true)
   }
 
-  private static func webPubResourceURL(root: URL, href: String) -> URL {
+  nonisolated static func webPubResourceURL(root: URL, href: String) -> URL {
     let relativePath = webPubRelativePath(from: href)
     return root.appendingPathComponent(relativePath, isDirectory: false)
   }
 
-  private static func webPubRelativePath(from href: String) -> String {
+  nonisolated private static func webPubRelativePath(from href: String) -> String {
     if let resourcePath = manifestResourcePath(from: href),
       let normalizedPath = normalizeArchivePath(resourcePath)
     {
@@ -290,7 +290,7 @@ actor OfflineManager {
     return legacyWebPubRelativePath(from: href)
   }
 
-  private static func legacyWebPubRelativePath(from href: String) -> String {
+  nonisolated private static func legacyWebPubRelativePath(from href: String) -> String {
     let cleaned = href.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !cleaned.isEmpty else {
       return FileNameHelper.sanitizedFileName("resource", defaultBaseName: "resource")
@@ -395,36 +395,23 @@ actor OfflineManager {
   }
 
   func getOfflineWebPubRootURL(instanceId: String, bookId: String) async -> URL? {
-    guard await isBookDownloaded(bookId: bookId) else { return nil }
+    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return nil }
     let root = Self.webPubRootDirectoryURL(
       bookDir: Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId))
     return FileManager.default.fileExists(atPath: root.path) ? root : nil
   }
 
-  func cachedOfflineWebPubResourceURL(
-    instanceId: String,
-    bookId: String,
-    href: String
-  ) async -> URL? {
-    guard await isBookDownloaded(bookId: bookId) else { return nil }
-    let root = Self.webPubRootDirectoryURL(
-      bookDir: Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId))
-    let destination = Self.webPubResourceURL(root: root, href: href)
-    if FileManager.default.fileExists(atPath: destination.path) {
-      return destination
-    }
+  // Legacy downloads used the full resource URL as the relative path. Resolve
+  // that layout only when a resource is requested; new extractions use canonical paths.
+  nonisolated static func resolvedWebPubResourceURL(root: URL, href: String) -> URL {
+    let destination = webPubResourceURL(root: root, href: href)
+    if FileManager.default.fileExists(atPath: destination.path) { return destination }
+    let legacy = legacyWebPubResourceURL(root: root, href: href)
+    return FileManager.default.fileExists(atPath: legacy.path) ? legacy : destination
+  }
 
-    let legacyDestination = root.appendingPathComponent(
-      Self.legacyWebPubRelativePath(from: href),
-      isDirectory: false
-    )
-    if legacyDestination.path != destination.path,
-      FileManager.default.fileExists(atPath: legacyDestination.path)
-    {
-      return legacyDestination
-    }
-
-    return nil
+  nonisolated static func legacyWebPubResourceURL(root: URL, href: String) -> URL {
+    root.appendingPathComponent(legacyWebPubRelativePath(from: href))
   }
 
   func toggleDownload(instanceId: String, info: DownloadInfo) async {
@@ -1925,7 +1912,7 @@ actor OfflineManager {
   }
 
   func prepareOfflineWebPubIfNeeded(instanceId: String, info: DownloadInfo) async throws -> Bool {
-    guard await isBookDownloaded(bookId: info.bookId) else { return false }
+    guard await isBookDownloaded(bookId: info.bookId, instanceId: instanceId) else { return false }
     guard case .epubWebPub = info.kind else { return false }
 
     let bookDir = bookDirectory(instanceId: instanceId, bookId: info.bookId)
@@ -2841,6 +2828,18 @@ actor OfflineManager {
       normalizePath: Self.normalizeArchivePath
     )
 
+    let extractedPaths = Set(extracted.map(\.archivePath))
+    for link in manifest.readingOrder {
+      guard let href = link.href,
+        let path = Self.manifestResourcePath(from: href),
+        let normalized = Self.normalizeArchivePath(path),
+        extractedPaths.contains(normalized)
+      else {
+        throw AppErrorType.dataCorrupted(
+          message: "Offline EPUB files are incomplete. Please delete and re-download this book.")
+      }
+    }
+
     for file in extracted {
       Self.excludeFromBackupIfNeeded(at: file.destination.deletingLastPathComponent())
       Self.excludeFromBackupIfNeeded(at: file.destination)
@@ -3071,7 +3070,7 @@ actor OfflineManager {
     return requiredPaths
   }
 
-  private static func manifestResourcePath(from href: String) -> String? {
+  nonisolated private static func manifestResourcePath(from href: String) -> String? {
     let trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
 
@@ -3087,7 +3086,7 @@ actor OfflineManager {
     return decodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
   }
 
-  private static func normalizeArchivePath(_ path: String) -> String? {
+  nonisolated private static func normalizeArchivePath(_ path: String) -> String? {
     // Komga's archive extractors may decode malformed path bytes as `?`, while
     // Swift can surface U+FFFD. Normalize that replacement marker before
     // comparing server page paths with local archive entries.

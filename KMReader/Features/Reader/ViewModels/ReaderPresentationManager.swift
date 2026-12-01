@@ -344,6 +344,10 @@ final class ReaderPresentationManager {
       readerCommandHandlers?.showMangaTranslationSettings()
     }
 
+    func showBookmarksFromCommand() {
+      readerCommandHandlers?.showBookmarks()
+    }
+
     func toggleBookmarkFromCommand() {
       readerCommandHandlers?.toggleBookmark()
     }
