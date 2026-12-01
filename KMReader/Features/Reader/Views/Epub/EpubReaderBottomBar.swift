@@ -19,6 +19,7 @@
     let bottomInset: CGFloat
     let showsControls: Bool
 
+    @Binding var showingSearchSheet: Bool
     @Binding var showingChapterSheet: Bool
     @Binding var showingThemeSheet: Bool
     @Binding var showingSettingsSheet: Bool

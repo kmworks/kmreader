@@ -277,13 +277,13 @@
       }
     }
 
-    private func commitPage(_ pageIndex: Int, resolvedAnchor: String? = nil) {
+    private func commitPage(_ pageIndex: Int, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
       currentSubPageIndex = max(0, pageIndex)
       parent.viewModel.commitPosition(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
-          resolvedAnchor: resolvedAnchor
+          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
       updateOverlayLabels()
     }
@@ -301,7 +301,7 @@
     /// Lands on an in-chapter anchor (footnote, cross-reference) and reports
     /// the resolved page index, or nil when the anchor does not exist.
     private func scrollToAnchor(
-      _ anchor: String, on webView: WKWebView, completion: @escaping (Int?) -> Void
+      _ anchor: EpubContentAnchor, on webView: WKWebView, completion: @escaping (Int?) -> Void
     ) {
       guard isContentLoaded else {
         completion(nil)
@@ -389,7 +389,7 @@
           guard let self, navigationID == anchor.id, parent.viewModel.navigationID == anchor.id else { return }
           let page = resolvedPage ?? 0
           if resolvedPage == nil { scrollToPage(0, animated: false) }
-          commitPage(page, resolvedAnchor: anchor.anchor)
+          commitPage(page, resolvedAnchor: anchor.anchor, anchorWasFound: resolvedPage != nil)
         }
       }
     }

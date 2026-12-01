@@ -252,6 +252,7 @@
       layoutOperation?.cancel()
       layoutTask = nil
       layoutOperation = nil
+      documentView?.searchRange = nil
       document = nil
       linkRegions = nil
       showLoading()
@@ -336,13 +337,10 @@
       } else {
         requestedPage = currentPageIndex
       }
-      // A claimed fragment request lands on the chapter's first page: Core Text
-      // cannot place the anchor, and preserving a relative position would report
-      // a page the note is not on.
-      let hasPendingAnchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex) != nil
-      let pageIndex = hasPendingAnchor ? 0 : max(0, min(pageCount - 1, requestedPage))
       restoreProgression = nil
-      scrollToPage(at: pageIndex, animated: false)
+      if !navigateToPendingAnchor() {
+        scrollToPage(at: max(0, min(pageCount - 1, requestedPage)), animated: false)
+      }
       showContent()
     }
 
@@ -366,6 +364,7 @@
         updatePageFromScroll()
         return
       }
+      if navigateToPendingAnchor() { return }
       guard document != nil, let targetPage = viewModel.targetPageIndex else { return }
       let pageIndex = targetPage < 0 ? currentPageCount - 1 : max(0, min(targetPage, currentPageCount - 1))
       if pageIndex != currentPageIndex {
@@ -373,6 +372,20 @@
       } else {
         updatePageFromScroll()
       }
+    }
+
+    private func navigateToPendingAnchor() -> Bool {
+      guard let document, let anchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor else {
+        return false
+      }
+      let range = CoreTextEpubAnchorResolver.range(
+        for: anchor, sourceText: document.sourceText, anchors: document.anchorOffsets)
+      if case .text = anchor { documentView.searchRange = range } else { documentView.searchRange = nil }
+      let rect = range.flatMap { document.displayList.selectionRects(for: $0).first }
+      let offset = rect?.minY ?? 0
+      scrollView.setContentOffset(CGPoint(x: 0, y: min(maximumOffset, max(0, offset))), animated: false)
+      updatePageFromScroll(resolvedAnchor: anchor, anchorWasFound: rect != nil)
+      return true
     }
 
     private func scrollToPage(at pageIndex: Int, animated: Bool) {
@@ -394,16 +407,15 @@
       }
     }
 
-    private func updatePageFromScroll() {
+    private func updatePageFromScroll(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
       guard navigationID == viewModel.navigationID else { return }
       let pageIndex = scrollPagination.pageIndex(at: scrollView.contentOffset.y)
       currentPageIndex = pageIndex
-      let resolvedAnchor = pageIndex == 0 ? viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor : nil
       viewModel.commitPosition(
         EpubPageLanding(
           chapterIndex: currentChapterIndex, pageIndex: pageIndex,
           layout: errorView != nil ? .failed : .content(pageCount: currentPageCount), navigationID: navigationID,
-          resolvedAnchor: resolvedAnchor
+          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
     }
 

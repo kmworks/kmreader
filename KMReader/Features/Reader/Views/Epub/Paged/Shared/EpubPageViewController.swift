@@ -35,12 +35,12 @@
       destination = .page(currentSubPageIndex)
     }
 
-    private func reportLanding(resolvedAnchor: String? = nil) {
+    private func reportLanding(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
       guard isNavigationCurrent, layout.pageCount != nil else { return }
       onPositionSettled?(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
-          layout: layout, navigationID: navigationID, resolvedAnchor: resolvedAnchor
+          layout: layout, navigationID: navigationID, anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
     }
     var currentSubPageIndex: Int
@@ -131,6 +131,8 @@
 
     override func viewDidLayoutSubviews() {
       super.viewDidLayoutSubviews()
+      // Resolve the nested renderer constraints before measuring its viewport.
+      containerView?.layoutIfNeeded()
       let size = view.bounds.size
       let contentSize = renderer?.contentView.bounds.size ?? .zero
       guard size.width > 0, size.height > 0 else { return }
@@ -395,20 +397,20 @@
         } else {
           scrollToPageIndex(0) { [weak self] in
             guard let self, acceptsNavigation(requestID), renderer?.layoutGeneration == generation else { return }
-            commitAnchorLanding(page: 0, anchor: anchor.anchor)
+            commitAnchorLanding(page: 0, anchor: anchor.anchor, anchorWasFound: false)
           }
         }
       }
     }
 
-    private func commitAnchorLanding(page: Int, anchor: String) {
+    private func commitAnchorLanding(page: Int, anchor: EpubContentAnchor, anchorWasFound: Bool = true) {
       guard isNavigationCurrent, page >= 0, page < totalPagesInChapter else { return }
       currentSubPageIndex = page
       destination = .page(page)
-      reportLanding(resolvedAnchor: anchor)
+      reportLanding(resolvedAnchor: anchor, anchorWasFound: anchorWasFound)
     }
 
-    func scrollToAnchor(_ anchor: String, completion: @escaping (Int?) -> Void) {
+    func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void) {
       renderer?.scrollToAnchor(anchor, completion: completion) ?? completion(nil)
     }
 

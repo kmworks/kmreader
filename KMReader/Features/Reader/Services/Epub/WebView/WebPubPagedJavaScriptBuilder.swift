@@ -627,19 +627,13 @@
     // or null when the anchor does not exist so the caller can fall back to the
     // chapter start.
     static func makeScrollToAnchorScript(
-      anchor: String,
+      anchor: EpubContentAnchor,
       paginationLayout: WebPubPaginationLayout
     ) -> String {
-      let anchorJSON = WebPubJavaScriptSupport.escapedJSONString(anchor)
       return """
         (function() {
           \(paginationRuntimeScript(paginationLayout: paginationLayout))
-          var id = \(anchorJSON);
-          try { id = decodeURIComponent(id); } catch (e) {}
-          var el = document.getElementById(id);
-          if (!el) {
-            try { el = document.querySelector('[name="' + id.replace(/"/g, '') + '"]'); } catch (e) { el = null; }
-          }
+          \(EpubSearchJavaScript.resolve(anchor))
           if (!el) { return null; }
           var metrics = measurePagination();
           var pageWidth = metrics.pageWidth;
@@ -666,18 +660,14 @@
 
     /// Anchor landing for the continuous-scroll engine: the document scrolls
     /// vertically, so the element is simply scrolled into view.
-    static func makeScrollToDocumentAnchorScript(anchor: String) -> String {
-      let anchorJSON = WebPubJavaScriptSupport.escapedJSONString(anchor)
+    static func makeScrollToDocumentAnchorScript(anchor: EpubContentAnchor) -> String {
       return """
         (function() {
-          var id = \(anchorJSON);
-          try { id = decodeURIComponent(id); } catch (e) {}
-          var el = document.getElementById(id);
-          if (!el) {
-            try { el = document.querySelector('[name="' + id.replace(/"/g, '') + '"]'); } catch (e) { el = null; }
-          }
+          \(EpubSearchJavaScript.resolve(anchor))
           if (!el) { return false; }
-          el.scrollIntoView({ block: 'start', behavior: 'instant' });
+          var rects = el.getClientRects();
+          var rect = rects.length ? rects[0] : el.getBoundingClientRect();
+          window.scrollTo({ top: rect.top + window.scrollY, behavior: 'instant' });
           return true;
         })();
         """

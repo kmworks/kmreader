@@ -50,6 +50,8 @@
     @State private var autoHideAfterResumeTask: Task<Void, Never>?
     @State private var currentSeries: Series?
     @State private var currentBook: Book?
+    @State private var showingSearchSheet = false
+    @State private var searchModel = EpubSearchModel()
     @State private var showingChapterSheet = false
     @State private var showingThemeSheet = false
     @State private var showingSettingsSheet = false
@@ -175,6 +177,7 @@
     private var isPresentingModalSheet: Bool {
       var presenting =
         showingChapterSheet
+        || showingSearchSheet
         || showingThemeSheet
         || showingSettingsSheet
         || showingDetailSheet
@@ -319,6 +322,9 @@
             ReaderLiveActivityManager.shared.updateReadingProgress(1)
           #endif
         }
+        .onChange(of: renderingEngine) { _, _ in viewModel.restoreSearchLocation() }
+        .onChange(of: epubFlowStyle) { _, _ in viewModel.restoreSearchLocation() }
+        .onChange(of: epubPageTransitionStyle) { _, _ in viewModel.restoreSearchLocation() }
         .onChange(of: activeThemePreferences) { _, newPrefs in
           viewModel.applyPreferences(
             newPrefs,
@@ -498,6 +504,7 @@
                 bookTitle: currentBook?.metadata.title,
                 bottomInset: barBottomInset,
                 showsControls: showsReaderControls,
+                showingSearchSheet: $showingSearchSheet,
                 showingChapterSheet: $showingChapterSheet,
                 showingThemeSheet: $showingThemeSheet,
                 showingSettingsSheet: $showingSettingsSheet,
@@ -534,6 +541,12 @@
           }
         }
         .animation(.appCurve(0.24), value: viewModel.footnote)
+        .sheet(isPresented: $showingSearchSheet) {
+          EpubSearchSheetView(model: searchModel, chapters: viewModel.searchableChapters) { result in
+            viewModel.goToSearchResult(result)
+            showingSearchSheet = false
+          }
+        }
         .sheet(isPresented: $showingChapterSheet) {
           EpubTocSheetView(
             chapters: viewModel.tableOfContents,
@@ -1007,6 +1020,11 @@
         )
       ]
 
+      if viewModel.hasContent {
+        commands.append(
+          ReaderKeyboardCommand(title: "Search in Book", event: ReaderKeyboardEvent(key: .f, modifiers: [.command])))
+      }
+
       if !viewModel.tableOfContents.isEmpty {
         commands.append(
           ReaderKeyboardCommand(
@@ -1037,8 +1055,8 @@
           soloCoverPage: false,
           pageSoloActions: [],
           splitWidePageMode: .none,
-          supportsSearch: false,
-          canSearch: false,
+          supportsSearch: true,
+          canSearch: viewModel.hasContent,
           supportsReadingDirectionSelection: false,
           supportsPageLayoutSelection: false,
           supportsDualPageOptions: false,
@@ -1089,7 +1107,7 @@
               }
             },
             showPageJump: {},
-            showSearch: {},
+            showSearch: { showingSearchSheet = true },
             showBookNavigation: {},
             setReadingDirection: { _ in },
             setPageLayout: { _ in },
@@ -1142,6 +1160,11 @@
           guard viewModel.hasContent else { return false }
           goToNextEpubPage()
         }
+        return true
+      }
+
+      if event.matches(.f, modifiers: [.command]), viewModel.hasContent {
+        showingSearchSheet = true
         return true
       }
 

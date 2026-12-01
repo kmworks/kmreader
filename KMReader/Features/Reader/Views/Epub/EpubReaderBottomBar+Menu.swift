@@ -16,6 +16,12 @@
       }
       .disabled(viewModel.tableOfContents.isEmpty && viewModel.bookmarks.isEmpty)
 
+      Button {
+        deferMenuActionPresentation { showingSearchSheet = true }
+      } label: {
+        Label(String(localized: "Search in Book"), systemImage: AppIcon.search)
+      }
+
       Divider()
 
       Button {

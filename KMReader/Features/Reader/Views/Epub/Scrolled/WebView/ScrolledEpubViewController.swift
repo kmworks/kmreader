@@ -506,17 +506,17 @@
         ))
     }
 
-    private func reportCurrentPosition(resolvedAnchor: String? = nil) {
+    private func reportCurrentPosition(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
       onPageDidChange?(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
-          resolvedAnchor: resolvedAnchor
+          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
     }
 
     /// Scrolls to an in-document anchor (footnote, cross-reference).
-    private func scrollToAnchor(_ anchor: String, completion: @escaping (Bool) -> Void) {
+    private func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Bool) -> Void) {
       guard isContentLoaded else {
         completion(false)
         return
@@ -757,7 +757,7 @@
                 guard let self, navigationID == requestID else { return }
                 lastKnownDocumentScrollTop = (result as? Double) ?? 0
                 currentSubPageIndex = scrollPagination.pageIndex(at: lastKnownDocumentScrollTop)
-                reportCurrentPosition(resolvedAnchor: anchor.anchor)
+                reportCurrentPosition(resolvedAnchor: anchor.anchor, anchorWasFound: found)
               }
             }
           }

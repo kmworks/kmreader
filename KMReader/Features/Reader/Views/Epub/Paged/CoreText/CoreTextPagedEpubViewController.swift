@@ -23,6 +23,9 @@
     private var layoutTask: Task<Void, Never>?
     private var layoutOperation: CoreTextEpubLayoutOperation?
     private var layoutGeneration = 0
+    private var sourceText = ""
+    private var anchorOffsets: [String: Int] = [:]
+    private var searchRange: NSRange?
     private var displayLists: [DisplayList] = []
     private var linkRegions: [LinkInteractionRegionSet] = []
     private var chapterLoadFailed = false
@@ -230,6 +233,9 @@
     private func showChapterError(_ error: Error) {
       let message = CoreTextEpubError.message(for: error)
       chapterLoadFailed = true
+      searchRange = nil
+      sourceText = ""
+      anchorOffsets = [:]
       displayLists = []
       linkRegions = []
       viewModel.markChapterLoadFailed(currentChapterIndex)
@@ -253,6 +259,9 @@
       layoutOperation?.cancel()
       layoutTask = nil
       layoutOperation = nil
+      searchRange = nil
+      sourceText = ""
+      anchorOffsets = [:]
       displayLists = []
       linkRegions = []
       chapterLoadFailed = false
@@ -305,6 +314,8 @@
           guard generation == self.layoutGeneration else { return }
 
           let sourceText = session.sourceText
+          self.sourceText = sourceText
+          self.anchorOffsets = session.anchorOffsets
           let anchors = session.pipelineLinkAnchors
           let pages = session.completedPages.map { page in
             DisplayListBuilder.build(for: page, sourceText: sourceText)
@@ -329,6 +340,17 @@
       }
     }
 
+    private func resolvePendingAnchor() -> Int? {
+      guard let anchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor else { return nil }
+      guard let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets)
+      else {
+        searchRange = nil
+        return 0
+      }
+      if case .text = anchor { searchRange = range } else { searchRange = nil }
+      return CoreTextEpubAnchorResolver.page(for: range, in: displayLists) ?? 0
+    }
+
     private func installInitialPage() {
       let pageCount = displayLists.count
       let requestedPage: Int
@@ -343,11 +365,7 @@
       } else {
         requestedPage = currentPageIndex
       }
-      // A claimed fragment request lands on the chapter's first page: Core Text
-      // cannot place the anchor, and preserving a relative position would report
-      // a page the note is not on.
-      let hasPendingAnchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex) != nil
-      let pageIndex = hasPendingAnchor ? 0 : max(0, min(pageCount - 1, requestedPage))
+      let pageIndex = resolvePendingAnchor() ?? max(0, min(pageCount - 1, requestedPage))
       currentPageIndex = pageIndex
       restoreProgression = nil
       pageViewController.dataSource = self
@@ -370,9 +388,12 @@
         return
       }
       guard !displayLists.isEmpty, let targetPage = viewModel.targetPageIndex else { return }
-      let pageIndex = targetPage < 0 ? displayLists.count - 1 : max(0, min(targetPage, displayLists.count - 1))
-      if pageIndex != currentPageIndex {
-        showPage(at: pageIndex, animated: animatePageTransitions)
+      let anchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)
+      let pageIndex =
+        resolvePendingAnchor()
+        ?? (targetPage < 0 ? displayLists.count - 1 : max(0, min(targetPage, displayLists.count - 1)))
+      if pageIndex != currentPageIndex || anchor != nil {
+        showPage(at: pageIndex, animated: anchor == nil && animatePageTransitions)
       } else {
         commitPage(at: pageIndex, notify: true)
       }
@@ -403,12 +424,21 @@
       pendingPageCommitIndex = nil
       currentPageIndex = pageIndex
       if notify {
-        let resolvedAnchor = pageIndex == 0 ? viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor : nil
+        let pendingAnchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor
+        let resolvedPage = pendingAnchor.flatMap { anchor -> Int? in
+          guard
+            let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets)
+          else { return nil }
+          return CoreTextEpubAnchorResolver.page(for: range, in: displayLists)
+        }
+        let resolvedAnchor = pageIndex == (resolvedPage ?? 0) ? pendingAnchor : nil
         viewModel.commitPosition(
           EpubPageLanding(
             chapterIndex: currentChapterIndex, pageIndex: pageIndex,
             layout: chapterLoadFailed ? .failed : .content(pageCount: max(1, displayLists.count)),
-            navigationID: navigationID, resolvedAnchor: resolvedAnchor
+            navigationID: navigationID,
+            anchorWasFound: resolvedPage != nil,
+            resolvedAnchor: resolvedAnchor
           ))
       }
     }
@@ -418,7 +448,7 @@
         pageIndex: pageIndex,
         displayList: displayLists[pageIndex],
         linkRegions: linkRegions[pageIndex],
-        theme: theme
+        theme: theme, searchRange: searchRange
       )
     }
 

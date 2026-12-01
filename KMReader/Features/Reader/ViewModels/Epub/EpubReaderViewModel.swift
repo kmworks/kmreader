@@ -113,6 +113,7 @@
     }
 
     func applyPreferences(_ prefs: EpubThemePreferences, colorScheme: ColorScheme) {
+      if preferences != prefs || theme != prefs.resolvedTheme(for: colorScheme) { restoreSearchLocation() }
       preferences = prefs
       theme = prefs.resolvedTheme(for: colorScheme)
       preferencesCacheKey = "\(prefs.rawValue)|\(theme.rawValue)"
@@ -129,6 +130,7 @@
       let normalized = CGSize(width: floor(adjustedWidth), height: floor(adjustedHeight))
       guard normalized.width > 0, normalized.height > 0 else { return }
       guard normalized != viewportSize else { return }
+      restoreSearchLocation()
       viewportSize = normalized
 
       if !readingOrder.isEmpty {
@@ -611,7 +613,7 @@
       recordCurrentPositionForReturn()
       requestNavigation(
         chapterIndex: chapterIndex,
-        destination: fragment.flatMap { $0.isEmpty ? nil : .fragment($0) } ?? .page(0)
+        destination: fragment.flatMap { $0.isEmpty ? nil : .anchor(.fragment($0)) } ?? .page(0)
       )
     }
 
@@ -651,9 +653,31 @@
 
     func pendingAnchorNavigation(for chapterIndex: Int) -> EpubAnchorNavigation? {
       guard let request = navigationRequest, request.chapterIndex == chapterIndex,
-        case .fragment(let anchor) = request.destination
+        case .anchor(let anchor) = request.destination
       else { return nil }
       return EpubAnchorNavigation(id: request.id, chapterIndex: chapterIndex, anchor: anchor)
+    }
+
+    private var committedSearchLocation: (chapterIndex: Int, location: EpubTextLocation)?
+
+    func restoreSearchLocation() {
+      guard navigationRequest == nil, let committedSearchLocation else { return }
+      requestNavigation(
+        chapterIndex: committedSearchLocation.chapterIndex,
+        destination: .anchor(.text(committedSearchLocation.location)))
+    }
+
+    var searchableChapters: [EpubSearchChapter] {
+      readingOrder.indices.compactMap { index in
+        guard let url = chapterURL(at: index) else { return nil }
+        return EpubSearchChapter(
+          index: index, title: inheritedChapterTitle(at: index) ?? String(localized: "Chapter \(index + 1)"), url: url)
+      }
+    }
+
+    func goToSearchResult(_ result: EpubSearchResult) {
+      recordCurrentPositionForReturn()
+      requestNavigation(chapterIndex: result.chapterIndex, destination: .anchor(.text(result.location)))
     }
 
     // MARK: - Bookmarks
@@ -1145,6 +1169,7 @@
 
     func commitInteractiveNavigation(chapterIndex: Int, pageIndex: Int, layout: EpubPageLayout) {
       guard layout.pageCount != nil else { return }
+      committedSearchLocation = nil
       dismissFootnote()
       #if os(iOS)
         closeImageViewer()
@@ -1166,13 +1191,28 @@
       } else {
         markChapterLoadFailed(landing.chapterIndex)
       }
+      if navigationRequest == nil,
+        landing.chapterIndex != currentChapterIndex || landing.pageIndex != currentPageIndex
+      {
+        committedSearchLocation = nil
+      }
       let acceptsRemote = navigationRequest?.restoresRemoteProgress == true
       if let request = navigationRequest {
         guard request.chapterIndex == landing.chapterIndex else { return }
         if landing.layout.isContent {
           switch request.destination {
-          case .fragment(let anchor):
+          case .anchor(let anchor):
             guard landing.resolvedAnchor == anchor else { return }
+            if case .text(let location) = anchor {
+              if landing.anchorWasFound {
+                committedSearchLocation = (landing.chapterIndex, location)
+              } else {
+                committedSearchLocation = nil
+                ErrorManager.shared.alert(
+                  error: AppErrorType.unknown(
+                    message: String(localized: "This search result could not be located in the chapter.")))
+              }
+            }
           default:
             guard landing.pageIndex == request.destination.pageIndex(pageCount: pageCount) else { return }
           }
@@ -1225,6 +1265,7 @@
       #if os(iOS)
         closeImageViewer()
       #endif
+      committedSearchLocation = nil
       navigationID = UUID()
       navigationRequest = EpubNavigationRequest(
         id: navigationID, chapterIndex: chapterIndex, destination: destination,
