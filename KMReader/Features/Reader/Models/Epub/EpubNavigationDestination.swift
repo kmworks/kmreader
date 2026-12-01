@@ -4,7 +4,7 @@ enum EpubNavigationDestination: Equatable {
   case page(Int)
   case lastPage
   case fraction(Double)
-  case fragment(String)
+  case anchor(EpubContentAnchor)
 
   func pageIndex(pageCount: Int) -> Int {
     let count = max(1, pageCount)
@@ -12,7 +12,7 @@ enum EpubNavigationDestination: Equatable {
     case .page(let index): return max(0, min(count - 1, index))
     case .lastPage: return count - 1
     case .fraction(let value): return max(0, min(count - 1, Int((Double(count) * value).rounded(.down))))
-    case .fragment: return 0
+    case .anchor: return 0
     }
   }
 
@@ -29,7 +29,7 @@ enum EpubNavigationDestination: Equatable {
   var requiresFullExtent: Bool {
     switch self {
     case .page: false
-    case .lastPage, .fraction, .fragment: true
+    case .lastPage, .fraction, .anchor: true
     }
   }
 }

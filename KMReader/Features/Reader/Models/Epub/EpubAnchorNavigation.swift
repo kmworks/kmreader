@@ -4,6 +4,6 @@
   struct EpubAnchorNavigation: Equatable {
     let id: UUID
     let chapterIndex: Int
-    let anchor: String
+    let anchor: EpubContentAnchor
   }
 #endif

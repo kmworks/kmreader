@@ -5,5 +5,6 @@ struct EpubPageLanding {
   let pageIndex: Int
   let layout: EpubPageLayout
   let navigationID: UUID
-  var resolvedAnchor: String? = nil
+  var anchorWasFound = true
+  var resolvedAnchor: EpubContentAnchor? = nil
 }

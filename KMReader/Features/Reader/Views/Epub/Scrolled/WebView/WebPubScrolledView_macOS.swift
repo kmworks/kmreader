@@ -292,7 +292,7 @@
     /// messages, so no page commit is needed here. The completion reports
     /// whether the anchor exists.
     private func scrollToAnchor(
-      _ anchor: String, on webView: WKWebView, completion: @escaping (Bool) -> Void
+      _ anchor: EpubContentAnchor, on webView: WKWebView, completion: @escaping (Bool) -> Void
     ) {
       guard isContentLoaded else {
         completion(false)
@@ -377,7 +377,7 @@
               }
               let offset = (result as? Double) ?? 0
               currentSubPageIndex = scrollPagination.pageIndex(at: CGFloat(offset))
-              updateViewModelLocation(from: currentSubPageIndex, resolvedAnchor: anchor.anchor)
+              updateViewModelLocation(from: currentSubPageIndex, resolvedAnchor: anchor.anchor, anchorWasFound: found)
             }
           }
         }
@@ -388,13 +388,15 @@
       updateViewModelLocation(from: currentSubPageIndex)
     }
 
-    private func updateViewModelLocation(from pageIndex: Int, resolvedAnchor: String? = nil) {
+    private func updateViewModelLocation(
+      from pageIndex: Int, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true
+    ) {
       let normalizedPageIndex = max(0, pageIndex)
       parent.viewModel.commitPosition(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: normalizedPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
-          resolvedAnchor: resolvedAnchor
+          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
       updateOverlayLabels()
     }

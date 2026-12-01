@@ -8,13 +8,18 @@
     let linkRegions: LinkInteractionRegionSet
 
     private let displayList: DisplayList
+    private let searchRange: NSRange?
     private let theme: ReaderTheme
 
-    init(pageIndex: Int, displayList: DisplayList, linkRegions: LinkInteractionRegionSet, theme: ReaderTheme) {
+    init(
+      pageIndex: Int, displayList: DisplayList, linkRegions: LinkInteractionRegionSet, theme: ReaderTheme,
+      searchRange: NSRange? = nil
+    ) {
       self.pageIndex = pageIndex
       self.displayList = displayList
       self.linkRegions = linkRegions
       self.theme = theme
+      self.searchRange = searchRange
       super.init(nibName: nil, bundle: nil)
     }
 
@@ -26,6 +31,7 @@
       let contentView = CoreTextDisplayListView()
       contentView.backgroundColor = theme.uiColorBackground
       contentView.displayList = displayList
+      contentView.searchRange = searchRange
       view = contentView
     }
   }

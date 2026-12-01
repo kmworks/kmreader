@@ -248,7 +248,7 @@
     // Jumps to an in-chapter anchor (footnote, endnote, cross-reference) and
     // lands on the page containing it. The completion reports the resolved
     // page index, or nil when the anchor does not exist.
-    func scrollToAnchor(_ anchor: String, completion: @escaping (Int?) -> Void) {
+    func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void) {
       guard isContentLoaded else {
         completion(nil)
         return

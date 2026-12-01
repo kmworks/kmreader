@@ -18,14 +18,14 @@
     func applyPagination(scrollToPage pageIndex: Int)
     func scrollToPage(_ pageIndex: Int, completion: (() -> Void)?)
     func scrollToPageAndSettle(_ pageIndex: Int, completion: @escaping () -> Void)
-    func scrollToAnchor(_ anchor: String, completion: @escaping (Int?) -> Void)
+    func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void)
     func handleLinkTap(at point: CGPoint, in hostView: UIView) -> Bool
     func requestImageTarget(at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void)
     func prepareForSnapshot()
   }
 
   extension EpubPageRenderer {
-    func scrollToAnchor(_ anchor: String, completion: @escaping (Int?) -> Void) {
+    func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void) {
       completion(nil)
     }
 

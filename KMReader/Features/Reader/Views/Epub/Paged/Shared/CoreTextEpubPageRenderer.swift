@@ -7,6 +7,8 @@
     private weak var host: EpubPageViewController?
     private var configuration: EpubChapterConfiguration
     private let displayView = CoreTextDisplayListView()
+    private var sourceText = ""
+    private var anchorOffsets: [String: Int] = [:]
     private var displayLists: [DisplayList] = []
     private var linkRegions: [LinkInteractionRegionSet] = []
     private var layoutTask: Task<Void, Never>?
@@ -83,6 +85,9 @@
       layoutTask = nil
       layoutOperation = nil
       layoutSize = viewportSize
+      displayView.searchRange = nil
+      sourceText = ""
+      anchorOffsets = [:]
       displayLists = []
       linkRegions = []
       isContentLoaded = false
@@ -111,8 +116,9 @@
           let session = try operation.makePageSession()
           try await session.finish()
           guard generation == self.layoutGeneration else { return }
-
           let sourceText = session.sourceText
+          self.sourceText = sourceText
+          self.anchorOffsets = session.anchorOffsets
           let anchors = session.pipelineLinkAnchors
           let pages = session.completedPages.map { page in
             DisplayListBuilder.build(for: page, sourceText: sourceText)
@@ -139,6 +145,9 @@
 
     private func installErrorPage(_ message: String) {
       guard let host, errorView == nil else { return }
+      displayView.searchRange = nil
+      sourceText = ""
+      anchorOffsets = [:]
       displayLists = []
       linkRegions = []
       let errorView = CoreTextChapterErrorView(message: message, theme: configuration.theme)
@@ -237,6 +246,18 @@
       }
       showPage(at: pageIndex)
       completion()
+    }
+
+    func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void) {
+      guard let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets),
+        let page = CoreTextEpubAnchorResolver.page(for: range, in: displayLists)
+      else {
+        completion(nil)
+        return
+      }
+      if case .text = anchor { displayView.searchRange = range } else { displayView.searchRange = nil }
+      showPage(at: page)
+      completion(page)
     }
 
     func handleLinkTap(at point: CGPoint, in hostView: UIView) -> Bool {
