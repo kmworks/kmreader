@@ -1,22 +1,21 @@
 New
-- Panel Mode on iPhone and iPad walks through paged LTR and RTL comics panel by panel. Download the detection model explicitly, then use the dedicated reader toggle to enter or leave the mode.
-- Optional volume-button page turns on iOS work across DIVINA, EPUB, and PDF, respecting reading direction and continuous-book navigation.
-- Manage AniList, MyAnimeList, Bangumi, and MangaBaka tracker accounts and series links on supported servers. Search providers, review linked series, and update remote reading status and progress.
-- Characters, teams, locations, and other notable entities now appear in book and series metadata, with editing and exact kind-and-name browse filters.
+- Search across Series, Books, Collections, and Read Lists together, with category previews and full paginated results for each type.
+- Add multiple addresses to a server (such as public URL, LAN, or Tailscale), see live reachability and latency, switch in place, and fail over automatically when a route is unreachable.
+- Expanded batch actions let you mark items read or unread, add them to lists, edit shared or per-item metadata, match series with komf, and delete files as an admin.
 
-Reader
-- Panel Mode and manga translation have clear labeled controls, and their configuration is unified under Manga Tools.
-- Animated WebP and GIF pages now autoplay in the macOS reader.
-- EPUB Core Text rendering improves ruby and emphasized text, vertical-writing images, and other layout details while preserving reading positions.
+EPUB Reader
+- Redesigned iOS reading controls sit in dedicated top and bottom bars that show and hide without resizing or re-paginating the page.
+- Long-press the progress bar to scrub with chapter markers and a live destination preview, and use Return to jump back after seeking, opening a chapter or bookmark, or following a link.
+- Search inside a book across both WebView and CoreText engines, with highlighted matches and chapter-labelled snippets.
+- Save local bookmarks, and preview footnotes and endnotes without leaving the page, including list-style endnotes.
+- On iOS, long-press an image to view, save, or share it, and select text in the CoreText engine to copy, share, or look up words.
+- Page Curl now spans the full screen, with running headers and footers that turn with the page.
+- Reopening a book resumes this device's last reading position first and offers a newer server position in a compact banner instead of jumping automatically.
+- Faster startup for large books, plus fixes for link taps turning pages, dark-theme styling, and previous/next book continuation.
 
-Browse & Server
-- Keep Reading, On Deck, widgets, and next-book suggestions follow the server's recent-reading window and next-unread preference on supported servers, both online and offline.
-- Library, Search, and Offline tabs remember their selected library scopes across app restarts.
-- Server Info can report available updates on supported servers, and account settings provide session lists for users and administrators.
-- Tracker search and linking are clearer, with alternate titles, localized MangaBaka results, and compact linked-series browsing.
-
-Offline & Logs
-- Large download queues finish more efficiently, and database failures no longer masquerade as missing downloads or empty queues.
-- Launch cleanup handles large offline libraries without exhausting file descriptors or clearing valid downloads when storage cannot be read.
-- Log sharing exports every entry matching the current filters as a text file, not just rows already loaded on screen.
-- Live server updates resume from the last received event after a temporary disconnect on supported servers.
+Comics, Sync & Browse
+- Added a Fade page transition for DIVINA on iOS, macOS, and tvOS, and eliminated the page-turn flash in Cover mode.
+- Restored Book Navigation in the reader controls and Mac Reader menu to switch books in the current series or Read List.
+- Replaced files on the server now refresh stale cached page lists and images automatically.
+- Fixed live server updates so dashboards refresh reliably and reconnect cleanly after a drop.
+- Fixed series sorting by Date Read and Folder Name on Komga, and made library scope consistent across tabs and pushed pages.

@@ -1,6 +1,6 @@
 ---
 name: docs
-description: Regenerate README.md, APP_STORE_DESCRIPTION.txt, and the KMReader landing page (src/pages/reader/index.tsx in the kmworks/website repo) based on current important product features in the codebase.
+description: Regenerate README.md, APP_STORE_DESCRIPTION.txt, and the KMReader landing page (src/pages/reader/index.astro in the kmworks/website repo) based on current important product features in the codebase.
 ---
 
 # Docs
@@ -17,7 +17,7 @@ Regenerate key project docs from current product capabilities.
 
 - `README.md`
 - `APP_STORE_DESCRIPTION.txt`
-- `src/pages/reader/index.tsx` in the kmworks/website repo (commit there separately)
+- `src/pages/reader/index.astro` in the kmworks/website repo (commit there separately)
 
 ## Scope Rules
 
