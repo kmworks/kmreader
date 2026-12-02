@@ -9,12 +9,26 @@
   extension EpubReaderBottomBar {
     @ViewBuilder
     func menuContent() -> some View {
-      Button {
-        deferMenuActionPresentation { showingChapterSheet = true }
-      } label: {
-        Label(String(localized: "Contents"), systemImage: "list.bullet")
+      ControlGroup {
+        Button {
+          deferMenuActionPresentation { showingThemeSheet = true }
+        } label: {
+          Label(String(localized: "Theme"), systemImage: "textformat")
+        }
+
+        Button {
+          deferMenuActionPresentation { showingChapterSheet = true }
+        } label: {
+          Label(String(localized: "Contents"), systemImage: "list.bullet")
+        }
+        .disabled(viewModel.tableOfContents.isEmpty)
+
+        Button {
+          deferMenuActionPresentation { showingSearchSheet = true }
+        } label: {
+          Label(String(localized: "Search"), systemImage: AppIcon.search)
+        }
       }
-      .disabled(viewModel.tableOfContents.isEmpty)
 
       if !viewModel.incognito {
         Button {
@@ -22,20 +36,6 @@
         } label: {
           Label(String(localized: "Bookmarks"), systemImage: AppIcon.bookmark)
         }
-      }
-
-      Button {
-        deferMenuActionPresentation { showingSearchSheet = true }
-      } label: {
-        Label(String(localized: "Search in Book"), systemImage: AppIcon.search)
-      }
-
-      Divider()
-
-      Button {
-        deferMenuActionPresentation { showingThemeSheet = true }
-      } label: {
-        Label(String(localized: "Theme"), systemImage: "textformat")
       }
 
       Button {
