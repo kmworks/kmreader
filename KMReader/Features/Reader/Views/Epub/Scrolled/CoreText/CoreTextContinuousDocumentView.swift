@@ -3,22 +3,31 @@
   import YueduCoreText
 
   @MainActor
-  final class CoreTextContinuousDocumentView: UIView {
+  final class CoreTextContinuousDocumentView: CoreTextSelectableView {
     var document: BrowserScrollDocument? {
-      didSet { setNeedsDisplay() }
-    }
-
-    var searchRange: NSRange? {
       didSet { setNeedsDisplay() }
     }
 
     override func draw(_ rect: CGRect) {
       guard let document, let context = UIGraphicsGetCurrentContext() else { return }
-      document.items(in: rect).draw(in: context)
-      if let searchRange {
-        context.setFillColor(UIColor.systemYellow.withAlphaComponent(0.35).cgColor)
-        for highlight in document.displayList.selectionRects(for: searchRange) { context.fill(highlight) }
+      guard searchRange != nil || selectionRange != nil else {
+        document.items(in: rect).draw(in: context)
+        return
       }
+      let visibleItems = document.displayList.items.filter { item in
+        switch item {
+        case .text(let item): return item.rect.rawValue.intersects(rect)
+        case .fill(let item): return item.rect.rawValue.intersects(rect)
+        case .image(let item): return (item.tiling?.clip ?? item.rect.rawValue).intersects(rect)
+        }
+      }
+      CoreTextSelectionRenderer.draw(
+        DisplayList(items: visibleItems),
+        in: context,
+        bounds: rect,
+        searchRange: searchRange,
+        selectionRange: selectionRange
+      )
     }
   }
 #endif

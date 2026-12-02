@@ -7,6 +7,7 @@
     private weak var host: EpubPageViewController?
     private var configuration: EpubChapterConfiguration
     private let displayView = CoreTextDisplayListView()
+    private let selectionController = CoreTextTextSelectionController()
     private var sourceText = ""
     private var anchorOffsets: [String: Int] = [:]
     private var displayLists: [DisplayList] = []
@@ -27,6 +28,9 @@
     init(host: EpubPageViewController, configuration: EpubChapterConfiguration) {
       self.host = host
       self.configuration = configuration
+      selectionController.onActiveChange = { [weak host] active in
+        host?.rendererTextSelectionDidChangeActive(active)
+      }
     }
 
     deinit {
@@ -145,6 +149,7 @@
 
     private func installErrorPage(_ message: String) {
       guard let host, errorView == nil else { return }
+      selectionController.clearSelection()
       displayView.searchRange = nil
       sourceText = ""
       anchorOffsets = [:]
@@ -172,6 +177,7 @@
       displayLists = pages
       self.linkRegions = linkRegions
       isContentLoaded = true
+      bindSelection(pageIndex: host.currentSubPageIndex)
       host.rendererDidFinishPagination(pages.count)
       host.rendererStopLoading()
       finishSettleCompletions()
@@ -187,8 +193,21 @@
       guard displayLists.indices.contains(pageIndex) else { return }
       host.currentSubPageIndex = pageIndex
       displayView.displayList = displayLists[pageIndex]
+      bindSelection(pageIndex: pageIndex)
       displayView.layer.displayIfNeeded()
       displayView.alpha = 1
+    }
+
+    private func bindSelection(pageIndex: Int) {
+      guard isContentLoaded, errorView == nil, displayLists.indices.contains(pageIndex) else {
+        selectionController.clearSelection()
+        return
+      }
+      selectionController.bind(
+        contentView: displayView,
+        displayList: displayLists[pageIndex],
+        sourceText: sourceText
+      )
     }
 
     private func finishSettleCompletions() {
@@ -298,6 +317,44 @@
         rootURL: rootURL
       )
       completion(target)
+    }
+
+    var textSelectionHandlePans: [UIPanGestureRecognizer] {
+      selectionController.handlePanRecognizers
+    }
+
+    var isTextSelectionGestureActive: Bool {
+      selectionController.isGestureActive
+    }
+
+    func noteTextSelectionTouchBegan(at point: CGPoint, in hostView: UIView) {
+      selectionController.noteTouchBegan(at: displayView.convert(point, from: hostView))
+    }
+
+    func canBeginTextSelection(at point: CGPoint, in hostView: UIView) -> Bool {
+      guard isContentLoaded, errorView == nil else { return false }
+      return selectionController.canBeginSelection(at: displayView.convert(point, from: hostView))
+    }
+
+    func beginTextSelection(at point: CGPoint, in hostView: UIView) -> Bool {
+      guard isContentLoaded, errorView == nil else { return false }
+      return selectionController.beginSelection(at: displayView.convert(point, from: hostView))
+    }
+
+    func updateTextSelection(at point: CGPoint, in hostView: UIView) {
+      selectionController.updateLongPressSelection(at: displayView.convert(point, from: hostView))
+    }
+
+    func endTextSelectionGesture() {
+      selectionController.endLongPressSelection()
+    }
+
+    func handleTextSelectionTap(at point: CGPoint, in hostView: UIView) -> Bool {
+      selectionController.handleTap(at: displayView.convert(point, from: hostView))
+    }
+
+    func clearTextSelection() {
+      selectionController.clearSelection()
     }
 
     func prepareForSnapshot() {

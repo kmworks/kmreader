@@ -46,7 +46,7 @@ git log --oneline --decorate -n 20
 git tag --sort=-creatordate | head -20
 ```
 
-2. Generate `APP_STORE_CHANGELOG.txt` from the latest tag to `HEAD`. Read full commit bodies, not only subjects.
+2. Generate `APP_STORE_CHANGELOG.txt` from the latest tag to `HEAD` following `../changelog/SKILL.md`: read each commit's pull request summary via `gh`, falling back to full commit bodies only when a commit has no PR.
 3. Refresh `README.md` and `APP_STORE_DESCRIPTION.txt` from current important product capabilities, and align the KMReader landing page (`src/pages/reader/index.tsx` in the kmworks/website repo, committed there separately).
 4. Keep docs evergreen and concise. `APP_STORE_DESCRIPTION.txt` should be store-appropriate; the landing page should align with the same product priorities.
 5. Validate release copy:

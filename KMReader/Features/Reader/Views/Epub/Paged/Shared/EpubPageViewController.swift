@@ -59,6 +59,8 @@
     // size), so page-index-keyed snapshots cached by the coordinator go stale.
     var onRepagination: (() -> Void)?
     var runningLabelsProvider: (() -> EpubRunningLabels)?
+    var isTextSelectionHostActive: (() -> Bool)?
+    var onTextSelectionActiveChange: ((Bool) -> Void)?
 
     var chapterIndex: Int { configuration.chapterIndex }
     private(set) var layout: EpubPageLayout = .loading
@@ -114,6 +116,11 @@
       super.viewWillAppear(animated)
       // Pagination re-runs on size changes in viewDidLayoutSubviews; appearance
       // fires on every page turn.
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+      super.viewDidDisappear(animated)
+      if view.window == nil { clearTextSelection() }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -332,6 +339,7 @@
     }
 
     func scrollToPageIndex(_ pageIndex: Int, completion: (() -> Void)? = nil) {
+      if pageIndex != currentSubPageIndex { clearTextSelection() }
       rendererSetPendingPageIndex(pageIndex)
       currentSubPageIndex = pageIndex
       refreshRunningLabels()
@@ -345,6 +353,7 @@
     // Unlike scrollToPageIndex, the completion fires only after the target page has
     // painted, so transitions that sample the live view can start safely.
     func scrollToPageIndexAndSettle(_ pageIndex: Int, completion: @escaping () -> Void) {
+      if pageIndex != currentSubPageIndex { clearTextSelection() }
       rendererSetPendingPageIndex(pageIndex)
       currentSubPageIndex = pageIndex
       refreshRunningLabels()
@@ -363,7 +372,56 @@
       renderer.requestImageTarget(at: point, in: view, completion: completion)
     }
 
+    var textSelectionHandlePans: [UIPanGestureRecognizer] {
+      renderer?.textSelectionHandlePans ?? []
+    }
+
+    var isTextSelectionGestureActive: Bool {
+      renderer?.isTextSelectionGestureActive ?? false
+    }
+
+    private var canInteractWithTextSelection: Bool {
+      isContentLoaded && layout.isContent && (isTextSelectionHostActive?() ?? true)
+    }
+
+    func noteTextSelectionTouchBegan(at point: CGPoint) {
+      renderer?.noteTextSelectionTouchBegan(at: point, in: view)
+    }
+
+    func canBeginTextSelection(at point: CGPoint) -> Bool {
+      guard canInteractWithTextSelection, let renderer else { return false }
+      return renderer.canBeginTextSelection(at: point, in: view)
+    }
+
+    @discardableResult
+    func beginTextSelection(at point: CGPoint) -> Bool {
+      guard canInteractWithTextSelection, let renderer else { return false }
+      return renderer.beginTextSelection(at: point, in: view)
+    }
+
+    func updateTextSelection(at point: CGPoint) {
+      renderer?.updateTextSelection(at: point, in: view)
+    }
+
+    func endTextSelectionGesture() {
+      renderer?.endTextSelectionGesture()
+    }
+
+    func handleTextSelectionTap(at point: CGPoint) -> Bool {
+      guard let renderer else { return false }
+      return renderer.handleTextSelectionTap(at: point, in: view)
+    }
+
+    func clearTextSelection() {
+      renderer?.clearTextSelection()
+    }
+
+    func rendererTextSelectionDidChangeActive(_ active: Bool) {
+      onTextSelectionActiveChange?(active)
+    }
+
     func rendererWillPaginate() {
+      clearTextSelection()
       layout = .loading
     }
 
@@ -376,6 +434,7 @@
     }
 
     func rendererDidFail() {
+      clearTextSelection()
       layout = .failed
       totalPagesInChapter = 1
       currentSubPageIndex = 0

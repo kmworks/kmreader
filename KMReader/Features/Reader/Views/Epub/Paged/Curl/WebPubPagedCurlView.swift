@@ -325,6 +325,20 @@
           self.currentPageIndex = pageIndex
           self.parent.viewModel.commitPosition(landing)
         }
+        if parent.renderingEngine == .coreText {
+          controller.isTextSelectionHostActive = { [weak self, weak controller] in
+            guard let self, let controller else { return false }
+            return self.currentChapterController === controller && self.turnSession == nil && !self.isAnimating
+          }
+          controller.onTextSelectionActiveChange = { [weak self] active in
+            if active { self?.parent.viewModel.setControlsVisible(false) }
+          }
+          for pan in pageViewController?.gestureRecognizers.compactMap({ $0 as? UIPanGestureRecognizer }) ?? [] {
+            for handlePan in controller.textSelectionHandlePans {
+              pan.require(toFail: handlePan)
+            }
+          }
+        }
       }
 
       private func reconfigureHost(_ controller: EpubPageViewController) {
@@ -713,6 +727,7 @@
       }
 
       func performProgrammaticTurn(chapterIndex: Int, pageIndex: Int, in pageVC: UIPageViewController) {
+        currentChapterController?.clearTextSelection()
         let pageCount = parent.viewModel.chapterPageCount(at: chapterIndex) ?? 1
         let isLastPageRequest = pageIndex < 0
         let normalizedPageIndex =
@@ -982,6 +997,7 @@
         willTransitionTo pendingViewControllers: [UIViewController]
       ) {
         guard !pendingViewControllers.isEmpty else { return }
+        currentChapterController?.clearTextSelection()
         isAnimating = true
         for controller in pendingViewControllers {
           if let backside = controller as? PageCurlBacksideViewController {
@@ -1029,10 +1045,10 @@
 
       @objc func handleTap(_ recognizer: WebPubTapGestureRecognizer) {
         guard !isAnimating else { return }
-        if let current = currentChapterController,
-          current.handleLinkTap(at: recognizer.location(in: current.view))
-        {
-          return
+        if let current = currentChapterController {
+          let point = current.view.convert(recognizer.location(in: recognizer.view), from: recognizer.view)
+          if current.handleTextSelectionTap(at: point) { return }
+          if current.handleLinkTap(at: point) { return }
         }
         let location = recognizer.location(in: recognizer.view)
         let size = recognizer.view?.bounds.size ?? .zero
@@ -1064,9 +1080,31 @@
       }
 
       @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began, !isAnimating, let target = prefetchedImageTarget else { return }
-        HapticFeedback.light()
-        parent.viewModel.presentImageViewer(target)
+        guard parent.renderingEngine == .coreText else {
+          guard recognizer.state == .began, !isAnimating, let target = prefetchedImageTarget else { return }
+          HapticFeedback.light()
+          parent.viewModel.presentImageViewer(target)
+          return
+        }
+        guard let current = currentChapterController, let containerView = recognizer.view else { return }
+        let point = current.view.convert(recognizer.location(in: containerView), from: containerView)
+        switch recognizer.state {
+        case .began:
+          guard !isAnimating else { return }
+          if let target = prefetchedImageTarget {
+            current.clearTextSelection()
+            HapticFeedback.light()
+            parent.viewModel.presentImageViewer(target)
+          } else {
+            current.beginTextSelection(at: point)
+          }
+        case .changed:
+          current.updateTextSelection(at: point)
+        case .ended, .cancelled, .failed:
+          current.endTextSelectionGesture()
+        default:
+          break
+        }
       }
 
       private func tapReadingDirection() -> ReadingDirection {
@@ -1094,6 +1132,7 @@
       @objc func handleInternalPanState(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
         case .began:
+          currentChapterController?.clearTextSelection()
           parent.viewModel.setControlsVisible(false)
         case .ended, .cancelled, .failed:
           // A dataSource prefetch that never became a curl leaves a session behind.
@@ -1115,8 +1154,16 @@
         if gestureRecognizer === tapGestureRecognizer {
           return true
         }
+        if current.isTextSelectionGestureActive { return false }
+
         if gestureRecognizer === longPressGestureRecognizer {
-          return !isAnimating && prefetchedImageTarget != nil
+          guard !isAnimating else { return false }
+          if prefetchedImageTarget != nil { return true }
+          guard parent.renderingEngine == .coreText, let containerView = gestureRecognizer.view else {
+            return false
+          }
+          let point = current.view.convert(gestureRecognizer.location(in: containerView), from: containerView)
+          return current.canBeginTextSelection(at: point)
         }
 
         // Check if this is UIPageViewController's internal gesture
@@ -1210,6 +1257,9 @@
       func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if let view = touch.view, view is UIControl {
           return false
+        }
+        if gestureRecognizer === longPressGestureRecognizer, let current = currentChapterController {
+          current.noteTextSelectionTouchBegan(at: touch.location(in: current.view))
         }
         return true
       }

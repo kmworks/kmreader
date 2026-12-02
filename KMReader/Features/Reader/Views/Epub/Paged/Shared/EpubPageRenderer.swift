@@ -21,6 +21,15 @@
     func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void)
     func handleLinkTap(at point: CGPoint, in hostView: UIView) -> Bool
     func requestImageTarget(at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void)
+    var textSelectionHandlePans: [UIPanGestureRecognizer] { get }
+    var isTextSelectionGestureActive: Bool { get }
+    func noteTextSelectionTouchBegan(at point: CGPoint, in hostView: UIView)
+    func canBeginTextSelection(at point: CGPoint, in hostView: UIView) -> Bool
+    func beginTextSelection(at point: CGPoint, in hostView: UIView) -> Bool
+    func updateTextSelection(at point: CGPoint, in hostView: UIView)
+    func endTextSelectionGesture()
+    func handleTextSelectionTap(at point: CGPoint, in hostView: UIView) -> Bool
+    func clearTextSelection()
     func prepareForSnapshot()
   }
 
@@ -34,5 +43,15 @@
     ) {
       completion(nil)
     }
+
+    var textSelectionHandlePans: [UIPanGestureRecognizer] { [] }
+    var isTextSelectionGestureActive: Bool { false }
+    func noteTextSelectionTouchBegan(at point: CGPoint, in hostView: UIView) {}
+    func canBeginTextSelection(at point: CGPoint, in hostView: UIView) -> Bool { false }
+    func beginTextSelection(at point: CGPoint, in hostView: UIView) -> Bool { false }
+    func updateTextSelection(at point: CGPoint, in hostView: UIView) {}
+    func endTextSelectionGesture() {}
+    func handleTextSelectionTap(at point: CGPoint, in hostView: UIView) -> Bool { false }
+    func clearTextSelection() {}
   }
 #endif
