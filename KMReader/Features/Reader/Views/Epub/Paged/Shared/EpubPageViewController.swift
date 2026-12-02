@@ -58,6 +58,7 @@
     // Fires when pagination re-runs on changed geometry (appearance or viewport
     // size), so page-index-keyed snapshots cached by the coordinator go stale.
     var onRepagination: (() -> Void)?
+    var runningLabelsProvider: (() -> EpubRunningLabels)?
 
     var chapterIndex: Int { configuration.chapterIndex }
     private(set) var layout: EpubPageLayout = .loading
@@ -67,6 +68,7 @@
 
     private var loadingIndicator: UIActivityIndicatorView?
     private var containerView: UIView?
+    private var runningLabelsView: EpubRunningLabelsView?
     private var containerConstraints:
       (
         top: NSLayoutConstraint, leading: NSLayoutConstraint,
@@ -183,6 +185,7 @@
       }
 
       applyTheme()
+      refreshRunningLabels()
       if shouldReload || (appearanceChanged && renderer?.reloadsOnAppearanceChange == true) {
         loadContentIfNeeded(force: true)
       } else if appearanceChanged {
@@ -198,11 +201,13 @@
       applyPagination(scrollToPage: currentSubPageIndex)
     }
 
+    // Vertical safe areas are reserved by the chrome heights in containerInsets;
+    // useSafeArea only governs horizontal notch avoidance on iPhone.
     private var topAnchor: NSLayoutYAxisAnchor {
-      configuration.useSafeArea ? view.safeAreaLayoutGuide.topAnchor : view.topAnchor
+      view.topAnchor
     }
     private var bottomAnchor: NSLayoutYAxisAnchor {
-      configuration.useSafeArea ? view.safeAreaLayoutGuide.bottomAnchor : view.bottomAnchor
+      view.bottomAnchor
     }
     private var leadingAnchor: NSLayoutXAxisAnchor {
       configuration.useSafeArea ? view.safeAreaLayoutGuide.leadingAnchor : view.leadingAnchor
@@ -282,6 +287,15 @@
       }
       renderer.install(in: container)
       self.renderer = renderer
+
+      runningLabelsView = EpubRunningLabelsView.install(in: view, container: container)
+      refreshRunningLabels()
+    }
+
+    func refreshRunningLabels() {
+      runningLabelsView?.apply(
+        runningLabelsProvider?() ?? .hidden(tintColor: configuration.theme.uiColorText)
+      )
     }
 
     private func applyTheme() {
@@ -320,6 +334,7 @@
     func scrollToPageIndex(_ pageIndex: Int, completion: (() -> Void)? = nil) {
       rendererSetPendingPageIndex(pageIndex)
       currentSubPageIndex = pageIndex
+      refreshRunningLabels()
       if isContentLoaded {
         scrollToPage(pageIndex, completion: completion)
       } else {
@@ -332,6 +347,7 @@
     func scrollToPageIndexAndSettle(_ pageIndex: Int, completion: @escaping () -> Void) {
       rendererSetPendingPageIndex(pageIndex)
       currentSubPageIndex = pageIndex
+      refreshRunningLabels()
       renderer?.scrollToPageAndSettle(pageIndex, completion: completion)
     }
 
@@ -363,6 +379,7 @@
       layout = .failed
       totalPagesInChapter = 1
       currentSubPageIndex = 0
+      refreshRunningLabels()
       onChapterLoadFailed?()
       reportLanding()
       onPaginationReady?()
@@ -381,6 +398,7 @@
           self.renderer?.layoutGeneration == generation
         else { return }
         self.currentSubPageIndex = pageIndex
+        self.refreshRunningLabels()
         self.reportLanding()
         self.applyPendingAnchor()
         self.onPaginationReady?()
@@ -408,6 +426,7 @@
       guard isNavigationCurrent, page >= 0, page < totalPagesInChapter else { return }
       currentSubPageIndex = page
       destination = .page(page)
+      refreshRunningLabels()
       reportLanding(resolvedAnchor: anchor, anchorWasFound: anchorWasFound)
     }
 

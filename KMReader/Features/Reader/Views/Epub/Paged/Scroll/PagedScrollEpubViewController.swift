@@ -79,9 +79,10 @@
       )?
 
     private var loadingIndicator: UIActivityIndicatorView?
+    private var runningLabelsView: EpubRunningLabelsView?
 
     // Tap gesture handling
-    var onCenterTap: (() -> Void)?
+    let viewModel: EpubReaderViewModel
     var onEndReached: (() -> Void)?
     private var tapGestureRecognizer: UITapGestureRecognizer?
     private var longPressGestureRecognizer: UILongPressGestureRecognizer?
@@ -95,6 +96,7 @@
     private let boundaryResistanceFactor: CGFloat = 0.35
 
     init(
+      viewModel: EpubReaderViewModel,
       chapterURL: URL?,
       chapterMediaType: String?,
       rootURL: URL?,
@@ -128,6 +130,7 @@
       self.pendingDestination = destination
       self.totalChapters = totalChapters
       self.useSafeArea = useSafeArea
+      self.viewModel = viewModel
       super.init(nibName: nil, bundle: nil)
     }
 
@@ -152,11 +155,13 @@
       NotificationCenter.default.removeObserver(self)
     }
 
+    // Vertical safe areas are reserved by the chrome heights in containerInsets;
+    // useSafeArea only governs horizontal notch avoidance on iPhone.
     private var topAnchor: NSLayoutYAxisAnchor {
-      useSafeArea ? view.safeAreaLayoutGuide.topAnchor : view.topAnchor
+      view.topAnchor
     }
     private var bottomAnchor: NSLayoutYAxisAnchor {
-      useSafeArea ? view.safeAreaLayoutGuide.bottomAnchor : view.bottomAnchor
+      view.bottomAnchor
     }
     private var leadingAnchor: NSLayoutXAxisAnchor {
       useSafeArea ? view.safeAreaLayoutGuide.leadingAnchor : view.leadingAnchor
@@ -191,6 +196,9 @@
       containerConstraints = (top, leading, trailing, bottom)
       NSLayoutConstraint.activate([top, leading, trailing, bottom])
       containerView = container
+
+      runningLabelsView = EpubRunningLabelsView.install(in: view, container: container)
+      refreshRunningLabels()
 
       applyContainerInsets()
 
@@ -294,14 +302,11 @@
       )
 
       recognizer.performIfNotLink { [weak self] in
-        guard let self else { return }
-        switch action {
-        case .previous:
-          self.scrollToPreviousPage()
-        case .next:
+        guard let self, let step = self.viewModel.pageTurnStep(for: action) else { return }
+        if step > 0 {
           self.scrollToNextPage()
-        case .toggleControls:
-          self.onCenterTap?()
+        } else {
+          self.scrollToPreviousPage()
         }
       }
     }
@@ -321,6 +326,7 @@
 
       switch gesture.state {
       case .began:
+        viewModel.setControlsVisible(false)
         interactivePanStartOffsetX =
           paginationLayout.usesReverseScrollLeft
           ? CGFloat(currentSubPageIndex) * pageWidth
@@ -563,6 +569,7 @@
       }
 
       applyTheme()
+      refreshRunningLabels()
       if shouldReload || appearanceChanged {
         refreshDocumentStartUserScript()
       }
@@ -746,7 +753,19 @@
         ))
     }
 
+    private func refreshRunningLabels() {
+      runningLabelsView?.apply(
+        viewModel.runningLabels(
+          chapterIndex: chapterIndex,
+          pageIndex: currentSubPageIndex,
+          pageCount: totalPagesInChapter,
+          isContent: isContentLoaded
+        )
+      )
+    }
+
     private func reportCurrentPosition(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
+      refreshRunningLabels()
       onPageDidChange?(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
@@ -864,6 +883,7 @@
         }
         if totalPagesInChapter != normalizedTotal {
           totalPagesInChapter = normalizedTotal
+          refreshRunningLabels()
           onPageCountReady?(chapterIndex, normalizedTotal, paginationNavigationID)
         }
       } else if type == "writingModeMismatch" {
@@ -903,6 +923,10 @@
     }
 
     // MARK: - UIScrollViewDelegate
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      viewModel.setControlsVisible(false)
+    }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
       updateCurrentPageFromScroll()

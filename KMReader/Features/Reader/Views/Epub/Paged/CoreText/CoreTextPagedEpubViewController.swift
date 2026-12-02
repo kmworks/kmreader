@@ -11,7 +11,6 @@
     private var preferences: EpubThemePreferences
     private var colorScheme: ColorScheme
     private var animatePageTransitions: Bool
-    private var onCenterTap: () -> Void
     private var onEndReached: () -> Void
     private var tapZoneMode: TapZoneMode
     private var tapZoneInversionMode: TapZoneInversionMode
@@ -36,13 +35,18 @@
     private var restoreProgression: Double?
     private var isContentReady = false
     private var lastLayoutSize: CGSize = .zero
+    private var runningLabelsView: EpubRunningLabelsView?
+    private var containerConstraints:
+      (
+        top: NSLayoutConstraint, leading: NSLayoutConstraint,
+        trailing: NSLayoutConstraint, bottom: NSLayoutConstraint
+      )?
 
     init(
       viewModel: EpubReaderViewModel,
       preferences: EpubThemePreferences,
       colorScheme: ColorScheme,
       animatePageTransitions: Bool,
-      onCenterTap: @escaping () -> Void,
       onEndReached: @escaping () -> Void,
       tapZoneMode: TapZoneMode,
       tapZoneInversionMode: TapZoneInversionMode
@@ -51,7 +55,6 @@
       self.preferences = preferences
       self.colorScheme = colorScheme
       self.animatePageTransitions = animatePageTransitions
-      self.onCenterTap = onCenterTap
       self.onEndReached = onEndReached
       self.tapZoneMode = tapZoneMode
       self.tapZoneInversionMode = tapZoneInversionMode
@@ -111,7 +114,6 @@
       preferences: EpubThemePreferences,
       colorScheme: ColorScheme,
       animatePageTransitions: Bool,
-      onCenterTap: @escaping () -> Void,
       onEndReached: @escaping () -> Void,
       tapZoneMode: TapZoneMode,
       tapZoneInversionMode: TapZoneInversionMode
@@ -123,12 +125,13 @@
       self.preferences = preferences
       self.colorScheme = colorScheme
       self.animatePageTransitions = animatePageTransitions
-      self.onCenterTap = onCenterTap
       self.onEndReached = onEndReached
       self.tapZoneMode = tapZoneMode
       self.tapZoneInversionMode = tapZoneInversionMode
 
       view.backgroundColor = theme.uiColorBackground
+      applyContainerInsets()
+      refreshRunningLabels()
 
       let shouldLoadContent =
         !isContentReady && layoutTask == nil && !viewModel.isLoading && viewModel.hasContent
@@ -140,12 +143,14 @@
       }
     }
 
+    // Vertical safe areas are reserved by the chrome heights in containerInsets;
+    // useSafeArea only governs horizontal notch avoidance on iPhone.
     private var topAnchor: NSLayoutYAxisAnchor {
-      viewModel.useSafeArea ? view.safeAreaLayoutGuide.topAnchor : view.topAnchor
+      view.topAnchor
     }
 
     private var bottomAnchor: NSLayoutYAxisAnchor {
-      viewModel.useSafeArea ? view.safeAreaLayoutGuide.bottomAnchor : view.bottomAnchor
+      view.bottomAnchor
     }
 
     private var leadingAnchor: NSLayoutXAxisAnchor {
@@ -168,13 +173,19 @@
       view.addSubview(pageViewController.view)
       pageViewController.view.translatesAutoresizingMaskIntoConstraints = false
       let containerInsets = viewModel.containerInsetsForLabels().uiEdgeInsets
-      NSLayoutConstraint.activate([
-        pageViewController.view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: containerInsets.left),
-        trailingAnchor.constraint(equalTo: pageViewController.view.trailingAnchor, constant: containerInsets.right),
-        pageViewController.view.topAnchor.constraint(equalTo: topAnchor, constant: containerInsets.top),
-        bottomAnchor.constraint(equalTo: pageViewController.view.bottomAnchor, constant: containerInsets.bottom),
-      ])
+      let top = pageViewController.view.topAnchor.constraint(equalTo: topAnchor, constant: containerInsets.top)
+      let leading = pageViewController.view.leadingAnchor.constraint(
+        equalTo: leadingAnchor, constant: containerInsets.left)
+      let trailing = trailingAnchor.constraint(
+        equalTo: pageViewController.view.trailingAnchor, constant: containerInsets.right)
+      let bottom = bottomAnchor.constraint(
+        equalTo: pageViewController.view.bottomAnchor, constant: containerInsets.bottom)
+      containerConstraints = (top, leading, trailing, bottom)
+      NSLayoutConstraint.activate([top, leading, trailing, bottom])
       pageViewController.didMove(toParent: self)
+
+      runningLabelsView = EpubRunningLabelsView.install(in: view, container: pageViewController.view)
+      refreshRunningLabels()
       if let scrollView = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
         scrollView.delegate = self
       }
@@ -189,6 +200,16 @@
         indicator.centerYAnchor.constraint(equalTo: view.centerYAnchor),
       ])
       loadingIndicator = indicator
+    }
+
+    private func applyContainerInsets() {
+      guard let containerConstraints, isViewLoaded else { return }
+      let insets = viewModel.containerInsetsForLabels().uiEdgeInsets
+      containerConstraints.top.constant = insets.top
+      containerConstraints.leading.constant = insets.left
+      containerConstraints.trailing.constant = insets.right
+      containerConstraints.bottom.constant = insets.bottom
+      view.layoutIfNeeded()
     }
 
     private func setupGestures() {
@@ -224,10 +245,22 @@
       )
     }
 
+    private func refreshRunningLabels() {
+      runningLabelsView?.apply(
+        viewModel.runningLabels(
+          chapterIndex: currentChapterIndex,
+          pageIndex: currentPageIndex,
+          pageCount: displayedPageCount,
+          isContent: isContentReady && !chapterLoadFailed
+        )
+      )
+    }
+
     private func showLoading() {
       isContentReady = false
       pageViewController.view.alpha = 0.05
       loadingIndicator?.startAnimating()
+      refreshRunningLabels()
     }
 
     private func showChapterError(_ error: Error) {
@@ -239,6 +272,7 @@
       displayLists = []
       linkRegions = []
       viewModel.markChapterLoadFailed(currentChapterIndex)
+      refreshRunningLabels()
       pageViewController.dataSource = self
       let controller = CoreTextErrorPageViewController(message: message, theme: theme)
       pageViewController.setViewControllers([controller], direction: .forward, animated: false)
@@ -423,6 +457,7 @@
       guard navigationID == viewModel.navigationID else { return }
       pendingPageCommitIndex = nil
       currentPageIndex = pageIndex
+      refreshRunningLabels()
       if notify {
         let pendingAnchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor
         let resolvedPage = pendingAnchor.flatMap { anchor -> Int? in
@@ -474,14 +509,8 @@
         tapZoneInversionMode: tapZoneInversionMode,
         readingDirection: readingDirection
       )
-      switch action {
-      case .previous:
-        navigateStep(offset: -1)
-      case .next:
-        navigateStep(offset: 1)
-      case .toggleControls:
-        onCenterTap()
-      }
+      guard let step = viewModel.pageTurnStep(for: action) else { return }
+      navigateStep(offset: step)
     }
 
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
@@ -516,6 +545,10 @@
       } else if offset > 0 {
         onEndReached()
       }
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      viewModel.setControlsVisible(false)
     }
 
     func scrollViewWillEndDragging(

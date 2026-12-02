@@ -66,6 +66,7 @@
       controller.navigationIsCurrent = { [weak viewModel] navigationID in
         viewModel?.navigationID == navigationID
       }
+      controller.runningLabelsProvider = runningLabelsProvider(for: controller)
       controller.prepareNavigation(
         viewModel.navigationRequest.flatMap { $0.chapterIndex == chapterIndex ? $0 : nil }
           ?? EpubNavigationRequest(
@@ -86,6 +87,9 @@
     }
 
     func reconfigure(_ controller: EpubPageViewController) {
+      if controller.runningLabelsProvider == nil {
+        controller.runningLabelsProvider = runningLabelsProvider(for: controller)
+      }
       let chapterIndex = controller.chapterIndex
       let containerInsets = viewModel.containerInsetsForLabels().uiEdgeInsets
       let theme = preferences.resolvedTheme(for: colorScheme)
@@ -129,6 +133,18 @@
               id: viewModel.navigationID, chapterIndex: chapterIndex,
               destination: .page(controller.currentSubPageIndex)
             )
+        )
+      }
+    }
+
+    private func runningLabelsProvider(for controller: EpubPageViewController) -> () -> EpubRunningLabels {
+      { [weak viewModel, weak controller] in
+        guard let viewModel, let controller else { return .hidden(tintColor: .secondaryLabel) }
+        return viewModel.runningLabels(
+          chapterIndex: controller.chapterIndex,
+          pageIndex: controller.currentSubPageIndex,
+          pageCount: controller.totalPagesInChapter,
+          isContent: controller.layout.isContent
         )
       }
     }

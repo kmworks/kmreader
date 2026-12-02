@@ -9,12 +9,26 @@
   extension EpubReaderBottomBar {
     @ViewBuilder
     func menuContent() -> some View {
-      Button {
-        deferMenuActionPresentation { showingChapterSheet = true }
-      } label: {
-        Label(String(localized: "Contents"), systemImage: "list.bullet")
+      ControlGroup {
+        Button {
+          deferMenuActionPresentation { showingThemeSheet = true }
+        } label: {
+          Label(String(localized: "Theme"), systemImage: "textformat")
+        }
+
+        Button {
+          deferMenuActionPresentation { showingChapterSheet = true }
+        } label: {
+          Label(String(localized: "Contents"), systemImage: "list.bullet")
+        }
+        .disabled(viewModel.tableOfContents.isEmpty)
+
+        Button {
+          deferMenuActionPresentation { showingSearchSheet = true }
+        } label: {
+          Label(String(localized: "Search"), systemImage: AppIcon.search)
+        }
       }
-      .disabled(viewModel.tableOfContents.isEmpty)
 
       if !viewModel.incognito {
         Button {
@@ -25,29 +39,15 @@
       }
 
       Button {
-        deferMenuActionPresentation { showingSearchSheet = true }
+        deferMenuActionPresentation { showingDetailSheet = true }
       } label: {
-        Label(String(localized: "Search in Book"), systemImage: AppIcon.search)
-      }
-
-      Divider()
-
-      Button {
-        deferMenuActionPresentation { showingThemeSheet = true }
-      } label: {
-        Label(String(localized: "Theme"), systemImage: "textformat")
+        Label(String(localized: "Book Info"), systemImage: AppIcon.details)
       }
 
       Button {
         deferMenuActionPresentation { showingSettingsSheet = true }
       } label: {
         Label(String(localized: "Settings"), systemImage: AppIcon.settings)
-      }
-
-      Button {
-        deferMenuActionPresentation { showingDetailSheet = true }
-      } label: {
-        Label(String(localized: "Book Info"), systemImage: AppIcon.details)
       }
     }
   }

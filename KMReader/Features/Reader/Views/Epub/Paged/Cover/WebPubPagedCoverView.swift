@@ -13,7 +13,6 @@
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
     let animateTapTurns: Bool
-    let onCenterTap: () -> Void
     let onEndReached: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -340,6 +339,7 @@
         controller.view.frame = container.view.bounds
         controller.view.isHidden = false
         controller.view.layer.zPosition = 1
+        configureSlot(controller.view, isFront: true)
         if controller.currentSubPageIndex != subPageIndex,
           parent.viewModel.navigationRequest?.destination.requiresFullExtent != true
         {
@@ -421,8 +421,14 @@
         // so neighbors stay compositing underneath the opaque current page.
         host.view.isHidden = false
         host.view.layer.zPosition = 0
+        configureSlot(host.view, isFront: false)
         host.loadViewIfNeeded()
         host.forceEnsureContentLoaded()
+      }
+
+      private func configureSlot(_ view: UIView, isFront: Bool) {
+        view.isUserInteractionEnabled = isFront
+        view.accessibilityElementsHidden = !isFront
       }
 
       private func addChildController(_ child: EpubPageViewController, to parent: UIViewController) {
@@ -476,7 +482,16 @@
         let isForward =
           chapterIndex > currentChapterIndex
           || (chapterIndex == currentChapterIndex && subPageIndex > currentPageIndex)
+        // Semantic destinations stay pending across re-layouts until an
+        // explicit page turn replaces them; programmatic turns skip
+        // reconfigureHosts' prepareNavigation while animating.
+        let retainsSemanticDestination =
+          parent.viewModel.navigationRequest?.chapterIndex == chapterIndex
+          && parent.viewModel.navigationRequest?.destination.requiresFullExtent == true
         if chapterIndex == current.chapterIndex {
+          if !retainsSemanticDestination {
+            current.prepareInteractiveDestination(.page(subPageIndex))
+          }
           return TurnTarget(
             host: current,
             chapterIndex: chapterIndex,
@@ -501,7 +516,7 @@
               preferLastPageOnReady: preferLastPageOnReady
             )
         else { return nil }
-        if parent.viewModel.navigationRequest?.chapterIndex != chapterIndex {
+        if !retainsSemanticDestination {
           host.prepareInteractiveDestination(preferLastPageOnReady ? .lastPage : .page(subPageIndex))
         }
         if host.currentSubPageIndex != subPageIndex, !host.destination.requiresFullExtent {
@@ -587,8 +602,10 @@
             addChildController(target.host, to: container)
             target.host.view.frame = container.view.bounds
             target.host.view.layer.zPosition = 1
+            configureSlot(target.host.view, isFront: true)
             current.view.isHidden = true
             current.view.layer.zPosition = 0
+            configureSlot(current.view, isFront: false)
           } else {
             if isInteractive || parent.viewModel.navigationRequest?.destination.requiresFullExtent != true {
               current.scrollToPageIndex(target.subPageIndex)
@@ -603,11 +620,13 @@
             addChildController(target.host, to: container)
             current.view.isHidden = true
             current.view.layer.zPosition = 0
+            configureSlot(current.view, isFront: false)
           } else {
             current.scrollToPageIndex(target.subPageIndex)
           }
           target.host.view.frame = container.view.bounds.offsetBy(dx: -backwardDragSign * width, dy: 0)
           target.host.view.layer.zPosition = 2
+          configureSlot(target.host.view, isFront: true)
           updateShadow(for: target.host.view, isElevated: true, offset: -backwardDragSign * width)
         }
 
@@ -721,6 +740,7 @@
               current.view.frame = container.view.bounds
               current.view.isHidden = false
               current.view.layer.zPosition = 1
+              self.configureSlot(current.view, isFront: true)
               self.updateShadow(for: current.view, isElevated: true, offset: 0)
             }
             overlay.removeFromSuperview()
@@ -733,6 +753,7 @@
             if target.host === nextController || target.host === previousController {
               target.host.view.layer.zPosition = 0
               target.host.view.frame = container.view.bounds
+              self.configureSlot(target.host.view, isFront: false)
             } else {
               removeChildController(target.host, from: container)
             }
@@ -753,6 +774,7 @@
         current.view.frame = container.view.bounds
         current.view.isHidden = false
         current.view.layer.zPosition = 1
+        configureSlot(current.view, isFront: true)
         updateShadow(for: current.view, isElevated: true, offset: 0)
       }
 
@@ -812,6 +834,8 @@
         guard let view = recognizer.view else { return }
 
         switch recognizer.state {
+        case .began:
+          parent.viewModel.setControlsVisible(false)
         case .changed:
           let translation = recognizer.translation(in: view)
           handlePanChanged(translation: translation, viewWidth: view.bounds.width)
@@ -1016,18 +1040,15 @@
         )
 
         recognizer.performIfNotLink { [weak self] in
-          guard let self else { return }
-          switch action {
-          case .previous:
-            self.parent.viewModel.goToPreviousPage()
-          case .next:
+          guard let self, let step = self.parent.viewModel.pageTurnStep(for: action) else { return }
+          if step > 0 {
             if self.isAtLastPage() {
               self.parent.onEndReached()
             } else {
               self.parent.viewModel.goToNextPage()
             }
-          case .toggleControls:
-            self.parent.onCenterTap()
+          } else {
+            self.parent.viewModel.goToPreviousPage()
           }
         }
       }

@@ -15,7 +15,6 @@
     let colorScheme: ColorScheme
     let tapScrollPercentage: Double
     let animateTapTurns: Bool
-    let onCenterTap: () -> Void
     let onEndReached: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -36,6 +35,7 @@
       )
 
       let vc = ScrolledEpubViewController(
+        viewModel: viewModel,
         chapterURL: viewModel.chapterURL(at: chapterIndex),
         chapterMediaType: viewModel.chapterMediaType(at: chapterIndex),
         rootURL: viewModel.resourceRootURL,
@@ -55,7 +55,6 @@
         useSafeArea: viewModel.useSafeArea
       )
 
-      vc.onCenterTap = onCenterTap
       vc.onEndReached = onEndReached
       vc.onChapterNavigationNeeded = { [weak viewModel] targetChapterIndex in
         guard let viewModel = viewModel else { return }

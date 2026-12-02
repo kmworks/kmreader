@@ -6,16 +6,13 @@
 #if os(iOS)
   import SwiftUI
 
-  /// Persistent bottom bar in the reader's `VStack`. The corner buttons,
-  /// progress scrubber, and reading footer labels all stay mounted in one
+  /// Persistent controls bar floating above the reader's full-bleed page
+  /// surface. The corner buttons and progress scrubber stay mounted in one
   /// bottom-aligned `ZStack` and swap via opacity, keeping the bar height —
   /// and therefore the EPUB pagination viewport — constant by construction.
   struct EpubReaderBottomBar: View {
     let viewModel: EpubReaderViewModel
     let theme: ReaderTheme
-    let flowStyle: EpubFlowStyle
-    let overlayPreferences: EpubOverlayPreferences
-    let bookTitle: String?
     let bottomInset: CGFloat
     let showsControls: Bool
 
@@ -47,18 +44,6 @@
         .allowsHitTesting(showsControls)
         .accessibilityHidden(!showsControls)
 
-        EpubReadingFooterLabels(
-          viewModel: viewModel,
-          theme: theme,
-          flowStyle: flowStyle,
-          overlayPreferences: overlayPreferences,
-          bookTitle: bookTitle
-        )
-        .padding(.bottom, Self.centerLabelLift)
-        .opacity(showsControls ? 0 : 1)
-        .offset(y: showsControls ? -8 : 0)
-        .accessibilityHidden(showsControls)
-
         HStack {
           returnButton
           Spacer(minLength: 0)
@@ -71,7 +56,7 @@
       }
       .padding(.horizontal, Self.horizontalPadding)
       .padding(.bottom, max(8, bottomInset - 4))
-      .background(theme.backgroundColor)
+      .background(showsControls ? theme.backgroundColor : Color.clear)
       .animation(.appCurve(0.24), value: showsControls)
       .animation(.appCurve(0.2), value: isScrubbing)
     }
@@ -105,6 +90,9 @@
       }
       .menuStyle(.button)
       .menuIndicator(.hidden)
+      // Keep ControlGroup on top and list rows in declared order when the
+      // bottom-anchored menu opens upward (the default .automatic reverses it).
+      .menuOrder(.fixed)
       .controlSize(.regular)
       .buttonBorderShape(.circle)
       .readerControlButtonStyle()

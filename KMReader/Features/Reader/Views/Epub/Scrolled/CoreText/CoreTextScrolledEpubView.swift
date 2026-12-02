@@ -9,7 +9,6 @@
     let colorScheme: ColorScheme
     let tapScrollPercentage: Double
     let animateTapTurns: Bool
-    let onCenterTap: () -> Void
     let onEndReached: () -> Void
 
     @AppStorage("epubTapZoneMode") private var tapZoneMode: TapZoneMode = AppConfig.epubTapZoneMode
@@ -23,7 +22,6 @@
         colorScheme: colorScheme,
         tapScrollPercentage: tapScrollPercentage,
         animateTapTurns: animateTapTurns,
-        onCenterTap: onCenterTap,
         onEndReached: onEndReached,
         tapZoneMode: tapZoneMode,
         tapZoneInversionMode: tapZoneInversionMode
@@ -36,7 +34,6 @@
         colorScheme: colorScheme,
         tapScrollPercentage: tapScrollPercentage,
         animateTapTurns: animateTapTurns,
-        onCenterTap: onCenterTap,
         onEndReached: onEndReached,
         tapZoneMode: tapZoneMode,
         tapZoneInversionMode: tapZoneInversionMode

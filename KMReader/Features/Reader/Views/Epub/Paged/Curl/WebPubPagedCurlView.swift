@@ -15,7 +15,6 @@
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
     let animateTapTurns: Bool
-    let onCenterTap: () -> Void
     let onEndReached: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -378,6 +377,7 @@
         let shell = CurlPageShellViewController()
         shell.view.frame = frontShell.view.bounds
         shell.view.isUserInteractionEnabled = false
+        shell.view.accessibilityElementsHidden = true
         shell.adopt(controller)
         frontShell.addChild(shell)
         frontShell.view.insertSubview(shell.view, at: 0)
@@ -482,7 +482,17 @@
         isForward: Bool
       ) -> TurnTarget? {
         guard let current = currentChapterController else { return nil }
+        // Semantic destinations (fraction/last-page/anchor) stay pending across
+        // re-layouts until an explicit page turn replaces them. Programmatic
+        // turns skip reconfigureHosts' prepareNavigation while animating, so
+        // prepare the host here or a stale fraction snaps the page back.
+        let retainsSemanticDestination =
+          parent.viewModel.navigationRequest?.chapterIndex == chapterIndex
+          && parent.viewModel.navigationRequest?.destination.requiresFullExtent == true
         if chapterIndex == current.chapterIndex {
+          if !retainsSemanticDestination {
+            current.prepareInteractiveDestination(.page(subPageIndex))
+          }
           return TurnTarget(
             controller: current,
             chapterIndex: chapterIndex,
@@ -507,7 +517,7 @@
               preferLastPageOnReady: preferLastPageOnReady
             )
         else { return nil }
-        if parent.viewModel.navigationRequest?.chapterIndex != chapterIndex {
+        if !retainsSemanticDestination {
           host.prepareInteractiveDestination(preferLastPageOnReady ? .lastPage : .page(subPageIndex))
         }
         let resolvedSubPageIndex = host.destination.pageIndex(pageCount: host.totalPagesInChapter)
@@ -1040,18 +1050,15 @@
         )
 
         recognizer.performIfNotLink { [weak self] in
-          guard let self else { return }
-          switch action {
-          case .previous:
-            self.parent.viewModel.goToPreviousPage()
-          case .next:
+          guard let self, let step = self.parent.viewModel.pageTurnStep(for: action) else { return }
+          if step > 0 {
             if self.isAtLastPage() {
               self.parent.onEndReached()
             } else {
               self.parent.viewModel.goToNextPage()
             }
-          case .toggleControls:
-            self.parent.onCenterTap()
+          } else {
+            self.parent.viewModel.goToPreviousPage()
           }
         }
       }
@@ -1086,6 +1093,8 @@
 
       @objc func handleInternalPanState(_ recognizer: UIPanGestureRecognizer) {
         switch recognizer.state {
+        case .began:
+          parent.viewModel.setControlsVisible(false)
         case .ended, .cancelled, .failed:
           // A dataSource prefetch that never became a curl leaves a session behind.
           if !isAnimating, let session = turnSession, session.isInteractive {
