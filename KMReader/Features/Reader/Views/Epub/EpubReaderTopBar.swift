@@ -6,16 +6,15 @@
 #if os(iOS)
   import SwiftUI
 
-  /// Persistent top bar in the reader's `VStack`. All children stay mounted in
-  /// both reading and controls states — visibility is driven purely by opacity
-  /// — so the bar's intrinsic height can never change across chrome toggles.
+  /// Persistent controls bar floating above the reader's full-bleed page
+  /// surface. All children stay mounted in both reading and controls states —
+  /// visibility is driven purely by opacity — so the bar's intrinsic height
+  /// can never change across chrome toggles.
   struct EpubReaderTopBar: View {
     let viewModel: EpubReaderViewModel
     let incognito: Bool
     let theme: ReaderTheme
     let flowStyle: EpubFlowStyle
-    let overlayPreferences: EpubOverlayPreferences
-    let bookTitle: String?
     let topInset: CGFloat
     let showsControls: Bool
     @Binding var isScrubbing: Bool
@@ -39,50 +38,37 @@
     }
 
     var body: some View {
-      ZStack {
-        HStack(spacing: 12) {
-          closeButton
-            .opacity(showsButtons ? 1 : 0)
-            .allowsHitTesting(showsButtons)
-            .accessibilityHidden(!showsButtons)
+      HStack(spacing: 12) {
+        closeButton
+          .opacity(showsButtons ? 1 : 0)
+          .allowsHitTesting(showsButtons)
+          .accessibilityHidden(!showsButtons)
 
-          Spacer(minLength: 0)
+        Spacer(minLength: 0)
 
-          if let controlsHeaderText {
-            Text(controlsHeaderText)
-              .font(.subheadline.weight(.medium))
-              .monospacedDigit()
-              .foregroundStyle(theme.textColor.opacity(0.62))
-              .lineLimit(1)
-              .truncationMode(.tail)
-              .opacity(showsReaderControls ? 1 : 0)
-              .allowsHitTesting(false)
-          }
-
-          Spacer(minLength: 0)
-
-          trailingButton
-            .opacity(showsReaderControls && !isScrubbing ? 1 : 0)
-            .allowsHitTesting(showsReaderControls && !isScrubbing)
-            .accessibilityHidden(!(showsReaderControls && !isScrubbing))
+        if let controlsHeaderText {
+          Text(controlsHeaderText)
+            .font(.subheadline.weight(.medium))
+            .monospacedDigit()
+            .foregroundStyle(theme.textColor.opacity(0.62))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .opacity(showsReaderControls ? 1 : 0)
+            .allowsHitTesting(false)
         }
-        .opacity(showsControls ? 1 : 0)
-        .offset(y: showsControls ? 0 : -12)
 
-        EpubReadingHeaderLabels(
-          viewModel: viewModel,
-          theme: theme,
-          flowStyle: flowStyle,
-          overlayPreferences: overlayPreferences,
-          bookTitle: bookTitle
-        )
-        .opacity(showsControls ? 0 : 1)
-        .offset(y: showsControls ? -8 : 0)
-        .accessibilityHidden(showsControls)
+        Spacer(minLength: 0)
+
+        trailingButton
+          .opacity(showsReaderControls && !isScrubbing ? 1 : 0)
+          .allowsHitTesting(showsReaderControls && !isScrubbing)
+          .accessibilityHidden(!(showsReaderControls && !isScrubbing))
       }
       .padding(.horizontal, 16)
       .padding(.top, max(8, topInset - 4))
-      .background(theme.backgroundColor)
+      .background(showsControls ? theme.backgroundColor : Color.clear)
+      .opacity(showsControls ? 1 : 0)
+      .offset(y: showsControls ? 0 : -12)
       .allowsHitTesting(showsControls)
       .animation(.appCurve(0.24), value: showsControls)
       .animation(.appCurve(0.2), value: isScrubbing)

@@ -38,7 +38,6 @@
     @State private var viewModel: EpubReaderViewModel
     @State private var activeThemePreferences: EpubThemePreferences
     @State private var bookThemePreferences: EpubThemePreferences?
-    @State private var showingControls = false
     // Captures `shouldShowControls` on the active → non-active scene-phase
     // transition (before the force-show below flips `showingControls`), so
     // the subsequent resume can decide whether to auto-hide the overlay or
@@ -63,6 +62,10 @@
     // never changes bar heights and re-paginates the chapter.
     @State private var barTopInset: CGFloat = 0
     @State private var barBottomInset: CGFloat = 0
+    // Measured iOS overlay bar heights (always 0 on macOS), reserved inside
+    // the full-bleed page surface so the text viewport matches the bars.
+    @State private var topBarHeight: CGFloat = 0
+    @State private var bottomBarHeight: CGFloat = 0
     @State private var keyboardHelpTimer: Timer?
     @State private var showKeyboardHelp = false
 
@@ -116,7 +119,7 @@
       // overlay flashing visible on every lock/unlock is what the auto-hide
       // below mitigates.
       if newPhase != .active || !shouldShowControls {
-        showingControls = true
+        viewModel.setControlsVisible(true, animated: false)
       }
 
       // On returning to .active: if pre-background was hidden, schedule a
@@ -143,9 +146,7 @@
       autoHideAfterResumeTask = Task { @MainActor in
         try? await Task.sleep(for: .seconds(1))
         guard !Task.isCancelled else { return }
-        withAnimation {
-          showingControls = false
-        }
+        viewModel.setControlsVisible(false)
         autoHideAfterResumeTask = nil
       }
     }
@@ -168,7 +169,7 @@
     var shouldShowControls: Bool {
       guard viewModel.errorMessage == nil else { return true }
       guard !viewModel.isLoading else { return true }
-      return showingControls
+      return viewModel.showsControls
     }
 
     private var shouldShowStatusBar: Bool {
@@ -279,7 +280,6 @@
       readerBody
         #if os(iOS)
           .statusBarHidden(!shouldShowStatusBar)
-          .iPadIgnoresSafeArea()
         #endif
         .task(id: book.id) {
           readerPresentation.registerFlushHandler(for: sessionID) {
@@ -298,7 +298,14 @@
           if let newBook {
             readerPresentation.updatePresentedBook(sessionID: sessionID, book: newBook)
           }
+          viewModel.updateBookTitle(newBook?.metadata.title ?? book.metadata.title)
           updateHandoff()
+        }
+        .onChange(of: epubOverlayPreferences, initial: true) { _, newValue in
+          viewModel.overlayPreferences = newValue
+        }
+        .onChange(of: epubFlowStyle, initial: true) { _, newValue in
+          viewModel.flowStyle = newValue
         }
         #if os(macOS)
           .onChange(of: readerCommandState) { _, newState in
@@ -482,38 +489,49 @@
           readerTheme.backgroundColor.readerIgnoresSafeArea()
 
           #if os(iOS)
-            VStack(spacing: 0) {
-              EpubReaderTopBar(
-                viewModel: viewModel,
-                incognito: incognito,
-                theme: readerTheme,
-                flowStyle: epubFlowStyle,
-                overlayPreferences: epubOverlayPreferences,
-                bookTitle: currentBook?.metadata.title,
-                topInset: barTopInset,
-                showsControls: shouldShowControls,
-                isScrubbing: $isScrubbing,
-                onClose: closeReader
-              )
-
+            ZStack {
               readerContentArea(for: geometry.size)
 
-              EpubReaderBottomBar(
-                viewModel: viewModel,
-                theme: readerTheme,
-                flowStyle: epubFlowStyle,
-                overlayPreferences: epubOverlayPreferences,
-                bookTitle: currentBook?.metadata.title,
-                bottomInset: barBottomInset,
-                showsControls: showsReaderControls,
-                showingSearchSheet: $showingSearchSheet,
-                showingChapterSheet: $showingChapterSheet,
-                showingBookmarksSheet: $showingBookmarksSheet,
-                showingThemeSheet: $showingThemeSheet,
-                showingSettingsSheet: $showingSettingsSheet,
-                showingDetailSheet: $showingDetailSheet,
-                isScrubbing: $isScrubbing
-              )
+              VStack(spacing: 0) {
+                EpubReaderTopBar(
+                  viewModel: viewModel,
+                  incognito: incognito,
+                  theme: readerTheme,
+                  flowStyle: epubFlowStyle,
+                  topInset: barTopInset,
+                  showsControls: shouldShowControls,
+                  isScrubbing: $isScrubbing,
+                  onClose: closeReader
+                )
+                .onGeometryChange(for: CGFloat.self) {
+                  $0.size.height
+                } action: { newHeight in
+                  topBarHeight = newHeight
+                  syncChromeInsets()
+                }
+
+                Spacer(minLength: 0)
+
+                EpubReaderBottomBar(
+                  viewModel: viewModel,
+                  theme: readerTheme,
+                  bottomInset: barBottomInset,
+                  showsControls: showsReaderControls,
+                  showingSearchSheet: $showingSearchSheet,
+                  showingChapterSheet: $showingChapterSheet,
+                  showingBookmarksSheet: $showingBookmarksSheet,
+                  showingThemeSheet: $showingThemeSheet,
+                  showingSettingsSheet: $showingSettingsSheet,
+                  showingDetailSheet: $showingDetailSheet,
+                  isScrubbing: $isScrubbing
+                )
+                .onGeometryChange(for: CGFloat.self) {
+                  $0.size.height
+                } action: { newHeight in
+                  bottomBarHeight = newHeight
+                  syncChromeInsets()
+                }
+              }
             }
             .readerIgnoresSafeArea()
             .onChange(of: shouldShowControls) { _, visible in
@@ -617,12 +635,30 @@
       private func updateBarInsets(for geometry: GeometryProxy) {
         let top = geometry.safeAreaInsets.top
         let bottom = geometry.safeAreaInsets.bottom
-        // Touch-ID phones report top == 0 while the status bar is hidden in
-        // reading mode; keep a status-bar floor so revealing it with the
-        // controls neither overlaps the clock nor changes bar height.
-        let effectiveTop = (!PlatformHelper.isPad && bottom == 0) ? max(top, 20) : top
+        let effectiveTop: CGFloat
+        if PlatformHelper.isPad {
+          // iPad reports top == 0 while the status bar is hidden in reading
+          // mode; keep the last visible top inset so revealing the controls
+          // neither overlaps the status bar nor changes bar height.
+          effectiveTop = !shouldShowStatusBar && top == 0 ? barTopInset : top
+        } else {
+          // Touch-ID phones report top == 0 while the status bar is hidden in
+          // reading mode; keep a status-bar floor so revealing it with the
+          // controls neither overlaps the clock nor changes bar height.
+          effectiveTop = bottom == 0 ? max(top, 20) : top
+        }
         if barTopInset != effectiveTop { barTopInset = effectiveTop }
         if barBottomInset != bottom { barBottomInset = bottom }
+        syncChromeInsets()
+      }
+
+      private func syncChromeInsets() {
+        viewModel.updateChromeInsets(
+          top: topBarHeight,
+          bottom: bottomBarHeight,
+          labelTopPadding: max(8, barTopInset - 4),
+          labelBottomPadding: max(8, barBottomInset - 4)
+        )
       }
     #endif
 
@@ -636,6 +672,7 @@
               onContinue: { viewModel.keepLocalProgression() }
             )
             .disabled(viewModel.navigationRequest != nil)
+            .padding(.bottom, bottomBarHeight)
           }
         }
         .onAppear {
@@ -681,6 +718,8 @@
               closeReader()
             }
           )
+          .padding(.top, topBarHeight)
+          .padding(.bottom, bottomBarHeight)
           .task {
             await viewModel.loadEndPageAdjacentBooks(
               bookId: currentBook?.id ?? book.id,
@@ -714,6 +753,8 @@
                 },
                 onClose: closeReader
               )
+              .padding(.top, topBarHeight)
+              .padding(.bottom, bottomBarHeight)
               .transition(ReaderLoadingTransition.content)
             } else if !viewModel.isLoading && !viewModel.hasContent {
               ReaderUnavailableView(
@@ -721,6 +762,8 @@
                 title: "No content available.",
                 onClose: closeReader
               )
+              .padding(.top, topBarHeight)
+              .padding(.bottom, bottomBarHeight)
               .transition(ReaderLoadingTransition.content)
             }
 
@@ -732,6 +775,8 @@
                 cardFill: loadingCardFill,
                 contentColor: loadingContentColor
               )
+              .padding(.top, topBarHeight)
+              .padding(.bottom, bottomBarHeight)
               .readerLoadingOverlay()
             }
           }
@@ -805,9 +850,6 @@
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 animatePageTransitions: animateEpubTapTurns,
-                onCenterTap: {
-                  toggleControls()
-                },
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .cover:
@@ -817,9 +859,6 @@
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 animateTapTurns: animateEpubTapTurns,
-                onCenterTap: {
-                  toggleControls()
-                },
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .pageCurl:
@@ -829,9 +868,6 @@
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 animateTapTurns: animateEpubTapTurns,
-                onCenterTap: {
-                  toggleControls()
-                },
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             }
@@ -842,9 +878,6 @@
               colorScheme: readerColorScheme,
               tapScrollPercentage: epubTapScrollPercentage,
               animateTapTurns: animateEpubTapTurns,
-              onCenterTap: {
-                toggleControls()
-              },
               onEndReached: showEndPage
             ).readerIgnoresSafeArea()
           }
@@ -858,9 +891,6 @@
                 animatePageTransitions: animateEpubTapTurns,
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
-                onCenterTap: {
-                  toggleControls()
-                },
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .cover:
@@ -869,9 +899,6 @@
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 animateTapTurns: animateEpubTapTurns,
-                onCenterTap: {
-                  toggleControls()
-                },
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .pageCurl:
@@ -880,9 +907,6 @@
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 animateTapTurns: animateEpubTapTurns,
-                onCenterTap: {
-                  toggleControls()
-                },
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             }
@@ -893,9 +917,6 @@
               colorScheme: readerColorScheme,
               tapScrollPercentage: epubTapScrollPercentage,
               animateTapTurns: animateEpubTapTurns,
-              onCenterTap: {
-                toggleControls()
-              },
               onEndReached: showEndPage
             ).readerIgnoresSafeArea()
           }
@@ -966,13 +987,6 @@
       }
     }
 
-    private func toggleControls() {
-      cancelAutoHideAfterResume()
-      withAnimation(.appCurve(0.24)) {
-        showingControls.toggle()
-      }
-    }
-
     private func toggleFullscreenIfSupported() -> Bool {
       #if os(macOS)
         if let window = NSApplication.shared.keyWindow {
@@ -1016,12 +1030,23 @@
         && viewModel.currentPageIndex >= lastPosition.pageIndex
     }
 
+    private func toggleControls() {
+      cancelAutoHideAfterResume()
+      viewModel.toggleControls()
+    }
+
     private func goToNextEpubPage() {
+      viewModel.setControlsVisible(false)
       if isAtLastEpubPage {
         showEndPage()
         return
       }
       viewModel.goToNextPage()
+    }
+
+    private func goToPreviousEpubPage() {
+      viewModel.setControlsVisible(false)
+      viewModel.goToPreviousPage()
     }
 
     private var keyboardCommands: [ReaderKeyboardCommand] {
@@ -1211,7 +1236,7 @@
           goToNextEpubPage()
           return true
         case .leftArrow:
-          viewModel.goToPreviousPage()
+          goToPreviousEpubPage()
           return true
         default:
           return false
@@ -1222,7 +1247,7 @@
           goToNextEpubPage()
           return true
         case .rightArrow:
-          viewModel.goToPreviousPage()
+          goToPreviousEpubPage()
           return true
         default:
           return false
@@ -1233,7 +1258,7 @@
           goToNextEpubPage()
           return true
         case .upArrow:
-          viewModel.goToPreviousPage()
+          goToPreviousEpubPage()
           return true
         default:
           return false
@@ -1261,11 +1286,11 @@
           if isVolumeUp {
             goToNextEpubPage()
           } else {
-            viewModel.goToPreviousPage()
+            goToPreviousEpubPage()
           }
         case .rtl:
           if isVolumeUp {
-            viewModel.goToPreviousPage()
+            goToPreviousEpubPage()
           } else {
             goToNextEpubPage()
           }

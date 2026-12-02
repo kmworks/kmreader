@@ -18,6 +18,10 @@
   class EpubReaderViewModel {
     var isLoading = true
     var errorMessage: String?
+    private(set) var showsControls = false
+    private(set) var bookTitle = ""
+    var overlayPreferences: EpubOverlayPreferences = AppConfig.epubOverlayPreferences
+    var flowStyle: EpubFlowStyle = .paged
     var loadingStage: LoadingStage = .fetchingMetadata
     var downloadProgress: Double = 0.0
     var downloadBytesReceived: Int64 = 0
@@ -87,6 +91,10 @@
     private var progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: false)
     private let logger = AppLogger(.reader)
     private var viewportSize: CGSize = .zero
+    private var lastContainerSize: CGSize = .zero
+    private var chromeInsets: ReaderContainerInsets = .zero
+    private var chromeLabelTopPadding: CGFloat = 0
+    private var chromeLabelBottomPadding: CGFloat = 0
     private var preferences: EpubThemePreferences = .init()
     private var theme: ReaderTheme = .lightSepia
 
@@ -126,6 +134,7 @@
     }
 
     func updateViewport(size: CGSize) {
+      lastContainerSize = size
       let containerInsets = containerInsetsForLabels()
       let adjustedWidth = size.width - containerInsets.left - containerInsets.right
       let adjustedHeight = size.height - containerInsets.top - containerInsets.bottom
@@ -140,6 +149,20 @@
       }
     }
 
+    func updateChromeInsets(
+      top: CGFloat,
+      bottom: CGFloat,
+      labelTopPadding: CGFloat,
+      labelBottomPadding: CGFloat
+    ) {
+      chromeLabelTopPadding = labelTopPadding
+      chromeLabelBottomPadding = labelBottomPadding
+      let insets = ReaderContainerInsets(top: top, left: 0, bottom: bottom, right: 0)
+      guard chromeInsets != insets else { return }
+      chromeInsets = insets
+      updateViewport(size: lastContainerSize)
+    }
+
     func beginLoading() {
       isLoading = true
       errorMessage = nil
@@ -149,7 +172,12 @@
       downloadBytesExpected = nil
     }
 
+    func updateBookTitle(_ title: String) {
+      bookTitle = title
+    }
+
     func load(book: Book) async {
+      bookTitle = book.metadata.title
       downloadInfo = book.downloadInfo
       progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: book.isInProgress)
       let shouldResumeFromProgression = !book.isCompleted
@@ -1168,6 +1196,10 @@
       var labelTopOffset: CGFloat { 8 }
       var labelBottomOffset: CGFloat { 8 }
     #endif
+    /// Horizontal safe-area policy for full-bleed EPUB surfaces: iPhone
+    /// containers avoid the landscape notch/Dynamic Island, while iPad lays
+    /// out edge to edge. Vertical safe areas are already reserved by the
+    /// reader chrome heights in `containerInsetsForLabels()`.
     var useSafeArea: Bool {
       #if os(iOS)
         return !PlatformHelper.isPad
@@ -1178,10 +1210,16 @@
 
     func containerInsetsForLabels() -> ReaderContainerInsets {
       #if os(iOS)
-        // iOS reserves both reading and controls chrome in EpubReaderView's
-        // constant-height VStack bar slots; the content viewport only needs
-        // breathing room between those bars and the text.
-        return ReaderContainerInsets(top: 8, left: 0, bottom: 8, right: 0)
+        // iOS floats constant-height reading/controls bars over a full-bleed
+        // page surface so page curls span the entire screen; reserve the bar
+        // heights plus breathing room so the text viewport matches the space
+        // between the bars and never changes when controls toggle.
+        return ReaderContainerInsets(
+          top: chromeInsets.top + 8,
+          left: 0,
+          bottom: chromeInsets.bottom + 8,
+          right: 0
+        )
       #else
         return WebPubInfoOverlaySupport.containerInsets(
           topOffset: labelTopOffset,
@@ -1189,6 +1227,100 @@
         )
       #endif
     }
+
+    // MARK: - Chrome & Tap Zones
+
+    func setControlsVisible(_ visible: Bool, animated: Bool = true) {
+      guard showsControls != visible else { return }
+      if animated {
+        withAnimation(.appCurve(0.24)) {
+          showsControls = visible
+        }
+      } else {
+        showsControls = visible
+      }
+    }
+
+    func toggleControls() {
+      setControlsVisible(!showsControls)
+    }
+
+    /// Routes a page tap through the chrome gate. While controls are visible,
+    /// any page tap only dismisses them; tap zones navigate only while reading.
+    /// - Returns: `-1` or `1` for a page-turn step, or `nil` when consumed.
+    func pageTurnStep(for action: TapZoneAction) -> Int? {
+      if showsControls {
+        setControlsVisible(false)
+        return nil
+      }
+      switch action {
+      case .previous:
+        return -1
+      case .next:
+        return 1
+      case .toggleControls:
+        toggleControls()
+        return nil
+      }
+    }
+
+    #if os(iOS)
+      /// Running header/footer drawn on the page surface so page curls and
+      /// cover turns carry them with the page.
+      func runningLabels(
+        chapterIndex: Int,
+        pageIndex: Int,
+        pageCount: Int,
+        isContent: Bool
+      ) -> EpubRunningLabels {
+        let tint = theme.uiColorText
+        let topPadding = chromeLabelTopPadding
+        let bottomPadding = chromeLabelBottomPadding
+        guard isContent, readingOrder.indices.contains(chapterIndex) else {
+          return .hidden(tintColor: tint, headerTopPadding: topPadding, footerBottomPadding: bottomPadding)
+        }
+        let count = max(1, pageCount)
+        let clampedPage = max(0, min(pageIndex, count - 1))
+        let chapterTitle = inheritedChapterTitle(at: chapterIndex)
+        let chapterProgress = Double(clampedPage + 1) / Double(count)
+        let totalProgress = totalProgression(chapterIndex: chapterIndex, chapterProgress: chapterProgress)
+        let bookPages = bookPageProgress(chapterIndex: chapterIndex, pageIndex: clampedPage)
+        let flow: WebPubInfoOverlaySupport.FlowStyle = flowStyle == .paged ? .paged : .scrolled
+        let prefs = overlayPreferences
+
+        func text(_ item: EpubOverlayTextItem) -> String? {
+          guard
+            let value = WebPubInfoOverlaySupport.text(
+              for: item,
+              flowStyle: flow,
+              bookTitle: bookTitle,
+              chapterTitle: chapterTitle,
+              totalProgression: totalProgress,
+              currentPageIndex: clampedPage,
+              totalPagesInChapter: count,
+              bookPage: bookPages?.currentPage,
+              totalBookPages: bookPages?.totalPages
+            )
+          else { return nil }
+          let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+          return trimmed.isEmpty ? nil : trimmed
+        }
+
+        return EpubRunningLabels(
+          headerLeading: text(prefs.readerHeaderLeading),
+          headerCenter: text(prefs.readerHeaderCenter),
+          headerTrailing: text(prefs.readerHeaderTrailing),
+          footerLeading: text(prefs.readerFooterLeading),
+          footerCenter: text(prefs.readerFooterCenter),
+          footerTrailing: text(prefs.readerFooterTrailing),
+          progress: totalProgress,
+          showsProgressBar: prefs.showsReaderProgressBar,
+          tintColor: tint,
+          headerTopPadding: topPadding,
+          footerBottomPadding: bottomPadding
+        )
+      }
+    #endif
 
     // MARK: - Navigation
 
@@ -1389,14 +1521,26 @@
       location: WebPubPageLocation,
       chapterProgress: Double?
     ) -> Double? {
+      totalProgression(
+        chapterIndex: location.chapterIndex,
+        pageIndex: location.pageIndex,
+        chapterProgress: chapterProgress
+      )
+    }
+
+    func totalProgression(
+      chapterIndex: Int,
+      pageIndex: Int = 0,
+      chapterProgress: Double?
+    ) -> Double? {
       if hasFullTextWeights,
-        let chapterWeight = chapterTextWeights[location.chapterIndex],
+        let chapterWeight = chapterTextWeights[chapterIndex],
         totalTextWeight > 0,
         let chapterProgress
       {
         var beforeWeight = 0
-        if location.chapterIndex > 0 {
-          for idx in 0..<location.chapterIndex {
+        if chapterIndex > 0 {
+          for idx in 0..<chapterIndex {
             beforeWeight += chapterTextWeights[idx] ?? 0
           }
         }
@@ -1406,8 +1550,8 @@
 
       let totalPages = totalPageCount()
       guard totalPages > 0 else { return nil }
-      let pageOffset = pageOffsetBeforeChapter(location.chapterIndex)
-      let overallIndex = pageOffset + location.pageIndex
+      let pageOffset = pageOffsetBeforeChapter(chapterIndex)
+      let overallIndex = pageOffset + pageIndex
       return Double(overallIndex + 1) / Double(totalPages)
     }
 
@@ -1422,12 +1566,16 @@
     /// exact layout counts; unmeasured chapters are estimated from text weight
     /// so the total reflects the whole book before every chapter is paginated.
     var bookPageProgress: EpubBookPageProgress? {
-      guard !readingOrder.isEmpty, readingOrder.indices.contains(currentChapterIndex) else { return nil }
+      bookPageProgress(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex)
+    }
+
+    func bookPageProgress(chapterIndex: Int, pageIndex: Int) -> EpubBookPageProgress? {
+      guard !readingOrder.isEmpty, readingOrder.indices.contains(chapterIndex) else { return nil }
       let counts = displayPageCounts()
       let total = counts.reduce(0, +)
       guard total > 0 else { return nil }
-      let offset = counts[..<currentChapterIndex].reduce(0, +)
-      let localPage = min(max(0, currentPageIndex), counts[currentChapterIndex] - 1)
+      let offset = counts[..<chapterIndex].reduce(0, +)
+      let localPage = min(max(0, pageIndex), counts[chapterIndex] - 1)
       return EpubBookPageProgress(currentPage: offset + localPage + 1, totalPages: total)
     }
 

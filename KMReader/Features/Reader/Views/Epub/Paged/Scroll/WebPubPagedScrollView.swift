@@ -15,7 +15,6 @@
     let animatePageTransitions: Bool
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
-    let onCenterTap: () -> Void
     let onEndReached: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -35,6 +34,7 @@
       )
 
       let vc = PagedScrollEpubViewController(
+        viewModel: viewModel,
         chapterURL: viewModel.chapterURL(at: chapterIndex),
         chapterMediaType: viewModel.chapterMediaType(at: chapterIndex),
         rootURL: viewModel.resourceRootURL,
@@ -53,7 +53,6 @@
         useSafeArea: viewModel.useSafeArea
       )
 
-      vc.onCenterTap = onCenterTap
       vc.onEndReached = onEndReached
       vc.onChapterNavigationNeeded = { [weak viewModel] targetChapterIndex in
         guard let viewModel = viewModel else { return }
