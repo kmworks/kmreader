@@ -883,6 +883,7 @@
         }
         if totalPagesInChapter != normalizedTotal {
           totalPagesInChapter = normalizedTotal
+          refreshRunningLabels()
           onPageCountReady?(chapterIndex, normalizedTotal, paginationNavigationID)
         }
       } else if type == "writingModeMismatch" {

@@ -12,11 +12,13 @@
     var progress: Double?
     var showsProgressBar: Bool
     var tintColor: UIColor
+    var isRTL: Bool
     var headerTopPadding: CGFloat
     var footerBottomPadding: CGFloat
 
     static func hidden(
       tintColor: UIColor,
+      isRTL: Bool = false,
       headerTopPadding: CGFloat = 0,
       footerBottomPadding: CGFloat = 0
     ) -> EpubRunningLabels {
@@ -30,6 +32,7 @@
         progress: nil,
         showsProgressBar: false,
         tintColor: tintColor,
+        isRTL: isRTL,
         headerTopPadding: headerTopPadding,
         footerBottomPadding: footerBottomPadding
       )

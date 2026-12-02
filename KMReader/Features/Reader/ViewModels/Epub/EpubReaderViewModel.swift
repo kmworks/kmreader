@@ -1276,14 +1276,17 @@
         let tint = theme.uiColorText
         let topPadding = chromeLabelTopPadding
         let bottomPadding = chromeLabelBottomPadding
+        let isRTL = publicationReadingProgression == .rtl
         guard isContent, readingOrder.indices.contains(chapterIndex) else {
-          return .hidden(tintColor: tint, headerTopPadding: topPadding, footerBottomPadding: bottomPadding)
+          return .hidden(
+            tintColor: tint, isRTL: isRTL, headerTopPadding: topPadding, footerBottomPadding: bottomPadding)
         }
         let count = max(1, pageCount)
         let clampedPage = max(0, min(pageIndex, count - 1))
         let chapterTitle = inheritedChapterTitle(at: chapterIndex)
         let chapterProgress = Double(clampedPage + 1) / Double(count)
-        let totalProgress = totalProgression(chapterIndex: chapterIndex, chapterProgress: chapterProgress)
+        let totalProgress = totalProgression(
+          chapterIndex: chapterIndex, pageIndex: clampedPage, chapterProgress: chapterProgress)
         let bookPages = bookPageProgress(chapterIndex: chapterIndex, pageIndex: clampedPage)
         let flow: WebPubInfoOverlaySupport.FlowStyle = flowStyle == .paged ? .paged : .scrolled
         let prefs = overlayPreferences
@@ -1316,6 +1319,7 @@
           progress: totalProgress,
           showsProgressBar: prefs.showsReaderProgressBar,
           tintColor: tint,
+          isRTL: isRTL,
           headerTopPadding: topPadding,
           footerBottomPadding: bottomPadding
         )
@@ -1530,7 +1534,7 @@
 
     func totalProgression(
       chapterIndex: Int,
-      pageIndex: Int = 0,
+      pageIndex: Int,
       chapterProgress: Double?
     ) -> Double? {
       if hasFullTextWeights,

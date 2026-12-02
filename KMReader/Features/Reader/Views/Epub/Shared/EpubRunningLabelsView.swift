@@ -10,6 +10,8 @@
   final class EpubRunningLabelsView: UIView {
     private let headerBand = UIView()
     private let footerBand = UIView()
+    private let headerStack = UIStackView()
+    private let footerStack = UIStackView()
     private let headerLabels = [UILabel(), UILabel(), UILabel()]
     private let footerLabels = [UILabel(), UILabel(), UILabel()]
     private let progressTrack = UIView()
@@ -31,18 +33,10 @@
         addSubview(band)
       }
 
-      installLabels(
-        headerLabels,
-        in: headerBand,
-        textStyle: .footnote,
-        monospacedFromIndex: nil
-      )
-      installLabels(
-        footerLabels,
-        in: footerBand,
-        textStyle: .caption1,
-        monospacedFromIndex: 1
-      )
+      configureStack(headerStack, in: headerBand)
+      configureStack(footerStack, in: footerBand)
+      configureLabels(headerLabels, textStyle: .footnote, monospacedFromIndex: nil)
+      configureLabels(footerLabels, textStyle: .caption1, monospacedFromIndex: 1)
 
       progressTrack.layer.cornerRadius = 1.5
       progressTrack.clipsToBounds = true
@@ -95,8 +89,7 @@
           equalTo: labelsView.footerBand.leadingAnchor, constant: horizontalPadding),
         labelsView.progressTrack.trailingAnchor.constraint(
           equalTo: labelsView.footerBand.trailingAnchor, constant: -horizontalPadding),
-        labelsView.progressTrack.topAnchor.constraint(
-          equalTo: labelsView.footerBand.centerYAnchor, constant: 9),
+        labelsView.progressTrack.topAnchor.constraint(equalTo: labelsView.footerStack.bottomAnchor, constant: 7),
         labelsView.progressTrack.heightAnchor.constraint(equalToConstant: 3),
       ])
       return labelsView
@@ -106,7 +99,7 @@
       super.layoutSubviews()
       let progress = CGFloat(min(max(current?.progress ?? 0, 0), 1))
       let width = progressTrack.bounds.width * progress
-      let x = effectiveUserInterfaceLayoutDirection == .rightToLeft ? progressTrack.bounds.width - width : 0
+      let x = current?.isRTL == true ? progressTrack.bounds.width - width : 0
       progressFill.frame = CGRect(x: x, y: 0, width: width, height: progressTrack.bounds.height)
     }
 
@@ -116,11 +109,13 @@
 
       applyTexts(
         [labels.headerLeading, labels.headerCenter, labels.headerTrailing],
-        to: headerLabels
+        to: headerLabels,
+        in: headerStack
       )
       applyTexts(
         [labels.footerLeading, labels.footerCenter, labels.footerTrailing],
-        to: footerLabels
+        to: footerLabels,
+        in: footerStack
       )
       for label in headerLabels + footerLabels {
         label.textColor = labels.tintColor.withAlphaComponent(0.6)
@@ -134,56 +129,66 @@
       setNeedsLayout()
     }
 
-    private func installLabels(
+    private func configureStack(_ stack: UIStackView, in band: UIView) {
+      stack.axis = .horizontal
+      stack.spacing = 8
+      stack.distribution = .fillEqually
+      stack.alignment = .center
+      stack.translatesAutoresizingMaskIntoConstraints = false
+      band.addSubview(stack)
+
+      let horizontalPadding: CGFloat = 16
+      // Bands are 8pt tall until bar heights are measured, and accessibility
+      // font sizes can exceed the margin; never fight centerY at required priority.
+      let topBound = stack.topAnchor.constraint(greaterThanOrEqualTo: band.topAnchor)
+      let bottomBound = stack.bottomAnchor.constraint(lessThanOrEqualTo: band.bottomAnchor)
+      topBound.priority = .defaultHigh
+      bottomBound.priority = .defaultHigh
+      NSLayoutConstraint.activate([
+        stack.leadingAnchor.constraint(equalTo: band.leadingAnchor, constant: horizontalPadding),
+        stack.trailingAnchor.constraint(equalTo: band.trailingAnchor, constant: -horizontalPadding),
+        stack.centerYAnchor.constraint(equalTo: band.centerYAnchor),
+        topBound,
+        bottomBound,
+      ])
+    }
+
+    private func configureLabels(
       _ labels: [UILabel],
-      in band: UIView,
       textStyle: UIFont.TextStyle,
       monospacedFromIndex: Int?
     ) {
       let baseFont = UIFont.preferredFont(forTextStyle: textStyle)
       let alignments: [NSTextAlignment] = [.left, .center, .right]
-      let horizontalPadding: CGFloat = 16
-      let columnSpacing: CGFloat = 8
-
       for (index, label) in labels.enumerated() {
+        let metrics = UIFontMetrics(forTextStyle: textStyle)
         if let monospacedFromIndex, index >= monospacedFromIndex {
-          label.font = UIFont.monospacedDigitSystemFont(ofSize: baseFont.pointSize, weight: .regular)
+          label.font = metrics.scaledFont(
+            for: UIFont.monospacedDigitSystemFont(ofSize: baseFont.pointSize, weight: .regular))
         } else {
-          label.font = baseFont
+          label.font = metrics.scaledFont(for: baseFont)
         }
+        label.adjustsFontForContentSizeCategory = true
         label.textAlignment = alignments[index]
         label.lineBreakMode = .byTruncatingTail
         label.numberOfLines = 1
-        label.translatesAutoresizingMaskIntoConstraints = false
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        band.addSubview(label)
-
-        let columnWidth = label.widthAnchor.constraint(
-          equalTo: band.widthAnchor,
-          multiplier: 1.0 / 3.0,
-          constant: -(horizontalPadding * 2 + columnSpacing * 2) / 3.0
-        )
-        NSLayoutConstraint.activate([
-          label.centerYAnchor.constraint(equalTo: band.centerYAnchor),
-          label.topAnchor.constraint(greaterThanOrEqualTo: band.topAnchor),
-          label.bottomAnchor.constraint(lessThanOrEqualTo: band.bottomAnchor),
-          columnWidth,
-        ])
-
-        switch index {
-        case 0:
-          label.leadingAnchor.constraint(equalTo: band.leadingAnchor, constant: horizontalPadding).isActive = true
-        case 1:
-          label.centerXAnchor.constraint(equalTo: band.centerXAnchor).isActive = true
-        default:
-          label.trailingAnchor.constraint(equalTo: band.trailingAnchor, constant: -horizontalPadding).isActive = true
-        }
       }
     }
 
-    private func applyTexts(_ texts: [String?], to labels: [UILabel]) {
-      for (label, text) in zip(labels, texts) {
+    // Populated slots split the band evenly like the previous SwiftUI HStack;
+    // removing empty slots avoids UIStackView's hidden-arranged-subview bugs.
+    private func applyTexts(_ texts: [String?], to labels: [UILabel], in stack: UIStackView) {
+      for (index, label) in labels.enumerated() {
+        let text = texts[index]
         label.text = text
+        let isArranged = stack.arrangedSubviews.contains(label)
+        if text != nil && !isArranged {
+          stack.insertArrangedSubview(label, at: min(index, stack.arrangedSubviews.count))
+        } else if text == nil && isArranged {
+          stack.removeArrangedSubview(label)
+          label.removeFromSuperview()
+        }
       }
     }
   }
