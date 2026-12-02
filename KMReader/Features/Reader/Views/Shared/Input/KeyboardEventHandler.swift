@@ -176,6 +176,10 @@ import SwiftUI
 #elseif os(iOS) || os(tvOS)
   import UIKit
 
+  extension Notification.Name {
+    static let readerTextSelectionDidDismiss = Notification.Name("readerTextSelectionDidDismiss")
+  }
+
   struct KeyboardEventHandler: UIViewRepresentable {
     let isEnabled: Bool
     let commands: [ReaderKeyboardCommand]
@@ -230,7 +234,20 @@ import SwiftUI
 
     override func didMoveToWindow() {
       super.didMoveToWindow()
+      NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidDismiss, object: nil)
+      if window != nil {
+        NotificationCenter.default.addObserver(
+          self,
+          selector: #selector(handleTextSelectionDidDismiss),
+          name: .readerTextSelectionDidDismiss,
+          object: nil
+        )
+      }
       scheduleResponderStateUpdate()
+    }
+
+    @objc private func handleTextSelectionDidDismiss() {
+      ensureResponderState()
     }
 
     override func didMoveToSuperview() {

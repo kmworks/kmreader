@@ -21,6 +21,7 @@
     private var loadingIndicator: UIActivityIndicatorView?
     private var errorView: CoreTextChapterErrorView?
     private var longPressRecognizer: UILongPressGestureRecognizer?
+    private let selectionController = CoreTextTextSelectionController()
 
     private var layoutTask: Task<Void, Never>?
     private var layoutOperation: CoreTextEpubLayoutOperation?
@@ -86,9 +87,17 @@
     override func viewDidLoad() {
       super.viewDidLoad()
       view.backgroundColor = theme.uiColorBackground
+      selectionController.onActiveChange = { [weak self] active in
+        if active { self?.viewModel.setControlsVisible(false) }
+      }
       setupScrollView()
       setupGestures()
       showLoading()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+      super.viewDidDisappear(animated)
+      if view.window == nil { selectionController.clearSelection() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -214,6 +223,10 @@
       let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
       longPressRecognizer.delegate = self
       longPressRecognizer.cancelsTouchesInView = true
+      scrollView.panGestureRecognizer.require(toFail: longPressRecognizer)
+      for handlePan in selectionController.handlePanRecognizers {
+        scrollView.panGestureRecognizer.require(toFail: handlePan)
+      }
       tapRecognizer.require(toFail: longPressRecognizer)
       view.addGestureRecognizer(longPressRecognizer)
       view.addGestureRecognizer(tapRecognizer)
@@ -255,6 +268,7 @@
     }
 
     private func showChapterError(_ error: Error) {
+      selectionController.clearSelection()
       documentView.document = nil
       documentView.frame = .zero
       let errorView = CoreTextChapterErrorView(message: CoreTextEpubError.message(for: error), theme: theme)
@@ -276,6 +290,7 @@
     }
 
     private func reloadChapter(preservePosition: Bool = false) {
+      selectionController.clearSelection()
       layoutGeneration += 1
       let generation = layoutGeneration
       layoutTask?.cancel()
@@ -349,6 +364,12 @@
     private func installInitialDocument() {
       guard let document else { return }
       documentView.document = document
+      selectionController.bind(
+        contentView: documentView,
+        displayList: document.displayList,
+        sourceText: document.sourceText,
+        scrollView: scrollView
+      )
       documentView.frame = CGRect(origin: .zero, size: document.contentSize)
       scrollView.contentSize = document.contentSize
       scrollView.contentOffset = .zero
@@ -451,15 +472,28 @@
     }
 
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-      guard recognizer.state == .began,
-        let target = imageTarget(at: recognizer.location(in: documentView))
-      else { return }
-      HapticFeedback.light()
-      viewModel.presentImageViewer(target)
+      let point = recognizer.location(in: documentView)
+      switch recognizer.state {
+      case .began:
+        if let target = imageTarget(at: point) {
+          selectionController.clearSelection()
+          HapticFeedback.light()
+          viewModel.presentImageViewer(target)
+        } else {
+          selectionController.beginSelection(at: point)
+        }
+      case .changed:
+        selectionController.updateLongPressSelection(at: point)
+      case .ended, .cancelled, .failed:
+        selectionController.endLongPressSelection()
+      default:
+        break
+      }
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
       guard isContentReady else { return }
+      if selectionController.handleTap(at: recognizer.location(in: documentView)) { return }
       let tapLocation = recognizer.location(in: view)
       if let linkRegions,
         let region = linkRegions.hitTest(recognizer.location(in: documentView)),
@@ -515,6 +549,7 @@
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
       guard isContentReady else { return }
+      selectionController.visibleRectDidChange()
       updatePageFromScroll()
     }
 
@@ -533,16 +568,32 @@
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+      if selectionController.isGestureActive { return false }
       guard gestureRecognizer === longPressRecognizer else { return true }
-      // Hit-test synchronously so holding non-image content never blocks a tap.
-      return imageTarget(at: gestureRecognizer.location(in: documentView)) != nil
+      let point = gestureRecognizer.location(in: documentView)
+      if imageTarget(at: point) != nil { return true }
+      return selectionController.canBeginSelection(at: point)
     }
 
     func gestureRecognizer(
       _ gestureRecognizer: UIGestureRecognizer,
       shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
-      true
+      if isSelectionPan(gestureRecognizer) || isSelectionPan(otherGestureRecognizer) {
+        return false
+      }
+      return !selectionController.isLongPressSelecting
+    }
+
+    private func isSelectionPan(_ recognizer: UIGestureRecognizer) -> Bool {
+      selectionController.handlePanRecognizers.contains { $0 === recognizer }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+      if gestureRecognizer === longPressRecognizer {
+        selectionController.noteTouchBegan(at: touch.location(in: documentView))
+      }
+      return true
     }
   }
 #endif

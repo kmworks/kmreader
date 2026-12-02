@@ -190,7 +190,16 @@
         longPress.cancelsTouchesInView = true
         longPress.delegate = self
         tap.require(toFail: longPress)
-        longPress.require(toFail: pan)
+        if parent.renderingEngine == .coreText {
+          pan.require(toFail: longPress)
+          for controller in [currentController, nextController, previousController].compactMap({ $0 }) {
+            for handlePan in controller.textSelectionHandlePans {
+              pan.require(toFail: handlePan)
+            }
+          }
+        } else {
+          longPress.require(toFail: pan)
+        }
         view.addGestureRecognizer(longPress)
         longPressRecognizer = longPress
         tap.onTouchBegan = { [weak self] point in
@@ -299,6 +308,20 @@
           self.currentPageIndex = pageIndex
           self.parent.viewModel.commitPosition(landing)
         }
+        if parent.renderingEngine == .coreText {
+          controller.isTextSelectionHostActive = { [weak self, weak controller] in
+            guard let self, let controller else { return false }
+            return self.currentController === controller && self.session == nil && !self.isAnimating
+          }
+          controller.onTextSelectionActiveChange = { [weak self] active in
+            if active { self?.parent.viewModel.setControlsVisible(false) }
+          }
+          if let panRecognizer {
+            for handlePan in controller.textSelectionHandlePans {
+              panRecognizer.require(toFail: handlePan)
+            }
+          }
+        }
       }
 
       private func reconfigureHost(_ controller: EpubPageViewController) {
@@ -329,6 +352,7 @@
           .compactMap { $0 }
           .filter { $0 !== controller }
         for host in detached {
+          host.clearTextSelection()
           removeChildController(host, from: container)
         }
         nextController = nil
@@ -573,6 +597,7 @@
       private func beginSlideSession(direction: SlideDirection, target: TurnTarget, isInteractive: Bool) -> Bool {
         guard session == nil else { return false }
         guard let container = containerViewController, let current = currentController else { return false }
+        current.clearTextSelection()
         rubberOffset = 0
         current.view.frame = container.view.bounds
         current.view.layoutIfNeeded()
@@ -835,6 +860,7 @@
 
         switch recognizer.state {
         case .began:
+          currentController?.clearTextSelection()
           parent.viewModel.setControlsVisible(false)
         case .changed:
           let translation = recognizer.translation(in: view)
@@ -1019,10 +1045,10 @@
 
       @objc func handleTap(_ recognizer: WebPubTapGestureRecognizer) {
         guard !isAnimating else { return }
-        if let current = currentController,
-          current.handleLinkTap(at: recognizer.location(in: current.view))
-        {
-          return
+        if let current = currentController {
+          let point = current.view.convert(recognizer.location(in: recognizer.view), from: recognizer.view)
+          if current.handleTextSelectionTap(at: point) { return }
+          if current.handleLinkTap(at: point) { return }
         }
         let location = recognizer.location(in: recognizer.view)
         let size = recognizer.view?.bounds.size ?? .zero
@@ -1054,9 +1080,31 @@
       }
 
       @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began, !isAnimating, let target = prefetchedImageTarget else { return }
-        HapticFeedback.light()
-        parent.viewModel.presentImageViewer(target)
+        guard parent.renderingEngine == .coreText else {
+          guard recognizer.state == .began, !isAnimating, let target = prefetchedImageTarget else { return }
+          HapticFeedback.light()
+          parent.viewModel.presentImageViewer(target)
+          return
+        }
+        guard let current = currentController, let containerView = recognizer.view else { return }
+        let point = current.view.convert(recognizer.location(in: containerView), from: containerView)
+        switch recognizer.state {
+        case .began:
+          guard !isAnimating else { return }
+          if let target = prefetchedImageTarget {
+            current.clearTextSelection()
+            HapticFeedback.light()
+            parent.viewModel.presentImageViewer(target)
+          } else {
+            current.beginTextSelection(at: point)
+          }
+        case .changed:
+          current.updateTextSelection(at: point)
+        case .ended, .cancelled, .failed:
+          current.endTextSelectionGesture()
+        default:
+          break
+        }
       }
 
       private func tapReadingDirection() -> ReadingDirection {
@@ -1082,11 +1130,18 @@
       // MARK: - UIGestureRecognizerDelegate
 
       func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if currentController?.isTextSelectionGestureActive == true { return false }
         if gestureRecognizer === tapRecognizer {
           return true
         }
         if gestureRecognizer === longPressRecognizer {
-          return !isAnimating && prefetchedImageTarget != nil
+          guard !isAnimating else { return false }
+          if prefetchedImageTarget != nil { return true }
+          guard parent.renderingEngine == .coreText, let current = currentController,
+            let containerView = gestureRecognizer.view
+          else { return false }
+          let point = current.view.convert(gestureRecognizer.location(in: containerView), from: containerView)
+          return current.canBeginTextSelection(at: point)
         }
 
         guard gestureRecognizer === panRecognizer else { return true }
@@ -1107,6 +1162,9 @@
       func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if let view = touch.view, view is UIControl {
           return false
+        }
+        if gestureRecognizer === longPressRecognizer, let current = currentController {
+          current.noteTextSelectionTouchBegan(at: touch.location(in: current.view))
         }
         return true
       }
