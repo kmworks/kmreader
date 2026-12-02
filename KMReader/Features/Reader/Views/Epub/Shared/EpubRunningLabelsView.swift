@@ -158,15 +158,17 @@
       textStyle: UIFont.TextStyle,
       monospacedFromIndex: Int?
     ) {
-      let baseFont = UIFont.preferredFont(forTextStyle: textStyle)
       let alignments: [NSTextAlignment] = [.left, .center, .right]
+      // preferredFont's pointSize already includes the current Dynamic Type
+      // multiplier; monospaced digits must start from the default-category size.
+      let defaultTraits = UITraitCollection(preferredContentSizeCategory: .large)
+      let defaultPointSize = UIFont.preferredFont(forTextStyle: textStyle, compatibleWith: defaultTraits).pointSize
       for (index, label) in labels.enumerated() {
-        let metrics = UIFontMetrics(forTextStyle: textStyle)
         if let monospacedFromIndex, index >= monospacedFromIndex {
-          label.font = metrics.scaledFont(
-            for: UIFont.monospacedDigitSystemFont(ofSize: baseFont.pointSize, weight: .regular))
+          label.font = UIFontMetrics(forTextStyle: textStyle).scaledFont(
+            for: UIFont.monospacedDigitSystemFont(ofSize: defaultPointSize, weight: .regular))
         } else {
-          label.font = metrics.scaledFont(for: baseFont)
+          label.font = UIFont.preferredFont(forTextStyle: textStyle)
         }
         label.adjustsFontForContentSizeCategory = true
         label.textAlignment = alignments[index]
@@ -184,7 +186,8 @@
         label.text = text
         let isArranged = stack.arrangedSubviews.contains(label)
         if text != nil && !isArranged {
-          stack.insertArrangedSubview(label, at: min(index, stack.arrangedSubviews.count))
+          let rank = labels[..<index].filter { stack.arrangedSubviews.contains($0) }.count
+          stack.insertArrangedSubview(label, at: rank)
         } else if text == nil && isArranged {
           stack.removeArrangedSubview(label)
           label.removeFromSuperview()
