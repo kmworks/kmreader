@@ -90,6 +90,9 @@
       }
       .menuStyle(.button)
       .menuIndicator(.hidden)
+      // Keep ControlGroup on top and list rows in declared order when the
+      // bottom-anchored menu opens upward (the default .automatic reverses it).
+      .menuOrder(.fixed)
       .controlSize(.regular)
       .buttonBorderShape(.circle)
       .readerControlButtonStyle()

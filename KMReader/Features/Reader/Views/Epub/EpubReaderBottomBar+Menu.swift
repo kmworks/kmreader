@@ -39,15 +39,15 @@
       }
 
       Button {
-        deferMenuActionPresentation { showingSettingsSheet = true }
-      } label: {
-        Label(String(localized: "Settings"), systemImage: AppIcon.settings)
-      }
-
-      Button {
         deferMenuActionPresentation { showingDetailSheet = true }
       } label: {
         Label(String(localized: "Book Info"), systemImage: AppIcon.details)
+      }
+
+      Button {
+        deferMenuActionPresentation { showingSettingsSheet = true }
+      } label: {
+        Label(String(localized: "Settings"), systemImage: AppIcon.settings)
       }
     }
   }
