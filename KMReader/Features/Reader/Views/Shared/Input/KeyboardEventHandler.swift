@@ -177,6 +177,7 @@ import SwiftUI
   import UIKit
 
   extension Notification.Name {
+    static let readerTextSelectionDidBegin = Notification.Name("readerTextSelectionDidBegin")
     static let readerTextSelectionDidDismiss = Notification.Name("readerTextSelectionDidDismiss")
   }
 
@@ -222,6 +223,7 @@ import SwiftUI
     var onKeyPress: ((ReaderKeyboardEvent) -> Bool)?
     private var responderRetryWorkItem: DispatchWorkItem?
     private var responderStateWorkItem: DispatchWorkItem?
+    private var isTextSelectionActive = false
 
     override var canBecomeFirstResponder: Bool {
       isCaptureEnabled
@@ -234,8 +236,16 @@ import SwiftUI
 
     override func didMoveToWindow() {
       super.didMoveToWindow()
+      NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidBegin, object: nil)
       NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidDismiss, object: nil)
+      isTextSelectionActive = false
       if window != nil {
+        NotificationCenter.default.addObserver(
+          self,
+          selector: #selector(handleTextSelectionDidBegin),
+          name: .readerTextSelectionDidBegin,
+          object: nil
+        )
         NotificationCenter.default.addObserver(
           self,
           selector: #selector(handleTextSelectionDidDismiss),
@@ -246,7 +256,15 @@ import SwiftUI
       scheduleResponderStateUpdate()
     }
 
+    @objc private func handleTextSelectionDidBegin() {
+      isTextSelectionActive = true
+      if isFirstResponder {
+        resignFirstResponder()
+      }
+    }
+
     @objc private func handleTextSelectionDidDismiss() {
+      isTextSelectionActive = false
       ensureResponderState()
     }
 
@@ -330,7 +348,7 @@ import SwiftUI
       let workItem = DispatchWorkItem { [weak self] in
         guard let self, self.window != nil else { return }
 
-        if self.isCaptureEnabled {
+        if self.isCaptureEnabled, !self.isTextSelectionActive {
           self.attemptBecomeFirstResponder()
         } else if self.isFirstResponder {
           self.resignFirstResponder()
@@ -342,7 +360,7 @@ import SwiftUI
     }
 
     private func attemptBecomeFirstResponder(attemptsLeft: Int = 8) {
-      guard window != nil, isCaptureEnabled else { return }
+      guard window != nil, isCaptureEnabled, !isTextSelectionActive else { return }
 
       if !isFirstResponder {
         becomeFirstResponder()

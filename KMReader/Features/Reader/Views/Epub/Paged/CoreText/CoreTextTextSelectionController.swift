@@ -30,6 +30,8 @@
     private var isClearingSelection = false
     private var isMenuPresented = false
     private var touchOnHandle = false
+    private var touchBeganWithSelection = false
+    private var pendingMenuSourcePoint: CGPoint?
 
     private var autoScrollDisplayLink: CADisplayLink?
     private var autoScrollVelocity = CGPoint.zero
@@ -101,12 +103,16 @@
     /// touch landed on a selection handle, so menu dismissal keeps the selection.
     func noteTouchBegan(at point: CGPoint) {
       touchOnHandle = hasSelection && isHandlePoint(point)
+      touchBeganWithSelection = hasSelection && !touchOnHandle
     }
 
     @discardableResult
     func beginSelection(at point: CGPoint) -> Bool {
       guard let word = wordRange(at: point, nearest: false, skippingWhitespace: false) else {
         return false
+      }
+      if !hasSelection {
+        NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: nil)
       }
       HapticFeedback.light()
       longPressAnchorWord = word
@@ -152,9 +158,12 @@
     /// Consumes taps while a selection is active so dismissing the selection
     /// never turns the page or follows a link underneath.
     func handleTap(at point: CGPoint) -> Bool {
-      guard hasSelection else { return false }
-      if isHandlePoint(point) { return true }
-      if visibleSelectionRects().contains(where: { $0.insetBy(dx: -4, dy: -4).contains(point) }) {
+      // The edit menu clears the selection on touch-down; still consume the tap.
+      let hadSelection = hasSelection || touchBeganWithSelection
+      touchBeganWithSelection = false
+      guard hadSelection else { return false }
+      if hasSelection, isHandlePoint(point) { return true }
+      if hasSelection, visibleSelectionRects().contains(where: { $0.insetBy(dx: -4, dy: -4).contains(point) }) {
         presentMenu(at: point)
       } else {
         clearSelection()
@@ -173,6 +182,7 @@
       lastDragWord = nil
       activeTouchInWindow = nil
       touchOnHandle = false
+      pendingMenuSourcePoint = nil
       stopAutoScroll()
       selection.clear()
       dismissMenu()
@@ -220,15 +230,23 @@
 
     func selectAll() {
       let length = (sourceText as NSString).length
-      guard length > 0 else { return }
+      guard length > 0, let contentView else { return }
+      if !hasSelection {
+        NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: nil)
+      }
       longPressAnchorWord = nil
       dragFixedBoundary = nil
       dragMovingBoundary = nil
       apply(range: NSRange(location: 0, length: length))
-      contentView?.becomeFirstResponder()
+      contentView.becomeFirstResponder()
       onActiveChange?(true)
-      if let contentView {
-        presentMenu(at: CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY))
+      let visible = visibleContentRect
+      let center = CGPoint(x: visible.midX, y: visible.midY)
+      if isMenuPresented {
+        // UIKit dismisses the menu after the action returns; reopen it for the full selection.
+        pendingMenuSourcePoint = center
+      } else {
+        presentMenu(at: center)
       }
     }
 
@@ -298,6 +316,13 @@
       animator: UIEditMenuInteractionAnimating
     ) {
       isMenuPresented = false
+      if let reopenPoint = pendingMenuSourcePoint {
+        pendingMenuSourcePoint = nil
+        animator.addCompletion { [weak self] in
+          self?.presentMenu(at: reopenPoint)
+        }
+        return
+      }
       // The edit menu dismisses on touch-down before a handle's pan recognizer
       // crosses its movement threshold; keep the selection for that drag.
       guard !isClearingSelection, !isKeepingSelectionForAction, !isGestureActive, !touchOnHandle else {
@@ -392,7 +417,7 @@
       }
       contentView.selectionRange = range
       let isVertical = writingMode(in: displayList) == .verticalRTL
-      let bounds = contentView.bounds
+      let bounds = visibleContentRect
 
       if let caret = BrowserTextGeometry.caret(at: range.location, isEnd: false, in: displayList),
         let span = lineSpan(at: range.location, isVertical: isVertical, in: displayList)
@@ -403,11 +428,8 @@
         startHandle.isHidden = true
       }
 
-      let endOffset = NSMaxRange(range)
-      if let caret = BrowserTextGeometry.caret(at: endOffset, isEnd: true, in: displayList),
-        let span = lineSpan(at: endOffset - 1, isVertical: isVertical, in: displayList)
-      {
-        endHandle.place(caret: caret, lineSpan: span, isVertical: isVertical)
+      if let end = endHandleGeometry(for: range, isVertical: isVertical, in: displayList) {
+        endHandle.place(caret: end.caret, lineSpan: end.span, isVertical: isVertical)
         endHandle.isHidden = !endHandle.frame.intersects(bounds)
       } else {
         endHandle.isHidden = true
@@ -415,6 +437,27 @@
       contentView.bringSubviewToFront(startHandle)
       contentView.bringSubviewToFront(endHandle)
       editMenuInteraction?.updateVisibleMenuPosition(animated: false)
+    }
+
+    private func endHandleGeometry(
+      for range: NSRange, isVertical: Bool, in displayList: DisplayList
+    ) -> (caret: CGPoint, span: ClosedRange<CGFloat>)? {
+      let endOffset = NSMaxRange(range)
+      if let caret = BrowserTextGeometry.caret(at: endOffset, isEnd: true, in: displayList),
+        let span = lineSpan(at: endOffset - 1, isVertical: isVertical, in: displayList)
+      {
+        return (caret, span)
+      }
+      // Select All can end past trailing whitespace that owns no rendered glyphs.
+      guard endOffset == (sourceText as NSString).length,
+        let lastOffset = displayList.items.lazy.compactMap({ item -> Int? in
+          guard case .text(let text) = item, text.sourceRange.length > 0 else { return nil }
+          return NSMaxRange(text.sourceRange)
+        }).max(),
+        let caret = BrowserTextGeometry.caret(at: lastOffset, isEnd: true, in: displayList),
+        let span = lineSpan(at: lastOffset - 1, isVertical: isVertical, in: displayList)
+      else { return nil }
+      return (caret, span)
     }
 
     private func lineSpan(at offset: Int, isVertical: Bool, in displayList: DisplayList) -> ClosedRange<CGFloat>? {
@@ -447,7 +490,7 @@
       let isNewline = scalar == "\n" || scalar == "\r"
       let isSpace = scalar.map { CharacterSet.whitespaces.contains($0) } ?? false
       if isImage || isNewline {
-        return skippingWhitespace && isNewline && !nearest ? nil : charRange
+        return charRange
       }
       if isSpace {
         return skippingWhitespace ? nil : charRange
@@ -480,9 +523,15 @@
       return NSRange(location: range.location, length: range.length)
     }
 
+    private var visibleContentRect: CGRect {
+      guard let contentView else { return .zero }
+      guard let scrollView, scrollView.window != nil else { return contentView.bounds }
+      return contentView.convert(scrollView.bounds, from: scrollView)
+    }
+
     private func visibleSelectionRects() -> [CGRect] {
-      guard let displayList, let range = selection.selectedRange, let contentView else { return [] }
-      let bounds = contentView.bounds
+      guard let displayList, let range = selection.selectedRange else { return [] }
+      let bounds = visibleContentRect
       return displayList.selectionRects(for: range).filter { $0.intersects(bounds) }
     }
 

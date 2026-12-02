@@ -37,8 +37,10 @@ repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 2. Extract the PR number from a trailing `(#N)` in the commit subject (`\(#([0-9]+)\)$`). If the subject has no `(#N)`, look up the merged PR associated with the commit SHA:
 
 ```bash
-gh api "repos/${repo}/commits/${sha}/pulls" --jq 'map(select(.merged_at != null))[0].number'
+gh api "repos/${repo}/commits/${sha}/pulls" --jq 'map(select(.merged_at != null))[0].number // ""'
 ```
+
+If that prints an empty string, no merged PR is associated with the commit; use step 4.
 
 3. Fetch the PR title and body (fetch unique PR numbers once per range):
 

@@ -25,8 +25,14 @@
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-      if selectionController?.canPerformSelectionAction(action) == true {
-        return true
+      if let selectionController {
+        switch action {
+        case #selector(UIResponder.copy(_:)), #selector(UIResponder.selectAll(_:)),
+          #selector(CoreTextSelectableView.share(_:)), #selector(CoreTextSelectableView.lookup(_:)):
+          return selectionController.canPerformSelectionAction(action)
+        default:
+          break
+        }
       }
       return super.canPerformAction(action, withSender: sender)
     }
