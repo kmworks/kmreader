@@ -55,7 +55,7 @@ gh pr view <N> --json mergeable,mergeStateStatus
 
 iOS / macOS / tvOS checks must all pass and the state must be `CLEAN`. When checks are red, fix and push again; merge red only on explicit user instruction.
 
-2. Squash merge with a freshly composed message — never the auto-generated commit list. Write the body as a self-contained summary of the merged change: what user-visible behavior changed and why, plus side effects worth knowing later (removed localization keys, migrations, follow-ups). `../changelog/SKILL.md` generates App Store notes from main's commit bodies (`%s` + `%b` between the latest tag and HEAD), so this message is the changelog source material: behavior first, file/class names only when they aid understanding. The PR discussion stays on GitHub; the commit must stand alone.
+2. Squash merge with a freshly composed message — never the auto-generated commit list. Write the body as a self-contained summary of the merged change: what user-visible behavior changed and why, plus side effects worth knowing later (removed localization keys, migrations, follow-ups). `../changelog/SKILL.md` generates App Store notes from each commit's PR summary (falling back to the squash commit body when a commit has no PR), so the PR body and this message are the changelog source material: behavior first, file/class names only when they aid understanding. The PR discussion stays on GitHub; the commit must stand alone.
 
 3. Merge and clean up. Like PR creation, the body goes through a file — never inline a Markdown body into `--body`:
 
