@@ -39,12 +39,14 @@ struct SettingsView: View {
               )
             }
           }
-          NavigationLink(value: NavDestination.settingsAccount) {
-            SettingsBadgeRow(
-              title: ServerSection.account.title,
-              icon: ServerSection.account.icon,
-              color: ServerSection.account.color
-            )
+          if current.capabilities.canManageServer {
+            NavigationLink(value: NavDestination.settingsAccount) {
+              SettingsBadgeRow(
+                title: ServerSection.account.title,
+                icon: ServerSection.account.icon,
+                color: ServerSection.account.color
+              )
+            }
           }
         }
       }
@@ -121,8 +123,10 @@ struct SettingsView: View {
       }
 
       Section {
-        NavigationLink(value: NavDestination.settingsSSE) {
-          SettingsSectionRow(section: .sse)
+        if current.capabilities.canManageServer {
+          NavigationLink(value: NavDestination.settingsSSE) {
+            SettingsSectionRow(section: .sse)
+          }
         }
         #if os(iOS)
           NavigationLink(value: NavDestination.settingsSystemFeatures) {

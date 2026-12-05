@@ -11,6 +11,7 @@ struct DashboardToolbar: ToolbarContent {
   let scopeStore: LibraryScopeStore
   @Binding var showLibraryPicker: Bool
   @Binding var scope: LibraryBrowseScope
+  @AppStorage("currentAccount") private var current: Current = .init()
 
   var body: some ToolbarContent {
     InlineLargeTitleToolbarItem(title: String(localized: "title.dashboard"))
@@ -18,6 +19,14 @@ struct DashboardToolbar: ToolbarContent {
     LibraryScopeToolbarItem(separatesTrailingMenu: true) {
       DashboardScopeMenu(scopeStore: scopeStore, showLibraryPicker: $showLibraryPicker, scope: $scope)
     }
+
+    #if os(iOS) || os(macOS)
+      if current.isLocal {
+        ToolbarItem(placement: .primaryAction) {
+          LocalLibraryImportButton()
+        }
+      }
+    #endif
 
     #if os(iOS)
       if !PlatformHelper.isPad {

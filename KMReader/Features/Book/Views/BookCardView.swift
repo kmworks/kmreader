@@ -26,6 +26,7 @@ struct BookCardView: View {
   @AppStorage("thumbnailShowUnreadIndicator") private var thumbnailShowUnreadIndicator: Bool = true
   @State private var showReadListPicker = false
   @State private var showEditSheet = false
+  @State private var showDeleteLocalConfirmation = false
 
   var shouldShowSeriesTitle: Bool {
     return showSeriesTitle && showBookCardSeriesTitle && !item.seriesTitle.isEmpty
@@ -95,6 +96,9 @@ struct BookCardView: View {
           #endif
         },
         onDeleteRequested: onDeleteRequested,
+        onDeleteLocalRequested: {
+          showDeleteLocalConfirmation = true
+        },
         onEditRequested: {
           showEditSheet = true
         },
@@ -116,6 +120,21 @@ struct BookCardView: View {
     }
     .sheet(isPresented: $showEditSheet) {
       BookEditSheet(book: item.book)
+    }
+    .alert(String(localized: "Delete from Device"), isPresented: $showDeleteLocalConfirmation) {
+      Button(String(localized: "Cancel"), role: .cancel) {}
+      Button(String(localized: "Delete"), role: .destructive) {
+        Task {
+          do {
+            try await LocalBookOrganizer.deleteBook(bookId: item.bookId)
+            onMutationCompleted?()
+          } catch {
+            ErrorManager.shared.alert(error: error)
+          }
+        }
+      }
+    } message: {
+      Text(String(localized: "This will delete the book file and its reading progress from this device."))
     }
   }
 

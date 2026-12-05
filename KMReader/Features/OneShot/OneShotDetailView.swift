@@ -47,7 +47,8 @@ struct OneshotDetailView: View {
   }
 
   private var shareURL: URL? {
-    KomgaWebLinkBuilder.oneshot(serverURL: current.serverURL, seriesId: seriesId)
+    guard !current.isLocal else { return nil }
+    return KomgaWebLinkBuilder.oneshot(serverURL: current.serverURL, seriesId: seriesId)
   }
 
   var body: some View {
@@ -114,7 +115,11 @@ struct OneshotDetailView: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This will permanently delete \(book?.metadata.title ?? "this oneshot") from Komga.")
+      if current.isLocal {
+        Text(String(localized: "This will delete the book file and its reading progress from this device."))
+      } else {
+        Text("This will permanently delete \(book?.metadata.title ?? "this oneshot") from Komga.")
+      }
     }
     .sheet(isPresented: $showCollectionPicker) {
       CollectionPickerSheet(
@@ -304,6 +309,11 @@ struct OneshotDetailView: View {
     guard let book = book else { return }
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markAsRead(bookId: book.id)
+          await refreshOneshotData()
+          return
+        }
         try await BookService.markAsRead(bookId: book.id)
         _ = try? await SyncService.syncBookAndSeries(bookId: book.id, seriesId: seriesId)
         await ContentProjectionNotifier.postBookAndSeriesDidChange(
@@ -327,6 +337,11 @@ struct OneshotDetailView: View {
     guard let book = book else { return }
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markAsUnread(bookId: book.id)
+          await refreshOneshotData()
+          return
+        }
         try await BookService.markAsUnread(bookId: book.id)
         _ = try? await SyncService.syncBookAndSeries(bookId: book.id, seriesId: seriesId)
         await ContentProjectionNotifier.postBookAndSeriesDidChange(
@@ -349,6 +364,11 @@ struct OneshotDetailView: View {
   private func deleteOneshot() {
     Task {
       do {
+        if current.isLocal, let book {
+          try await LocalBookOrganizer.deleteBook(bookId: book.id)
+          dismiss()
+          return
+        }
         if let series = seriesItem?.series {
           try await SeriesDeletionService.deleteSeries(series, instanceId: current.instanceId)
         } else {
@@ -434,7 +454,7 @@ struct OneshotDetailView: View {
         }
       #endif
 
-      if current.isAdmin {
+      if current.capabilities.canManageServer {
         Button {
           deferMenuActionPresentation { showEditSheet = true }
         } label: {
@@ -518,11 +538,19 @@ struct OneshotDetailView: View {
 
       Divider()
 
-      if current.isAdmin {
+      if current.capabilities.canManageServer {
         Button(role: .destructive) {
           deferMenuActionPresentation { showDeleteConfirmation = true }
         } label: {
           Label("Delete Oneshot", systemImage: AppIcon.delete)
+        }
+      }
+
+      if current.isLocal {
+        Button(role: .destructive) {
+          deferMenuActionPresentation { showDeleteConfirmation = true }
+        } label: {
+          Label("Delete from Device", systemImage: AppIcon.delete)
         }
       }
 

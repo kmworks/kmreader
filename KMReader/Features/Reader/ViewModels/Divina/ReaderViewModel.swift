@@ -915,6 +915,17 @@ class ReaderViewModel {
 
   private func ensureOfflineReady(book: Book, updatesLoadingState: Bool) async throws {
     let downloadInfo = book.downloadInfo
+    if await BookContentStore.shared.isLocallyReadable(
+      instanceId: AppConfig.current.instanceId, bookId: book.id)
+    {
+      if updatesLoadingState {
+        updateLoadingProgress(ReaderLoadingProgress.complete)
+        updateLoadingDetail(String(localized: "Using downloaded book files"))
+      } else {
+        updateNextBookOfflineState(.ready(bookId: book.id))
+      }
+      return
+    }
     let status = await OfflineManager.shared.getDownloadStatus(bookId: book.id)
     if case .downloaded = status {
       if updatesLoadingState {

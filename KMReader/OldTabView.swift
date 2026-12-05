@@ -7,6 +7,7 @@ import SwiftUI
 
 struct OldTabView: View {
   let context: AppViewContext
+  @AppStorage("currentAccount") private var current: Current = .init()
   @State private var selectedTab: TabItem = .home
   @State private var homePath = NavigationPath()
 
@@ -32,11 +33,13 @@ struct OldTabView: View {
         .tag(TabItem.lists)
       #endif
 
-      PushableNavigationStack {
-        rootContent(for: .offline)
+      if !current.isLocal {
+        PushableNavigationStack {
+          rootContent(for: .offline)
+        }
+        .tabItem { TabItem.offline.label }
+        .tag(TabItem.offline)
       }
-      .tabItem { TabItem.offline.label }
-      .tag(TabItem.offline)
 
       #if os(tvOS)
         PushableNavigationStack {

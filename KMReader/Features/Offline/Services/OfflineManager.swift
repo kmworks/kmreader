@@ -772,6 +772,9 @@ actor OfflineManager {
 
       // `offlineDirectory` maps an empty instance id to "default".
       let instanceId = instanceDirName == "default" ? "" : instanceDirName
+      // Local library directories hold rebuildable derivatives owned by local
+      // book records, not server download intents.
+      if instanceId == LocalInstance.instanceId { continue }
       let result = try await cleanupOrphanedBookDirectories(
         instanceId: instanceId,
         instanceDir: instanceDir,

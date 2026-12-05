@@ -127,13 +127,20 @@ struct BookQueryItemView: View {
       guard shouldReload(for: notification) else { return }
       reloadItem()
     }
-    .alert("Delete Book", isPresented: $showDeleteConfirmation) {
+    .alert(
+      current.isLocal ? String(localized: "Delete from Device") : String(localized: "Delete Book"),
+      isPresented: $showDeleteConfirmation
+    ) {
       Button("Cancel", role: .cancel) {}
       Button("Delete", role: .destructive) {
         deleteBook()
       }
     } message: {
-      Text("Are you sure you want to delete this book? This action cannot be undone.")
+      if current.isLocal {
+        Text(String(localized: "This will delete the book file and its reading progress from this device."))
+      } else {
+        Text("Are you sure you want to delete this book? This action cannot be undone.")
+      }
     }
   }
 
@@ -159,6 +166,11 @@ struct BookQueryItemView: View {
   private func deleteBook() {
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.deleteBook(bookId: bookId)
+          await loadItem()
+          return
+        }
         if let item {
           try await BookDeletionService.deleteBook(item)
         } else {

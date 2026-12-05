@@ -438,6 +438,11 @@
       if case .downloaded = status {
         return
       }
+      if await BookContentStore.shared.isLocallyReadable(
+        instanceId: instanceId, bookId: downloadInfo.bookId)
+      {
+        return
+      }
 
       if AppConfig.isOffline {
         throw AppErrorType.networkUnavailable

@@ -9,6 +9,10 @@ import Foundation
 struct ReaderContentService {
   private let logger = AppLogger(.reader)
 
+  private var isLocalOnlyContent: Bool {
+    AppConfig.isOffline || AppConfig.current.isLocal
+  }
+
   func resolveBook(
     bookId: String,
     currentBook: () -> Book?,
@@ -24,7 +28,7 @@ struct ReaderContentService {
       resolvedBook = fallbackBook
     }
 
-    if !AppConfig.isOffline {
+    if !isLocalOnlyContent {
       if let syncedBook = try? await SyncService.syncBook(bookId: bookId) {
         resolvedBook = syncedBook
       }
@@ -36,7 +40,7 @@ struct ReaderContentService {
     let isBookDownloaded = await OfflineManager.shared.isBookDownloaded(bookId: book.id)
 
     // Refresh Divina manifest only when online and the book is not downloaded offline.
-    if !AppConfig.isOffline, !isBookDownloaded {
+    if !isLocalOnlyContent, !isBookDownloaded {
       do {
         let manifest = try await BookService.getBookManifest(id: book.id)
         let toc = await ReaderManifestService(bookId: book.id).parseTOC(manifest: manifest)
@@ -51,7 +55,7 @@ struct ReaderContentService {
   func loadSeries(for book: Book) async -> Series? {
     let database = await DatabaseOperator.databaseIfConfigured()
     var series = await database?.fetchSeries(id: book.seriesId)
-    if series == nil && !AppConfig.isOffline {
+    if series == nil && !isLocalOnlyContent {
       series = try? await SyncService.syncSeriesDetail(seriesId: book.seriesId)
     }
     return series
@@ -63,8 +67,8 @@ struct ReaderContentService {
     let shouldRefreshCachedPages: Bool
     if let localPages = await database?.fetchPages(id: book.id) {
       storedPages = localPages
-      shouldRefreshCachedPages = !AppConfig.offlineFirstReading && !AppConfig.isOffline
-    } else if !AppConfig.isOffline {
+      shouldRefreshCachedPages = !AppConfig.offlineFirstReading && !isLocalOnlyContent
+    } else if !isLocalOnlyContent {
       storedPages = try await BookService.getBookPages(id: book.id)
       await database?.updateBookPages(bookId: book.id, pages: storedPages)
       shouldRefreshCachedPages = false
@@ -102,9 +106,9 @@ struct ReaderContentService {
       shouldRefreshCachedPages = false
     } else if let cachedPages = await database?.fetchPages(id: book.id) {
       fetchedPages = cachedPages
-      shouldRefreshCachedPages = !AppConfig.offlineFirstReading && !AppConfig.isOffline
+      shouldRefreshCachedPages = !AppConfig.offlineFirstReading && !isLocalOnlyContent
     } else {
-      guard !AppConfig.isOffline else {
+      guard !isLocalOnlyContent else {
         return nil
       }
 
@@ -218,7 +222,7 @@ struct ReaderContentService {
       if let localTOC = await database?.fetchTOC(id: book.id) {
         return localTOC
       }
-      if !AppConfig.isOffline {
+      if !isLocalOnlyContent {
         do {
           let manifest = try await BookService.getBookManifest(id: book.id)
           let toc = await ReaderManifestService(bookId: book.id).parseTOC(manifest: manifest)
@@ -249,7 +253,7 @@ struct ReaderContentService {
         instanceId: instanceId
       ) ?? []
 
-    if AppConfig.isOffline {
+    if isLocalOnlyContent {
       return cachedBooks.contains(where: { $0.id == book.id }) ? cachedBooks : [book]
     }
 
@@ -311,7 +315,7 @@ struct ReaderContentService {
     instanceId: String,
     database: DatabaseOperator?
   ) async -> Book? {
-    if AppConfig.isOffline {
+    if isLocalOnlyContent {
       return await cachedAdjacentBook(
         direction: direction,
         bookId: bookId,

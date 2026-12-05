@@ -28,10 +28,28 @@ actor BookContentStore {
   // MARK: - Content Location
 
   func resolveSource(instanceId: String, bookId: String) async -> BookContentSource? {
+    if instanceId == LocalInstance.instanceId {
+      guard let database = await DatabaseOperator.databaseIfConfigured(),
+        let localFile = await database.fetchLocalBookFile(instanceId: instanceId, bookId: bookId)
+      else { return nil }
+      let file = BookStorageLayout.localLibraryDirectoryURL()
+        .appendingPathComponent(localFile.relativePath)
+      guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+      return .localManaged(
+        file: file,
+        derivedDirectory: BookStorageLayout.bookDirectoryURL(
+          instanceId: instanceId, bookId: bookId))
+    }
+
     guard await OfflineManager.shared.isBookDownloaded(bookId: bookId, instanceId: instanceId)
     else { return nil }
     return .downloaded(
       bookDirectory: BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: bookId))
+  }
+
+  /// Whether the book's content is already readable on device (downloaded or local).
+  func isLocallyReadable(instanceId: String, bookId: String) async -> Bool {
+    await resolveSource(instanceId: instanceId, bookId: bookId) != nil
   }
 
   func webPubRootURL(instanceId: String, bookId: String) async -> URL? {

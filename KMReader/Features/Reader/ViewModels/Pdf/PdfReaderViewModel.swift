@@ -257,8 +257,9 @@
     }
 
     private func ensureOfflineReady(downloadInfo: DownloadInfo, instanceId: String) async throws {
-      let status = await OfflineManager.shared.getDownloadStatus(bookId: downloadInfo.bookId)
-      if case .downloaded = status {
+      if await BookContentStore.shared.isLocallyReadable(
+        instanceId: instanceId, bookId: downloadInfo.bookId)
+      {
         updateDownloadProgress(1.0)
         return
       }

@@ -26,6 +26,8 @@ extension DatabaseOperator {
         try db.execute(
           sql: "DELETE FROM \(EpubBookmark.databaseTableName) WHERE instance_id = ?", arguments: [instanceId])
         try db.execute(sql: "DELETE FROM epub_local_positions WHERE instance_id = ?", arguments: [instanceId])
+        try db.execute(sql: "DELETE FROM local_book_files WHERE instance_id = ?", arguments: [instanceId])
+        try db.execute(sql: "DELETE FROM local_sources WHERE instance_id = ?", arguments: [instanceId])
         try db.execute(sql: "DELETE FROM manga_translations WHERE instance_id = ?", arguments: [instanceId])
       }
       logger.info("Cleared GRDB entities for instance: \(instanceId)")

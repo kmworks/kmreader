@@ -9,6 +9,7 @@ import SwiftUI
   @available(iOS 18.0, *)
   struct PhoneTabView: View {
     let context: AppViewContext
+    @AppStorage("currentAccount") private var current: Current = .init()
     @State private var readingBarContext = ReadingActionBarContext.shared
     @State private var selectedTab: TabItem = .home
     @State private var homePath = NavigationPath()
@@ -65,9 +66,11 @@ import SwiftUI
           }
         }
 
-        Tab(TabItem.offline.title, systemImage: TabItem.offline.icon, value: TabItem.offline) {
-          PushableNavigationStack {
-            rootContent(for: .offline)
+        if !current.isLocal {
+          Tab(TabItem.offline.title, systemImage: TabItem.offline.icon, value: TabItem.offline) {
+            PushableNavigationStack {
+              rootContent(for: .offline)
+            }
           }
         }
 
@@ -78,6 +81,11 @@ import SwiftUI
           PushableNavigationStack {
             rootContent(for: .browse)
           }
+        }
+      }
+      .onChange(of: current.isLocal) { _, isLocal in
+        if isLocal && selectedTab == .offline {
+          selectedTab = .home
         }
       }
     }

@@ -37,7 +37,8 @@ struct BookDetailView: View {
   }
 
   private var shareURL: URL? {
-    KomgaWebLinkBuilder.book(serverURL: current.serverURL, bookId: bookId)
+    guard !current.isLocal else { return nil }
+    return KomgaWebLinkBuilder.book(serverURL: current.serverURL, bookId: bookId)
   }
 
   var body: some View {
@@ -97,7 +98,11 @@ struct BookDetailView: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This will permanently delete \(book?.metadata.title ?? "this book") from Komga.")
+      if current.isLocal {
+        Text(String(localized: "This will delete the book file and its reading progress from this device."))
+      } else {
+        Text("This will permanently delete \(book?.metadata.title ?? "this book") from Komga.")
+      }
     }
     .sheet(isPresented: $showReadListPicker) {
       ReadListPickerSheet(
@@ -161,6 +166,11 @@ struct BookDetailView: View {
   private func deleteBook() {
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.deleteBook(bookId: bookId)
+          dismiss()
+          return
+        }
         if let book {
           try await BookDeletionService.deleteBook(book, instanceId: current.instanceId)
         } else {
@@ -177,6 +187,11 @@ struct BookDetailView: View {
   private func markBookAsRead() {
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markAsRead(bookId: bookId)
+          await loadBook()
+          return
+        }
         try await BookService.markAsRead(bookId: bookId)
         if let book {
           _ = try? await SyncService.syncBookAndSeries(
@@ -204,6 +219,11 @@ struct BookDetailView: View {
   private func markBookAsUnread() {
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markAsUnread(bookId: bookId)
+          await loadBook()
+          return
+        }
         try await BookService.markAsUnread(bookId: bookId)
         if let book {
           _ = try? await SyncService.syncBookAndSeries(
@@ -324,7 +344,7 @@ struct BookDetailView: View {
         }
       #endif
 
-      if current.isAdmin {
+      if current.capabilities.canManageServer {
         Button {
           deferMenuActionPresentation { showEditSheet = true }
         } label: {
@@ -380,11 +400,19 @@ struct BookDetailView: View {
 
       Divider()
 
-      if current.isAdmin {
+      if current.capabilities.canManageServer {
         Button(role: .destructive) {
           deferMenuActionPresentation { showDeleteConfirmation = true }
         } label: {
           Label("Delete Book", systemImage: AppIcon.delete)
+        }
+      }
+
+      if current.isLocal {
+        Button(role: .destructive) {
+          deferMenuActionPresentation { showDeleteConfirmation = true }
+        } label: {
+          Label("Delete from Device", systemImage: AppIcon.delete)
         }
       }
 

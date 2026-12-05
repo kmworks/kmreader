@@ -38,9 +38,11 @@ import SwiftUI
             rootContent(for: .home)
           }
         }
-        Tab(TabItem.offline.title, systemImage: TabItem.offline.icon, value: PadTab.offline) {
-          PushableNavigationStack {
-            rootContent(for: .offline)
+        if !current.isLocal {
+          Tab(TabItem.offline.title, systemImage: TabItem.offline.icon, value: PadTab.offline) {
+            PushableNavigationStack {
+              rootContent(for: .offline)
+            }
           }
         }
 
@@ -90,9 +92,11 @@ import SwiftUI
           }
         }
 
-        Tab(TabItem.server.title, systemImage: TabItem.server.icon, value: PadTab.server) {
-          PushableNavigationStack {
-            rootContent(for: .server)
+        if !current.isLocal {
+          Tab(TabItem.server.title, systemImage: TabItem.server.icon, value: PadTab.server) {
+            PushableNavigationStack {
+              rootContent(for: .server)
+            }
           }
         }
 
@@ -118,6 +122,11 @@ import SwiftUI
         LibraryScopeSelectionStore.shared.librariesDidChange(
           libraries, pinnedIds: dashboard.libraryIds, instanceId: current.instanceId)
         reconcileBrowseScope()
+      }
+      .onChange(of: current.isLocal) { _, isLocal in
+        if isLocal && (selection == .offline || selection == .server) {
+          selection = .home
+        }
       }
       .onChange(of: dashboard.libraryIds) { _, pinnedIds in
         // The Pinned tab only exists while pins do; an emptied pinned set is
