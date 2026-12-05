@@ -54,6 +54,9 @@ final class InstanceLifecycleCoordinator {
       Task {
         await LocalLibraryReconciler.shared.reconcileIfNeeded()
       }
+    } else {
+      // Leaving local mode releases any held folder security scopes.
+      await LocalFolderAccessManager.shared.releaseAll()
     }
 
     if authViewModel.bootstrapState == .requiresValidation {
@@ -95,6 +98,7 @@ final class InstanceLifecycleCoordinator {
     NetworkPathMonitorService.shared.onPathBecameSatisfied = nil
     Task {
       await SSEService.shared.disconnect(notify: false, resettingCursor: true)
+      await LocalFolderAccessManager.shared.releaseAll()
     }
   }
 

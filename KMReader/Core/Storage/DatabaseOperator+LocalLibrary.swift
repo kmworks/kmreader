@@ -15,6 +15,181 @@ extension DatabaseOperator {
     }
   }
 
+  func fetchLocalSources(instanceId: String) throws -> [LocalSource] {
+    try read { db in
+      try LocalSource
+        .filter(Column("instance_id") == instanceId)
+        .fetchAll(db)
+    }
+  }
+
+  func fetchLocalSeriesSources(instanceId: String, libraryId: String) throws -> [LocalSeriesSource] {
+    try read { db in
+      try LocalSeriesSource
+        .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+        .fetchAll(db)
+    }
+  }
+
+  func saveLocalSeriesSource(_ mapping: LocalSeriesSource) throws {
+    try write { db in
+      var mapping = mapping
+      guard
+        try KomgaLibrary
+          .filter(Column("instance_id") == mapping.instanceId && Column("library_id") == mapping.libraryId)
+          .fetchCount(db) > 0
+      else {
+        throw AppErrorType.missingRequiredData(message: "Local library no longer exists.")
+      }
+      try mapping.save(db)
+    }
+  }
+
+  func saveLocalFolderLibrary(library: KomgaLibrary, source: LocalSource) throws {
+    try write { db in
+      var library = library
+      var source = source
+      try library.save(db)
+      try source.save(db)
+      _ = try refreshLocalLibraryMetrics(
+        db: db, instanceId: source.instanceId, libraryId: source.libraryId)
+    }
+  }
+
+  func updateLocalSource(_ source: LocalSource) throws {
+    try write { db in
+      var source = source
+      try source.save(db)
+    }
+  }
+
+  func updateLocalSourceBookmark(
+    instanceId: String,
+    libraryId: String,
+    bookmarkData: Data
+  ) throws {
+    try write { db in
+      try db.execute(
+        sql: "UPDATE local_sources SET bookmark_data = ? WHERE instance_id = ? AND library_id = ?",
+        arguments: [bookmarkData, instanceId, libraryId]
+      )
+    }
+  }
+
+  func updateLocalSourceLastScannedAt(
+    instanceId: String,
+    libraryId: String,
+    date: Date
+  ) throws {
+    try write { db in
+      try db.execute(
+        sql: "UPDATE local_sources SET last_scanned_at = ? WHERE instance_id = ? AND library_id = ?",
+        arguments: [date, instanceId, libraryId]
+      )
+    }
+  }
+
+  func updateLocalSeriesSourcePath(
+    instanceId: String,
+    seriesId: String,
+    newRelativePath: String,
+    newName: String
+  ) throws {
+    try write { db in
+      guard
+        var mapping = try LocalSeriesSource.fetchOne(
+          db, key: ["instance_id": instanceId, "series_id": seriesId])
+      else { return }
+      mapping.relativePath = newRelativePath
+      try mapping.save(db)
+
+      let compositeId = CompositeID.generate(instanceId: instanceId, id: seriesId)
+      if var series = try KomgaSeries.fetchOne(db, key: compositeId) {
+        series.url = "local-folder://\(mapping.libraryId)/\(newRelativePath)"
+        series.name = newName
+        series.metaTitle = newName
+        series.metaTitleSort = newName
+        series.lastModified = Date()
+        let existing = series.metadata
+        series.updateMetadata(
+          LocalCatalogWriter.makeSeriesMetadata(
+            title: newName,
+            summary: existing?.summary,
+            readingDirection: existing?.readingDirection,
+            publisher: existing?.publisher,
+            language: existing?.language,
+            genres: existing?.genres ?? [],
+            tags: existing?.tags ?? [],
+            totalBookCount: existing?.totalBookCount,
+            created: existing?.created,
+            status: existing?.status ?? SeriesStatus.ongoing.rawValue
+          ),
+          raw: nil
+        )
+        try series.save(db)
+      }
+      let books =
+        try KomgaBook
+        .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
+        .fetchAll(db)
+      for var book in books {
+        book.seriesTitle = newName
+        try book.save(db)
+      }
+    }
+  }
+
+  /// Deletes a linked folder library and all of its catalog rows. User files
+  /// on disk are never touched; returns the removed file mappings so callers
+  /// can clean up derived artifacts and caches.
+  func deleteLocalLibrary(instanceId: String, libraryId: String) throws -> [LocalBookFile] {
+    try write { db in
+      let files =
+        try LocalBookFile
+        .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+        .fetchAll(db)
+      let bookIds = files.map(\.bookId)
+
+      for bookId in bookIds {
+        try EpubBookmark
+          .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
+          .deleteAll(db)
+        try MangaTranslationRecord
+          .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
+          .deleteAll(db)
+        try PendingProgress
+          .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
+          .deleteAll(db)
+        try db.execute(
+          sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
+          arguments: [instanceId, bookId]
+        )
+      }
+
+      try LocalBookFile
+        .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+        .deleteAll(db)
+      try LocalSeriesSource
+        .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+        .deleteAll(db)
+      try KomgaBook
+        .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+        .deleteAll(db)
+      try KomgaSeries
+        .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+        .deleteAll(db)
+      try LocalSource
+        .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+        .deleteAll(db)
+      try KomgaLibrary
+        .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+        .deleteAll(db)
+
+      try refreshAllLibrariesAggregate(db: db, instanceId: instanceId)
+      return files
+    }
+  }
+
   func fetchLocalBookFile(instanceId: String, bookId: String) -> LocalBookFile? {
     try? read { db in
       try LocalBookFile.fetchOne(db, key: ["instance_id": instanceId, "book_id": bookId])
@@ -55,12 +230,115 @@ extension DatabaseOperator {
     }
   }
 
-  /// Repoints a local book at a renamed managed file while preserving its
+  /// Updates only file-derived fields on an existing local book when its
+  /// linked original was modified or replaced in place, preserving reading
+  /// progress, creation date, and download state.
+  func refreshLocalBookContent(
+    instanceId: String,
+    bookId: String,
+    fileSize: Int64,
+    fileMtime: Date?,
+    partialHash: String,
+    fullHash: String,
+    metadata: ExtractedLocalBookMetadata
+  ) throws {
+    try write { db in
+      let key = CompositeID.generate(instanceId: instanceId, id: bookId)
+      guard var book = try KomgaBook.fetchOne(db, key: key) else { return }
+      let now = Date()
+      let formattedSize = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
+      let pagesCount =
+        metadata.pages.isEmpty
+        ? (metadata.webPubManifest?.readingOrder.count ?? 0)
+        : metadata.pages.count
+
+      book.sizeBytes = fileSize
+      book.size = formattedSize
+      book.lastModified = now
+      book.updateMedia(
+        Media(
+          status: .ready,
+          mediaType: metadata.mediaType,
+          pagesCount: pagesCount,
+          mediaProfile: metadata.mediaProfile
+        ),
+        raw: nil
+      )
+      if let bookMetadata = book.metadata {
+        let refreshed = BookMetadata(
+          created: bookMetadata.created,
+          lastModified: now.ISO8601Format(),
+          title: metadata.title,
+          titleLock: bookMetadata.titleLock,
+          summary: metadata.summary,
+          summaryLock: bookMetadata.summaryLock,
+          number: bookMetadata.number,
+          numberLock: bookMetadata.numberLock,
+          numberSort: bookMetadata.numberSort,
+          numberSortLock: bookMetadata.numberSortLock,
+          releaseDate: bookMetadata.releaseDate,
+          releaseDateLock: bookMetadata.releaseDateLock,
+          authors: metadata.authors.isEmpty ? nil : metadata.authors,
+          authorsLock: bookMetadata.authorsLock,
+          notableEntities: bookMetadata.notableEntities,
+          notableEntitiesLock: bookMetadata.notableEntitiesLock,
+          tags: metadata.tags.isEmpty ? nil : metadata.tags,
+          tagsLock: bookMetadata.tagsLock,
+          isbn: bookMetadata.isbn,
+          isbnLock: bookMetadata.isbnLock,
+          links: bookMetadata.links,
+          linksLock: bookMetadata.linksLock
+        )
+        book.updateMetadata(refreshed, raw: nil)
+      }
+      book.pages = metadata.pages
+      book.tableOfContents = metadata.tableOfContents.isEmpty ? nil : metadata.tableOfContents
+      book.webPubManifestRaw = metadata.webPubManifest.flatMap { RawCodableStore.encode($0) }
+      try save(book, db: db)
+
+      if book.oneshot,
+        var series = try KomgaSeries.fetchOne(
+          db, key: CompositeID.generate(instanceId: instanceId, id: book.seriesId))
+      {
+        let renamed = LocalCatalogWriter.makeSeriesMetadata(
+          title: series.name,
+          summary: metadata.summary,
+          readingDirection: metadata.readingDirection,
+          publisher: metadata.publisher,
+          language: metadata.language,
+          genres: metadata.genres,
+          tags: metadata.tags,
+          totalBookCount: 1,
+          created: series.metadata?.created,
+          status: series.metadata?.status ?? SeriesStatus.ongoing.rawValue
+        )
+        series.updateMetadata(renamed, raw: nil)
+        try series.save(db)
+      }
+
+      if var file = try LocalBookFile.fetchOne(
+        db, key: ["instance_id": instanceId, "book_id": bookId])
+      {
+        file.fileSize = fileSize
+        file.fileMtime = fileMtime
+        file.partialHash = partialHash
+        file.fullHash = fullHash
+        try file.save(db)
+      }
+      _ = try refreshLocalLibraryMetrics(
+        db: db, instanceId: instanceId, libraryId: book.libraryId)
+    }
+  }
+
+  /// Repoints a local book at a renamed or moved file while preserving its
   /// book id, reading progress, bookmarks, and derived artifacts.
-  func updateLocalBookFilePath(
+  func updateLocalBookLocation(
     instanceId: String,
     bookId: String,
     newRelativePath: String,
+    newSeriesId: String? = nil,
+    newSeriesName: String? = nil,
+    number: Double? = nil,
     fileMtime: Date?
   ) throws {
     try write { db in
@@ -68,23 +346,130 @@ extension DatabaseOperator {
         var file = try LocalBookFile.fetchOne(
           db, key: ["instance_id": instanceId, "book_id": bookId])
       else { return }
+      let existingBook = try KomgaBook.fetchOne(
+        db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+      guard let existingBook else { return }
+      guard
+        try KomgaLibrary
+          .filter(Column("instance_id") == instanceId && Column("library_id") == existingBook.libraryId)
+          .fetchCount(db) > 0
+      else {
+        throw AppErrorType.missingRequiredData(message: "Local library no longer exists.")
+      }
+
+      let oldSeriesId = existingBook.seriesId
+      let targetSeriesId = newSeriesId ?? existingBook.seriesId
+      let isOneshot = targetSeriesId == bookId
+      let resolvedSeriesName =
+        isOneshot
+        ? (existingBook.metadata?.title ?? existingBook.name)
+        : (newSeriesName ?? existingBook.seriesTitle)
+
       file.relativePath = newRelativePath
       file.fileMtime = fileMtime
       try file.save(db)
 
       let localURL = "local://\(newRelativePath)"
-      if var book = try KomgaBook.fetchOne(
-        db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
-      {
-        book.url = localURL
-        try book.save(db)
+      var book = existingBook
+      book.url = localURL
+      book.seriesId = targetSeriesId
+      book.oneshot = isOneshot
+      book.seriesTitle = resolvedSeriesName
+      if let number {
+        book.number = number
+        let existingMetadata = book.metadata
+        let numberString: String
+        if let intValue = Int(exactly: number) {
+          numberString = String(intValue)
+        } else {
+          numberString = String(number)
+        }
+        book.updateMetadata(
+          BookMetadata(
+            created: existingMetadata?.created ?? Date().ISO8601Format(),
+            lastModified: Date().ISO8601Format(),
+            title: existingMetadata?.title ?? book.name,
+            titleLock: existingMetadata?.titleLock,
+            summary: existingMetadata?.summary,
+            summaryLock: existingMetadata?.summaryLock,
+            number: numberString,
+            numberLock: existingMetadata?.numberLock,
+            numberSort: number,
+            numberSortLock: existingMetadata?.numberSortLock,
+            releaseDate: existingMetadata?.releaseDate,
+            releaseDateLock: existingMetadata?.releaseDateLock,
+            authors: existingMetadata?.authors,
+            authorsLock: existingMetadata?.authorsLock,
+            notableEntities: existingMetadata?.notableEntities,
+            notableEntitiesLock: existingMetadata?.notableEntitiesLock,
+            tags: existingMetadata?.tags,
+            tagsLock: existingMetadata?.tagsLock,
+            isbn: existingMetadata?.isbn,
+            isbnLock: existingMetadata?.isbnLock,
+            links: existingMetadata?.links,
+            linksLock: existingMetadata?.linksLock
+          ),
+          raw: nil
+        )
       }
-      if var series = try KomgaSeries.fetchOne(
-        db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
-      {
-        series.url = localURL
+      try book.save(db)
+
+      let targetKey = CompositeID.generate(instanceId: instanceId, id: targetSeriesId)
+      if var series = try KomgaSeries.fetchOne(db, key: targetKey) {
+        series.lastModified = Date()
         try series.save(db)
+      } else {
+        let now = Date()
+        var shell = KomgaSeries(
+          seriesId: targetSeriesId,
+          libraryId: existingBook.libraryId,
+          instanceId: instanceId,
+          name: resolvedSeriesName,
+          url: isOneshot ? localURL : "local-folder://\(existingBook.libraryId)/\(newSeriesName ?? resolvedSeriesName)",
+          created: now,
+          lastModified: now,
+          booksCount: 0,
+          booksReadCount: 0,
+          booksUnreadCount: 0,
+          booksInProgressCount: 0,
+          metadata: .empty,
+          booksMetadata: .empty,
+          isUnavailable: false,
+          oneshot: isOneshot
+        )
+        shell.metaTitle = resolvedSeriesName
+        shell.metaTitleSort = resolvedSeriesName
+        shell.updateMetadata(
+          LocalCatalogWriter.makeSeriesMetadata(
+            title: resolvedSeriesName,
+            summary: nil,
+            readingDirection: nil,
+            publisher: nil,
+            language: nil,
+            genres: [],
+            tags: [],
+            totalBookCount: isOneshot ? 1 : nil
+          ),
+          raw: nil
+        )
+        try shell.save(db)
       }
+
+      if oldSeriesId != targetSeriesId {
+        if try KomgaBook
+          .filter(Column("instance_id") == instanceId && Column("series_id") == oldSeriesId)
+          .fetchCount(db) == 0
+        {
+          try KomgaSeries.deleteOne(
+            db, key: CompositeID.generate(instanceId: instanceId, id: oldSeriesId))
+          try LocalSeriesSource
+            .filter(Column("instance_id") == instanceId && Column("series_id") == oldSeriesId)
+            .deleteAll(db)
+        } else {
+          refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: oldSeriesId)
+        }
+      }
+      refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: targetSeriesId)
     }
   }
 
@@ -108,12 +493,28 @@ extension DatabaseOperator {
         try FileManager.default.moveItem(at: stagingURL, to: destination)
       }
       do {
+        guard
+          try KomgaLibrary
+            .filter(Column("instance_id") == file.instanceId && Column("library_id") == file.libraryId)
+            .fetchCount(db) > 0
+        else {
+          throw AppErrorType.missingRequiredData(message: "Local library no longer exists.")
+        }
         var series = series
         var book = book
         var file = file
-        try series.save(db)
+
+        let seriesKey = CompositeID.generate(instanceId: series.instanceId, id: series.seriesId)
+        if var existing = try KomgaSeries.fetchOne(db, key: seriesKey) {
+          // Preserve the existing series' identity and metadata on rescans.
+          existing.lastModified = Date()
+          try existing.save(db)
+        } else {
+          try series.save(db)
+        }
         try book.save(db)
         try file.save(db)
+        refreshLocalSeriesMetrics(db: db, instanceId: file.instanceId, seriesId: book.seriesId)
         _ = try refreshLocalLibraryMetrics(
           db: db, instanceId: file.instanceId, libraryId: file.libraryId)
       } catch {
@@ -170,6 +571,11 @@ extension DatabaseOperator {
           let seriesCompositeId = CompositeID.generate(
             instanceId: instanceId, id: book.seriesId)
           try KomgaSeries.deleteOne(db, key: seriesCompositeId)
+          try LocalSeriesSource
+            .filter(Column("instance_id") == instanceId && Column("series_id") == book.seriesId)
+            .deleteAll(db)
+        } else {
+          refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: book.seriesId)
         }
       }
 
@@ -177,6 +583,37 @@ extension DatabaseOperator {
         db: db, instanceId: instanceId, libraryId: file.libraryId)
       return file
     }
+  }
+
+  /// Recomputes a local series' book/read/unread/in-progress counts from its
+  /// member books inside the current transaction.
+  func refreshLocalSeriesMetrics(db: Database, instanceId: String, seriesId: String) {
+    guard
+      var series = try? KomgaSeries.fetchOne(
+        db, key: CompositeID.generate(instanceId: instanceId, id: seriesId))
+    else { return }
+
+    let row = try? Row.fetchOne(
+      db,
+      sql: """
+        SELECT
+          COUNT(*) AS total,
+          COALESCE(SUM(CASE WHEN progress_completed = 1 THEN 1 ELSE 0 END), 0) AS read,
+          COALESCE(SUM(CASE WHEN progress_completed = 0 AND progress_read_date IS NOT NULL THEN 1 ELSE 0 END), 0) AS in_progress
+        FROM komga_books
+        WHERE instance_id = ? AND series_id = ?
+        """,
+      arguments: [instanceId, seriesId]
+    )
+    let total: Int = row?["total"] ?? 0
+    let read: Int = row?["read"] ?? 0
+    let inProgress: Int = row?["in_progress"] ?? 0
+    series.booksCount = total
+    series.booksReadCount = read
+    series.booksInProgressCount = inProgress
+    series.booksUnreadCount = max(0, total - read - inProgress)
+    series.lastModified = Date()
+    try? series.save(db)
   }
 
   @discardableResult
@@ -212,7 +649,11 @@ extension DatabaseOperator {
     library.seriesCount = Double(seriesCount)
     library.fileSize = librarySize
     try library.save(db)
+    try refreshAllLibrariesAggregate(db: db, instanceId: instanceId)
+    return library
+  }
 
+  func refreshAllLibrariesAggregate(db: Database, instanceId: String) throws {
     let aggregateRow = try Row.fetchOne(
       db,
       sql: """
@@ -243,6 +684,5 @@ extension DatabaseOperator {
     aggregate.fileSize = allSize
     aggregate.sidecarsCount = 0
     try save(aggregate, db: db)
-    return library
   }
 }

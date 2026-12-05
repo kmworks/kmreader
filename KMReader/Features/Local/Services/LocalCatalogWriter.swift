@@ -9,8 +9,12 @@ import Foundation
 /// without going through server DTO sync.
 nonisolated enum LocalCatalogWriter {
   @discardableResult
-  static func upsertOneshot(
+  static func upsertBook(
     bookId: String,
+    libraryId: String = LocalInstance.defaultLibraryId,
+    seriesId: String? = nil,
+    seriesName: String? = nil,
+    number: Double? = nil,
     fileName: String,
     fileSize: Int64,
     fileMtime: Date?,
@@ -22,7 +26,6 @@ nonisolated enum LocalCatalogWriter {
     destination: URL? = nil
   ) async throws -> Book {
     let instanceId = LocalInstance.instanceId
-    let libraryId = LocalInstance.defaultLibraryId
     let database = try await DatabaseOperator.database()
 
     guard
@@ -33,12 +36,29 @@ nonisolated enum LocalCatalogWriter {
     }
 
     // Komga's native oneshot convention: seriesId == bookId.
-    let seriesId = bookId
+    let isOneshot = seriesId == nil
+    let resolvedSeriesId = seriesId ?? bookId
     let now = Date()
-    let number = metadata.number ?? "1"
-    let numberSort = metadata.numberSort ?? 1
-    let seriesTitle = metadata.seriesTitle ?? metadata.title
+    let numberString: String
+    if let metadataNumber = metadata.number {
+      numberString = metadataNumber
+    } else {
+      let resolvedNumber = number ?? metadata.numberSort ?? 1
+      if resolvedNumber == resolvedNumber.rounded(),
+        let intValue = Int(exactly: resolvedNumber)
+      {
+        numberString = String(intValue)
+      } else {
+        numberString = String(resolvedNumber)
+      }
+    }
+    let numberSort = number ?? metadata.numberSort ?? 1
+    let resolvedSeriesTitle = seriesName ?? metadata.seriesTitle ?? metadata.title
     let formattedSize = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
+    let pagesCount =
+      metadata.pages.isEmpty
+      ? (metadata.webPubManifest?.readingOrder.count ?? 0)
+      : metadata.pages.count
 
     let bookMetadata = BookMetadata(
       created: now.ISO8601Format(),
@@ -47,7 +67,7 @@ nonisolated enum LocalCatalogWriter {
       titleLock: nil,
       summary: metadata.summary,
       summaryLock: nil,
-      number: number,
+      number: numberString,
       numberLock: nil,
       numberSort: numberSort,
       numberSortLock: nil,
@@ -65,37 +85,15 @@ nonisolated enum LocalCatalogWriter {
       linksLock: nil
     )
 
-    let seriesMetadata = SeriesMetadata(
-      status: SeriesStatus.ongoing.rawValue,
-      statusLock: nil,
-      created: now.ISO8601Format(),
-      lastModified: now.ISO8601Format(),
-      title: seriesTitle,
-      titleLock: nil,
-      titleSort: seriesTitle,
-      titleSortLock: nil,
-      summary: metadata.summary,
-      summaryLock: nil,
+    let seriesMetadata = makeSeriesMetadata(
+      title: resolvedSeriesTitle,
+      summary: isOneshot ? metadata.summary : nil,
       readingDirection: metadata.readingDirection,
-      readingDirectionLock: nil,
       publisher: metadata.publisher,
-      publisherLock: nil,
-      ageRating: nil,
-      ageRatingLock: nil,
       language: metadata.language,
-      languageLock: nil,
-      genres: metadata.genres.isEmpty ? nil : metadata.genres,
-      genresLock: nil,
-      tags: metadata.tags.isEmpty ? nil : metadata.tags,
-      tagsLock: nil,
-      totalBookCount: 1,
-      totalBookCountLock: nil,
-      sharingLabels: nil,
-      sharingLabelsLock: nil,
-      links: nil,
-      linksLock: nil,
-      alternateTitles: nil,
-      alternateTitlesLock: nil
+      genres: metadata.genres,
+      tags: metadata.tags,
+      totalBookCount: isOneshot ? 1 : nil
     )
 
     let booksMetadata = SeriesBooksMetadata(
@@ -106,19 +104,19 @@ nonisolated enum LocalCatalogWriter {
       tags: metadata.tags.isEmpty ? nil : metadata.tags,
       releaseDate: nil,
       summary: metadata.summary,
-      summaryNumber: number
+      summaryNumber: isOneshot ? numberString : nil
     )
 
     let media = Media(
       status: .ready,
       mediaType: metadata.mediaType,
-      pagesCount: metadata.pages.count,
+      pagesCount: pagesCount,
       mediaProfile: metadata.mediaProfile
     )
 
     var book = KomgaBook(
       bookId: bookId,
-      seriesId: seriesId,
+      seriesId: resolvedSeriesId,
       libraryId: libraryId,
       instanceId: instanceId,
       name: (fileName as NSString).deletingPathExtension,
@@ -132,18 +130,21 @@ nonisolated enum LocalCatalogWriter {
       metadata: bookMetadata,
       readProgress: nil,
       isUnavailable: false,
-      oneshot: true,
-      seriesTitle: seriesTitle
+      oneshot: isOneshot,
+      seriesTitle: resolvedSeriesTitle
     )
     book.pages = metadata.pages
     book.tableOfContents = metadata.tableOfContents.isEmpty ? nil : metadata.tableOfContents
+    book.webPubManifestRaw = metadata.webPubManifest.flatMap { RawCodableStore.encode($0) }
 
     let series = KomgaSeries(
-      seriesId: seriesId,
+      seriesId: resolvedSeriesId,
       libraryId: libraryId,
       instanceId: instanceId,
-      name: seriesTitle,
-      url: "local://\(relativePath)",
+      name: resolvedSeriesTitle,
+      url: isOneshot
+        ? "local://\(relativePath)"
+        : "local-folder://\(libraryId)/\(resolvedSeriesTitle)",
       created: now,
       lastModified: now,
       booksCount: 1,
@@ -153,7 +154,7 @@ nonisolated enum LocalCatalogWriter {
       metadata: seriesMetadata,
       booksMetadata: booksMetadata,
       isUnavailable: false,
-      oneshot: true,
+      oneshot: isOneshot,
       downloadedBooks: 0,
       pendingBooks: 0,
       downloadedSize: 0
@@ -178,7 +179,53 @@ nonisolated enum LocalCatalogWriter {
       stagingURL: stagingURL,
       destination: destination
     )
-
     return book.toBook()
+  }
+
+  static func makeSeriesMetadata(
+    title: String,
+    summary: String?,
+    readingDirection: String?,
+    publisher: String?,
+    language: String?,
+    genres: [String],
+    tags: [String],
+    totalBookCount: Int?,
+    created: String? = nil,
+    status: String = SeriesStatus.ongoing.rawValue
+  ) -> SeriesMetadata {
+    let now = Date().ISO8601Format()
+    return SeriesMetadata(
+      status: status,
+      statusLock: nil,
+      created: created ?? now,
+      lastModified: now,
+      title: title,
+      titleLock: nil,
+      titleSort: title,
+      titleSortLock: nil,
+      summary: summary,
+      summaryLock: nil,
+      readingDirection: readingDirection,
+      readingDirectionLock: nil,
+      publisher: publisher,
+      publisherLock: nil,
+      ageRating: nil,
+      ageRatingLock: nil,
+      language: language,
+      languageLock: nil,
+      genres: genres.isEmpty ? nil : genres,
+      genresLock: nil,
+      tags: tags.isEmpty ? nil : tags,
+      tagsLock: nil,
+      totalBookCount: totalBookCount,
+      totalBookCountLock: nil,
+      sharingLabels: nil,
+      sharingLabelsLock: nil,
+      links: nil,
+      linksLock: nil,
+      alternateTitles: nil,
+      alternateTitlesLock: nil
+    )
   }
 }

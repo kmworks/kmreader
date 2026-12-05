@@ -120,6 +120,14 @@ nonisolated enum LocalCoverLoader {
       return pdfData
     }
 
+    if record.mediaProfile == MediaProfile.epub.rawValue,
+      let source = await BookContentStore.shared.resolveSource(instanceId: instanceId, bookId: bookId),
+      let epubURL = source.localOriginalFileURL,
+      let coverData = try? await extractEpubCover(epubURL: epubURL, record: record)
+    {
+      return coverData
+    }
+
     guard let firstPage = record.pages?.first else {
       throw AppErrorType.noRenderablePages
     }
@@ -201,11 +209,51 @@ nonisolated enum LocalCoverLoader {
     return context.makeImage()
   }
 
+  private static func extractEpubCover(epubURL: URL, record: KomgaBook) async throws -> Data? {
+    let manifest = record.webPubManifestRaw.flatMap {
+      RawCodableStore.decode(WebPubPublication.self, from: $0)
+    }
+    let images = manifest?.images ?? []
+    let coverLink = images.first(where: { $0.rel == "cover" }) ?? images.first
+    var coverHref = coverLink?.href
+
+    if coverHref == nil,
+      let parsed = try? await LocalEpubParser.parse(
+        fileURL: epubURL, fallbackTitle: record.name)
+    {
+      coverHref = parsed.metadata.coverArchiveEntry
+    }
+
+    guard let href = coverHref,
+      let entryPath = BookStorageLayout.manifestResourcePath(from: href)
+    else { return nil }
+
+    let entries = try ArchiveExtractionService.regularArchivePaths(
+      in: epubURL,
+      normalizePath: BookStorageLayout.normalizeArchivePath
+    )
+    guard let original = entries[entryPath] ?? entries[entryPath.lowercased()] else { return nil }
+    let data = try ArchiveExtractionService.fileData(from: epubURL, entryPath: original)
+    return try downsampleJPEG(data: data)
+  }
+
+  private static func downsampleJPEG(data: Data) throws -> Data {
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(data as CFData, options) else {
+      throw AppErrorType.dataCorrupted(message: "Unreadable EPUB cover image.")
+    }
+    return try downsampleJPEG(source: source)
+  }
+
   private static func downsampleJPEG(at url: URL) throws -> Data {
     let options = [kCGImageSourceShouldCache: false] as CFDictionary
     guard let source = CGImageSourceCreateWithURL(url as CFURL, options) else {
       throw AppErrorType.dataCorrupted(message: "Unreadable cover image.")
     }
+    return try downsampleJPEG(source: source)
+  }
+
+  private static func downsampleJPEG(source: CGImageSource) throws -> Data {
 
     let thumbnailOptions =
       [

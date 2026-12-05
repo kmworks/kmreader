@@ -410,7 +410,7 @@ struct BookDetailView: View {
         }
       }
 
-      if current.isLocal {
+      if current.isLocal && !(book?.isLinkedLocalBook ?? false) {
         Button(role: .destructive) {
           deferMenuActionPresentation { showDeleteConfirmation = true }
         } label: {

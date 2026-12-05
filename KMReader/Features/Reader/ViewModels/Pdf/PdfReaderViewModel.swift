@@ -264,6 +264,18 @@
         return
       }
 
+      if AppConfig.current.isLocal {
+        let mapping = await DatabaseOperator.databaseIfConfigured()?.fetchLocalBookFile(
+          instanceId: instanceId, bookId: downloadInfo.bookId)
+        if let sourceLibraryId = mapping?.sourceLibraryId,
+          sourceLibraryId != LocalInstance.defaultLibraryId
+        {
+          throw AppErrorType.operationFailed(
+            message: String(
+              localized: "Local book file is unavailable. Reconnect the linked folder and rescan the library."))
+        }
+        throw AppErrorType.fileNotFound(path: mapping?.relativePath ?? downloadInfo.bookId)
+      }
       if AppConfig.isOffline {
         throw AppErrorType.networkUnavailable
       }

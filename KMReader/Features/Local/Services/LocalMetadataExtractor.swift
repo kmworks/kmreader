@@ -24,6 +24,8 @@ nonisolated enum LocalMetadataExtractor {
       return try await extractArchive(from: fileURL, fallbackTitle: fallbackTitle)
     case "pdf":
       return try await extractPDF(from: fileURL, fallbackTitle: fallbackTitle)
+    case "epub":
+      return try await LocalEpubParser.parse(fileURL: fileURL, fallbackTitle: fallbackTitle).metadata
     default:
       throw AppErrorType.operationFailed(message: "Unsupported file format: \(ext)")
     }

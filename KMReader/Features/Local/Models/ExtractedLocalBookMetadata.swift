@@ -21,4 +21,44 @@ nonisolated struct ExtractedLocalBookMetadata: Sendable {
   var mediaProfile: MediaProfile
   var pages: [BookPage]
   var tableOfContents: [ReaderTOCEntry]
+  var webPubManifest: WebPubPublication?
+  var coverArchiveEntry: String?
+
+  init(
+    title: String,
+    seriesTitle: String?,
+    number: String?,
+    numberSort: Double?,
+    summary: String?,
+    authors: [Author],
+    publisher: String?,
+    genres: [String],
+    tags: [String],
+    language: String?,
+    readingDirection: String?,
+    mediaType: String,
+    mediaProfile: MediaProfile,
+    pages: [BookPage],
+    tableOfContents: [ReaderTOCEntry],
+    webPubManifest: WebPubPublication? = nil,
+    coverArchiveEntry: String? = nil
+  ) {
+    self.title = title
+    self.seriesTitle = seriesTitle
+    self.number = number
+    self.numberSort = numberSort
+    self.summary = summary
+    self.authors = authors
+    self.publisher = publisher
+    self.genres = genres
+    self.tags = tags
+    self.language = language
+    self.readingDirection = readingDirection
+    self.mediaType = mediaType
+    self.mediaProfile = mediaProfile
+    self.pages = pages
+    self.tableOfContents = tableOfContents
+    self.webPubManifest = webPubManifest
+    self.coverArchiveEntry = coverArchiveEntry
+  }
 }

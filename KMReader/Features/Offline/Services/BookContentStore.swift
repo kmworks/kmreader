@@ -32,13 +32,32 @@ actor BookContentStore {
       guard let database = await DatabaseOperator.databaseIfConfigured(),
         let localFile = await database.fetchLocalBookFile(instanceId: instanceId, bookId: bookId)
       else { return nil }
+
+      let derivedDirectory = BookStorageLayout.bookDirectoryURL(
+        instanceId: instanceId, bookId: bookId)
+      if let sourceLibraryId = localFile.sourceLibraryId,
+        sourceLibraryId != LocalInstance.defaultLibraryId
+      {
+        let prefix = "\(sourceLibraryId)/"
+        guard localFile.relativePath.hasPrefix(prefix),
+          let sources = try? await database.fetchLocalSources(instanceId: instanceId),
+          let source = sources.first(where: { $0.libraryId == sourceLibraryId }),
+          let root = try? await LocalFolderAccessManager.shared.retainedRootURL(for: source)
+        else { return nil }
+        let pathInFolder = String(localFile.relativePath.dropFirst(prefix.count))
+        let file = root.appendingPathComponent(pathInFolder)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return .localLinked(
+          sourceID: sourceLibraryId,
+          file: file,
+          derivedDirectory: derivedDirectory
+        )
+      }
+
       let file = BookStorageLayout.localLibraryDirectoryURL()
         .appendingPathComponent(localFile.relativePath)
       guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-      return .localManaged(
-        file: file,
-        derivedDirectory: BookStorageLayout.bookDirectoryURL(
-          instanceId: instanceId, bookId: bookId))
+      return .localManaged(file: file, derivedDirectory: derivedDirectory)
     }
 
     guard await OfflineManager.shared.isBookDownloaded(bookId: bookId, instanceId: instanceId)
@@ -325,9 +344,32 @@ actor BookContentStore {
       return false
     }
     let bookDir = source.derivedDirectory
+    let stampURL = bookDir.appendingPathComponent(".webpub-source-stamp")
     let epubFile: URL
+    var sourceStamp: String?
     if let localFile = source.localOriginalFileURL {
       epubFile = localFile
+      if !source.ownsSourceFile {
+        let values = try? localFile.resourceValues(forKeys: [
+          .fileSizeKey, .contentModificationDateKey,
+        ])
+        if let size = values?.fileSize, let mtime = values?.contentModificationDate {
+          sourceStamp = "\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
+        }
+        let webPubRoot = BookStorageLayout.webPubRootDirectoryURL(bookDir: bookDir)
+        if let sourceStamp,
+          let existingStamp = try? String(contentsOf: stampURL, encoding: .utf8),
+          existingStamp == sourceStamp,
+          FileManager.default.fileExists(atPath: webPubRoot.path)
+        {
+          return false
+        }
+        // Source changed or stamp missing: clear stale extracted resources and
+        // any stale sidecar manifest so GRDB's fresh manifest is used.
+        try? FileManager.default.removeItem(at: webPubRoot)
+        try? FileManager.default.removeItem(
+          at: bookDir.appendingPathComponent(BookStorageLayout.webPubManifestFileName))
+      }
     } else if let existing = BookStorageLayout.existingEpubFileURL(in: bookDir) {
       epubFile = existing
     } else {
@@ -378,6 +420,10 @@ actor BookContentStore {
       throw error
     }
     try Task.checkCancellation()
+    if let sourceStamp {
+      try? sourceStamp.write(to: stampURL, atomically: true, encoding: .utf8)
+      BookStorageLayout.excludeFromBackupIfNeeded(at: stampURL)
+    }
 
     // Only download artifacts are disposable after extraction; user-owned
     // local EPUBs stay intact.

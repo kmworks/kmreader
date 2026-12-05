@@ -4,6 +4,7 @@
 //
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ServerLibrariesView: View {
   @AppStorage("isOffline") private var isOffline: Bool = false
@@ -11,6 +12,7 @@ struct ServerLibrariesView: View {
   @State private var libraryPendingDelete: LibrarySelection?
   @State private var deleteConfirmationText: String = ""
   @State private var showAddSheet = false
+  @State private var showFolderImporter = false
   @State private var libraryToEdit: Library?
   @State private var libraryListRefreshTrigger = 0
 
@@ -38,18 +40,41 @@ struct ServerLibrariesView: View {
       selectionEnabled: false,
       alwaysRefreshMetrics: true,
       forceMetricsOnAppear: true,
-      onEditLibrary: { libraryId in
-        fetchAndEditLibrary(libraryId)
-      },
+      onEditLibrary: current.isLocal
+        ? nil
+        : { libraryId in
+          fetchAndEditLibrary(libraryId)
+        },
       onDeleteLibrary: { library in
         libraryPendingDelete = library
         deleteConfirmationText = ""
       },
+      onRescanLibrary: current.isLocal
+        ? { libraryId in
+          Task {
+            await LocalFolderLibraryService.rescan(libraryId: libraryId)
+            refreshLibraryList()
+          }
+        }
+        : nil,
       refreshTrigger: libraryListRefreshTrigger
     )
     .platformNavigationTitle(ServerSection.libraries.title)
     .toolbar {
-      if current.capabilities.canManageServer && !isOffline {
+      #if os(iOS) || os(macOS)
+        if current.isLocal {
+          ToolbarItem(placement: .primaryAction) {
+            Button {
+              showFolderImporter = true
+            } label: {
+              Image(systemName: AppIcon.add)
+            }
+            .accessibilityLabel(String(localized: "Add Folder Library"))
+            .help(String(localized: "Add Folder Library"))
+          }
+        }
+      #endif
+      if !current.isLocal, current.capabilities.canManageServer && !isOffline {
         ToolbarItem(placement: .primaryAction) {
           Button {
             showAddSheet = true
@@ -59,6 +84,28 @@ struct ServerLibrariesView: View {
         }
       }
     }
+    #if os(iOS) || os(macOS)
+      .fileImporter(
+        isPresented: $showFolderImporter,
+        allowedContentTypes: [.folder],
+        allowsMultipleSelection: false
+      ) { result in
+        switch result {
+        case .success(let urls):
+          guard let url = urls.first else { return }
+          Task {
+            do {
+              _ = try await LocalFolderLibraryService.addFolder(from: url)
+              refreshLibraryList()
+            } catch {
+              ErrorManager.shared.alert(error: error)
+            }
+          }
+        case .failure(let error):
+          ErrorManager.shared.alert(error: error)
+        }
+      }
+    #endif
     .sheet(isPresented: $showAddSheet, onDismiss: refreshLibraryList) {
       LibraryAddSheet()
     }
@@ -67,8 +114,20 @@ struct ServerLibrariesView: View {
         LibraryEditSheet(library: library)
       }
     }
-    .alert(String(localized: "settings.libraries.alert.title"), isPresented: isDeleteAlertPresented) {
-      if let libraryPendingDelete {
+    .alert(
+      current.isLocal
+        ? String(localized: "Remove from KMReader")
+        : String(localized: "settings.libraries.alert.title"),
+      isPresented: isDeleteAlertPresented
+    ) {
+      if current.isLocal {
+        if let libraryPendingDelete {
+          Button(String(localized: "Remove"), role: .destructive) {
+            removeLocalLibrary(libraryPendingDelete)
+          }
+          Button(String(localized: "Cancel"), role: .cancel) {}
+        }
+      } else if let libraryPendingDelete {
         #if os(tvOS)
           // tvOS alerts cannot host text input, so the type-to-confirm gate
           // degrades to a plain confirmation.
@@ -90,7 +149,13 @@ struct ServerLibrariesView: View {
         #endif
       }
     } message: {
-      if let libraryPendingDelete {
+      if current.isLocal, let libraryPendingDelete {
+        Text(
+          String(
+            localized:
+              "This will remove \(libraryPendingDelete.name) and its reading progress and bookmarks from KMReader. Files in the linked folder will not be deleted."
+          ))
+      } else if let libraryPendingDelete {
         Text(
           deleteLibraryConfirmationMessage(for: libraryPendingDelete)
         )
@@ -122,6 +187,18 @@ struct ServerLibrariesView: View {
       }
       libraryPendingDelete = nil
       deleteConfirmationText = ""
+    }
+  }
+
+  private func removeLocalLibrary(_ library: LibrarySelection) {
+    Task {
+      do {
+        try await LocalFolderLibraryService.removeLibrary(libraryId: library.libraryId)
+        refreshLibraryList()
+      } catch {
+        ErrorManager.shared.alert(error: error)
+      }
+      libraryPendingDelete = nil
     }
   }
 

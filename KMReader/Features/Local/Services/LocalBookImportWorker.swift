@@ -14,7 +14,7 @@ nonisolated enum LocalBookImportWorker {
   /// remove orphaned staging files left behind by earlier processes.
   static let sessionToken = UUID().uuidString
 
-  private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf"]
+  private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf", "epub"]
 
   struct PreparedImport: Sendable {
     let bookId: String
@@ -30,6 +30,19 @@ nonisolated enum LocalBookImportWorker {
   enum Outcome: Sendable {
     case duplicate
     case prepared(PreparedImport)
+  }
+
+  /// GRDB persists dates with millisecond precision while APFS/SMB mtimes can
+  /// carry sub-millisecond fractions; treat anything within 2 ms as unchanged.
+  static func mtimesMatch(_ lhs: Date?, _ rhs: Date?) -> Bool {
+    switch (lhs, rhs) {
+    case (nil, nil):
+      return true
+    case (let left?, let right?):
+      return abs(left.timeIntervalSince1970 - right.timeIntervalSince1970) < 0.002
+    default:
+      return false
+    }
   }
 
   @concurrent
