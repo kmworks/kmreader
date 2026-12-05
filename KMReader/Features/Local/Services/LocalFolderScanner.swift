@@ -78,13 +78,14 @@ nonisolated enum LocalFolderScanner {
     libraryId: String
   ) throws -> FolderScanResult {
     let fileManager = FileManager.default
-    // Never skip errors here: an unreadable subfolder or broken symlink must
-    // abort the scan so its books are not mistaken for deleted files.
+    // Root listing errors abort the scan; unreadable subfolders or broken
+    // symlinks set `hasUnreadableEntries` (blocking pruning) while still
+    // indexing the rest of the library.
     let entries = try fileManager.contentsOfDirectory(
       at: directory,
       includingPropertiesForKeys: [
         .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey,
-        .contentModificationDateKey, .ubiquitousItemDownloadingStatusKey,
+        .contentModificationDateKey,
       ],
       options: []
     )
@@ -162,9 +163,15 @@ nonisolated enum LocalFolderScanner {
           }
           do {
             let values = try child.resourceValues(forKeys: [
-              .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
+              .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey,
             ])
-            guard values.isRegularFile == true,
+            if values.isSymbolicLink == true,
+              !FileManager.default.fileExists(atPath: child.path)
+            {
+              hasUnreadableEntries = true
+              continue
+            }
+            guard values.isRegularFile == true || values.isSymbolicLink == true,
               supportedExtensions.contains(child.pathExtension.lowercased())
             else { continue }
             scanned.append(

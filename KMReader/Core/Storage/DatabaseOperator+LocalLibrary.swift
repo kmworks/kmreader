@@ -120,7 +120,9 @@ extension DatabaseOperator {
             language: existing?.language,
             genres: existing?.genres ?? [],
             tags: existing?.tags ?? [],
-            totalBookCount: existing?.totalBookCount
+            totalBookCount: existing?.totalBookCount,
+            created: existing?.created,
+            status: existing?.status ?? SeriesStatus.ongoing.rawValue
           ),
           raw: nil
         )
@@ -306,7 +308,9 @@ extension DatabaseOperator {
           language: metadata.language,
           genres: metadata.genres,
           tags: metadata.tags,
-          totalBookCount: 1
+          totalBookCount: 1,
+          created: series.metadata?.created,
+          status: series.metadata?.status ?? SeriesStatus.ongoing.rawValue
         )
         series.updateMetadata(renamed, raw: nil)
         try series.save(db)
@@ -371,35 +375,39 @@ extension DatabaseOperator {
       book.seriesId = targetSeriesId
       book.oneshot = isOneshot
       book.seriesTitle = resolvedSeriesName
-      if let number, let bookMetadata = book.metadata {
-        let numberString =
-          number == number.rounded() && Int(exactly: number) != nil
-          ? String(Int(exactly: number) ?? 0)
-          : String(number)
+      if let number {
+        book.number = number
+        let existingMetadata = book.metadata
+        let numberString: String
+        if let intValue = Int(exactly: number) {
+          numberString = String(intValue)
+        } else {
+          numberString = String(number)
+        }
         book.updateMetadata(
           BookMetadata(
-            created: bookMetadata.created,
+            created: existingMetadata?.created ?? Date().ISO8601Format(),
             lastModified: Date().ISO8601Format(),
-            title: bookMetadata.title,
-            titleLock: bookMetadata.titleLock,
-            summary: bookMetadata.summary,
-            summaryLock: bookMetadata.summaryLock,
+            title: existingMetadata?.title ?? book.name,
+            titleLock: existingMetadata?.titleLock,
+            summary: existingMetadata?.summary,
+            summaryLock: existingMetadata?.summaryLock,
             number: numberString,
-            numberLock: bookMetadata.numberLock,
+            numberLock: existingMetadata?.numberLock,
             numberSort: number,
-            numberSortLock: bookMetadata.numberSortLock,
-            releaseDate: bookMetadata.releaseDate,
-            releaseDateLock: bookMetadata.releaseDateLock,
-            authors: bookMetadata.authors,
-            authorsLock: bookMetadata.authorsLock,
-            notableEntities: bookMetadata.notableEntities,
-            notableEntitiesLock: bookMetadata.notableEntitiesLock,
-            tags: bookMetadata.tags,
-            tagsLock: bookMetadata.tagsLock,
-            isbn: bookMetadata.isbn,
-            isbnLock: bookMetadata.isbnLock,
-            links: bookMetadata.links,
-            linksLock: bookMetadata.linksLock
+            numberSortLock: existingMetadata?.numberSortLock,
+            releaseDate: existingMetadata?.releaseDate,
+            releaseDateLock: existingMetadata?.releaseDateLock,
+            authors: existingMetadata?.authors,
+            authorsLock: existingMetadata?.authorsLock,
+            notableEntities: existingMetadata?.notableEntities,
+            notableEntitiesLock: existingMetadata?.notableEntitiesLock,
+            tags: existingMetadata?.tags,
+            tagsLock: existingMetadata?.tagsLock,
+            isbn: existingMetadata?.isbn,
+            isbnLock: existingMetadata?.isbnLock,
+            links: existingMetadata?.links,
+            linksLock: existingMetadata?.linksLock
           ),
           raw: nil
         )

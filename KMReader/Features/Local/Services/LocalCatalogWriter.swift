@@ -190,13 +190,15 @@ nonisolated enum LocalCatalogWriter {
     language: String?,
     genres: [String],
     tags: [String],
-    totalBookCount: Int?
+    totalBookCount: Int?,
+    created: String? = nil,
+    status: String = SeriesStatus.ongoing.rawValue
   ) -> SeriesMetadata {
     let now = Date().ISO8601Format()
     return SeriesMetadata(
-      status: SeriesStatus.ongoing.rawValue,
+      status: status,
       statusLock: nil,
-      created: now,
+      created: created ?? now,
       lastModified: now,
       title: title,
       titleLock: nil,

@@ -159,15 +159,17 @@ nonisolated enum LocalEpubParser {
     {
       throw drmError
     }
-    guard let encryptionPath = entries["META-INF/encryption.xml"],
+    guard let encryptionPath = entries["META-INF/encryption.xml"] else { return }
+    // Fail closed if an encryption descriptor exists but cannot be read or parsed.
+    guard
       let data = try? ArchiveExtractionService.fileData(
         from: fileURL, entryPath: encryptionPath)
-    else { return }
+    else { throw drmError }
 
     let delegate = EncryptionDelegate()
     let parser = XMLParser(data: LocalEpubXMLSupport.sanitizeXMLData(data))
     parser.delegate = delegate
-    parser.parse()
+    guard parser.parse() else { throw drmError }
     for algorithm in delegate.algorithms {
       if !allowedFontObfuscationAlgorithms.contains(algorithm.lowercased()) {
         throw drmError

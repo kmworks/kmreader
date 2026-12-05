@@ -15,11 +15,12 @@ actor LocalLibraryReconciler {
 
   let logger = AppLogger(.offline)
   var attemptedFingerprints = Set<String>()
+  var unparseableFingerprints = Set<String>()
   private var inFlightTask: Task<Void, Never>?
   private var scanGeneration = 0
   private var hasCompletedInitialScan = false
-  private var lastScanCoveredAll = false
-  private var lastScanLibraryIds = Set<String>()
+  private var lastFullScanGeneration = 0
+  private var libraryScanGenerations: [String: Int] = [:]
 
   private init() {}
 
@@ -43,22 +44,21 @@ actor LocalLibraryReconciler {
       if !force, hasCompletedInitialScan {
         return
       }
-      if force, scanGeneration > requestedGeneration, lastScanCoveredAll {
+      if force, lastFullScanGeneration > requestedGeneration {
         return
       }
 
       scanGeneration += 1
+      let myGeneration = scanGeneration
       let task = Task {
-        await performReconcile()
+        if await performReconcile() {
+          lastFullScanGeneration = myGeneration
+        }
       }
       inFlightTask = task
       await task.value
       if inFlightTask == task {
         inFlightTask = nil
-      }
-      if hasCompletedInitialScan {
-        lastScanCoveredAll = true
-        lastScanLibraryIds = []
       }
       return
     }
@@ -127,33 +127,30 @@ actor LocalLibraryReconciler {
         }
         continue
       }
-      if scanGeneration > requestedGeneration,
-        lastScanCoveredAll || lastScanLibraryIds.contains(libraryId)
-      {
+      let coveredGeneration =
+        isFullScan
+        ? lastFullScanGeneration
+        : max(lastFullScanGeneration, libraryScanGenerations[libraryId] ?? 0)
+      if coveredGeneration > requestedGeneration {
         return
       }
 
       scanGeneration += 1
+      let myGeneration = scanGeneration
       let task = Task {
         if isFullScan {
-          await performReconcile()
+          if await performReconcile() {
+            lastFullScanGeneration = myGeneration
+          }
         } else if let database = try? await DatabaseOperator.database() {
           await reconcileLinkedLibraries(database: database, onlyLibraryId: libraryId)
+          libraryScanGenerations[libraryId] = myGeneration
         }
       }
       inFlightTask = task
       await task.value
       if inFlightTask == task {
         inFlightTask = nil
-      }
-      if isFullScan {
-        if hasCompletedInitialScan {
-          lastScanCoveredAll = true
-          lastScanLibraryIds = []
-        }
-      } else {
-        lastScanCoveredAll = false
-        lastScanLibraryIds = [libraryId]
       }
       return
     }
@@ -226,8 +223,7 @@ actor LocalLibraryReconciler {
       await CacheManager.clearCache(forBookId: file.bookId)
     }
 
-    lastScanCoveredAll = false
-    lastScanLibraryIds = []
+    libraryScanGenerations.removeValue(forKey: libraryId)
     if !removedFiles.isEmpty {
       await ContentProjectionNotifier.postBooksAndSeriesDidChange(
         bookIds: removedFiles.map(\.bookId),
@@ -241,12 +237,12 @@ actor LocalLibraryReconciler {
     return nil
   }
 
-  private func performReconcile() async {
+  private func performReconcile() async -> Bool {
     do {
       _ = try await LocalInstanceService.ensureLocalInstance()
     } catch {
       logger.error("⏭️ Skipping local reconcile; instance unavailable: \(error.diagnosticDescription)")
-      return
+      return false
     }
 
     let instanceId = LocalInstance.instanceId
@@ -264,7 +260,7 @@ actor LocalLibraryReconciler {
         instanceId: instanceId, libraryId: libraryId)
     } catch {
       logger.error("⏭️ Skipping local reconcile; mappings unreadable: \(error.diagnosticDescription)")
-      return
+      return false
     }
 
     var isDirectory: ObjCBool = false
@@ -281,7 +277,7 @@ actor LocalLibraryReconciler {
         )
       } catch {
         logger.error("⏭️ Skipping local reconcile; directory unreadable: \(error.diagnosticDescription)")
-        return
+        return false
       }
     } else {
       // The user deleted the whole LocalLibrary folder in Files: prune stale rows.
@@ -429,5 +425,6 @@ actor LocalLibraryReconciler {
         source: .auto, reason: "Local library reconciled")
     }
     hasCompletedInitialScan = true
+    return true
   }
 }

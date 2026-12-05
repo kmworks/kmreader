@@ -111,10 +111,28 @@ extension LocalLibraryReconciler {
         existing.fileSize != scanned.fileSize
           || !LocalBookImportWorker.mtimesMatch(existing.fileMtime, scanned.fileMtime)
       else { continue }
+      let fingerprint = "\(scanned.relativePath):\(scanned.fileSize):\(scanned.fileMtime?.timeIntervalSince1970 ?? 0)"
+      let (partialHash, fullHash): (String, String)
       do {
-        let (partialHash, fullHash) = try await LocalBookImportWorker.hashes(for: scanned.url)
-        let metadata = try await LocalMetadataExtractor.extract(
+        (partialHash, fullHash) = try await LocalBookImportWorker.hashes(for: scanned.url)
+      } catch {
+        hadReadFailure = true
+        logger.error(
+          "❌ Failed to read modified linked book \(scanned.relativePath): \(error.diagnosticDescription)")
+        continue
+      }
+      let metadata: ExtractedLocalBookMetadata
+      do {
+        metadata = try await LocalMetadataExtractor.extract(
           from: scanned.url, fallbackTitle: scanned.url.lastPathComponent)
+      } catch {
+        attemptedFingerprints.insert(fingerprint)
+        unparseableFingerprints.insert(fingerprint)
+        logger.warning(
+          "⏭️ Skipping unparseable replacement for \(scanned.relativePath): \(error.diagnosticDescription)")
+        continue
+      }
+      do {
         try await database.refreshLocalBookContent(
           instanceId: instanceId,
           bookId: existing.bookId,
@@ -141,7 +159,9 @@ extension LocalLibraryReconciler {
 
     for scanned in unmappedScanned {
       let fingerprint = "\(scanned.relativePath):\(scanned.fileSize):\(scanned.fileMtime?.timeIntervalSince1970 ?? 0)"
-      guard !attemptedFingerprints.contains(fingerprint) else { continue }
+      guard !attemptedFingerprints.contains(fingerprint),
+        !unparseableFingerprints.contains(fingerprint)
+      else { continue }
 
       let partialHash: String
       let fullHash: String
@@ -154,19 +174,20 @@ extension LocalLibraryReconciler {
         continue
       }
 
-      do {
-        let resolvedSeries = try await ensureSeries(
-          for: scanned.seriesFolder,
-          libraryId: libraryId,
-          seriesSources: &seriesSources,
-          scan: scan,
-          missingMappings: missingMappings,
-          database: database
-        )
-        let number = LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent)
+      let stem = (scanned.url.lastPathComponent as NSString).deletingPathExtension
+      let number = LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent)
 
+      do {
         if let index = missingMappings.firstIndex(where: { $0.fullHash == fullHash }) {
           let mapping = missingMappings.remove(at: index)
+          let resolvedSeries = try await ensureSeries(
+            for: scanned.seriesFolder,
+            libraryId: libraryId,
+            seriesSources: &seriesSources,
+            scan: scan,
+            missingMappings: missingMappings,
+            database: database
+          )
           try await database.updateLocalBookLocation(
             instanceId: instanceId,
             bookId: mapping.bookId,
@@ -182,19 +203,27 @@ extension LocalLibraryReconciler {
           continue
         }
 
-        let stem = (scanned.url.lastPathComponent as NSString).deletingPathExtension
+        // Extract metadata before creating any series mapping so folders with
+        // only unparseable files don't leave orphan `local_series_sources`.
         let metadata: ExtractedLocalBookMetadata
         do {
           metadata = try await LocalMetadataExtractor.extract(
             from: scanned.url, fallbackTitle: stem)
         } catch {
-          // Unparseable or DRM-protected files are skipped for this session
-          // without disabling pruning for the rest of the library.
           attemptedFingerprints.insert(fingerprint)
+          unparseableFingerprints.insert(fingerprint)
           logger.warning(
             "⏭️ Skipping unreadable linked book \(scanned.relativePath): \(error.diagnosticDescription)")
           continue
         }
+        let resolvedSeries = try await ensureSeries(
+          for: scanned.seriesFolder,
+          libraryId: libraryId,
+          seriesSources: &seriesSources,
+          scan: scan,
+          missingMappings: missingMappings,
+          database: database
+        )
         let book = try await LocalCatalogWriter.upsertBook(
           bookId: UUID().uuidString,
           libraryId: libraryId,
@@ -223,7 +252,7 @@ extension LocalLibraryReconciler {
 
     if hadReadFailure {
       logger.warning(
-        "⏭️ Skipping linked prune pass for \(libraryId) because some files could not be read or are evicted")
+        "⏭️ Skipping linked prune pass for \(libraryId) because some files could not be read")
     } else {
       let fileManager = FileManager.default
       for mapping in missingMappings {

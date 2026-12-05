@@ -364,8 +364,11 @@ actor BookContentStore {
         {
           return false
         }
-        // Source changed or stamp missing: clear stale extracted resources.
+        // Source changed or stamp missing: clear stale extracted resources and
+        // any stale sidecar manifest so GRDB's fresh manifest is used.
         try? FileManager.default.removeItem(at: webPubRoot)
+        try? FileManager.default.removeItem(
+          at: bookDir.appendingPathComponent(BookStorageLayout.webPubManifestFileName))
       }
     } else if let existing = BookStorageLayout.existingEpubFileURL(in: bookDir) {
       epubFile = existing

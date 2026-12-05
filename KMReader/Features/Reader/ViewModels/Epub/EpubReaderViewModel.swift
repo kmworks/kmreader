@@ -454,7 +454,7 @@
             message: String(
               localized: "Local book file is unavailable. Reconnect the linked folder and rescan the library."))
         }
-        throw AppErrorType.fileNotFound(path: downloadInfo.bookId)
+        throw AppErrorType.fileNotFound(path: mapping?.relativePath ?? downloadInfo.bookId)
       }
       if AppConfig.isOffline {
         throw AppErrorType.networkUnavailable
