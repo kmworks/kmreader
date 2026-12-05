@@ -18,6 +18,8 @@ actor LocalLibraryReconciler {
   private var inFlightTask: Task<Void, Never>?
   private var scanGeneration = 0
   private var hasCompletedInitialScan = false
+  private var lastScanCoveredAll = false
+  private var lastScanLibraryIds = Set<String>()
 
   private init() {}
 
@@ -41,7 +43,7 @@ actor LocalLibraryReconciler {
       if !force, hasCompletedInitialScan {
         return
       }
-      if force, scanGeneration > requestedGeneration {
+      if force, scanGeneration > requestedGeneration, lastScanCoveredAll {
         return
       }
 
@@ -53,6 +55,10 @@ actor LocalLibraryReconciler {
       await task.value
       if inFlightTask == task {
         inFlightTask = nil
+      }
+      if hasCompletedInitialScan {
+        lastScanCoveredAll = true
+        lastScanLibraryIds = []
       }
       return
     }
@@ -108,8 +114,10 @@ actor LocalLibraryReconciler {
     }
   }
 
-  /// Rescans a single library after any in-flight scan finishes.
+  /// Rescans a single library after any in-flight scan finishes, unless a
+  /// newer completed scan already covered this library.
   func rescanLibrary(libraryId: String) async {
+    let isFullScan = libraryId == LocalInstance.defaultLibraryId
     let requestedGeneration = scanGeneration
     while true {
       if let task = inFlightTask {
@@ -119,13 +127,15 @@ actor LocalLibraryReconciler {
         }
         continue
       }
-      if scanGeneration > requestedGeneration {
+      if scanGeneration > requestedGeneration,
+        lastScanCoveredAll || lastScanLibraryIds.contains(libraryId)
+      {
         return
       }
 
       scanGeneration += 1
       let task = Task {
-        if libraryId == LocalInstance.defaultLibraryId {
+        if isFullScan {
           await performReconcile()
         } else if let database = try? await DatabaseOperator.database() {
           await reconcileLinkedLibraries(database: database, onlyLibraryId: libraryId)
@@ -136,13 +146,22 @@ actor LocalLibraryReconciler {
       if inFlightTask == task {
         inFlightTask = nil
       }
+      if isFullScan {
+        if hasCompletedInitialScan {
+          lastScanCoveredAll = true
+          lastScanLibraryIds = []
+        }
+      } else {
+        lastScanCoveredAll = false
+        lastScanLibraryIds = [libraryId]
+      }
       return
     }
   }
 
-  /// Removes a linked library after any in-flight scan finishes, so an active
-  /// scan can never re-insert its rows or hold its security scope. User files
-  /// on disk are never touched.
+  /// Removes a linked library while owning `inFlightTask` so no new scan can
+  /// start mid-removal and retain the released folder scope. User files on
+  /// disk are never touched.
   func removeLinkedLibrary(libraryId: String) async throws {
     guard libraryId != LocalInstance.defaultLibraryId else { return }
     while let task = inFlightTask {
@@ -152,16 +171,42 @@ actor LocalLibraryReconciler {
       }
     }
 
+    scanGeneration += 1
+    var removalError: Error?
+    let removalTask = Task {
+      removalError = await performRemoveLinkedLibrary(libraryId: libraryId)
+    }
+    inFlightTask = removalTask
+    await removalTask.value
+    if inFlightTask == removalTask {
+      inFlightTask = nil
+    }
+    if let removalError {
+      throw removalError
+    }
+  }
+
+  private func performRemoveLinkedLibrary(libraryId: String) async -> Error? {
     let instanceId = LocalInstance.instanceId
-    let database = try await DatabaseOperator.database()
-    let storedSource = try await database.fetchLocalSources(instanceId: instanceId)
+    let database: DatabaseOperator
+    do {
+      database = try await DatabaseOperator.database()
+    } catch {
+      return error
+    }
+    let storedSource = (try? await database.fetchLocalSources(instanceId: instanceId))?
       .first(where: { $0.libraryId == libraryId })
     let rootURL = storedSource?.bookmarkData.flatMap {
       try? LocalFolderBookmarkService.resolveBookmark($0).url
     }
 
-    let removedFiles = try await database.deleteLocalLibrary(
-      instanceId: instanceId, libraryId: libraryId)
+    let removedFiles: [LocalBookFile]
+    do {
+      removedFiles = try await database.deleteLocalLibrary(
+        instanceId: instanceId, libraryId: libraryId)
+    } catch {
+      return error
+    }
     await LocalFolderAccessManager.shared.release(libraryId: libraryId)
 
     let fileManager = FileManager.default
@@ -181,6 +226,8 @@ actor LocalLibraryReconciler {
       await CacheManager.clearCache(forBookId: file.bookId)
     }
 
+    lastScanCoveredAll = false
+    lastScanLibraryIds = []
     if !removedFiles.isEmpty {
       await ContentProjectionNotifier.postBooksAndSeriesDidChange(
         bookIds: removedFiles.map(\.bookId),
@@ -191,6 +238,7 @@ actor LocalLibraryReconciler {
     await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
     await DashboardSectionRefreshNotifier.postAll(
       source: .manual, reason: "Linked library removed")
+    return nil
   }
 
   private func performReconcile() async {

@@ -99,9 +99,9 @@ extension LocalLibraryReconciler {
     }
 
     var changedBookIds: [String] = []
-    var hadReadFailure = scan.hasEvictedItems
-    if scan.hasEvictedItems {
-      logger.info("⏭️ Linked folder \(libraryId) has evicted iCloud items; pruning disabled")
+    var hadReadFailure = scan.hasUnreadableEntries
+    if scan.hasUnreadableEntries {
+      logger.info("⏭️ Linked folder \(libraryId) has unreadable entries; pruning disabled")
     }
 
     // Refresh books whose file was actually replaced or modified in place,
@@ -129,6 +129,7 @@ extension LocalLibraryReconciler {
         try? FileManager.default.removeItem(at: derivedDirectory)
         await LocalCoverLoader.evictCachedDocument(path: scanned.url.path)
         await CacheManager.clearCache(forBookId: existing.bookId)
+        try? await ThumbnailCache.refreshThumbnail(id: existing.bookId, type: .book)
         changedBookIds.append(existing.bookId)
         logger.info("🔄 Refreshed modified linked book in place: \(scanned.relativePath)")
       } catch {
@@ -170,9 +171,8 @@ extension LocalLibraryReconciler {
             instanceId: instanceId,
             bookId: mapping.bookId,
             newRelativePath: scanned.relativePath,
-            newSeriesId: resolvedSeries?.seriesId ?? mapping.bookId,
+            newSeriesId: resolvedSeries ?? mapping.bookId,
             newSeriesName: scanned.seriesFolder,
-            seriesSource: resolvedSeries?.seriesSource,
             number: number,
             fileMtime: scanned.fileMtime
           )
@@ -183,12 +183,22 @@ extension LocalLibraryReconciler {
         }
 
         let stem = (scanned.url.lastPathComponent as NSString).deletingPathExtension
-        let metadata = try await LocalMetadataExtractor.extract(
-          from: scanned.url, fallbackTitle: stem)
+        let metadata: ExtractedLocalBookMetadata
+        do {
+          metadata = try await LocalMetadataExtractor.extract(
+            from: scanned.url, fallbackTitle: stem)
+        } catch {
+          // Unparseable or DRM-protected files are skipped for this session
+          // without disabling pruning for the rest of the library.
+          attemptedFingerprints.insert(fingerprint)
+          logger.warning(
+            "⏭️ Skipping unreadable linked book \(scanned.relativePath): \(error.diagnosticDescription)")
+          continue
+        }
         let book = try await LocalCatalogWriter.upsertBook(
           bookId: UUID().uuidString,
           libraryId: libraryId,
-          seriesId: resolvedSeries?.seriesId,
+          seriesId: resolvedSeries,
           seriesName: scanned.seriesFolder,
           number: number,
           fileName: scanned.url.lastPathComponent,
@@ -197,8 +207,7 @@ extension LocalLibraryReconciler {
           relativePath: scanned.relativePath,
           partialHash: partialHash,
           fullHash: fullHash,
-          metadata: metadata,
-          seriesSource: resolvedSeries?.seriesSource
+          metadata: metadata
         )
         attemptedFingerprints.insert(fingerprint)
         changedBookIds.append(book.id)
@@ -260,10 +269,10 @@ extension LocalLibraryReconciler {
     scan: LocalFolderScanner.FolderScanResult,
     missingMappings: [LocalBookFile],
     database: DatabaseOperator
-  ) async throws -> (seriesId: String, seriesSource: LocalSeriesSource?)? {
+  ) async throws -> String? {
     guard let folder else { return nil }
     if let existing = seriesSources.first(where: { $0.relativePath == folder }) {
-      return (existing.seriesId, nil)
+      return existing.seriesId
     }
 
     let prefix = "\(libraryId)/"
@@ -286,16 +295,18 @@ extension LocalLibraryReconciler {
         return !scan.files.contains { $0.relativePath == "\(libraryId)/\(folder)/\(suffix)" }
       }
       if !stillMissing,
-        let mapping = seriesSources.first(where: { $0.relativePath == missingFolder })
+        let sourceIndex = seriesSources.firstIndex(where: { $0.relativePath == missingFolder })
       {
+        let mapping = seriesSources[sourceIndex]
         try await database.updateLocalSeriesSourcePath(
           instanceId: LocalInstance.instanceId,
           seriesId: mapping.seriesId,
           newRelativePath: folder,
           newName: folder
         )
+        seriesSources[sourceIndex].relativePath = folder
         logger.info("♻️ Re-linked renamed series folder \(missingFolder) → \(folder)")
-        return (mapping.seriesId, nil)
+        return mapping.seriesId
       }
     }
 
@@ -310,6 +321,6 @@ extension LocalLibraryReconciler {
     )
     try await database.saveLocalSeriesSource(mapping)
     seriesSources.append(mapping)
-    return (newSeriesId, nil)
+    return newSeriesId
   }
 }

@@ -12101,6 +12101,70 @@
         }
       }
     },
+    "Books in a linked folder cannot be deleted from KMReader." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bücher in einem verknüpften Ordner können nicht aus KMReader gelöscht werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Books in a linked folder cannot be deleted from KMReader."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los libros de una carpeta vinculada no se pueden eliminar de KMReader."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les livres d'un dossier lié ne peuvent pas être supprimés de KMReader."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I libri in una cartella collegata non possono essere eliminati da KMReader."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リンクされたフォルダ内の本は KMReader から削除できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결된 폴다의 책은 KMReader에서 삭제할 수 없습니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Книги в связанной папке нельзя удалить из KMReader."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关联文件夹中的书籍无法从 KMReader 删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關聯檔案夾中的書籍無法從 KMReader 刪除。"
+          }
+        }
+      }
+    },
     "Books Started" : {
       "localizations" : {
         "de" : {
@@ -103088,6 +103152,70 @@
         }
       }
     },
+    "This EPUB is DRM-protected and cannot be imported." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses EPUB ist DRM-geschützt und kann nicht importiert werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This EPUB is DRM-protected and cannot be imported."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este EPUB está protegido con DRM y no se puede importar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet EPUB est protégé par DRM et ne peut pas être importé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo EPUB è protetto da DRM e non può essere importato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この EPUB は DRM で保護されているためインポートできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 EPUB은 DRM으로 보호되어 있어 가져올 수 없습니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот EPUB защищён DRM и не может быть импортирован."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该 EPUB 受 DRM 保护，无法导入。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該 EPUB 受 DRM 保護，無法匯入。"
+          }
+        }
+      }
+    },
     "This feature is only available to administrators" : {
       "localizations" : {
         "de" : {
@@ -103152,66 +103280,66 @@
         }
       }
     },
-    "This folder is already linked in KMReader." : {
+    "This folder is already linked or nested inside another linked folder in KMReader." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieser Ordner ist bereits in KMReader verknüpft."
+            "value" : "Dieser Ordner ist bereits verknüpft oder befindet sich in einem anderen verknüpften Ordner in KMReader."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This folder is already linked in KMReader."
+            "value" : "This folder is already linked or nested inside another linked folder in KMReader."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta carpeta ya está vinculada en KMReader."
+            "value" : "Esta carpeta ya está vinculada o está dentro de otra carpeta vinculada en KMReader."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ce dossier est déjà lié dans KMReader."
+            "value" : "Ce dossier est déjà lié ou imbriqué dans un autre dossier lié dans KMReader."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Questa cartella è già collegata in KMReader."
+            "value" : "Questa cartella è già collegata o annidata in un'altra cartella collegata in KMReader."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このフォルダはすでに KMReader にリンクされています。"
+            "value" : "このフォルダはすでにリンクされているか、KMReader の別のリンクフォルダ内にあります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 폴다는 이미 KMReader에 연결되어 있습니다."
+            "value" : "이 폴다는 이미 연결되어 있거나 KMReader의 다른 연결 폴다 안에 있습니다."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Эта папка уже связана с KMReader."
+            "value" : "Эта папка уже связана или вложена в другую связанную папку в KMReader."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "该文件夹已在 KMReader 中关联。"
+            "value" : "该文件夹已关联，或位于 KMReader 中另一个关联文件夹内。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "該檔案夾已在 KMReader 中關聯。"
+            "value" : "該檔案夾已關聯，或位於 KMReader 中另一個關聯檔案夾內。"
           }
         }
       }
@@ -104044,71 +104172,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這將從 KMReader 移除「%@」及其閱讀進度和書籤。關聯檔案夾中的檔案不會被刪除。"
-          }
-        }
-      }
-    },
-    "This will remove %@ from KMReader. Files in the linked folder will not be deleted." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dadurch wird %@ aus KMReader entfernt. Dateien im verknüpften Ordner werden nicht gelöscht."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This will remove %@ from KMReader. Files in the linked folder will not be deleted."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esto eliminará %@ de KMReader. Los archivos de la carpeta vinculada no se borrarán."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cela supprimera %@ de KMReader. Les fichiers du dossier lié ne seront pas supprimés."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Questo rimuoverà %@ da KMReader. I file nella cartella collegata non verranno eliminati."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ を KMReader から削除します。リンクされたフォルダ内のファイルは削除されません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@을(를) KMReader에서 제거합니다. 연결된 폴다의 파일은 삭제되지 않습니다."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ будет удалена из KMReader. Файлы в связанной папке не будут удалены."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这将从 KMReader 移除“%@”。关联文件夹中的文件不会被删除。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這將從 KMReader 移除「%@」。關聯檔案夾中的檔案不會被刪除。"
           }
         }
       }

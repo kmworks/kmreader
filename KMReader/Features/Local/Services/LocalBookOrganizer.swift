@@ -18,7 +18,7 @@ enum LocalBookOrganizer {
     // the next scan; they can never be deleted from KMReader.
     guard mapping.sourceLibraryId == nil || mapping.sourceLibraryId == LocalInstance.defaultLibraryId else {
       throw AppErrorType.operationFailed(
-        message: "Books in a linked folder cannot be deleted from KMReader.")
+        message: String(localized: "Books in a linked folder cannot be deleted from KMReader."))
     }
     guard let file = try await database.deleteLocalBook(instanceId: instanceId, bookId: bookId) else {
       return

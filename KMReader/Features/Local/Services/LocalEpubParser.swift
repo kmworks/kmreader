@@ -60,10 +60,7 @@ nonisolated enum LocalEpubParser {
       throw AppErrorType.dataCorrupted(message: "EPUB has no readable chapters.")
     }
 
-    let spinePaths = Set(
-      readingOrder.compactMap {
-        $0.href.flatMap { BookStorageLayout.manifestResourcePath(from: $0) }
-      })
+    let spinePaths = Set(package.spineIdrefs.compactMap { manifestById[$0]?.decodedPath })
     let coverPath = findCoverPath(package: package, manifestById: manifestById)
     var resources: [WebPubLink] = []
     var images: [WebPubLink] = []
@@ -147,23 +144,53 @@ nonisolated enum LocalEpubParser {
 
   // MARK: - DRM
 
+  private static let allowedFontObfuscationAlgorithms: Set<String> = [
+    "http://www.idpf.org/2008/embedding",
+    "http://ns.adobe.com/pdf/enc#rc",
+    "http://www.idpf.org/2008/oebps-font-obfuscation",
+  ]
+
   private static func checkDRM(fileURL: URL, entries: [String: String]) throws {
-    if entries["META-INF/rights.xml"] != nil || entries["META-INF/sinf.xml"] != nil {
-      throw AppErrorType.operationFailed(
-        message: "This EPUB is DRM-protected and cannot be imported.")
+    let drmError = AppErrorType.operationFailed(
+      message: String(localized: "This EPUB is DRM-protected and cannot be imported."))
+    if entries["META-INF/rights.xml"] != nil
+      || entries["META-INF/sinf.xml"] != nil
+      || entries["META-INF/license.lcpl"] != nil
+    {
+      throw drmError
     }
     guard let encryptionPath = entries["META-INF/encryption.xml"],
       let data = try? ArchiveExtractionService.fileData(
-        from: fileURL, entryPath: encryptionPath),
-      let xml = String(data: data, encoding: .utf8)
+        from: fileURL, entryPath: encryptionPath)
     else { return }
 
-    for match in xml.matches(of: /algorithm="([^"]+)"/) {
-      let algorithm = String(match.1).lowercased()
-      // IDPF / OEBPS font obfuscation is not DRM and is safe to ignore.
-      if algorithm.contains("font-obfuscation") { continue }
-      throw AppErrorType.operationFailed(
-        message: "This EPUB is DRM-protected and cannot be imported.")
+    let delegate = EncryptionDelegate()
+    let parser = XMLParser(data: LocalEpubXMLSupport.sanitizeXMLData(data))
+    parser.delegate = delegate
+    parser.parse()
+    for algorithm in delegate.algorithms {
+      if !allowedFontObfuscationAlgorithms.contains(algorithm.lowercased()) {
+        throw drmError
+      }
+    }
+  }
+
+  private final class EncryptionDelegate: NSObject, XMLParserDelegate {
+    var algorithms: [String] = []
+
+    func parser(
+      _ parser: XMLParser,
+      didStartElement elementName: String,
+      namespaceURI: String?,
+      qualifiedName qName: String?,
+      attributes attributeDict: [String: String] = [:]
+    ) {
+      guard LocalEpubXMLSupport.localName(elementName).lowercased() == "encryptionmethod" else {
+        return
+      }
+      for (key, value) in attributeDict where key.lowercased() == "algorithm" {
+        algorithms.append(value)
+      }
     }
   }
 

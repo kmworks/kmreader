@@ -72,16 +72,17 @@ struct ServerLibrariesView: View {
             .accessibilityLabel(String(localized: "Add Folder Library"))
             .help(String(localized: "Add Folder Library"))
           }
-        } else if current.capabilities.canManageServer && !isOffline {
-          ToolbarItem(placement: .primaryAction) {
-            Button {
-              showAddSheet = true
-            } label: {
-              Image(systemName: AppIcon.add)
-            }
-          }
         }
       #endif
+      if !current.isLocal, current.capabilities.canManageServer && !isOffline {
+        ToolbarItem(placement: .primaryAction) {
+          Button {
+            showAddSheet = true
+          } label: {
+            Image(systemName: AppIcon.add)
+          }
+        }
+      }
     }
     #if os(iOS) || os(macOS)
       .fileImporter(

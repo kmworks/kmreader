@@ -22,7 +22,6 @@ nonisolated enum LocalCatalogWriter {
     partialHash: String,
     fullHash: String,
     metadata: ExtractedLocalBookMetadata,
-    seriesSource: LocalSeriesSource? = nil,
     stagingURL: URL? = nil,
     destination: URL? = nil
   ) async throws -> Book {
@@ -45,10 +44,13 @@ nonisolated enum LocalCatalogWriter {
       numberString = metadataNumber
     } else {
       let resolvedNumber = number ?? metadata.numberSort ?? 1
-      numberString =
-        resolvedNumber == resolvedNumber.rounded()
-        ? String(Int(resolvedNumber))
-        : String(resolvedNumber)
+      if resolvedNumber == resolvedNumber.rounded(),
+        let intValue = Int(exactly: resolvedNumber)
+      {
+        numberString = String(intValue)
+      } else {
+        numberString = String(resolvedNumber)
+      }
     }
     let numberSort = number ?? metadata.numberSort ?? 1
     let resolvedSeriesTitle = seriesName ?? metadata.seriesTitle ?? metadata.title
@@ -83,37 +85,15 @@ nonisolated enum LocalCatalogWriter {
       linksLock: nil
     )
 
-    let seriesMetadata = SeriesMetadata(
-      status: SeriesStatus.ongoing.rawValue,
-      statusLock: nil,
-      created: now.ISO8601Format(),
-      lastModified: now.ISO8601Format(),
+    let seriesMetadata = makeSeriesMetadata(
       title: resolvedSeriesTitle,
-      titleLock: nil,
-      titleSort: resolvedSeriesTitle,
-      titleSortLock: nil,
       summary: isOneshot ? metadata.summary : nil,
-      summaryLock: nil,
       readingDirection: metadata.readingDirection,
-      readingDirectionLock: nil,
       publisher: metadata.publisher,
-      publisherLock: nil,
-      ageRating: nil,
-      ageRatingLock: nil,
       language: metadata.language,
-      languageLock: nil,
-      genres: metadata.genres.isEmpty ? nil : metadata.genres,
-      genresLock: nil,
-      tags: metadata.tags.isEmpty ? nil : metadata.tags,
-      tagsLock: nil,
-      totalBookCount: isOneshot ? 1 : nil,
-      totalBookCountLock: nil,
-      sharingLabels: nil,
-      sharingLabelsLock: nil,
-      links: nil,
-      linksLock: nil,
-      alternateTitles: nil,
-      alternateTitlesLock: nil
+      genres: metadata.genres,
+      tags: metadata.tags,
+      totalBookCount: isOneshot ? 1 : nil
     )
 
     let booksMetadata = SeriesBooksMetadata(
@@ -162,7 +142,9 @@ nonisolated enum LocalCatalogWriter {
       libraryId: libraryId,
       instanceId: instanceId,
       name: resolvedSeriesTitle,
-      url: isOneshot ? "local://\(relativePath)" : "local-folder://\(libraryId)",
+      url: isOneshot
+        ? "local://\(relativePath)"
+        : "local-folder://\(libraryId)/\(resolvedSeriesTitle)",
       created: now,
       lastModified: now,
       booksCount: 1,
@@ -194,10 +176,54 @@ nonisolated enum LocalCatalogWriter {
       book: book,
       series: series,
       file: localFile,
-      seriesSource: seriesSource,
       stagingURL: stagingURL,
       destination: destination
     )
     return book.toBook()
+  }
+
+  static func makeSeriesMetadata(
+    title: String,
+    summary: String?,
+    readingDirection: String?,
+    publisher: String?,
+    language: String?,
+    genres: [String],
+    tags: [String],
+    totalBookCount: Int?
+  ) -> SeriesMetadata {
+    let now = Date().ISO8601Format()
+    return SeriesMetadata(
+      status: SeriesStatus.ongoing.rawValue,
+      statusLock: nil,
+      created: now,
+      lastModified: now,
+      title: title,
+      titleLock: nil,
+      titleSort: title,
+      titleSortLock: nil,
+      summary: summary,
+      summaryLock: nil,
+      readingDirection: readingDirection,
+      readingDirectionLock: nil,
+      publisher: publisher,
+      publisherLock: nil,
+      ageRating: nil,
+      ageRatingLock: nil,
+      language: language,
+      languageLock: nil,
+      genres: genres.isEmpty ? nil : genres,
+      genresLock: nil,
+      tags: tags.isEmpty ? nil : tags,
+      tagsLock: nil,
+      totalBookCount: totalBookCount,
+      totalBookCountLock: nil,
+      sharingLabels: nil,
+      sharingLabelsLock: nil,
+      links: nil,
+      linksLock: nil,
+      alternateTitles: nil,
+      alternateTitlesLock: nil
+    )
   }
 }

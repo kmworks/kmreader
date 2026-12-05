@@ -48,13 +48,13 @@ actor LocalFolderAccessManager {
     if resolved.isStale {
       do {
         let refreshed = try LocalFolderBookmarkService.makeBookmark(for: resolved.url)
-        var updated = source
-        updated.bookmarkData = refreshed
-        try await DatabaseOperator.database().updateLocalSource(updated)
-        // Another caller may have replaced or released the scope while we awaited.
-        if let current = activeScopes[source.libraryId], current.url == resolved.url {
-          return current.url
-        }
+        // Targeted UPDATE so a removed library is never re-inserted and
+        // `last_scanned_at` is never overwritten.
+        try await DatabaseOperator.database().updateLocalSourceBookmark(
+          instanceId: source.instanceId,
+          libraryId: source.libraryId,
+          bookmarkData: refreshed
+        )
       } catch {
         AppLogger(.offline).error(
           "Failed to refresh stale folder bookmark for \(source.libraryId): \(error.diagnosticDescription)")

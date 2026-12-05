@@ -356,13 +356,16 @@ actor BookContentStore {
         if let size = values?.fileSize, let mtime = values?.contentModificationDate {
           sourceStamp = "\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
         }
+        let webPubRoot = BookStorageLayout.webPubRootDirectoryURL(bookDir: bookDir)
         if let sourceStamp,
           let existingStamp = try? String(contentsOf: stampURL, encoding: .utf8),
           existingStamp == sourceStamp,
-          await webPubRootURL(instanceId: instanceId, bookId: info.bookId) != nil
+          FileManager.default.fileExists(atPath: webPubRoot.path)
         {
           return false
         }
+        // Source changed or stamp missing: clear stale extracted resources.
+        try? FileManager.default.removeItem(at: webPubRoot)
       }
     } else if let existing = BookStorageLayout.existingEpubFileURL(in: bookDir) {
       epubFile = existing

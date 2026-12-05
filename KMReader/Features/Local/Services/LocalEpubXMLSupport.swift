@@ -13,7 +13,7 @@ nonisolated enum LocalEpubXMLSupport {
   static func sanitizeXMLData(_ data: Data) -> Data {
     guard var text = String(data: data, encoding: .utf8) else { return data }
     if let doctypeRange = text.range(
-      of: #"<!DOCTYPE[^>]*(\[[\s\S]*?\])?\s*>"#,
+      of: #"<!DOCTYPE[^>\[]*(\[[\s\S]*?\])?\s*>"#,
       options: .regularExpression
     ) {
       text.removeSubrange(doctypeRange)
@@ -70,9 +70,14 @@ nonisolated enum LocalEpubXMLSupport {
     } else {
       fragment = ""
     }
-    let pathPart = trimmed.split(separator: "#", maxSplits: 1).first.map(String.init) ?? trimmed
+    let pathPart =
+      trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? trimmed
+    guard !pathPart.isEmpty else { return nil }
     let decoded = pathPart.removingPercentEncoding ?? pathPart
-    let combined = baseDir.isEmpty ? decoded : "\(baseDir)/\(decoded)"
+    let combined =
+      decoded.hasPrefix("/") || baseDir.isEmpty
+      ? decoded
+      : "\(baseDir)/\(decoded)"
 
     var segments: [String] = []
     for segment in combined.split(separator: "/", omittingEmptySubsequences: true) {

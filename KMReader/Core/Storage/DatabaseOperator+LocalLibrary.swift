@@ -63,6 +63,19 @@ extension DatabaseOperator {
     }
   }
 
+  func updateLocalSourceBookmark(
+    instanceId: String,
+    libraryId: String,
+    bookmarkData: Data
+  ) throws {
+    try write { db in
+      try db.execute(
+        sql: "UPDATE local_sources SET bookmark_data = ? WHERE instance_id = ? AND library_id = ?",
+        arguments: [bookmarkData, instanceId, libraryId]
+      )
+    }
+  }
+
   func updateLocalSourceLastScannedAt(
     instanceId: String,
     libraryId: String,
@@ -97,6 +110,20 @@ extension DatabaseOperator {
         series.metaTitle = newName
         series.metaTitleSort = newName
         series.lastModified = Date()
+        let existing = series.metadata
+        series.updateMetadata(
+          LocalCatalogWriter.makeSeriesMetadata(
+            title: newName,
+            summary: existing?.summary,
+            readingDirection: existing?.readingDirection,
+            publisher: existing?.publisher,
+            language: existing?.language,
+            genres: existing?.genres ?? [],
+            tags: existing?.tags ?? [],
+            totalBookCount: existing?.totalBookCount
+          ),
+          raw: nil
+        )
         try series.save(db)
       }
       let books =
@@ -260,12 +287,30 @@ extension DatabaseOperator {
           links: bookMetadata.links,
           linksLock: bookMetadata.linksLock
         )
-        book.metadata = refreshed
+        book.updateMetadata(refreshed, raw: nil)
       }
       book.pages = metadata.pages
       book.tableOfContents = metadata.tableOfContents.isEmpty ? nil : metadata.tableOfContents
       book.webPubManifestRaw = metadata.webPubManifest.flatMap { RawCodableStore.encode($0) }
       try save(book, db: db)
+
+      if book.oneshot,
+        var series = try KomgaSeries.fetchOne(
+          db, key: CompositeID.generate(instanceId: instanceId, id: book.seriesId))
+      {
+        let renamed = LocalCatalogWriter.makeSeriesMetadata(
+          title: series.name,
+          summary: metadata.summary,
+          readingDirection: metadata.readingDirection,
+          publisher: metadata.publisher,
+          language: metadata.language,
+          genres: metadata.genres,
+          tags: metadata.tags,
+          totalBookCount: 1
+        )
+        series.updateMetadata(renamed, raw: nil)
+        try series.save(db)
+      }
 
       if var file = try LocalBookFile.fetchOne(
         db, key: ["instance_id": instanceId, "book_id": bookId])
@@ -289,7 +334,6 @@ extension DatabaseOperator {
     newRelativePath: String,
     newSeriesId: String? = nil,
     newSeriesName: String? = nil,
-    seriesSource: LocalSeriesSource? = nil,
     number: Double? = nil,
     fileMtime: Date?
   ) throws {
@@ -317,11 +361,6 @@ extension DatabaseOperator {
         ? (existingBook.metadata?.title ?? existingBook.name)
         : (newSeriesName ?? existingBook.seriesTitle)
 
-      if var seriesSource {
-        seriesSource.seriesId = targetSeriesId
-        try seriesSource.save(db)
-      }
-
       file.relativePath = newRelativePath
       file.fileMtime = fileMtime
       try file.save(db)
@@ -332,9 +371,38 @@ extension DatabaseOperator {
       book.seriesId = targetSeriesId
       book.oneshot = isOneshot
       book.seriesTitle = resolvedSeriesName
-      if let number {
-        book.number = number
-        book.metaNumberSort = number
+      if let number, let bookMetadata = book.metadata {
+        let numberString =
+          number == number.rounded() && Int(exactly: number) != nil
+          ? String(Int(exactly: number) ?? 0)
+          : String(number)
+        book.updateMetadata(
+          BookMetadata(
+            created: bookMetadata.created,
+            lastModified: Date().ISO8601Format(),
+            title: bookMetadata.title,
+            titleLock: bookMetadata.titleLock,
+            summary: bookMetadata.summary,
+            summaryLock: bookMetadata.summaryLock,
+            number: numberString,
+            numberLock: bookMetadata.numberLock,
+            numberSort: number,
+            numberSortLock: bookMetadata.numberSortLock,
+            releaseDate: bookMetadata.releaseDate,
+            releaseDateLock: bookMetadata.releaseDateLock,
+            authors: bookMetadata.authors,
+            authorsLock: bookMetadata.authorsLock,
+            notableEntities: bookMetadata.notableEntities,
+            notableEntitiesLock: bookMetadata.notableEntitiesLock,
+            tags: bookMetadata.tags,
+            tagsLock: bookMetadata.tagsLock,
+            isbn: bookMetadata.isbn,
+            isbnLock: bookMetadata.isbnLock,
+            links: bookMetadata.links,
+            linksLock: bookMetadata.linksLock
+          ),
+          raw: nil
+        )
       }
       try book.save(db)
 
@@ -363,6 +431,19 @@ extension DatabaseOperator {
         )
         shell.metaTitle = resolvedSeriesName
         shell.metaTitleSort = resolvedSeriesName
+        shell.updateMetadata(
+          LocalCatalogWriter.makeSeriesMetadata(
+            title: resolvedSeriesName,
+            summary: nil,
+            readingDirection: nil,
+            publisher: nil,
+            language: nil,
+            genres: [],
+            tags: [],
+            totalBookCount: isOneshot ? 1 : nil
+          ),
+          raw: nil
+        )
         try shell.save(db)
       }
 
@@ -392,7 +473,6 @@ extension DatabaseOperator {
     book: KomgaBook,
     series: KomgaSeries,
     file: LocalBookFile,
-    seriesSource: LocalSeriesSource? = nil,
     stagingURL: URL? = nil,
     destination: URL? = nil
   ) throws {
@@ -415,9 +495,6 @@ extension DatabaseOperator {
         var series = series
         var book = book
         var file = file
-        if var seriesSource = seriesSource {
-          try seriesSource.save(db)
-        }
 
         let seriesKey = CompositeID.generate(instanceId: series.instanceId, id: series.seriesId)
         if var existing = try KomgaSeries.fetchOne(db, key: seriesKey) {

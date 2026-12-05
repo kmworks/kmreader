@@ -29,12 +29,13 @@ enum LocalFolderLibraryService {
     let database = try await DatabaseOperator.database()
     let instanceId = LocalInstance.instanceId
 
-    let standardizedPath = url.standardizedFileURL.path
-    let managedPath = BookStorageLayout.localLibraryDirectoryURL().standardizedFileURL.path
-    guard standardizedPath != managedPath,
-      !standardizedPath.hasPrefix(managedPath + "/"),
-      !managedPath.hasPrefix(standardizedPath + "/")
-    else {
+    let standardizedPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+    let managedPath = BookStorageLayout.localLibraryDirectoryURL()
+      .resolvingSymlinksInPath().standardizedFileURL.path
+    func pathsOverlap(_ lhs: String, _ rhs: String) -> Bool {
+      lhs == rhs || lhs.hasPrefix(rhs + "/") || rhs.hasPrefix(lhs + "/")
+    }
+    guard !pathsOverlap(standardizedPath, managedPath) else {
       throw AppErrorType.operationFailed(
         message: String(localized: "This folder overlaps with KMReader's managed library."))
     }
@@ -42,11 +43,14 @@ enum LocalFolderLibraryService {
     let existingSources = try await database.fetchLocalSources(instanceId: instanceId)
     for existing in existingSources where existing.kind == .folder {
       if let bookmark = existing.bookmarkData,
-        let resolved = try? LocalFolderBookmarkService.resolveBookmark(bookmark).url,
-        resolved.standardizedFileURL.path == standardizedPath
+        let resolved = try? LocalFolderBookmarkService.resolveBookmark(bookmark).url
       {
-        throw AppErrorType.operationFailed(
-          message: String(localized: "This folder is already linked in KMReader."))
+        let existingPath = resolved.resolvingSymlinksInPath().standardizedFileURL.path
+        guard !pathsOverlap(standardizedPath, existingPath) else {
+          throw AppErrorType.operationFailed(
+            message: String(
+              localized: "This folder is already linked or nested inside another linked folder in KMReader."))
+        }
       }
     }
 

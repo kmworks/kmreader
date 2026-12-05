@@ -28,9 +28,9 @@ nonisolated enum LocalFolderScanner {
 
   struct FolderScanResult: Sendable {
     let files: [ScannedLinkedFile]
-    /// True when iCloud / File Provider placeholders are present but not yet
-    /// downloaded locally; pruning must be skipped so evicted books survive.
-    let hasEvictedItems: Bool
+    /// True when a subfolder or entry could not be read (including broken
+    /// symlinks); readable books are still indexed, but pruning is skipped.
+    let hasUnreadableEntries: Bool
   }
 
   @concurrent
@@ -91,109 +91,97 @@ nonisolated enum LocalFolderScanner {
 
     var scanned: [ScannedLinkedFile] = []
     var subfolders: [URL] = []
-    var hasEvictedItems = false
+    var hasUnreadableEntries = false
 
     for entry in entries {
       let name = entry.lastPathComponent
       if name == ".DS_Store" || name == "__MACOSX" || name.hasSuffix("-staging.\(entry.pathExtension)") {
         continue
       }
-      if name.hasPrefix("."), name.hasSuffix(".icloud") {
-        // Evicted File Provider placeholder (`.<name>.<ext>.icloud`).
-        let realName = String(name.dropFirst().dropLast(".icloud".count))
-        if supportedExtensions.contains((realName as NSString).pathExtension.lowercased()) {
-          hasEvictedItems = true
-        }
-        continue
-      }
-      guard !name.hasPrefix(".") else { continue }
+      // iCloud `.icloud` placeholders are handled per-file by
+      // `originalOrPlaceholderExists(at:)` so Optimize Storage does not
+      // permanently disable pruning.
+      if name.hasPrefix(".") { continue }
 
-      let values = try entry.resourceValues(forKeys: [
-        .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey,
-        .contentModificationDateKey, .ubiquitousItemDownloadingStatusKey,
-      ])
-      if isEvicted(values.ubiquitousItemDownloadingStatus) {
-        hasEvictedItems = true
-      }
+      do {
+        let values = try entry.resourceValues(forKeys: [
+          .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey,
+          .contentModificationDateKey,
+        ])
 
-      if values.isSymbolicLink == true {
-        var isDir: ObjCBool = false
-        guard fileManager.fileExists(atPath: entry.path, isDirectory: &isDir) else {
-          throw AppErrorType.fileNotFound(path: entry.path)
+        if values.isSymbolicLink == true {
+          var isDir: ObjCBool = false
+          guard FileManager.default.fileExists(atPath: entry.path, isDirectory: &isDir) else {
+            hasUnreadableEntries = true
+            continue
+          }
+          if isDir.boolValue {
+            subfolders.append(entry)
+          } else if supportedExtensions.contains(entry.pathExtension.lowercased()) {
+            scanned.append(
+              makeScannedFile(
+                entry, rootURL: rootURL, libraryId: libraryId, seriesFolder: nil,
+                size: values.fileSize ?? 0, mtime: values.contentModificationDate)
+            )
+          }
+          continue
         }
-        if isDir.boolValue {
+
+        if values.isDirectory == true {
           subfolders.append(entry)
-        } else if supportedExtensions.contains(entry.pathExtension.lowercased()) {
+        } else if values.isRegularFile == true,
+          supportedExtensions.contains(entry.pathExtension.lowercased())
+        {
           scanned.append(
             makeScannedFile(
               entry, rootURL: rootURL, libraryId: libraryId, seriesFolder: nil,
               size: values.fileSize ?? 0, mtime: values.contentModificationDate)
           )
         }
-        continue
-      }
-
-      if values.isDirectory == true {
-        subfolders.append(entry)
-      } else if values.isRegularFile == true,
-        supportedExtensions.contains(entry.pathExtension.lowercased())
-      {
-        scanned.append(
-          makeScannedFile(
-            entry, rootURL: rootURL, libraryId: libraryId, seriesFolder: nil,
-            size: values.fileSize ?? 0, mtime: values.contentModificationDate)
-        )
+      } catch {
+        hasUnreadableEntries = true
       }
     }
 
     for subfolder in subfolders {
       let folderName = subfolder.lastPathComponent
-      let children = try fileManager.contentsOfDirectory(
-        at: subfolder,
-        includingPropertiesForKeys: [
-          .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
-          .ubiquitousItemDownloadingStatusKey,
-        ],
-        options: []
-      )
-      for child in children {
-        let childName = child.lastPathComponent
-        if childName == ".DS_Store" || childName.hasSuffix("-staging.\(child.pathExtension)") {
-          continue
-        }
-        if childName.hasPrefix("."), childName.hasSuffix(".icloud") {
-          let realName = String(childName.dropFirst().dropLast(".icloud".count))
-          if supportedExtensions.contains((realName as NSString).pathExtension.lowercased()) {
-            hasEvictedItems = true
-          }
-          continue
-        }
-        guard !childName.hasPrefix(".") else { continue }
-
-        let values = try child.resourceValues(forKeys: [
-          .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
-          .ubiquitousItemDownloadingStatusKey,
-        ])
-        if isEvicted(values.ubiquitousItemDownloadingStatus) {
-          hasEvictedItems = true
-        }
-        guard values.isRegularFile == true,
-          supportedExtensions.contains(child.pathExtension.lowercased())
-        else { continue }
-        scanned.append(
-          makeScannedFile(
-            child, rootURL: rootURL, libraryId: libraryId, seriesFolder: folderName,
-            size: values.fileSize ?? 0, mtime: values.contentModificationDate)
+      do {
+        let children = try fileManager.contentsOfDirectory(
+          at: subfolder,
+          includingPropertiesForKeys: [
+            .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
+          ],
+          options: []
         )
+        for child in children {
+          let childName = child.lastPathComponent
+          if childName == ".DS_Store" || childName.hasSuffix("-staging.\(child.pathExtension)")
+            || childName.hasPrefix(".")
+          {
+            continue
+          }
+          do {
+            let values = try child.resourceValues(forKeys: [
+              .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
+            ])
+            guard values.isRegularFile == true,
+              supportedExtensions.contains(child.pathExtension.lowercased())
+            else { continue }
+            scanned.append(
+              makeScannedFile(
+                child, rootURL: rootURL, libraryId: libraryId, seriesFolder: folderName,
+                size: values.fileSize ?? 0, mtime: values.contentModificationDate)
+            )
+          } catch {
+            hasUnreadableEntries = true
+          }
+        }
+      } catch {
+        hasUnreadableEntries = true
       }
     }
 
-    return FolderScanResult(files: scanned, hasEvictedItems: hasEvictedItems)
-  }
-
-  private static func isEvicted(_ status: URLUbiquitousItemDownloadingStatus?) -> Bool {
-    guard let status else { return false }
-    return status == .notDownloaded
+    return FolderScanResult(files: scanned, hasUnreadableEntries: hasUnreadableEntries)
   }
 
   private static func makeScannedFile(
