@@ -10,7 +10,7 @@ nonisolated enum LocalFolderBookmarkService {
   static func makeBookmark(for url: URL) throws -> Data {
     #if os(macOS)
       return try url.bookmarkData(
-        options: .withSecurityScope,
+        options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
         includingResourceValuesForKeys: nil,
         relativeTo: nil
       )

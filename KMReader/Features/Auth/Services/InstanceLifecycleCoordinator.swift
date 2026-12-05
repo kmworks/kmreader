@@ -54,6 +54,9 @@ final class InstanceLifecycleCoordinator {
       Task {
         await LocalLibraryReconciler.shared.reconcileIfNeeded()
       }
+    } else {
+      // Leaving local mode releases any held folder security scopes.
+      await LocalFolderAccessManager.shared.releaseAll()
     }
 
     if authViewModel.bootstrapState == .requiresValidation {

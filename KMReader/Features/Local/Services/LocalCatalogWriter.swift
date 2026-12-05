@@ -40,7 +40,16 @@ nonisolated enum LocalCatalogWriter {
     let isOneshot = seriesId == nil
     let resolvedSeriesId = seriesId ?? bookId
     let now = Date()
-    let numberString = metadata.number ?? String(format: "%g", number ?? metadata.numberSort ?? 1)
+    let numberString: String
+    if let metadataNumber = metadata.number {
+      numberString = metadataNumber
+    } else {
+      let resolvedNumber = number ?? metadata.numberSort ?? 1
+      numberString =
+        resolvedNumber == resolvedNumber.rounded()
+        ? String(Int(resolvedNumber))
+        : String(resolvedNumber)
+    }
     let numberSort = number ?? metadata.numberSort ?? 1
     let resolvedSeriesTitle = seriesName ?? metadata.seriesTitle ?? metadata.title
     let formattedSize = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
@@ -146,6 +155,7 @@ nonisolated enum LocalCatalogWriter {
     )
     book.pages = metadata.pages
     book.tableOfContents = metadata.tableOfContents.isEmpty ? nil : metadata.tableOfContents
+    book.webPubManifestRaw = metadata.webPubManifest.flatMap { RawCodableStore.encode($0) }
 
     let series = KomgaSeries(
       seriesId: resolvedSeriesId,
@@ -188,10 +198,6 @@ nonisolated enum LocalCatalogWriter {
       stagingURL: stagingURL,
       destination: destination
     )
-    if let webPubManifest = metadata.webPubManifest {
-      await database.updateBookWebPubManifest(bookId: bookId, manifest: webPubManifest)
-    }
-
     return book.toBook()
   }
 }

@@ -41,6 +41,13 @@ nonisolated struct Book: Codable, Identifiable, Equatable, Sendable {
     hasStartedReading && !isCompleted
   }
 
+  /// Whether this is a user-owned book inside a linked folder library (as
+  /// opposed to a managed copy in `Documents/LocalLibrary/`).
+  var isLinkedLocalBook: Bool {
+    guard url.hasPrefix("local://") else { return false }
+    return url.dropFirst("local://".count).contains("/")
+  }
+
   var navDestination: NavDestination {
     if oneshot {
       return NavDestination.oneshotDetail(seriesId: seriesId)

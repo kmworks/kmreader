@@ -61,25 +61,27 @@ struct ServerLibrariesView: View {
     )
     .platformNavigationTitle(ServerSection.libraries.title)
     .toolbar {
-      if current.isLocal {
-        ToolbarItem(placement: .primaryAction) {
-          Button {
-            showFolderImporter = true
-          } label: {
-            Image(systemName: AppIcon.add)
+      #if os(iOS) || os(macOS)
+        if current.isLocal {
+          ToolbarItem(placement: .primaryAction) {
+            Button {
+              showFolderImporter = true
+            } label: {
+              Image(systemName: AppIcon.add)
+            }
+            .accessibilityLabel(String(localized: "Add Folder Library"))
+            .help(String(localized: "Add Folder Library"))
           }
-          .accessibilityLabel(String(localized: "Add Folder Library"))
-          .help(String(localized: "Add Folder Library"))
-        }
-      } else if current.capabilities.canManageServer && !isOffline {
-        ToolbarItem(placement: .primaryAction) {
-          Button {
-            showAddSheet = true
-          } label: {
-            Image(systemName: AppIcon.add)
+        } else if current.capabilities.canManageServer && !isOffline {
+          ToolbarItem(placement: .primaryAction) {
+            Button {
+              showAddSheet = true
+            } label: {
+              Image(systemName: AppIcon.add)
+            }
           }
         }
-      }
+      #endif
     }
     #if os(iOS) || os(macOS)
       .fileImporter(
@@ -150,7 +152,7 @@ struct ServerLibrariesView: View {
         Text(
           String(
             localized:
-              "This will remove \(libraryPendingDelete.name) from KMReader. Files in the linked folder will not be deleted."
+              "This will remove \(libraryPendingDelete.name) and its reading progress and bookmarks from KMReader. Files in the linked folder will not be deleted."
           ))
       } else if let libraryPendingDelete {
         Text(

@@ -6,7 +6,10 @@
 import Foundation
 
 extension LocalLibraryReconciler {
-  func reconcileLinkedLibraries(database: DatabaseOperator) async {
+  func reconcileLinkedLibraries(
+    database: DatabaseOperator,
+    onlyLibraryId: String? = nil
+  ) async {
     let instanceId = LocalInstance.instanceId
     let sources: [LocalSource]
     do {
@@ -18,6 +21,7 @@ extension LocalLibraryReconciler {
 
     var allChangedBookIds: [String] = []
     for source in sources where source.kind == .folder {
+      if let onlyLibraryId, source.libraryId != onlyLibraryId { continue }
       let changed = await reconcileLinkedFolder(source, database: database)
       allChangedBookIds.append(contentsOf: changed)
     }
@@ -34,8 +38,8 @@ extension LocalLibraryReconciler {
     }
   }
 
-  /// Reconciles one linked folder. If the folder is disconnected or any part
-  /// of it cannot be read, no rows are pruned for that library.
+  /// Reconciles one linked folder. If the folder is disconnected, evicted to
+  /// iCloud, or any part of it cannot be read, no rows are pruned.
   private func reconcileLinkedFolder(
     _ source: LocalSource,
     database: DatabaseOperator
@@ -43,7 +47,7 @@ extension LocalLibraryReconciler {
     let instanceId = LocalInstance.instanceId
     let libraryId = source.libraryId
 
-    let rootURL: URL
+    var rootURL: URL
     do {
       rootURL = try await LocalFolderAccessManager.shared.retainedRootURL(for: source)
     } catch {
@@ -52,13 +56,21 @@ extension LocalLibraryReconciler {
       return []
     }
 
-    let scan: LocalFolderScanner.FolderScanResult
+    var scan: LocalFolderScanner.FolderScanResult
     do {
       scan = try await LocalFolderScanner.scan(rootURL: rootURL, libraryId: libraryId)
     } catch {
-      logger.warning(
-        "⏭️ Linked folder scan failed, skipping prune for \(libraryId): \(error.diagnosticDescription)")
-      return []
+      // The folder may have moved on disk (macOS bookmarks track file IDs);
+      // release the cached scope and re-resolve once before giving up.
+      await LocalFolderAccessManager.shared.release(libraryId: libraryId)
+      do {
+        rootURL = try await LocalFolderAccessManager.shared.retainedRootURL(for: source)
+        scan = try await LocalFolderScanner.scan(rootURL: rootURL, libraryId: libraryId)
+      } catch {
+        logger.warning(
+          "⏭️ Linked folder scan failed, skipping prune for \(libraryId): \(error.diagnosticDescription)")
+        return []
+      }
     }
 
     let existingFiles: [LocalBookFile]
@@ -87,40 +99,38 @@ extension LocalLibraryReconciler {
     }
 
     var changedBookIds: [String] = []
-    var hadReadFailure = false
+    var hadReadFailure = scan.hasEvictedItems
+    if scan.hasEvictedItems {
+      logger.info("⏭️ Linked folder \(libraryId) has evicted iCloud items; pruning disabled")
+    }
 
-    // Refresh books whose file was replaced or modified in place.
+    // Refresh books whose file was actually replaced or modified in place,
+    // comparing mtimes with millisecond tolerance (GRDB rounds to ms).
     for existing in existingFiles {
       guard let scanned = scannedByPath[existing.relativePath],
-        existing.fileSize != scanned.fileSize || existing.fileMtime != scanned.fileMtime
+        existing.fileSize != scanned.fileSize
+          || !LocalBookImportWorker.mtimesMatch(existing.fileMtime, scanned.fileMtime)
       else { continue }
       do {
         let (partialHash, fullHash) = try await LocalBookImportWorker.hashes(for: scanned.url)
         let metadata = try await LocalMetadataExtractor.extract(
           from: scanned.url, fallbackTitle: scanned.url.lastPathComponent)
-        _ = try await LocalCatalogWriter.upsertBook(
+        try await database.refreshLocalBookContent(
+          instanceId: instanceId,
           bookId: existing.bookId,
-          libraryId: libraryId,
-          seriesId: try await ensureSeries(
-            for: scanned.seriesFolder,
-            rootURL: rootURL,
-            libraryId: libraryId,
-            seriesSources: &seriesSources,
-            scan: scan,
-            missingMappings: missingMappings,
-            database: database
-          )?.seriesId,
-          seriesName: scanned.seriesFolder,
-          number: LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent),
-          fileName: scanned.url.lastPathComponent,
           fileSize: scanned.fileSize,
           fileMtime: scanned.fileMtime,
-          relativePath: scanned.relativePath,
           partialHash: partialHash,
           fullHash: fullHash,
           metadata: metadata
         )
+        let derivedDirectory = BookStorageLayout.bookDirectoryURL(
+          instanceId: instanceId, bookId: existing.bookId)
+        try? FileManager.default.removeItem(at: derivedDirectory)
+        await LocalCoverLoader.evictCachedDocument(path: scanned.url.path)
+        await CacheManager.clearCache(forBookId: existing.bookId)
         changedBookIds.append(existing.bookId)
+        logger.info("🔄 Refreshed modified linked book in place: \(scanned.relativePath)")
       } catch {
         hadReadFailure = true
         logger.error(
@@ -146,13 +156,13 @@ extension LocalLibraryReconciler {
       do {
         let resolvedSeries = try await ensureSeries(
           for: scanned.seriesFolder,
-          rootURL: rootURL,
           libraryId: libraryId,
           seriesSources: &seriesSources,
           scan: scan,
           missingMappings: missingMappings,
           database: database
         )
+        let number = LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent)
 
         if let index = missingMappings.firstIndex(where: { $0.fullHash == fullHash }) {
           let mapping = missingMappings.remove(at: index)
@@ -161,11 +171,11 @@ extension LocalLibraryReconciler {
             bookId: mapping.bookId,
             newRelativePath: scanned.relativePath,
             newSeriesId: resolvedSeries?.seriesId ?? mapping.bookId,
+            newSeriesName: scanned.seriesFolder,
+            seriesSource: resolvedSeries?.seriesSource,
+            number: number,
             fileMtime: scanned.fileMtime
           )
-          if let seriesSource = resolvedSeries?.seriesSource {
-            try await database.saveLocalSeriesSource(seriesSource)
-          }
           attemptedFingerprints.insert(fingerprint)
           changedBookIds.append(mapping.bookId)
           logger.info("♻️ Re-linked moved linked book \(mapping.bookId) → \(scanned.relativePath)")
@@ -180,7 +190,7 @@ extension LocalLibraryReconciler {
           libraryId: libraryId,
           seriesId: resolvedSeries?.seriesId,
           seriesName: scanned.seriesFolder,
-          number: LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent),
+          number: number,
           fileName: scanned.url.lastPathComponent,
           fileSize: scanned.fileSize,
           fileMtime: scanned.fileMtime,
@@ -194,19 +204,23 @@ extension LocalLibraryReconciler {
         changedBookIds.append(book.id)
         logger.info("📚 Indexed linked book: \(scanned.relativePath)")
       } catch {
+        // Any failure (including a failed move) must block pruning so an
+        // existing book is never deleted from a half-applied move.
+        hadReadFailure = true
         logger.error(
           "❌ Failed to index linked book \(scanned.relativePath): \(error.diagnosticDescription)")
       }
     }
 
     if hadReadFailure {
-      logger.warning("⏭️ Skipping linked prune pass for \(libraryId) because some files could not be read")
+      logger.warning(
+        "⏭️ Skipping linked prune pass for \(libraryId) because some files could not be read or are evicted")
     } else {
       let fileManager = FileManager.default
       for mapping in missingMappings {
         let originalURL = rootURL.appendingPathComponent(
           String(mapping.relativePath.dropFirst("\(libraryId)/".count)))
-        guard !fileManager.fileExists(atPath: originalURL.path) else { continue }
+        guard !LocalFolderScanner.originalOrPlaceholderExists(at: originalURL) else { continue }
         do {
           guard
             try await database.deleteLocalBook(
@@ -229,18 +243,18 @@ extension LocalLibraryReconciler {
       }
     }
 
-    var updatedSource = source
-    updatedSource.lastScannedAt = Date()
-    try? await database.updateLocalSource(updatedSource)
+    // Targeted UPDATE so a concurrently refreshed bookmark is never reverted
+    // and a removed library row is never re-inserted.
+    try? await database.updateLocalSourceLastScannedAt(
+      instanceId: instanceId, libraryId: libraryId, date: Date())
     return changedBookIds
   }
 
   /// Resolves (or creates) the `LocalSeriesSource` mapping for a first-level
-  /// subfolder, detecting subfolder renames when all member hashes still match
-  /// a missing series mapping.
+  /// subfolder, detecting subfolder renames when all member files still exist
+  /// under the new folder name.
   private func ensureSeries(
     for folder: String?,
-    rootURL: URL,
     libraryId: String,
     seriesSources: inout [LocalSeriesSource],
     scan: LocalFolderScanner.FolderScanResult,
@@ -252,8 +266,6 @@ extension LocalLibraryReconciler {
       return (existing.seriesId, nil)
     }
 
-    // Subfolder rename detection: a missing series mapping whose former books
-    // now all live under `folder` with matching relative names.
     let prefix = "\(libraryId)/"
     let missingFolderNames = Set(
       missingMappings.compactMap { mapping -> String? in
@@ -279,13 +291,16 @@ extension LocalLibraryReconciler {
         try await database.updateLocalSeriesSourcePath(
           instanceId: LocalInstance.instanceId,
           seriesId: mapping.seriesId,
-          newRelativePath: folder
+          newRelativePath: folder,
+          newName: folder
         )
         logger.info("♻️ Re-linked renamed series folder \(missingFolder) → \(folder)")
         return (mapping.seriesId, nil)
       }
     }
 
+    // Persist the new mapping up front so a failing first book cannot split
+    // the folder across multiple series on the next pass.
     let newSeriesId = UUID().uuidString
     let mapping = LocalSeriesSource(
       instanceId: LocalInstance.instanceId,
@@ -293,7 +308,8 @@ extension LocalLibraryReconciler {
       libraryId: libraryId,
       relativePath: folder
     )
+    try await database.saveLocalSeriesSource(mapping)
     seriesSources.append(mapping)
-    return (newSeriesId, mapping)
+    return (newSeriesId, nil)
   }
 }

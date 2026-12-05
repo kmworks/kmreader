@@ -11,6 +11,15 @@ enum LocalBookOrganizer {
   static func deleteBook(bookId: String) async throws {
     let instanceId = LocalInstance.instanceId
     let database = try await DatabaseOperator.database()
+    guard let mapping = await database.fetchLocalBookFile(instanceId: instanceId, bookId: bookId) else {
+      return
+    }
+    // Linked-folder originals are owned by the user's folder and re-indexed on
+    // the next scan; they can never be deleted from KMReader.
+    guard mapping.sourceLibraryId == nil || mapping.sourceLibraryId == LocalInstance.defaultLibraryId else {
+      throw AppErrorType.operationFailed(
+        message: "Books in a linked folder cannot be deleted from KMReader.")
+    }
     guard let file = try await database.deleteLocalBook(instanceId: instanceId, bookId: bookId) else {
       return
     }

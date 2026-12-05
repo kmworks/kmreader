@@ -82,7 +82,7 @@ struct BookContextMenu: View {
         }
       }
 
-      if current.isLocal {
+      if current.isLocal && !book.isLinkedLocalBook {
         Button(role: .destructive) {
           deferMenuActionPresentation {
             if let onDeleteRequested {

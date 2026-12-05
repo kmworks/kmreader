@@ -6,8 +6,8 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Toolbar/action button that imports CBZ, CBR, ZIP, RAR, and PDF files into
-/// the server-less managed library.
+/// Toolbar/action button that imports CBZ, CBR, ZIP, RAR, EPUB, and PDF files
+/// into the server-less managed library.
 struct LocalLibraryImportButton: View {
   var showsTitle: Bool = false
 

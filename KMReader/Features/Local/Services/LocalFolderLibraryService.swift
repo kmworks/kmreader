@@ -28,6 +28,28 @@ enum LocalFolderLibraryService {
     _ = try await LocalInstanceService.ensureLocalInstance()
     let database = try await DatabaseOperator.database()
     let instanceId = LocalInstance.instanceId
+
+    let standardizedPath = url.standardizedFileURL.path
+    let managedPath = BookStorageLayout.localLibraryDirectoryURL().standardizedFileURL.path
+    guard standardizedPath != managedPath,
+      !standardizedPath.hasPrefix(managedPath + "/"),
+      !managedPath.hasPrefix(standardizedPath + "/")
+    else {
+      throw AppErrorType.operationFailed(
+        message: String(localized: "This folder overlaps with KMReader's managed library."))
+    }
+
+    let existingSources = try await database.fetchLocalSources(instanceId: instanceId)
+    for existing in existingSources where existing.kind == .folder {
+      if let bookmark = existing.bookmarkData,
+        let resolved = try? LocalFolderBookmarkService.resolveBookmark(bookmark).url,
+        resolved.standardizedFileURL.path == standardizedPath
+      {
+        throw AppErrorType.operationFailed(
+          message: String(localized: "This folder is already linked in KMReader."))
+      }
+    }
+
     let libraryId = UUID().uuidString
     let name = url.lastPathComponent.isEmpty ? url.deletingLastPathComponent().lastPathComponent : url.lastPathComponent
     let bookmark = try LocalFolderBookmarkService.makeBookmark(for: url)
@@ -57,44 +79,13 @@ enum LocalFolderLibraryService {
   }
 
   static func rescan(libraryId: String) async {
-    await LocalLibraryReconciler.shared.reconcileIfNeeded(force: true)
+    await LocalLibraryReconciler.shared.rescanLibrary(libraryId: libraryId)
     await postLibraryListChanged(bookIds: [])
   }
 
   /// Removes a linked library from KMReader without touching its folder.
   static func removeLibrary(libraryId: String) async throws {
-    guard libraryId != LocalInstance.defaultLibraryId else { return }
-    let database = try await DatabaseOperator.database()
-    let instanceId = LocalInstance.instanceId
-
-    let storedSource = try await database.fetchLocalSources(instanceId: instanceId)
-      .first(where: { $0.libraryId == libraryId })
-    let rootURL = storedSource?.bookmarkData.flatMap {
-      try? LocalFolderBookmarkService.resolveBookmark($0).url
-    }
-
-    let removedFiles = try await database.deleteLocalLibrary(
-      instanceId: instanceId, libraryId: libraryId)
-    await LocalFolderAccessManager.shared.release(libraryId: libraryId)
-
-    let fileManager = FileManager.default
-    for file in removedFiles {
-      let derivedDirectory = BookStorageLayout.bookDirectoryURL(
-        instanceId: instanceId, bookId: file.bookId)
-      try? fileManager.removeItem(at: derivedDirectory)
-      if let rootURL {
-        let prefix = "\(libraryId)/"
-        let pathInFolder =
-          file.relativePath.hasPrefix(prefix)
-          ? String(file.relativePath.dropFirst(prefix.count))
-          : file.relativePath
-        await LocalCoverLoader.evictCachedDocument(
-          path: rootURL.appendingPathComponent(pathInFolder).path)
-      }
-      await CacheManager.clearCache(forBookId: file.bookId)
-    }
-
-    await postLibraryListChanged(bookIds: removedFiles.map(\.bookId))
+    try await LocalLibraryReconciler.shared.removeLinkedLibrary(libraryId: libraryId)
     ErrorManager.shared.notify(message: String(localized: "Library removed from KMReader."))
   }
 

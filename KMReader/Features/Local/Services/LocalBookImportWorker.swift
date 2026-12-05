@@ -32,6 +32,19 @@ nonisolated enum LocalBookImportWorker {
     case prepared(PreparedImport)
   }
 
+  /// GRDB persists dates with millisecond precision while APFS/SMB mtimes can
+  /// carry sub-millisecond fractions; treat anything within 2 ms as unchanged.
+  static func mtimesMatch(_ lhs: Date?, _ rhs: Date?) -> Bool {
+    switch (lhs, rhs) {
+    case (nil, nil):
+      return true
+    case (let left?, let right?):
+      return abs(left.timeIntervalSince1970 - right.timeIntervalSince1970) < 0.002
+    default:
+      return false
+    }
+  }
+
   @concurrent
   static func prepareImport(
     from url: URL,

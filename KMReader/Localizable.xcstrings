@@ -42590,71 +42590,6 @@
         }
       }
     },
-    "Import CBZ, CBR, or PDF files from Files to start reading." : {
-      "extractionState" : "stale",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Importiere CBZ-, CBR- oder PDF-Dateien aus Dateien, um mit dem Lesen zu beginnen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Import CBZ, CBR, or PDF files from Files to start reading."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Importa archivos CBZ, CBR o PDF desde Archivos para empezar a leer."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Importez des fichiers CBZ, CBR ou PDF depuis Fichiers pour commencer la lecture."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Importa file CBZ, CBR o PDF dall'app File per iniziare a leggere."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイル App から CBZ、CBR、PDF ファイルをインポートして読み始めます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "파일 앱에서 CBZ, CBR 또는 PDF 파일을 가져와 읽기를 시작하세요."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Импортируйте файлы CBZ, CBR или PDF из приложения «Файлы», чтобы начать чтение."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "从“文件”App 导入 CBZ、CBR 或 PDF 文件即可开始阅读。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "從「檔案」App 匯入 CBZ、CBR 或 PDF 檔案即可開始閱讀。"
-          }
-        }
-      }
-    },
     "Import Custom Font" : {
       "localizations" : {
         "de" : {
@@ -51867,6 +51802,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在加載..."
+          }
+        }
+      }
+    },
+    "Local book file is unavailable. Reconnect the linked folder and rescan the library." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lokale Buchdatei ist nicht verfügbar. Verbinde den verknüpften Ordner erneut und scanne die Bibliothek neu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local book file is unavailable. Reconnect the linked folder and rescan the library."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El archivo local del libro no está disponible. Vuelve a conectar la carpeta vinculada y escanea la biblioteca."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le fichier local du livre est indisponible. Reconnectez le dossier lié et réanalysez la bibliothèque."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il file locale del libro non è disponibile. Ricollega la cartella collegata e scansiona di nuovo la libreria."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルの本ファイルが利用できません。リンクされたフォルダを再接続してライブラリを再スキャンしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬 책 파일을 사용할 수 없습니다. 연결된 폴다를 다시 연결하고 라이브러리를 다시 스캔하세요."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Локальный файл книги недоступен. Переподключите связанную папку и пересканируйте библиотеку."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地书籍文件不可用。请重新连接关联文件夹并重新扫描书库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本機書籍檔案不可用。請重新連接關聯檔案夾並重新掃描書庫。"
           }
         }
       }
@@ -103153,6 +103152,134 @@
         }
       }
     },
+    "This folder is already linked in KMReader." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Ordner ist bereits in KMReader verknüpft."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This folder is already linked in KMReader."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta carpeta ya está vinculada en KMReader."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce dossier est déjà lié dans KMReader."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa cartella è già collegata in KMReader."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダはすでに KMReader にリンクされています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 폴다는 이미 KMReader에 연결되어 있습니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта папка уже связана с KMReader."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该文件夹已在 KMReader 中关联。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該檔案夾已在 KMReader 中關聯。"
+          }
+        }
+      }
+    },
+    "This folder overlaps with KMReader's managed library." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Ordner überschneidet sich mit KMReaders verwalteter Bibliothek."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This folder overlaps with KMReader's managed library."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta carpeta se superpone con la biblioteca gestionada de KMReader."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce dossier chevauche la bibliothèque gérée de KMReader."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa cartella si sovrappone alla libreria gestita di KMReader."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダは KMReader の管理ライブラリと重複しています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 폴다는 KMReader의 관리 라이브러리와 겹칩니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта папка пересекается с управляемой библиотекой KMReader."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该文件夹与 KMReader 的托管书库重叠。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該檔案夾與 KMReader 的託管書庫重疊。"
+          }
+        }
+      }
+    },
     "This removes local entries for books and series whose files were deleted on the server." : {
       "localizations" : {
         "de" : {
@@ -103857,7 +103984,72 @@
         }
       }
     },
+    "This will remove %@ and its reading progress and bookmarks from KMReader. Files in the linked folder will not be deleted." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dadurch werden %@ sowie der Lesefortschritt und die Lesezeichen aus KMReader entfernt. Dateien im verknüpften Ordner werden nicht gelöscht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This will remove %@ and its reading progress and bookmarks from KMReader. Files in the linked folder will not be deleted."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto eliminará %@ junto con su progreso de lectura y marcadores de KMReader. Los archivos de la carpeta vinculada no se borrarán."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cela supprimera %@ ainsi que sa progression de lecture et ses signets de KMReader. Les fichiers du dossier lié ne seront pas supprimés."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo rimuoverà %@ insieme ai progressi di lettura e ai segnalibri da KMReader. I file nella cartella collegata non verranno eliminati."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ とその読書進捗、ブックマークを KMReader から削除します。リンクされたフォルダ内のファイルは削除されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 및 해당 읽기 진행도와 북마크를 KMReader에서 제거합니다. 연결된 폴다의 파일은 삭제되지 않습니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, а также прогресс чтения и закладки будут удалены из KMReader. Файлы в связанной папке не будут удалены."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这将从 KMReader 移除“%@”及其阅读进度和书签。关联文件夹中的文件不会被删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這將從 KMReader 移除「%@」及其閱讀進度和書籤。關聯檔案夾中的檔案不會被刪除。"
+          }
+        }
+      }
+    },
     "This will remove %@ from KMReader. Files in the linked folder will not be deleted." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {

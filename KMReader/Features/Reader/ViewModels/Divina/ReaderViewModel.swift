@@ -932,6 +932,11 @@ class ReaderViewModel {
     }
     defer { clearDownloadingNextBook(bookId: book.id) }
 
+    if AppConfig.current.isLocal {
+      throw AppErrorType.operationFailed(
+        message: String(
+          localized: "Local book file is unavailable. Reconnect the linked folder and rescan the library."))
+    }
     if AppConfig.isOffline {
       throw AppErrorType.networkUnavailable
     }

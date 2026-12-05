@@ -108,6 +108,91 @@ actor LocalLibraryReconciler {
     }
   }
 
+  /// Rescans a single library after any in-flight scan finishes.
+  func rescanLibrary(libraryId: String) async {
+    let requestedGeneration = scanGeneration
+    while true {
+      if let task = inFlightTask {
+        await task.value
+        if inFlightTask == task {
+          inFlightTask = nil
+        }
+        continue
+      }
+      if scanGeneration > requestedGeneration {
+        return
+      }
+
+      scanGeneration += 1
+      let task = Task {
+        if libraryId == LocalInstance.defaultLibraryId {
+          await performReconcile()
+        } else if let database = try? await DatabaseOperator.database() {
+          await reconcileLinkedLibraries(database: database, onlyLibraryId: libraryId)
+        }
+      }
+      inFlightTask = task
+      await task.value
+      if inFlightTask == task {
+        inFlightTask = nil
+      }
+      return
+    }
+  }
+
+  /// Removes a linked library after any in-flight scan finishes, so an active
+  /// scan can never re-insert its rows or hold its security scope. User files
+  /// on disk are never touched.
+  func removeLinkedLibrary(libraryId: String) async throws {
+    guard libraryId != LocalInstance.defaultLibraryId else { return }
+    while let task = inFlightTask {
+      await task.value
+      if inFlightTask == task {
+        inFlightTask = nil
+      }
+    }
+
+    let instanceId = LocalInstance.instanceId
+    let database = try await DatabaseOperator.database()
+    let storedSource = try await database.fetchLocalSources(instanceId: instanceId)
+      .first(where: { $0.libraryId == libraryId })
+    let rootURL = storedSource?.bookmarkData.flatMap {
+      try? LocalFolderBookmarkService.resolveBookmark($0).url
+    }
+
+    let removedFiles = try await database.deleteLocalLibrary(
+      instanceId: instanceId, libraryId: libraryId)
+    await LocalFolderAccessManager.shared.release(libraryId: libraryId)
+
+    let fileManager = FileManager.default
+    for file in removedFiles {
+      let derivedDirectory = BookStorageLayout.bookDirectoryURL(
+        instanceId: instanceId, bookId: file.bookId)
+      try? fileManager.removeItem(at: derivedDirectory)
+      if let rootURL {
+        let prefix = "\(libraryId)/"
+        let pathInFolder =
+          file.relativePath.hasPrefix(prefix)
+          ? String(file.relativePath.dropFirst(prefix.count))
+          : file.relativePath
+        await LocalCoverLoader.evictCachedDocument(
+          path: rootURL.appendingPathComponent(pathInFolder).path)
+      }
+      await CacheManager.clearCache(forBookId: file.bookId)
+    }
+
+    if !removedFiles.isEmpty {
+      await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+        bookIds: removedFiles.map(\.bookId),
+        instanceId: instanceId,
+        reason: .content
+      )
+    }
+    await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
+    await DashboardSectionRefreshNotifier.postAll(
+      source: .manual, reason: "Linked library removed")
+  }
+
   private func performReconcile() async {
     do {
       _ = try await LocalInstanceService.ensureLocalInstance()

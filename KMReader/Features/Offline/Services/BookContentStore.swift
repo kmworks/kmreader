@@ -344,9 +344,26 @@ actor BookContentStore {
       return false
     }
     let bookDir = source.derivedDirectory
+    let stampURL = bookDir.appendingPathComponent(".webpub-source-stamp")
     let epubFile: URL
+    var sourceStamp: String?
     if let localFile = source.localOriginalFileURL {
       epubFile = localFile
+      if !source.ownsSourceFile {
+        let values = try? localFile.resourceValues(forKeys: [
+          .fileSizeKey, .contentModificationDateKey,
+        ])
+        if let size = values?.fileSize, let mtime = values?.contentModificationDate {
+          sourceStamp = "\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
+        }
+        if let sourceStamp,
+          let existingStamp = try? String(contentsOf: stampURL, encoding: .utf8),
+          existingStamp == sourceStamp,
+          await webPubRootURL(instanceId: instanceId, bookId: info.bookId) != nil
+        {
+          return false
+        }
+      }
     } else if let existing = BookStorageLayout.existingEpubFileURL(in: bookDir) {
       epubFile = existing
     } else {
@@ -397,6 +414,10 @@ actor BookContentStore {
       throw error
     }
     try Task.checkCancellation()
+    if let sourceStamp {
+      try? sourceStamp.write(to: stampURL, atomically: true, encoding: .utf8)
+      BookStorageLayout.excludeFromBackupIfNeeded(at: stampURL)
+    }
 
     // Only download artifacts are disposable after extraction; user-owned
     // local EPUBs stay intact.
