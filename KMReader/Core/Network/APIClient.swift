@@ -254,6 +254,7 @@ nonisolated final class APIClient: Sendable {
     timeout: TimeInterval? = nil,
     category: RequestCategory = .general
   ) throws -> URLRequest {
+    try throwIfLocalInstance()
     guard var urlComponents = URLComponents(string: AppConfig.current.serverURL + path) else {
       throw APIError.invalidURL
     }
@@ -393,7 +394,8 @@ nonisolated final class APIClient: Sendable {
     body: Data? = nil,
     headers: [String: String]? = nil,
     category: RequestCategory = .general
-  ) -> URLRequest {
+  ) throws -> URLRequest {
+    try throwIfLocalInstance()
     var request = URLRequest(url: url)
     request.httpMethod = method
     request.httpBody = body
@@ -1286,6 +1288,17 @@ nonisolated final class APIClient: Sendable {
     }
   }
 
+  /// Hard transport gate for the server-less local instance. Unlike
+  /// `throwIfOffline`, `bypassOfflineCheck` must never bypass this.
+  private func throwIfLocalInstance(
+    file: StaticString = #fileID,
+    line: UInt = #line
+  ) throws {
+    guard AppConfig.current.isLocal else { return }
+    logger.error("🚫 Blocked network request on local-only instance at \(file):\(line)")
+    throw APIError.noServer
+  }
+
   func request<T: Decodable>(
     path: String,
     method: String = "GET",
@@ -1297,6 +1310,7 @@ nonisolated final class APIClient: Sendable {
     maxRetryCount: Int? = nil,
     category: RequestCategory = .general
   ) async throws -> T {
+    try throwIfLocalInstance()
     if !bypassOfflineCheck {
       try throwIfOffline()
     }
@@ -1359,6 +1373,7 @@ nonisolated final class APIClient: Sendable {
     method: String = "GET",
     headers: [String: String]? = nil
   ) async throws -> (data: Data, contentType: String?, suggestedFilename: String?) {
+    try throwIfLocalInstance()
     try throwIfOffline()
 
     let urlRequest = try buildRequest(
@@ -1375,6 +1390,7 @@ nonisolated final class APIClient: Sendable {
     method: String = "GET",
     headers: [String: String]? = nil
   ) async throws -> (contentType: String?, suggestedFilename: String?) {
+    try throwIfLocalInstance()
     try throwIfOffline()
 
     let urlRequest = try buildRequest(
@@ -1415,9 +1431,10 @@ nonisolated final class APIClient: Sendable {
     method: String = "GET",
     headers: [String: String]? = nil
   ) async throws -> (data: Data, contentType: String?, suggestedFilename: String?) {
+    try throwIfLocalInstance()
     try throwIfOffline()
 
-    let urlRequest = buildRequest(url: url, method: method, headers: headers, category: .download)
+    let urlRequest = try buildRequest(url: url, method: method, headers: headers, category: .download)
     let (data, httpResponse) = try await executeRequest(urlRequest, requestCategory: .download)
     return logAndExtractDataResponse(data: data, response: httpResponse, request: urlRequest)
   }

@@ -6,7 +6,6 @@
 import SwiftUI
 
 struct ServerLibrariesView: View {
-  @AppStorage("isOffline") private var isOffline: Bool = false
   @AppStorage("currentAccount") private var current: Current = .init()
   @State private var libraryPendingDelete: LibrarySelection?
   @State private var deleteConfirmationText: String = ""
@@ -49,7 +48,7 @@ struct ServerLibrariesView: View {
     )
     .platformNavigationTitle(ServerSection.libraries.title)
     .toolbar {
-      if current.isAdmin && !isOffline {
+      if current.capabilities.canAdministerOnline {
         ToolbarItem(placement: .primaryAction) {
           Button {
             showAddSheet = true

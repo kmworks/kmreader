@@ -19,6 +19,7 @@ struct LibraryScopeHeader: View {
   let allLibrariesEntry: SidebarLibraryItem?
 
   @AppStorage("isOffline") private var isOffline: Bool = false
+  @AppStorage("currentAccount") private var current: Current = .init()
   @AppStorage("showDashboardSectionGradientBackground")
   private var showGradientBackground: Bool =
     AppConfig.showDashboardSectionGradientBackground
@@ -56,13 +57,15 @@ struct LibraryScopeHeader: View {
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Image(systemName: isOffline ? AppIcon.connectionOffline : AppIcon.connectionOnline)
-        .font(.body)
-        .imageScale(.small)
-        .foregroundStyle(connectionStatusColor)
-        .symbolEffect(.pulse, options: .repeating, isActive: isConnecting)
-        .accessibilityLabel(connectionStatusLabel)
-        .help(connectionStatusLabel)
+      if !current.isLocal {
+        Image(systemName: isOffline ? AppIcon.connectionOffline : AppIcon.connectionOnline)
+          .font(.body)
+          .imageScale(.small)
+          .foregroundStyle(connectionStatusColor)
+          .symbolEffect(.pulse, options: .repeating, isActive: isConnecting)
+          .accessibilityLabel(connectionStatusLabel)
+          .help(connectionStatusLabel)
+      }
       Image(systemName: icon)
         .font(.body)
         .imageScale(.small)

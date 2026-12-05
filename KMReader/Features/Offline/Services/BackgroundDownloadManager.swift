@@ -124,6 +124,7 @@ import OSLog
       reportByteProgress: Bool,
       logAsInfo: Bool
     ) {
+      guard !AppConfig.current.isLocal else { return }
       var request = URLRequest(url: url)
       addAuthHeaders(to: &request)
 

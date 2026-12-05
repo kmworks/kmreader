@@ -19,6 +19,7 @@ enum AppConfig {
     }
     set {
       UserDefaults.standard.set(newValue.rawValue, forKey: "currentAccount")
+      syncConnectionStateProjection()
     }
   }
 
@@ -214,78 +215,86 @@ enum AppConfig {
     set { UserDefaults.standard.set(newValue, forKey: "showPdfProgressBarWhileReading") }
   }
 
-  static nonisolated var isOffline: Bool {
-    get { UserDefaults.standard.bool(forKey: "isOffline") }
-    set { UserDefaults.standard.set(newValue, forKey: "isOffline") }
+  /// Single source of truth for connectivity.
+  ///
+  /// `localOnly` is derived from `current.isLocal` and never persisted, so a
+  /// Komga server's own connection state survives a trip into the local library.
+  /// Writes update the legacy `isOffline` and `offlineWasAutomatic` keys
+  /// (provenance first) so existing `@AppStorage("isOffline")` observers stay in sync.
+  static nonisolated var connectionState: ServerConnectionState {
+    get {
+      if current.isLocal {
+        return .localOnly
+      }
+      if let raw = UserDefaults.standard.string(forKey: "serverConnectionState"),
+        let state = ServerConnectionState(rawValue: raw),
+        state != .localOnly
+      {
+        return state
+      }
+      guard UserDefaults.standard.bool(forKey: "isOffline") else { return .online }
+      return UserDefaults.standard.bool(forKey: "offlineWasAutomatic")
+        ? .offlineAuto : .offlineManual
+    }
+    set {
+      let resolved = current.isLocal ? ServerConnectionState.localOnly : newValue
+      persistConnectionState(resolved)
+    }
   }
 
-  /// Records whether the current offline-mode state was entered automatically
-  /// (e.g., from connection failures, bootstrap failures) vs. manually (the user
-  /// explicitly tapped "Enter Offline Mode" in the dashboard menu).
-  ///
-  /// Used to gate automatic recovery: only auto-entered offline mode should be
-  /// auto-exited when the network returns. Manually-entered offline mode is
-  /// sticky and only exits via an explicit user action (tap the wifi-slash
-  /// icon, log in, etc.).
+  static nonisolated var isOffline: Bool {
+    connectionState.isOffline
+  }
+
   static nonisolated var offlineWasAutomatic: Bool {
-    get { UserDefaults.standard.bool(forKey: "offlineWasAutomatic") }
-    set { UserDefaults.standard.set(newValue, forKey: "offlineWasAutomatic") }
+    connectionState.allowsAutomaticRecovery
   }
 
   /// Transition to offline mode because a connection failure or bootstrap step
   /// failed. Eligible for automatic recovery when the configured server becomes
-  /// reachable again.
-  ///
-  /// **No-op when already offline** — preserves the existing provenance flag.
-  /// This is important: a failed network probe at app boot must not silently
-  /// convert a user's previously-manual offline mode into auto-offline (which
-  /// would then become eligible for automatic recovery against their intent).
-  ///
-  /// Sets `offlineWasAutomatic` *before* `isOffline` so that any `@AppStorage`
-  /// observer reacting to the `isOffline` change sees the freshly-set
-  /// provenance flag (avoids any race where the observer fires while the
-  /// provenance is still stale).
+  /// reachable again. No-op when already offline.
   static nonisolated func enterAutoOfflineMode() {
     guard !isOffline else { return }
-    offlineWasAutomatic = true
-    isOffline = true
+    connectionState = .offlineAuto
   }
 
   /// Transition to offline mode because the user explicitly opted in.
   /// NOT eligible for automatic recovery — the user has to explicitly tap to
   /// reconnect.
   static nonisolated func enterManualOfflineMode() {
-    offlineWasAutomatic = false
-    isOffline = true
+    connectionState = .offlineManual
   }
 
-  /// Exit offline mode. Resets both flags so the next entry can correctly
-  /// classify itself. Safe to call when already online (idempotent).
+  /// Exit offline mode. Safe to call when already online (idempotent).
   static nonisolated func exitOfflineMode() {
-    offlineWasAutomatic = false
-    isOffline = false
+    guard !current.isLocal else { return }
+    connectionState = .online
   }
 
   /// One-time migration to classify a persisted `isOffline = true` state as
   /// auto-offline for users upgrading from a version that did not track
-  /// offline-mode provenance. Without this, an upgraded user whose previous
-  /// session left them offline would be stuck in fake-manual-offline (the
-  /// default `offlineWasAutomatic = false`) and the new auto-recovery loop
-  /// would never run.
-  ///
-  /// Conservatively classifies the persisted state as auto: users who genuinely
-  /// wanted manual offline would normally re-enter it explicitly post-upgrade,
-  /// and the alternative (leaving them stranded) is worse.
-  ///
-  /// Idempotent via a marker key in UserDefaults. Safe to call on every launch;
-  /// subsequent invocations are no-ops.
+  /// offline-mode provenance.
   static nonisolated func migrateOfflineProvenanceIfNeeded() {
     let migrationKey = "offlineProvenanceMigrated_v1"
     guard !UserDefaults.standard.bool(forKey: migrationKey) else { return }
     UserDefaults.standard.set(true, forKey: migrationKey)
-    if isOffline {
-      offlineWasAutomatic = true
+    if UserDefaults.standard.bool(forKey: "isOffline") {
+      connectionState = .offlineAuto
     }
+  }
+
+  private static nonisolated func persistConnectionState(_ state: ServerConnectionState) {
+    UserDefaults.standard.set(state.allowsAutomaticRecovery, forKey: "offlineWasAutomatic")
+    UserDefaults.standard.set(state.isOffline, forKey: "isOffline")
+    if !current.isLocal {
+      UserDefaults.standard.set(state.rawValue, forKey: "serverConnectionState")
+    }
+  }
+
+  private static nonisolated func syncConnectionStateProjection() {
+    let state = connectionState
+    UserDefaults.standard.set(state.allowsAutomaticRecovery, forKey: "offlineWasAutomatic")
+    UserDefaults.standard.set(state.isOffline, forKey: "isOffline")
   }
 
   /// Cleans up the accent-color preference persisted by the removed theme feature.

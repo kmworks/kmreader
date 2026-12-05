@@ -56,6 +56,7 @@ final class ServerEndpointSwitchService {
     guard !targetURL.isEmpty else { return false }
 
     let previous = AppConfig.current
+    guard !previous.isLocal else { return false }
     guard !previous.instanceId.isEmpty, previous.instanceId == instance.instanceId else {
       logger.warning("⚠️ Ignored endpoint switch for non-active instance \(instance.instanceId)")
       return false
@@ -159,7 +160,9 @@ final class ServerEndpointSwitchService {
     if let failoverTask {
       return await failoverTask.value
     }
-    guard AppConfig.isLoggedIn, !AppConfig.current.instanceId.isEmpty else { return false }
+    guard AppConfig.isLoggedIn, !AppConfig.current.instanceId.isEmpty,
+      !AppConfig.current.isLocal
+    else { return false }
 
     let instanceId = AppConfig.current.instanceId
     let currentURL = Current.normalizeServerURL(AppConfig.current.serverURL)

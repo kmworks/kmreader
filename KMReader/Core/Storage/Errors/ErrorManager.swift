@@ -240,9 +240,12 @@ class ErrorManager {
 
     // Handle APIError
     if let apiError = error as? APIError {
-      // Silently fail offline errors - user is already aware of being offline
-      if case .offline = apiError {
+      // Silently fail offline/no-server errors - user is already aware
+      switch apiError {
+      case .offline, .noServer:
         return false
+      default:
+        break
       }
 
       if case .networkError(let underlyingError, url: _) = apiError {

@@ -6,7 +6,6 @@
 import SwiftUI
 
 struct LibraryRowView: View {
-  @AppStorage("isOffline") private var isOffline: Bool = false
   @AppStorage("currentAccount") private var current: Current = .init()
   let library: SidebarLibraryItem
   let selectionEnabled: Bool
@@ -63,7 +62,7 @@ struct LibraryRowView: View {
       }
     }
     .contextMenu {
-      if current.isAdmin && !isOffline {
+      if current.capabilities.canAdministerOnline {
         if let onEdit {
           Button {
             onEdit()

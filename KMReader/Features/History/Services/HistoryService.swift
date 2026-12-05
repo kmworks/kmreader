@@ -11,7 +11,7 @@ nonisolated enum HistoryService {
   static func getHistory(page: Int, size: Int, sort: String = "timestamp,desc") async throws
     -> HistoricalEventPage
   {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
 

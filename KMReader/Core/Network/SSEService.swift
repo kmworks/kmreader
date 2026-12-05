@@ -48,6 +48,8 @@ actor SSEService {
       return
     }
 
+    guard !AppConfig.current.isLocal else { return }
+
     guard !AppConfig.current.serverURL.isEmpty, !AppConfig.current.authToken.isEmpty else {
       logger.warning("Cannot connect SSE: missing server URL or auth token")
       return

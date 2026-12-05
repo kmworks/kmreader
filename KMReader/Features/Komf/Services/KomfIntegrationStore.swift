@@ -17,10 +17,11 @@ final class KomfIntegrationStore {
 
   private init() {}
 
-  func refresh(isAdmin: Bool) async {
+  func refresh() async {
     let instanceId = AppConfig.current.instanceId
     isAvailable =
-      isAdmin && !AppConfig.isOffline && !instanceId.isEmpty
+      AppConfig.capabilities.canManageServer && AppConfig.capabilities.isOnline
+      && !instanceId.isEmpty
       && ServerProfileService.supports(.komf, instanceId: instanceId)
   }
 
@@ -28,6 +29,6 @@ final class KomfIntegrationStore {
   func handleConflictIfNeeded(_ error: Error) async {
     guard case APIError.httpError(let code, _, _, _, _) = error, code == 409 else { return }
     await ServerProfileService.refresh(instanceId: AppConfig.current.instanceId)
-    await refresh(isAdmin: AppConfig.current.isAdmin)
+    await refresh()
   }
 }

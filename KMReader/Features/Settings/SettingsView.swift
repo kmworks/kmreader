@@ -30,7 +30,7 @@ struct SettingsView: View {
         }
 
         Section {
-          if current.isAdmin {
+          if current.capabilities.canManageServer || current.capabilities.canManageLocalLibrary {
             NavigationLink(value: NavDestination.settingsLibraries) {
               SettingsBadgeRow(
                 title: ServerSection.libraries.title,
@@ -92,7 +92,7 @@ struct SettingsView: View {
         #endif
       }
 
-      if showsServerSections, current.isAdmin {
+      if showsServerSections, current.capabilities.canManageServer {
         Section {
           NavigationLink(value: NavDestination.settingsServerInfo) {
             SettingsBadgeRow(

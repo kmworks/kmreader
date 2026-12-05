@@ -18,6 +18,7 @@ enum APIError: Error, CustomStringConvertible, LocalizedError {
   case tooManyRequests(message: String, url: String?, response: String?, request: String?)
   case serverError(code: Int, message: String, url: String?, response: String?, request: String?)
   case offline
+  case noServer
 
   private static func truncateResponse(_ response: String?) -> String? {
     guard let response = response, !response.isEmpty else {
@@ -143,6 +144,8 @@ enum APIError: Error, CustomStringConvertible, LocalizedError {
       )
     case .offline:
       return "App is in offline mode"
+    case .noServer:
+      return "This library is stored on this device and has no server."
     }
   }
 
@@ -166,7 +169,7 @@ enum APIError: Error, CustomStringConvertible, LocalizedError {
       return code
     case .serverError(let code, _, _, _, _):
       return code
-    case .invalidURL, .invalidResponse, .decodingError, .networkError, .offline:
+    case .invalidURL, .invalidResponse, .decodingError, .networkError, .offline, .noServer:
       return nil
     }
   }
