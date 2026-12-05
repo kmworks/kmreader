@@ -1,0 +1,70 @@
+//
+// LocalFolderAccessManager.swift
+//
+//
+
+import Foundation
+
+/// Holds resolved security-scoped root URLs for linked folder libraries while
+/// the local session is active, refreshing stale bookmarks in GRDB and
+/// balancing `start`/`stopAccessingSecurityScopedResource` per library.
+actor LocalFolderAccessManager {
+  static let shared = LocalFolderAccessManager()
+
+  private struct ActiveScope {
+    let url: URL
+    let didStartSecurityScope: Bool
+  }
+
+  private var activeScopes: [String: ActiveScope] = [:]
+
+  private init() {}
+
+  /// Returns a readable root URL for the linked source, keeping its security
+  /// scope active until `release(libraryId:)` or `releaseAll()`.
+  func retainedRootURL(for source: LocalSource) async throws -> URL {
+    if let active = activeScopes[source.libraryId] {
+      return active.url
+    }
+    guard let bookmarkData = source.bookmarkData else {
+      throw AppErrorType.missingRequiredData(
+        message: "Missing folder bookmark for \(source.displayPath ?? source.libraryId).")
+    }
+
+    let resolved = try LocalFolderBookmarkService.resolveBookmark(bookmarkData)
+    if resolved.isStale, let refreshed = try? LocalFolderBookmarkService.makeBookmark(for: resolved.url) {
+      var updated = source
+      updated.bookmarkData = refreshed
+      try? await DatabaseOperator.database().updateLocalSource(updated)
+    }
+
+    let didStart = resolved.url.startAccessingSecurityScopedResource()
+    guard FileManager.default.isReadableFile(atPath: resolved.url.path) else {
+      if didStart {
+        resolved.url.stopAccessingSecurityScopedResource()
+      }
+      throw AppErrorType.fileNotFound(path: resolved.url.path)
+    }
+
+    activeScopes[source.libraryId] = ActiveScope(
+      url: resolved.url,
+      didStartSecurityScope: didStart
+    )
+    return resolved.url
+  }
+
+  func release(libraryId: String) {
+    guard let active = activeScopes.removeValue(forKey: libraryId) else { return }
+    if active.didStartSecurityScope {
+      active.url.stopAccessingSecurityScopedResource()
+    }
+  }
+
+  func releaseAll() {
+    let scopes = activeScopes
+    activeScopes.removeAll()
+    for active in scopes.values where active.didStartSecurityScope {
+      active.url.stopAccessingSecurityScopedResource()
+    }
+  }
+}

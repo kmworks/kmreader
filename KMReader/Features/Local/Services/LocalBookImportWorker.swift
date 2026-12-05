@@ -14,7 +14,7 @@ nonisolated enum LocalBookImportWorker {
   /// remove orphaned staging files left behind by earlier processes.
   static let sessionToken = UUID().uuidString
 
-  private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf"]
+  private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf", "epub"]
 
   struct PreparedImport: Sendable {
     let bookId: String

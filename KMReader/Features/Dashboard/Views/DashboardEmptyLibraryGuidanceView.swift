@@ -22,7 +22,7 @@ struct DashboardEmptyLibraryGuidanceView: View {
         ContentUnavailableView {
           Label(String(localized: "No Books Yet"), systemImage: ContentIcon.book)
         } description: {
-          Text(String(localized: "Import CBZ, CBR, or PDF files from Files to start reading."))
+          Text(String(localized: "Import CBZ, CBR, EPUB, or PDF files from Files to start reading."))
         } actions: {
           LocalLibraryImportButton(showsTitle: true)
             .adaptiveButtonStyle(.borderedProminent)

@@ -32,13 +32,32 @@ actor BookContentStore {
       guard let database = await DatabaseOperator.databaseIfConfigured(),
         let localFile = await database.fetchLocalBookFile(instanceId: instanceId, bookId: bookId)
       else { return nil }
+
+      let derivedDirectory = BookStorageLayout.bookDirectoryURL(
+        instanceId: instanceId, bookId: bookId)
+      if let sourceLibraryId = localFile.sourceLibraryId,
+        sourceLibraryId != LocalInstance.defaultLibraryId
+      {
+        let prefix = "\(sourceLibraryId)/"
+        guard localFile.relativePath.hasPrefix(prefix),
+          let sources = try? await database.fetchLocalSources(instanceId: instanceId),
+          let source = sources.first(where: { $0.libraryId == sourceLibraryId }),
+          let root = try? await LocalFolderAccessManager.shared.retainedRootURL(for: source)
+        else { return nil }
+        let pathInFolder = String(localFile.relativePath.dropFirst(prefix.count))
+        let file = root.appendingPathComponent(pathInFolder)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return .localLinked(
+          sourceID: sourceLibraryId,
+          file: file,
+          derivedDirectory: derivedDirectory
+        )
+      }
+
       let file = BookStorageLayout.localLibraryDirectoryURL()
         .appendingPathComponent(localFile.relativePath)
       guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-      return .localManaged(
-        file: file,
-        derivedDirectory: BookStorageLayout.bookDirectoryURL(
-          instanceId: instanceId, bookId: bookId))
+      return .localManaged(file: file, derivedDirectory: derivedDirectory)
     }
 
     guard await OfflineManager.shared.isBookDownloaded(bookId: bookId, instanceId: instanceId)

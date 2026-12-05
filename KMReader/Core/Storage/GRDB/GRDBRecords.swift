@@ -253,6 +253,18 @@ nonisolated extension LocalBookFile: FetchableRecord, MutablePersistableRecord {
   }
 }
 
+nonisolated extension LocalSeriesSource: FetchableRecord, MutablePersistableRecord {
+  nonisolated static let databaseTableName = "local_series_sources"
+
+  enum CodingKeys: String, CodingKey {
+    case instanceId = "instance_id"
+    case seriesId = "series_id"
+    case libraryId = "library_id"
+    case relativePath = "relative_path"
+    case createdAt = "created_at"
+  }
+}
+
 nonisolated extension CustomFont: FetchableRecord, MutablePersistableRecord {
   nonisolated static let databaseTableName = "custom_fonts"
 

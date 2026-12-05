@@ -18,6 +18,7 @@ struct LocalLibraryImportButton: View {
     private var allowedTypes: [UTType] {
       let candidates: [UTType?] = [
         .pdf,
+        .epub,
         .archive,
         UTType("com.kmworks.kmreader.cbz"),
         UTType("com.kmworks.kmreader.cbr"),

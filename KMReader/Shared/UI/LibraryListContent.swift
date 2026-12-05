@@ -23,6 +23,7 @@ struct LibraryListContent: View {
   let enablePullToRefresh: Bool
   let onEditLibrary: ((String) -> Void)?
   let onDeleteLibrary: ((LibrarySelection) -> Void)?
+  let onRescanLibrary: ((String) -> Void)?
   let refreshTrigger: Int
 
   private let metricsLoader = LibraryMetricsLoader.shared
@@ -35,6 +36,7 @@ struct LibraryListContent: View {
     enablePullToRefresh: Bool = true,
     onEditLibrary: ((String) -> Void)? = nil,
     onDeleteLibrary: ((LibrarySelection) -> Void)? = nil,
+    onRescanLibrary: ((String) -> Void)? = nil,
     refreshTrigger: Int = 0
   ) {
     let initialSelection = AppConfig.dashboard.libraryIds
@@ -45,6 +47,7 @@ struct LibraryListContent: View {
     self.enablePullToRefresh = enablePullToRefresh
     self.onEditLibrary = onEditLibrary
     self.onDeleteLibrary = onDeleteLibrary
+    self.onRescanLibrary = onRescanLibrary
     self.refreshTrigger = refreshTrigger
     _selectedLibraryIds = State(initialValue: initialSelection)
   }
@@ -101,7 +104,8 @@ struct LibraryListContent: View {
               },
               onEdit: onEditLibrary != nil ? { onEditLibrary?(library.libraryId) } : nil,
               onDelete: onDeleteLibrary != nil
-                ? { onDeleteLibrary?(LibrarySelection(sidebarItem: library)) } : nil
+                ? { onDeleteLibrary?(LibrarySelection(sidebarItem: library)) } : nil,
+              onRescan: onRescanLibrary != nil ? { onRescanLibrary?(library.libraryId) } : nil
             )
           }
         }

@@ -9,8 +9,12 @@ import Foundation
 /// without going through server DTO sync.
 nonisolated enum LocalCatalogWriter {
   @discardableResult
-  static func upsertOneshot(
+  static func upsertBook(
     bookId: String,
+    libraryId: String = LocalInstance.defaultLibraryId,
+    seriesId: String? = nil,
+    seriesName: String? = nil,
+    number: Double? = nil,
     fileName: String,
     fileSize: Int64,
     fileMtime: Date?,
@@ -18,11 +22,11 @@ nonisolated enum LocalCatalogWriter {
     partialHash: String,
     fullHash: String,
     metadata: ExtractedLocalBookMetadata,
+    seriesSource: LocalSeriesSource? = nil,
     stagingURL: URL? = nil,
     destination: URL? = nil
   ) async throws -> Book {
     let instanceId = LocalInstance.instanceId
-    let libraryId = LocalInstance.defaultLibraryId
     let database = try await DatabaseOperator.database()
 
     guard
@@ -33,12 +37,17 @@ nonisolated enum LocalCatalogWriter {
     }
 
     // Komga's native oneshot convention: seriesId == bookId.
-    let seriesId = bookId
+    let isOneshot = seriesId == nil
+    let resolvedSeriesId = seriesId ?? bookId
     let now = Date()
-    let number = metadata.number ?? "1"
-    let numberSort = metadata.numberSort ?? 1
-    let seriesTitle = metadata.seriesTitle ?? metadata.title
+    let numberString = metadata.number ?? String(format: "%g", number ?? metadata.numberSort ?? 1)
+    let numberSort = number ?? metadata.numberSort ?? 1
+    let resolvedSeriesTitle = seriesName ?? metadata.seriesTitle ?? metadata.title
     let formattedSize = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
+    let pagesCount =
+      metadata.pages.isEmpty
+      ? (metadata.webPubManifest?.readingOrder.count ?? 0)
+      : metadata.pages.count
 
     let bookMetadata = BookMetadata(
       created: now.ISO8601Format(),
@@ -47,7 +56,7 @@ nonisolated enum LocalCatalogWriter {
       titleLock: nil,
       summary: metadata.summary,
       summaryLock: nil,
-      number: number,
+      number: numberString,
       numberLock: nil,
       numberSort: numberSort,
       numberSortLock: nil,
@@ -70,11 +79,11 @@ nonisolated enum LocalCatalogWriter {
       statusLock: nil,
       created: now.ISO8601Format(),
       lastModified: now.ISO8601Format(),
-      title: seriesTitle,
+      title: resolvedSeriesTitle,
       titleLock: nil,
-      titleSort: seriesTitle,
+      titleSort: resolvedSeriesTitle,
       titleSortLock: nil,
-      summary: metadata.summary,
+      summary: isOneshot ? metadata.summary : nil,
       summaryLock: nil,
       readingDirection: metadata.readingDirection,
       readingDirectionLock: nil,
@@ -88,7 +97,7 @@ nonisolated enum LocalCatalogWriter {
       genresLock: nil,
       tags: metadata.tags.isEmpty ? nil : metadata.tags,
       tagsLock: nil,
-      totalBookCount: 1,
+      totalBookCount: isOneshot ? 1 : nil,
       totalBookCountLock: nil,
       sharingLabels: nil,
       sharingLabelsLock: nil,
@@ -106,19 +115,19 @@ nonisolated enum LocalCatalogWriter {
       tags: metadata.tags.isEmpty ? nil : metadata.tags,
       releaseDate: nil,
       summary: metadata.summary,
-      summaryNumber: number
+      summaryNumber: isOneshot ? numberString : nil
     )
 
     let media = Media(
       status: .ready,
       mediaType: metadata.mediaType,
-      pagesCount: metadata.pages.count,
+      pagesCount: pagesCount,
       mediaProfile: metadata.mediaProfile
     )
 
     var book = KomgaBook(
       bookId: bookId,
-      seriesId: seriesId,
+      seriesId: resolvedSeriesId,
       libraryId: libraryId,
       instanceId: instanceId,
       name: (fileName as NSString).deletingPathExtension,
@@ -132,18 +141,18 @@ nonisolated enum LocalCatalogWriter {
       metadata: bookMetadata,
       readProgress: nil,
       isUnavailable: false,
-      oneshot: true,
-      seriesTitle: seriesTitle
+      oneshot: isOneshot,
+      seriesTitle: resolvedSeriesTitle
     )
     book.pages = metadata.pages
     book.tableOfContents = metadata.tableOfContents.isEmpty ? nil : metadata.tableOfContents
 
     let series = KomgaSeries(
-      seriesId: seriesId,
+      seriesId: resolvedSeriesId,
       libraryId: libraryId,
       instanceId: instanceId,
-      name: seriesTitle,
-      url: "local://\(relativePath)",
+      name: resolvedSeriesTitle,
+      url: isOneshot ? "local://\(relativePath)" : "local-folder://\(libraryId)",
       created: now,
       lastModified: now,
       booksCount: 1,
@@ -153,7 +162,7 @@ nonisolated enum LocalCatalogWriter {
       metadata: seriesMetadata,
       booksMetadata: booksMetadata,
       isUnavailable: false,
-      oneshot: true,
+      oneshot: isOneshot,
       downloadedBooks: 0,
       pendingBooks: 0,
       downloadedSize: 0
@@ -175,9 +184,13 @@ nonisolated enum LocalCatalogWriter {
       book: book,
       series: series,
       file: localFile,
+      seriesSource: seriesSource,
       stagingURL: stagingURL,
       destination: destination
     )
+    if let webPubManifest = metadata.webPubManifest {
+      await database.updateBookWebPubManifest(bookId: bookId, manifest: webPubManifest)
+    }
 
     return book.toBook()
   }

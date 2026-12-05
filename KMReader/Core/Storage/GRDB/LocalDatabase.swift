@@ -228,6 +228,23 @@ nonisolated enum LocalDatabase {
       )
     }
 
+    migrator.registerMigration("00019_add_local_series_sources") { db in
+      try db.create(table: "local_series_sources") { table in
+        table.column("instance_id", .text).notNull()
+        table.column("series_id", .text).notNull()
+        table.column("library_id", .text).notNull()
+        table.column("relative_path", .text).notNull()
+        table.column("created_at", .datetime).notNull()
+        table.primaryKey(["instance_id", "series_id"])
+      }
+      try db.create(
+        index: "idx_local_series_sources_unique_path",
+        on: "local_series_sources",
+        columns: ["instance_id", "library_id", "relative_path"],
+        unique: true
+      )
+    }
+
     try migrator.migrate(writer)
   }
 

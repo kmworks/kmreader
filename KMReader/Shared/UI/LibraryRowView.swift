@@ -15,6 +15,7 @@ struct LibraryRowView: View {
   let onAction: (LibraryAction) -> Void
   let onEdit: (() -> Void)?
   let onDelete: (() -> Void)?
+  let onRescan: (() -> Void)?
 
   init(
     library: SidebarLibraryItem,
@@ -23,7 +24,8 @@ struct LibraryRowView: View {
     onSelect: (() -> Void)? = nil,
     onAction: @escaping (LibraryAction) -> Void,
     onEdit: (() -> Void)? = nil,
-    onDelete: (() -> Void)? = nil
+    onDelete: (() -> Void)? = nil,
+    onRescan: (() -> Void)? = nil
   ) {
     self.library = library
     self.selectionEnabled = selectionEnabled
@@ -32,6 +34,7 @@ struct LibraryRowView: View {
     self.onAction = onAction
     self.onEdit = onEdit
     self.onDelete = onDelete
+    self.onRescan = onRescan
   }
 
   var body: some View {
@@ -63,7 +66,23 @@ struct LibraryRowView: View {
       }
     }
     .contextMenu {
-      if current.capabilities.canManageServer && !isOffline {
+      if current.isLocal {
+        if let onRescan {
+          Button {
+            onRescan()
+          } label: {
+            Label(String(localized: "Rescan Library"), systemImage: AppIcon.refresh)
+          }
+        }
+        if library.libraryId != LocalInstance.defaultLibraryId, let onDelete {
+          Divider()
+          Button(role: .destructive) {
+            onDelete()
+          } label: {
+            Label(String(localized: "Remove from KMReader"), systemImage: AppIcon.delete)
+          }
+        }
+      } else if current.capabilities.canManageServer && !isOffline {
         if let onEdit {
           Button {
             onEdit()

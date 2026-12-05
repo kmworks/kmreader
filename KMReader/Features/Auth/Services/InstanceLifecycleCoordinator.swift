@@ -95,6 +95,7 @@ final class InstanceLifecycleCoordinator {
     NetworkPathMonitorService.shared.onPathBecameSatisfied = nil
     Task {
       await SSEService.shared.disconnect(notify: false, resettingCursor: true)
+      await LocalFolderAccessManager.shared.releaseAll()
     }
   }
 

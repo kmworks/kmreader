@@ -11,13 +11,13 @@ import Foundation
 actor LocalLibraryReconciler {
   static let shared = LocalLibraryReconciler()
 
-  private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf"]
+  private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf", "epub"]
 
-  private let logger = AppLogger(.offline)
+  let logger = AppLogger(.offline)
+  var attemptedFingerprints = Set<String>()
   private var inFlightTask: Task<Void, Never>?
   private var scanGeneration = 0
   private var hasCompletedInitialScan = false
-  private var attemptedFingerprints = Set<String>()
 
   private init() {}
 
@@ -90,7 +90,7 @@ actor LocalLibraryReconciler {
     )
 
     do {
-      return try await LocalCatalogWriter.upsertOneshot(
+      return try await LocalCatalogWriter.upsertBook(
         bookId: prepared.bookId,
         fileName: prepared.sourceFileName,
         fileSize: prepared.fileSize,
@@ -209,7 +209,7 @@ actor LocalLibraryReconciler {
         // A rename in Files.app keeps the book's identity, progress, and bookmarks.
         if let index = missingMappings.firstIndex(where: { $0.fullHash == fullHash }) {
           let mapping = missingMappings.remove(at: index)
-          try await database.updateLocalBookFilePath(
+          try await database.updateLocalBookLocation(
             instanceId: instanceId,
             bookId: mapping.bookId,
             newRelativePath: fileURL.lastPathComponent,
@@ -234,7 +234,7 @@ actor LocalLibraryReconciler {
           from: fileURL,
           fallbackTitle: stem
         )
-        let book = try await LocalCatalogWriter.upsertOneshot(
+        let book = try await LocalCatalogWriter.upsertBook(
           bookId: bookId,
           fileName: fileURL.lastPathComponent,
           fileSize: fileSize,
@@ -282,6 +282,8 @@ actor LocalLibraryReconciler {
         }
       }
     }
+
+    await reconcileLinkedLibraries(database: database)
 
     if !changedBookIds.isEmpty {
       await ContentProjectionNotifier.postBooksAndSeriesDidChange(
