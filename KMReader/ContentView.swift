@@ -124,7 +124,9 @@ struct ContentView: View {
             }
           }
           if !oldValue && newValue {
-            InstanceLifecycleCoordinator.shared.handleWentOffline()
+            Task {
+              await InstanceLifecycleCoordinator.shared.handleWentOffline()
+            }
           }
         }
         .onChange(of: scenePhase) { oldPhase, phase in

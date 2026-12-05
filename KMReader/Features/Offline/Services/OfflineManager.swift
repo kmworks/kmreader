@@ -412,15 +412,32 @@ actor OfflineManager {
       return
     }
     await downloadForReading(instanceId: instanceId, info: info)
-    let status = await getDownloadStatus(bookId: info.bookId, instanceId: instanceId)
+    // A transient DB read failure (`nil`) must not fail an active download.
+    guard let status = await readDownloadStatus(bookId: info.bookId, instanceId: instanceId) else {
+      return
+    }
     switch status {
     case .downloaded, .failed, .notDownloaded:
       resumeReadingWaiters(instanceId: instanceId, bookId: info.bookId, status: status)
     case .pending:
       if AppConfig.isOffline {
-        resumeReadingWaiters(
-          instanceId: instanceId, bookId: info.bookId,
-          status: .failed(error: AppErrorType.networkUnavailable.localizedDescription))
+        failReadingWaitersForOffline()
+      }
+    }
+  }
+
+  /// Unblocks readers waiting on downloads paused or silently waiting for
+  /// connectivity while offline. Persisted statuses stay `.pending` so queued
+  /// downloads still resume automatically once back online.
+  func failReadingWaitersForOffline() {
+    guard !readingDownloadWaiters.isEmpty else { return }
+    let status = DownloadStatus.failed(
+      error: AppErrorType.networkUnavailable.localizedDescription)
+    let waiters = readingDownloadWaiters
+    readingDownloadWaiters.removeAll()
+    for (_, continuations) in waiters {
+      for (_, continuation) in continuations {
+        continuation.resume(returning: status)
       }
     }
   }
@@ -684,6 +701,14 @@ actor OfflineManager {
     case .readListRead(let readListId):
       try? await DatabaseOperator.database().removeReadListReadOffline(
         readListId: readListId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
+    }
+
+    // Bulk removals update downloadStatusRaw directly in SQL; notify waiters of
+    // their resulting status (already-resumed waiters are a no-op).
+    for bookId in entry.bookIds {
+      if let status = await readDownloadStatus(bookId: bookId, instanceId: entry.instanceId) {
+        resumeReadingWaiters(instanceId: entry.instanceId, bookId: bookId, status: status)
+      }
     }
   }
 
@@ -1585,8 +1610,14 @@ actor OfflineManager {
           try? FileManager.default.removeItem(at: bookDir)
           let shouldKeepPending = await self.shouldKeepPendingAfterNetworkFailure(error)
           if shouldKeepPending {
-            // Keep status as pending so foreground retry can continue later.
+            // Keep status as pending so foreground retry can continue later,
+            // but unblock any reader waiting on this attempt.
             logger.info("⚠️ Download paused due to transient network issue: \(info.bookId)")
+            await self.resumeReadingWaiters(
+              instanceId: instanceId,
+              bookId: info.bookId,
+              status: .failed(error: AppErrorType.networkUnavailable.localizedDescription)
+            )
             await removeActiveTask(info.bookId)
             #if os(iOS)
               await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
@@ -1662,6 +1693,7 @@ actor OfflineManager {
       bookId: bookId,
       instanceId: instanceId
     )
+    resumeReadingWaiters(instanceId: instanceId, bookId: bookId, status: .notDownloaded)
     await refreshQueueStatus(instanceId: instanceId)
   }
 
@@ -1977,8 +2009,14 @@ actor OfflineManager {
       // Check if this is a network error while we're now offline
       let isNetworkError = isNetworkRelatedError(error)
       if isNetworkError && AppConfig.isOffline {
-        // Network error caused offline mode switch - keep as pending for retry
+        // Network error caused offline mode switch - keep as pending for retry,
+        // but unblock any reader waiting on this attempt.
         logger.info("⚠️ Background download paused due to network error: \(bookId)")
+        resumeReadingWaiters(
+          instanceId: info.instanceId,
+          bookId: bookId,
+          status: .failed(error: AppErrorType.networkUnavailable.localizedDescription)
+        )
         return
       }
 
@@ -2474,7 +2512,14 @@ actor OfflineManager {
     await refreshQueueStatus(instanceId: instanceId)
     await clearCachesAfterDownload(bookId: bookId, instanceId: instanceId)
     removeActiveTask(bookId)
-    guard didPersist else { return false }
+    guard didPersist else {
+      resumeReadingWaiters(
+        instanceId: instanceId,
+        bookId: bookId,
+        status: .failed(error: "Failed to save download status.")
+      )
+      return false
+    }
     scheduleDownloadedSizeUpdate(instanceId: instanceId, bookId: bookId, bookDir: bookDir)
 
     #if os(iOS) || os(macOS)

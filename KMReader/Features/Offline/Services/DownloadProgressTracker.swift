@@ -100,6 +100,10 @@ class DownloadProgressTracker {
     return AsyncStream { continuation in
       if let current {
         continuation.yield(current)
+        if current == 1.0 {
+          continuation.finish()
+          return
+        }
       }
       progressContinuations[bookId, default: [:]][id] = continuation
       continuation.onTermination = { [weak self] _ in

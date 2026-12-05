@@ -53,16 +53,6 @@ actor BookContentStore {
     return FileManager.default.fileExists(atPath: file.path) ? file : nil
   }
 
-  func epubArchiveURL(instanceId: String, bookId: String) async -> URL? {
-    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
-      return nil
-    }
-    if let localFile = source.localOriginalFileURL {
-      return localFile.pathExtension.lowercased() == "epub" ? localFile : nil
-    }
-    return BookStorageLayout.existingEpubFileURL(in: source.derivedDirectory)
-  }
-
   // MARK: - Page Images
 
   func pageImageURL(
@@ -138,16 +128,18 @@ actor BookContentStore {
     guard !pagesMissingDimensions.isEmpty else { return pages }
 
     let source = await resolveSource(instanceId: instanceId, bookId: bookId)
+    // Partial downloads still keep pages and archives in the book directory.
+    let bookDir =
+      source?.derivedDirectory
+      ?? BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
     let cache = pageImageCache(for: instanceId)
     var localFileURLsByEntryPath: [String: URL] = [:]
 
     for page in pagesMissingDimensions {
-      var candidateURLs: [URL] = []
-      if let source {
-        candidateURLs += BookStorageLayout.offlinePageImageFileURLs(
-          bookDir: source.derivedDirectory, page: page)
-      }
-      candidateURLs.append(cache.imageFileURL(bookId: bookId, page: page))
+      let candidateURLs =
+        BookStorageLayout.offlinePageImageFileURLs(bookDir: bookDir, page: page) + [
+          cache.imageFileURL(bookId: bookId, page: page)
+        ]
       if let fileURL = candidateURLs.first(where: {
         FileManager.default.fileExists(atPath: $0.path)
       }) {
@@ -169,10 +161,10 @@ actor BookContentStore {
         .filter { pixelSizesByEntryPath[$0] == nil }
     )
 
-    if !unresolvedEntryPaths.isEmpty,
-      let source,
-      let archiveFile = archivedPageSourceURL(for: source)
-    {
+    let archiveFile =
+      source.flatMap { archivedPageSourceURL(for: $0) }
+      ?? BookStorageLayout.existingArchivedPageSourceURL(in: bookDir)
+    if !unresolvedEntryPaths.isEmpty, let archiveFile {
       do {
         let archivePixelSizes = try await Task.detached(priority: .userInitiated) {
           try ArchiveExtractionService.imagePixelSizes(
@@ -215,9 +207,9 @@ actor BookContentStore {
       )
     }
 
-    if let source, archivedPageSourceURL(for: source) != nil {
+    if BookStorageLayout.existingArchivedPageSourceURL(in: bookDir) != nil {
       do {
-        try BookStorageLayout.writeArchivePagesSidecar(resolvedPages, to: source.derivedDirectory)
+        try BookStorageLayout.writeArchivePagesSidecar(resolvedPages, to: bookDir)
       } catch {
         logger.warning(
           "⚠️ Failed to persist resolved page dimensions sidecar for book \(bookId): \(error)"

@@ -467,7 +467,15 @@
       bookId: String,
       shouldResumeFromProgression: Bool
     ) async {
-      guard let downloadInfo, downloadInfo.bookId == bookId else { return }
+      guard let downloadInfo, downloadInfo.bookId == bookId else {
+        errorMessage =
+          AppErrorType.missingRequiredData(
+            message: "Missing book metadata for offline download."
+          ).localizedDescription
+        loadingStage = .idle
+        isLoading = false
+        return
+      }
       let instanceId = AppConfig.current.instanceId
       do {
         try await ensureOfflineReady(downloadInfo: downloadInfo, instanceId: instanceId)

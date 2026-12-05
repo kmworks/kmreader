@@ -111,7 +111,10 @@ final class InstanceLifecycleCoordinator {
   }
 
   /// Online → offline transition.
-  func handleWentOffline() {
+  func handleWentOffline() async {
+    // Downloads keep `.pending` for automatic resume, but readers waiting on
+    // them must unblock immediately instead of waiting for connectivity.
+    await OfflineManager.shared.failReadingWaitersForOffline()
     if AppConfig.connectionState.allowsAutomaticRecovery {
       OfflineRecoveryService.shared.startIfNeeded()
     } else {
