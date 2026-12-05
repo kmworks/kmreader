@@ -226,14 +226,22 @@ extension LocalLibraryReconciler {
             "⏭️ Skipping unreadable linked book \(scanned.relativePath): \(error.diagnosticDescription)")
           continue
         }
-        let resolvedSeries = try await ensureSeries(
-          for: scanned.seriesFolder,
-          libraryId: libraryId,
-          seriesSources: &seriesSources,
-          scan: scan,
-          missingMappings: missingMappings,
-          database: database
-        )
+        let resolvedSeries: String?
+        if let folder = scanned.seriesFolder {
+          resolvedSeries = try await ensureSeries(
+            for: folder,
+            libraryId: libraryId,
+            seriesSources: &seriesSources,
+            scan: scan,
+            missingMappings: missingMappings,
+            database: database
+          )
+        } else if let seriesTitle = metadata.seriesTitle {
+          resolvedSeries = try await database.ensureLocalMetadataSeries(
+            instanceId: instanceId, libraryId: libraryId, title: seriesTitle)
+        } else {
+          resolvedSeries = nil
+        }
         let book = try await LocalCatalogWriter.upsertBook(
           bookId: UUID().uuidString,
           libraryId: libraryId,

@@ -375,8 +375,17 @@ actor LocalLibraryReconciler {
             "⏭️ Skipping unreadable local file \(fileURL.lastPathComponent): \(error.diagnosticDescription)")
           continue
         }
+        let metadataSeriesId: String?
+        if let seriesTitle = metadata.seriesTitle {
+          metadataSeriesId = try await database.ensureLocalMetadataSeries(
+            instanceId: instanceId, libraryId: libraryId, title: seriesTitle)
+        } else {
+          metadataSeriesId = nil
+        }
         let book = try await LocalCatalogWriter.upsertBook(
           bookId: bookId,
+          seriesId: metadataSeriesId,
+          seriesName: metadata.seriesTitle,
           fileName: fileURL.lastPathComponent,
           fileSize: fileSize,
           fileMtime: fileMtime,
