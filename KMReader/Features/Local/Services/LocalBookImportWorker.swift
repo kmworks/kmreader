@@ -45,19 +45,25 @@ nonisolated enum LocalBookImportWorker {
         message: "Unsupported file format: \(ext.isEmpty ? url.lastPathComponent : ext)")
     }
 
-    let (partialHash, fullHash) = try await hashes(for: url)
-    if await database.fetchLocalBookFileByFullHash(
-      instanceId: LocalInstance.instanceId, fullHash: fullHash) != nil
-    {
-      return .duplicate
-    }
-
     let root = try BookStorageLayout.localLibraryDirectory()
     let bookId = UUID().uuidString
-    let destination = root.appendingPathComponent(bookId).appendingPathExtension(ext)
+    let destination = availableDestinationURL(
+      in: root,
+      originalFileName: url.lastPathComponent,
+      fallbackStem: bookId,
+      ext: ext
+    )
 
     do {
       try coordinatedCopy(from: url, to: destination)
+      let (partialHash, fullHash) = try await hashes(for: destination)
+      if await database.fetchLocalBookFileByFullHash(
+        instanceId: LocalInstance.instanceId, fullHash: fullHash) != nil
+      {
+        try? FileManager.default.removeItem(at: destination)
+        return .duplicate
+      }
+
       let metadata = try await LocalMetadataExtractor.extract(
         from: destination,
         fallbackTitle: url.lastPathComponent
@@ -84,36 +90,38 @@ nonisolated enum LocalBookImportWorker {
     }
   }
 
+  /// Builds a readable, filesystem-safe destination under `LocalLibrary/`,
+  /// suffixing `-2`, `-3`, … when a different file already uses the name.
+  static func availableDestinationURL(
+    in root: URL,
+    originalFileName: String,
+    fallbackStem: String,
+    ext: String
+  ) -> URL {
+    let rawStem = (originalFileName as NSString).deletingPathExtension
+    let invalidCharacters = CharacterSet(charactersIn: "/:\\\0")
+      .union(.controlCharacters)
+      .union(.newlines)
+    let sanitized = rawStem.components(separatedBy: invalidCharacters)
+      .joined(separator: " ")
+      .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+    let baseStem = sanitized.isEmpty ? fallbackStem : sanitized
+
+    let fileManager = FileManager.default
+    var candidate = root.appendingPathComponent(baseStem).appendingPathExtension(ext)
+    var suffix = 2
+    while fileManager.fileExists(atPath: candidate.path) {
+      candidate = root.appendingPathComponent("\(baseStem)-\(suffix)").appendingPathExtension(ext)
+      suffix += 1
+    }
+    return candidate
+  }
+
   /// Returns `(partialHash, fullHash)`: a fast size + head/tail fingerprint for
   /// diagnostics and a full SHA-256 used for exact duplicate detection.
   @concurrent
   static func hashes(for fileURL: URL) async throws -> (partial: String, full: String) {
-    var result: (String, String)?
-    var accessorError: Error?
-    var coordinatedError: NSError?
-    NSFileCoordinator().coordinate(
-      readingItemAt: fileURL,
-      options: [],
-      error: &coordinatedError
-    ) { coordinatedURL in
-      do {
-        result = try computeHashes(for: coordinatedURL)
-      } catch {
-        accessorError = error
-      }
-    }
-
-    if let accessorError {
-      throw accessorError
-    }
-    if let coordinatedError {
-      throw coordinatedError
-    }
-    guard let result else {
-      throw AppErrorType.operationFailed(
-        message: "Unable to read \(fileURL.lastPathComponent).")
-    }
-    return result
+    try computeHashes(for: fileURL)
   }
 
   private static func coordinatedCopy(from sourceURL: URL, to destination: URL) throws {

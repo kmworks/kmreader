@@ -13,6 +13,34 @@ import UniformTypeIdentifiers
 nonisolated enum LocalCoverLoader {
   private static let maxCoverDimension: CGFloat = 300
 
+  /// Actor-isolated PDF document cache so jump-sheet thumbnails don't reopen
+  /// large PDFs on every page while keeping `PDFDocument` off shared state.
+  private actor PDFDocumentCache {
+    static let shared = PDFDocumentCache()
+    private var documents: [String: PDFDocument] = [:]
+
+    func pageImage(at url: URL, pageIndex: Int, maxDimension: CGFloat) -> CGImage? {
+      let key = url.path
+      let document: PDFDocument?
+      if let cached = documents[key] {
+        document = cached
+      } else {
+        document = PDFDocument(url: url)
+        if let document {
+          if documents.count >= 4 {
+            documents.removeAll(keepingCapacity: true)
+          }
+          documents[key] = document
+        }
+      }
+      guard let document,
+        pageIndex >= 0, pageIndex < document.pageCount,
+        let page = document.page(at: pageIndex)
+      else { return nil }
+      return LocalCoverLoader.renderPageImage(page, maxDimension: maxDimension)
+    }
+  }
+
   @concurrent
   static func generateCoverData(
     id: String,
@@ -66,7 +94,7 @@ nonisolated enum LocalCoverLoader {
 
     if record.mediaProfile == MediaProfile.pdf.rawValue,
       let pdfURL = await BookContentStore.shared.pdfURL(instanceId: instanceId, bookId: bookId),
-      let pdfData = renderPDFPage(at: pdfURL, pageIndex: 0)
+      let pdfData = await renderPDFPage(at: pdfURL, pageIndex: 0)
     {
       return pdfData
     }
@@ -96,7 +124,7 @@ nonisolated enum LocalCoverLoader {
     }
     if record?.mediaProfile == MediaProfile.pdf.rawValue,
       let pdfURL = await BookContentStore.shared.pdfURL(instanceId: instanceId, bookId: bookId),
-      let data = renderPDFPage(at: pdfURL, pageIndex: page - 1)
+      let data = await renderPDFPage(at: pdfURL, pageIndex: page - 1)
     {
       return data
     }
@@ -110,21 +138,46 @@ nonisolated enum LocalCoverLoader {
     return try downsampleJPEG(at: url)
   }
 
-  private static func renderPDFPage(at url: URL, pageIndex: Int) -> Data? {
-    guard let document = PDFDocument(url: url),
-      pageIndex >= 0, pageIndex < document.pageCount,
-      let page = document.page(at: pageIndex)
+  private static func renderPDFPage(at url: URL, pageIndex: Int) async -> Data? {
+    guard
+      let image = await PDFDocumentCache.shared.pageImage(
+        at: url, pageIndex: pageIndex, maxDimension: maxCoverDimension)
     else { return nil }
+    return encodeJPEG(image)
+  }
 
+  fileprivate static func renderPageImage(_ page: PDFPage, maxDimension: CGFloat) -> CGImage? {
     let bounds = LocalMetadataExtractor.pdfPageSize(page)
     guard bounds.width > 0, bounds.height > 0 else { return nil }
-    let scale = min(maxCoverDimension / bounds.width, maxCoverDimension / bounds.height)
-    let size = CGSize(
-      width: max(1, (bounds.width * scale).rounded()),
-      height: max(1, (bounds.height * scale).rounded())
+
+    let scale = min(maxDimension / bounds.width, maxDimension / bounds.height)
+    let width = Int(max(1, (bounds.width * scale).rounded()))
+    let height = Int(max(1, (bounds.height * scale).rounded()))
+
+    guard
+      let context = CGContext(
+        data: nil,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      )
+    else { return nil }
+
+    context.interpolationQuality = .high
+    context.setShouldAntialias(true)
+    context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    context.saveGState()
+    context.scaleBy(
+      x: CGFloat(width) / bounds.width,
+      y: CGFloat(height) / bounds.height
     )
-    let image = page.thumbnail(of: size, for: .mediaBox)
-    return PlatformHelper.jpegData(from: image)
+    page.draw(with: .mediaBox, to: context)
+    context.restoreGState()
+    return context.makeImage()
   }
 
   private static func downsampleJPEG(at url: URL) throws -> Data {
@@ -147,18 +200,21 @@ nonisolated enum LocalCoverLoader {
       throw AppErrorType.dataCorrupted(message: "Unable to decode cover image.")
     }
 
+    guard let data = encodeJPEG(image) else {
+      throw AppErrorType.unknown(message: "Unable to encode cover image.")
+    }
+    return data
+  }
+
+  private static func encodeJPEG(_ image: CGImage) -> Data? {
     let data = NSMutableData()
     guard
       let destination = CGImageDestinationCreateWithData(
         data, UTType.jpeg.identifier as CFString, 1, nil)
-    else {
-      throw AppErrorType.unknown(message: "Unable to encode cover image.")
-    }
+    else { return nil }
     CGImageDestinationAddImage(
       destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else {
-      throw AppErrorType.unknown(message: "Unable to finalize cover image.")
-    }
+    guard CGImageDestinationFinalize(destination) else { return nil }
     return data as Data
   }
 }

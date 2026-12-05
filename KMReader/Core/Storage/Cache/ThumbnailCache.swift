@@ -526,19 +526,9 @@ actor ThumbnailCache {
 
     let instanceId = AppConfig.current.instanceId
 
-    if instanceId == LocalInstance.instanceId {
-      guard
-        let thumbnailData = try? await LocalCoverLoader.generateCoverData(
-          id: bookId, type: .page, page: pageNumber)
-      else { return nil }
-      return await writeOfflineThumbnail(
-        thumbnailData,
-        to: thumbnailURL,
-        bookId: bookId,
-        pageNumber: pageNumber,
-        cacheNamespaceId: cacheNamespaceId
-      )
-    }
+    // Local covers (books and pages) go through the main fetch path, which
+    // joins in-flight loads per key and renders via `LocalCoverLoader`.
+    guard instanceId != LocalInstance.instanceId else { return nil }
 
     // Try common image extensions
     let extensions = ["jpg", "jpeg", "png", "webp", "avif", "gif"]

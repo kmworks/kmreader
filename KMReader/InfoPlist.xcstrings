@@ -1,392 +1,520 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-    "CFBundleDisplayName" : {
-      "comment" : "Bundle display name",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "KMReader"
+  "sourceLanguage": "en",
+  "strings": {
+    "CFBundleDisplayName": {
+      "comment": "Bundle display name",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "KMReader"
           }
         },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KMReader"
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KMReader"
           }
         },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KMReader"
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KMReader"
           }
         },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KMReader"
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KMReader"
           }
         }
       },
-      "shouldTranslate" : false
+      "shouldTranslate": false
     },
-    "CFBundleName" : {
-      "comment" : "Bundle name",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "KMReader"
+    "CFBundleName": {
+      "comment": "Bundle name",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "KMReader"
           }
         },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KMReader"
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KMReader"
           }
         },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KMReader"
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KMReader"
           }
         },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "KMReader"
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KMReader"
           }
         }
       },
-      "shouldTranslate" : false
+      "shouldTranslate": false
     },
-    "NSFaceIDUsageDescription" : {
-      "comment" : "Privacy - Face ID Usage Description",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Face ID zum Entsperren geschützter Komga-Server verwenden."
+    "NSFaceIDUsageDescription": {
+      "comment": "Privacy - Face ID Usage Description",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID zum Entsperren geschützter Komga-Server verwenden."
           }
         },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Use Face ID to unlock protected Komga servers."
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Use Face ID to unlock protected Komga servers."
           }
         },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Usar Face ID para desbloquear servidores Komga protegidos."
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar Face ID para desbloquear servidores Komga protegidos."
           }
         },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Utiliser Face ID pour déverrouiller les serveurs Komga protégés."
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utiliser Face ID pour déverrouiller les serveurs Komga protégés."
           }
         },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Usa Face ID per sbloccare i server Komga protetti."
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usa Face ID per sbloccare i server Komga protetti."
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Face IDを使用して保護されたKomgaサーバーのロックを解除します。"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face IDを使用して保護されたKomgaサーバーのロックを解除します。"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Face ID를 사용하여 보호된 Komga 서버의 잠금을 해제합니다."
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Face ID를 사용하여 보호된 Komga 서버의 잠금을 해제합니다."
           }
         },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Используйте Face ID для разблокировки защищенных серверов Komga."
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используйте Face ID для разблокировки защищенных серверов Komga."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用面容 ID 解锁受保护的 Komga 服务器。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用面容 ID 解锁受保护的 Komga 服务器。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用 Face ID 解鎖受保護的 Komga 伺服器。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 Face ID 解鎖受保護的 Komga 伺服器。"
           }
         }
       }
     },
-    "NSPhotoLibraryAddUsageDescription" : {
-      "comment" : "Privacy - Photo Library Additions Usage Description",
-      "extractionState" : "extracted_with_value",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bilder aus Büchern in Ihrer Fotobibliothek speichern"
+    "NSPhotoLibraryAddUsageDescription": {
+      "comment": "Privacy - Photo Library Additions Usage Description",
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bilder aus Büchern in Ihrer Fotobibliothek speichern"
           }
         },
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Save images from books to your photo library"
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Save images from books to your photo library"
           }
         },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Guarda imágenes de libros en tu fototeca"
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guarda imágenes de libros en tu fototeca"
           }
         },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enregistrer les images des livres dans votre photothèque"
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enregistrer les images des livres dans votre photothèque"
           }
         },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Salva immagini dei libri nella libreria foto"
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salva immagini dei libri nella libreria foto"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本の画像をフォトライブラリに保存"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本の画像をフォトライブラリに保存"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "책의 이미지를 사진 보관함에 저장"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "책의 이미지를 사진 보관함에 저장"
           }
         },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сохраняйте изображения из книг в Фотопленку"
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохраняйте изображения из книг в Фотопленку"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将书中的图片保存到相册"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将书中的图片保存到相册"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "將書中的圖片儲存到相簿"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將書中的圖片儲存到相簿"
           }
         }
       }
     },
-    "quick_action.continue_reading" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Weiterlesen"
+    "local_type.cbr": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comic-RAR-Archiv"
           }
         },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Continue Reading"
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comic Book RAR Archive"
           }
         },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Continuar leyendo"
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivo RAR de cómic"
           }
         },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Continuer la lecture"
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive RAR de bande dessinée"
           }
         },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Continua a leggere"
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivio RAR di fumetti"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "読書を続ける"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コミック RAR アーカイブ"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "계속 읽기"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "만화 RAR 압축 파일"
           }
         },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Продолжить чтение"
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Архив комиксов RAR"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "继续阅读"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "漫画 RAR 压缩包"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "繼續閱讀"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "漫畫 RAR 壓縮檔"
           }
         }
       }
     },
-    "quick_action.downloads" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Downloads"
+    "local_type.cbz": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comic-ZIP-Archiv"
           }
         },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Downloads"
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comic Book Zip Archive"
           }
         },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Descargas"
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivo ZIP de cómic"
           }
         },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Téléchargements"
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive ZIP de bande dessinée"
           }
         },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Download"
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archivio ZIP di fumetti"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ダウンロード"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コミック ZIP アーカイブ"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다운로드"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "만화 ZIP 압축 파일"
           }
         },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Загрузки"
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Архив комиксов ZIP"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下载"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "漫画 ZIP 压缩包"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下載"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "漫畫 ZIP 壓縮檔"
           }
         }
       }
     },
-    "quick_action.search" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Suche"
+    "quick_action.continue_reading": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weiterlesen"
           }
         },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Search"
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue Reading"
           }
         },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Buscar"
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuar leyendo"
           }
         },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rechercher"
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continuer la lecture"
           }
         },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cerca"
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continua a leggere"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "検索"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読書を続ける"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "검색"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "계속 읽기"
           }
         },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Поиск"
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Продолжить чтение"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜索"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "继续阅读"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜尋"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "繼續閱讀"
+          }
+        }
+      }
+    },
+    "quick_action.downloads": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Downloads"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descargas"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Téléchargements"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ダウンロード"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다운로드"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузки"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下载"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下載"
+          }
+        }
+      }
+    },
+    "quick_action.search": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Suche"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buscar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rechercher"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerca"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "検索"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "검색"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поиск"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜尋"
           }
         }
       }
     }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

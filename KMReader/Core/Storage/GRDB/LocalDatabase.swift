@@ -220,6 +220,12 @@ nonisolated enum LocalDatabase {
         on: "local_book_files",
         columns: ["instance_id", "full_hash"]
       )
+      try db.create(
+        index: "idx_local_book_files_unique_path",
+        on: "local_book_files",
+        columns: ["instance_id", "relative_path"],
+        unique: true
+      )
     }
 
     try migrator.migrate(writer)

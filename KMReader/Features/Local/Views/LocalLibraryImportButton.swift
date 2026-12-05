@@ -16,14 +16,16 @@ struct LocalLibraryImportButton: View {
 
   #if os(iOS) || os(macOS)
     private var allowedTypes: [UTType] {
-      var types: [UTType] = [.pdf, .zip]
-      if let cbz = UTType("com.kmworks.kmreader.cbz") {
-        types.append(cbz)
-      }
-      if let cbr = UTType("com.kmworks.kmreader.cbr") {
-        types.append(cbr)
-      }
-      return types
+      let candidates: [UTType?] = [
+        .pdf,
+        .archive,
+        UTType("com.kmworks.kmreader.cbz"),
+        UTType("com.kmworks.kmreader.cbr"),
+        UTType(filenameExtension: "cbz"),
+        UTType(filenameExtension: "cbr"),
+      ]
+      var seen = Set<String>()
+      return candidates.compactMap { $0 }.filter { seen.insert($0.identifier).inserted }
     }
   #endif
 

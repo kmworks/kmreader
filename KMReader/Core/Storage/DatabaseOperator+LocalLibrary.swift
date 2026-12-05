@@ -21,12 +21,12 @@ extension DatabaseOperator {
     }
   }
 
-  func fetchLocalBookFiles(instanceId: String, libraryId: String) -> [LocalBookFile] {
-    (try? read { db in
+  func fetchLocalBookFiles(instanceId: String, libraryId: String) throws -> [LocalBookFile] {
+    try read { db in
       try LocalBookFile
         .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
         .fetchAll(db)
-    }) ?? []
+    }
   }
 
   func fetchLocalBookFileByFullHash(instanceId: String, fullHash: String) -> LocalBookFile? {
@@ -35,6 +35,39 @@ extension DatabaseOperator {
       try LocalBookFile
         .filter(Column("instance_id") == instanceId && Column("full_hash") == fullHash)
         .fetchOne(db)
+    }
+  }
+
+  /// Repoints a local book at a renamed managed file while preserving its
+  /// book id, reading progress, bookmarks, and derived artifacts.
+  func updateLocalBookFilePath(
+    instanceId: String,
+    bookId: String,
+    newRelativePath: String,
+    fileMtime: Date?
+  ) throws {
+    try write { db in
+      guard
+        var file = try LocalBookFile.fetchOne(
+          db, key: ["instance_id": instanceId, "book_id": bookId])
+      else { return }
+      file.relativePath = newRelativePath
+      file.fileMtime = fileMtime
+      try file.save(db)
+
+      let localURL = "local://\(newRelativePath)"
+      if var book = try KomgaBook.fetchOne(
+        db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+      {
+        book.url = localURL
+        try book.save(db)
+      }
+      if var series = try KomgaSeries.fetchOne(
+        db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+      {
+        series.url = localURL
+        try series.save(db)
+      }
     }
   }
 

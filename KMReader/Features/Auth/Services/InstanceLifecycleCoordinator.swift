@@ -46,10 +46,8 @@ final class InstanceLifecycleCoordinator {
     await ReadListReadingService.shared.refreshSnapshot()
 
     if AppConfig.current.isLocal {
-      do {
-        _ = try await LocalInstanceService.ensureLocalInstance()
-      } catch {
-        logger.error("Failed to prepare local instance: \(error.localizedDescription)")
+      Task {
+        await LocalLibraryReconciler.shared.reconcileIfNeeded()
       }
     }
 

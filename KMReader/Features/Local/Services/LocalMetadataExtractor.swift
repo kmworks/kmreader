@@ -117,7 +117,7 @@ nonisolated enum LocalMetadataExtractor {
       switch comicInfo["Manga"]?.lowercased() {
       case "yesandrighttoleft":
         readingDirection = ReadingDirection.rtl.rawValue
-      case "yes":
+      case "no":
         readingDirection = ReadingDirection.ltr.rawValue
       default:
         readingDirection = nil

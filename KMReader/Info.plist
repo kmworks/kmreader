@@ -28,7 +28,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.kmworks.kmreader.cbz</string>
 			<key>UTTypeDescription</key>
-			<string>Comic Book Zip Archive</string>
+			<string>local_type.cbz</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.zip-archive</string>
@@ -49,7 +49,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.kmworks.kmreader.cbr</string>
 			<key>UTTypeDescription</key>
-			<string>Comic Book RAR Archive</string>
+			<string>local_type.cbr</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>

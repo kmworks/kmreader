@@ -23,8 +23,6 @@ struct ServerView: View {
         }
         if !current.isLocal {
           accountSection
-        }
-        if !current.isLocal {
           Button {
             if isOffline {
               Task {

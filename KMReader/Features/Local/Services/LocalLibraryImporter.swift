@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import GRDB
 
 @MainActor
 @Observable
@@ -30,6 +31,7 @@ final class LocalLibraryImporter {
 
     do {
       try await LocalInstanceService.ensureLocalInstance()
+      await LocalLibraryReconciler.shared.reconcileIfNeeded()
     } catch {
       ErrorManager.shared.alert(error: error)
       return []
@@ -107,6 +109,10 @@ final class LocalLibraryImporter {
           metadata: prepared.metadata
         )
         return book
+      } catch let error as DatabaseError where error.resultCode == .SQLITE_CONSTRAINT {
+        try? FileManager.default.removeItem(at: prepared.destination)
+        logger.info("⏭️ Skipping concurrently imported local file: \(prepared.sourceFileName)")
+        return nil
       } catch {
         try? FileManager.default.removeItem(at: prepared.destination)
         throw error
