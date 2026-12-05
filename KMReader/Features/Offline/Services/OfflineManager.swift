@@ -706,8 +706,16 @@ actor OfflineManager {
     // Bulk removals update downloadStatusRaw directly in SQL; notify waiters of
     // their resulting status (already-resumed waiters are a no-op).
     for bookId in entry.bookIds {
-      if let status = await readDownloadStatus(bookId: bookId, instanceId: entry.instanceId) {
+      guard
+        readingDownloadWaiters[readingWaiterKey(instanceId: entry.instanceId, bookId: bookId)]
+          != nil,
+        let status = await readDownloadStatus(bookId: bookId, instanceId: entry.instanceId)
+      else { continue }
+      switch status {
+      case .downloaded, .failed, .notDownloaded:
         resumeReadingWaiters(instanceId: entry.instanceId, bookId: bookId, status: status)
+      case .pending:
+        break
       }
     }
   }
@@ -1033,7 +1041,10 @@ actor OfflineManager {
 
   private func syncDownloadQueue(instanceId: String) async {
     // Check if offline
-    guard !AppConfig.isOffline else { return }
+    guard !AppConfig.isOffline else {
+      failReadingWaitersForOffline()
+      return
+    }
 
     if await startNextReadingDownload(instanceId: instanceId) {
       return
@@ -1090,7 +1101,10 @@ actor OfflineManager {
   }
 
   private func startNextReadingDownload(instanceId: String) async -> Bool {
-    guard !AppConfig.isOffline else { return false }
+    guard !AppConfig.isOffline else {
+      failReadingWaitersForOffline()
+      return false
+    }
     guard activeTasks.isEmpty else { return false }
 
     while let bookId = readingDownloadRequestOrder.first(where: {
@@ -1623,6 +1637,7 @@ actor OfflineManager {
               await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
             #endif
             if AppConfig.isOffline {
+              await self.failReadingWaitersForOffline()
               await syncDownloadQueue(instanceId: instanceId)
             }
             return
@@ -2516,7 +2531,8 @@ actor OfflineManager {
       resumeReadingWaiters(
         instanceId: instanceId,
         bookId: bookId,
-        status: .failed(error: "Failed to save download status.")
+        status: .failed(
+          error: String(localized: "Failed to save download status. Please try again."))
       )
       return false
     }
