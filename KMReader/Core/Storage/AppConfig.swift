@@ -19,9 +19,18 @@ enum AppConfig {
     }
     set {
       let wasLocal = current.isLocal
+      if !wasLocal && newValue.isLocal {
+        UserDefaults.standard.set(connectionState.rawValue, forKey: "serverConnectionState")
+      }
       UserDefaults.standard.set(newValue.rawValue, forKey: "currentAccount")
       if wasLocal != newValue.isLocal {
-        syncConnectionStateProjection()
+        if wasLocal {
+          // Restore the saved Komga state directly; the legacy keys still hold
+          // the local projection until this write lands.
+          persistConnectionState(storedKomgaConnectionState())
+        } else {
+          persistConnectionState(.localOnly)
+        }
       }
     }
   }
@@ -232,13 +241,12 @@ enum AppConfig {
       if let raw = UserDefaults.standard.string(forKey: "serverConnectionState"),
         let state = ServerConnectionState(rawValue: raw),
         state != .localOnly,
-        state.isOffline == UserDefaults.standard.bool(forKey: "isOffline")
+        state.isOffline == UserDefaults.standard.bool(forKey: "isOffline"),
+        state.allowsAutomaticRecovery == UserDefaults.standard.bool(forKey: "offlineWasAutomatic")
       {
         return state
       }
-      guard UserDefaults.standard.bool(forKey: "isOffline") else { return .online }
-      return UserDefaults.standard.bool(forKey: "offlineWasAutomatic")
-        ? .offlineAuto : .offlineManual
+      return storedKomgaConnectionState()
     }
     set {
       let resolved = current.isLocal ? ServerConnectionState.localOnly : newValue
@@ -289,18 +297,24 @@ enum AppConfig {
     }
   }
 
+  private static nonisolated func storedKomgaConnectionState() -> ServerConnectionState {
+    if let raw = UserDefaults.standard.string(forKey: "serverConnectionState"),
+      let state = ServerConnectionState(rawValue: raw),
+      state != .localOnly
+    {
+      return state
+    }
+    guard UserDefaults.standard.bool(forKey: "isOffline") else { return .online }
+    return UserDefaults.standard.bool(forKey: "offlineWasAutomatic")
+      ? .offlineAuto : .offlineManual
+  }
+
   private static nonisolated func persistConnectionState(_ state: ServerConnectionState) {
     // Write the source of truth first so observers of `isOffline` never read
     // a stale state; provenance is still written before `isOffline`.
     if !current.isLocal {
       UserDefaults.standard.set(state.rawValue, forKey: "serverConnectionState")
     }
-    UserDefaults.standard.set(state.allowsAutomaticRecovery, forKey: "offlineWasAutomatic")
-    UserDefaults.standard.set(state.isOffline, forKey: "isOffline")
-  }
-
-  private static nonisolated func syncConnectionStateProjection() {
-    let state = connectionState
     UserDefaults.standard.set(state.allowsAutomaticRecovery, forKey: "offlineWasAutomatic")
     UserDefaults.standard.set(state.isOffline, forKey: "isOffline")
   }
