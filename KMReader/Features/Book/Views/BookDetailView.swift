@@ -366,18 +366,20 @@ struct BookDetailView: View {
         }
       }
 
-      Divider()
+      if !current.isLocal {
+        Divider()
 
-      Button {
-        #if os(macOS)
-          // Present in a standalone window: a view-attached sheet triggered
-          // from an NSMenu action can wedge the app on macOS 15.
-          PickerWindowOpener.shared.open(.readList(bookId: bookId))
-        #else
-          deferMenuActionPresentation { showReadListPicker = true }
-        #endif
-      } label: {
-        Label("Add to Read List", systemImage: ContentIcon.readList)
+        Button {
+          #if os(macOS)
+            // Present in a standalone window: a view-attached sheet triggered
+            // from an NSMenu action can wedge the app on macOS 15.
+            PickerWindowOpener.shared.open(.readList(bookId: bookId))
+          #else
+            deferMenuActionPresentation { showReadListPicker = true }
+          #endif
+        } label: {
+          Label("Add to Read List", systemImage: ContentIcon.readList)
+        }
       }
 
       if let book = book {

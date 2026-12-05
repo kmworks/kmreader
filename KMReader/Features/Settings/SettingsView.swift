@@ -39,7 +39,7 @@ struct SettingsView: View {
               )
             }
           }
-          if current.capabilities.canManageServer {
+          if !current.isLocal {
             NavigationLink(value: NavDestination.settingsAccount) {
               SettingsBadgeRow(
                 title: ServerSection.account.title,
@@ -123,7 +123,7 @@ struct SettingsView: View {
       }
 
       Section {
-        if current.capabilities.canManageServer {
+        if !current.isLocal {
           NavigationLink(value: NavDestination.settingsSSE) {
             SettingsSectionRow(section: .sse)
           }

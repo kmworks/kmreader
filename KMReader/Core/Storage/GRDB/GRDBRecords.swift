@@ -248,6 +248,7 @@ nonisolated extension LocalBookFile: FetchableRecord, MutablePersistableRecord {
     case fileSize = "file_size"
     case fileMtime = "file_mtime"
     case partialHash = "partial_hash"
+    case fullHash = "full_hash"
     case seriesOverride = "series_override"
   }
 }

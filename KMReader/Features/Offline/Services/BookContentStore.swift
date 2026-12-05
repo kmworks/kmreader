@@ -435,7 +435,7 @@ actor BookContentStore {
 
   private func archivedPageSourceURL(for source: BookContentSource) -> URL? {
     if let localFile = source.localOriginalFileURL {
-      return localFile
+      return localFile.pathExtension.lowercased() == "pdf" ? nil : localFile
     }
     return BookStorageLayout.existingArchivedPageSourceURL(in: source.derivedDirectory)
   }

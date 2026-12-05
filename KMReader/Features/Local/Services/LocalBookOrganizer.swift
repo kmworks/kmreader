@@ -40,7 +40,7 @@ enum LocalBookOrganizer {
         bookId: bookId, instanceId: LocalInstance.instanceId)
     else { return }
 
-    let lastPage = max(0, item.book.media.pagesCount - 1)
+    let lastPage = item.book.media.pagesCount
     await database.updateReadingProgress(bookId: bookId, page: lastPage, completed: true)
     await postReadStatusChange(bookId: bookId, seriesId: item.book.seriesId)
   }
@@ -52,7 +52,7 @@ enum LocalBookOrganizer {
         bookId: bookId, instanceId: LocalInstance.instanceId)
     else { return }
 
-    await database.updateReadingProgress(bookId: bookId, page: 0, completed: false)
+    await database.clearReadingProgress(bookId: bookId)
     await postReadStatusChange(bookId: bookId, seriesId: item.book.seriesId)
   }
 

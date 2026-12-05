@@ -7,29 +7,13 @@ import Foundation
 import PDFKit
 import UniformTypeIdentifiers
 
-nonisolated struct ExtractedLocalBookMetadata: Sendable {
-  var title: String
-  var seriesTitle: String?
-  var number: String?
-  var numberSort: Double?
-  var summary: String?
-  var authors: [Author]
-  var publisher: String?
-  var genres: [String]
-  var tags: [String]
-  var language: String?
-  var mediaType: String
-  var mediaProfile: MediaProfile
-  var pages: [BookPage]
-  var tableOfContents: [ReaderTOCEntry]
-}
-
 /// Extracts catalog metadata from local CBZ/CBR archives and PDF files off-main.
 nonisolated enum LocalMetadataExtractor {
   private static let imageExtensions: Set<String> = [
     "jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "tif", "tiff",
   ]
 
+  @concurrent
   static func extract(
     from fileURL: URL,
     fallbackTitle: String
@@ -47,6 +31,7 @@ nonisolated enum LocalMetadataExtractor {
 
   // MARK: - CBZ / CBR
 
+  @concurrent
   private static func extractArchive(
     from fileURL: URL,
     fallbackTitle: String
@@ -127,7 +112,16 @@ nonisolated enum LocalMetadataExtractor {
       }
 
       let genres = splitList(comicInfo["Genre"])
-      let tags = splitList(comicInfo["Tags"]) + splitList(comicInfo["Manga"])
+      let tags = splitList(comicInfo["Tags"])
+      let readingDirection: String?
+      switch comicInfo["Manga"]?.lowercased() {
+      case "yesandrighttoleft":
+        readingDirection = ReadingDirection.rtl.rawValue
+      case "yes":
+        readingDirection = ReadingDirection.ltr.rawValue
+      default:
+        readingDirection = nil
+      }
 
       return ExtractedLocalBookMetadata(
         title: title,
@@ -140,6 +134,7 @@ nonisolated enum LocalMetadataExtractor {
         genres: genres,
         tags: tags,
         language: nonEmpty(comicInfo["LanguageISO"]),
+        readingDirection: readingDirection,
         mediaType: fileURL.pathExtension.lowercased() == "cbr" || fileURL.pathExtension.lowercased() == "rar"
           ? "application/vnd.comicbook-rar" : "application/vnd.comicbook+zip",
         mediaProfile: .divina,
@@ -151,6 +146,7 @@ nonisolated enum LocalMetadataExtractor {
 
   // MARK: - PDF
 
+  @concurrent
   private static func extractPDF(
     from fileURL: URL,
     fallbackTitle: String
@@ -171,7 +167,7 @@ nonisolated enum LocalMetadataExtractor {
       var pages: [BookPage] = []
       pages.reserveCapacity(document.pageCount)
       for index in 0..<document.pageCount {
-        let bounds = document.page(at: index)?.bounds(for: .mediaBox)
+        let bounds = document.page(at: index).map { pdfPageSize($0) }
         pages.append(
           BookPage(
             number: index + 1,
@@ -197,6 +193,7 @@ nonisolated enum LocalMetadataExtractor {
         genres: [],
         tags: keywords,
         language: nil,
+        readingDirection: nil,
         mediaType: "application/pdf",
         mediaProfile: .pdf,
         pages: pages,
@@ -225,7 +222,10 @@ nonisolated enum LocalMetadataExtractor {
 
     var pageIndex: Int?
     if let destination = outline.destination, let page = destination.page {
-      pageIndex = document.index(for: page)
+      let index = document.index(for: page)
+      if index != NSNotFound {
+        pageIndex = index
+      }
     }
     guard let resolved = pageIndex ?? children.first?.pageIndex else { return nil }
     let title = nonEmpty(outline.label) ?? "Page \(resolved + 1)"
@@ -234,6 +234,15 @@ nonisolated enum LocalMetadataExtractor {
       pageIndex: resolved,
       children: children.isEmpty ? nil : children
     )
+  }
+
+  /// Display size in points accounting for the page's `/Rotate` entry.
+  static func pdfPageSize(_ page: PDFPage) -> CGSize {
+    let bounds = page.bounds(for: .mediaBox).standardized
+    if page.rotation % 180 != 0 {
+      return CGSize(width: bounds.height, height: bounds.width)
+    }
+    return CGSize(width: bounds.width, height: bounds.height)
   }
 
   private static func nonEmpty(_ value: String?) -> String? {

@@ -325,6 +325,25 @@ enum PlatformHelper {
       return nil
     #endif
   }
+
+  /// Convert PlatformImage to JPEG data
+  /// - Parameters:
+  ///   - image: Platform image to convert
+  ///   - quality: Compression quality from 0.0 to 1.0
+  /// - Returns: JPEG data if conversion succeeds, nil otherwise
+  static nonisolated func jpegData(from image: PlatformImage, quality: CGFloat = 0.85) -> Data? {
+    #if os(iOS)
+      return image.jpegData(compressionQuality: quality)
+    #elseif os(macOS)
+      guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        return nil
+      }
+      let bitmapRep = NSBitmapImageRep(cgImage: cgImage)
+      return bitmapRep.representation(using: .jpeg, properties: [.compressionFactor: quality])
+    #else
+      return nil
+    #endif
+  }
 }
 
 #if os(macOS)

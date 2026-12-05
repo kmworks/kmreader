@@ -45,6 +45,14 @@ final class InstanceLifecycleCoordinator {
     // independent of the offline-gated, debounced network catch-up.
     await ReadListReadingService.shared.refreshSnapshot()
 
+    if AppConfig.current.isLocal {
+      do {
+        _ = try await LocalInstanceService.ensureLocalInstance()
+      } catch {
+        logger.error("Failed to prepare local instance: \(error.localizedDescription)")
+      }
+    }
+
     if authViewModel.bootstrapState == .requiresValidation {
       if AppConfig.current.isLocal {
         authViewModel.markSessionReady()

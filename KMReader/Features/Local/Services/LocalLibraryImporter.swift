@@ -3,17 +3,19 @@
 //
 //
 
-import CryptoKit
 import Foundation
 
 @MainActor
 @Observable
 final class LocalLibraryImporter {
+  static let shared = LocalLibraryImporter()
+
   private(set) var isImporting = false
   private(set) var importedCount = 0
   private(set) var totalCount = 0
 
   private let logger = AppLogger(.offline)
+  private init() {}
 
   /// Copies user-picked files into `Documents/LocalLibrary/`, extracts metadata,
   /// and writes them into the local GRDB catalog. Returns the imported books.
@@ -86,83 +88,29 @@ final class LocalLibraryImporter {
     _ url: URL,
     database: DatabaseOperator
   ) async throws -> Book? {
-    let accessing = url.startAccessingSecurityScopedResource()
-    defer {
-      if accessing {
-        url.stopAccessingSecurityScopedResource()
-      }
-    }
-
-    let ext = url.pathExtension.lowercased()
-    guard ["cbz", "cbr", "zip", "rar", "pdf"].contains(ext) else {
-      throw AppErrorType.operationFailed(
-        message: "Unsupported file format: \(ext.isEmpty ? url.lastPathComponent : ext)")
-    }
-
-    let partialHash = try Self.partialHash(for: url)
-    if await database.fetchLocalBookFileByHash(
-      instanceId: LocalInstance.instanceId, partialHash: partialHash) != nil
-    {
+    let outcome = try await LocalBookImportWorker.prepareImport(from: url, database: database)
+    switch outcome {
+    case .duplicate:
       logger.info("⏭️ Skipping duplicate local book: \(url.lastPathComponent)")
       return nil
+
+    case .prepared(let prepared):
+      do {
+        let book = try await LocalCatalogWriter.upsertOneshot(
+          bookId: prepared.bookId,
+          fileName: prepared.sourceFileName,
+          fileSize: prepared.fileSize,
+          fileMtime: prepared.fileMtime,
+          relativePath: prepared.destination.lastPathComponent,
+          partialHash: prepared.partialHash,
+          fullHash: prepared.fullHash,
+          metadata: prepared.metadata
+        )
+        return book
+      } catch {
+        try? FileManager.default.removeItem(at: prepared.destination)
+        throw error
+      }
     }
-
-    let root = try BookStorageLayout.localLibraryDirectory()
-    let bookId = UUID().uuidString
-    let destination =
-      ext.isEmpty
-      ? root.appendingPathComponent(bookId)
-      : root.appendingPathComponent(bookId).appendingPathExtension(ext)
-
-    try FileManager.default.copyItem(at: url, to: destination)
-
-    let metadata: ExtractedLocalBookMetadata
-    do {
-      metadata = try await LocalMetadataExtractor.extract(
-        from: destination,
-        fallbackTitle: url.lastPathComponent
-      )
-    } catch {
-      try? FileManager.default.removeItem(at: destination)
-      throw error
-    }
-
-    let attributes = try? FileManager.default.attributesOfItem(atPath: destination.path)
-    let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-    let fileMtime = attributes?[.modificationDate] as? Date
-
-    return try await LocalCatalogWriter.upsertOneshot(
-      bookId: bookId,
-      fileName: url.lastPathComponent,
-      fileSize: fileSize,
-      fileMtime: fileMtime,
-      relativePath: destination.lastPathComponent,
-      partialHash: partialHash,
-      metadata: metadata
-    )
-  }
-
-  /// Fast content fingerprint (size + first/last 64 KiB) so multi-hundred-MB
-  /// archives do not need a full read during import.
-  nonisolated static func partialHash(for fileURL: URL) throws -> String {
-    let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-    let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
-    let chunkSize = 64 * 1024
-
-    let handle = try FileHandle(forReadingFrom: fileURL)
-    defer { try? handle.close() }
-
-    let head = try handle.read(upToCount: chunkSize) ?? Data()
-    var tail = Data()
-    if size > Int64(chunkSize) {
-      try handle.seek(toOffset: UInt64(size - Int64(chunkSize)))
-      tail = try handle.read(upToCount: chunkSize) ?? Data()
-    }
-
-    var hasher = SHA256()
-    hasher.update(data: Data("\(size):".utf8))
-    hasher.update(data: head)
-    hasher.update(data: tail)
-    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
   }
 }

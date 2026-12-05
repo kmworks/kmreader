@@ -25,10 +25,12 @@ struct BookContextMenu: View {
       detailsSection
 
       if !isOffline || current.isLocal {
-        Button {
-          deferMenuActionPresentation { onShowReadListPicker?() }
-        } label: {
-          Label("Add to Read List", systemImage: ContentIcon.readList)
+        if !current.isLocal {
+          Button {
+            deferMenuActionPresentation { onShowReadListPicker?() }
+          } label: {
+            Label("Add to Read List", systemImage: ContentIcon.readList)
+          }
         }
         if !book.isCompleted {
           Button {

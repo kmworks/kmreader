@@ -30,9 +30,7 @@ nonisolated enum ComicInfoParser {
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
-      let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !trimmed.isEmpty else { return }
-      values[currentElement, default: ""] += trimmed
+      values[currentElement, default: ""] += string
     }
 
     func parser(
@@ -42,6 +40,7 @@ nonisolated enum ComicInfoParser {
       qualifiedName qName: String?
     ) {
       if currentElement == elementName {
+        values[elementName] = values[elementName]?.trimmingCharacters(in: .whitespacesAndNewlines)
         currentElement = ""
       }
     }

@@ -149,14 +149,14 @@ struct ServerListView: View {
               if isEnteringLocalLibrary {
                 ProgressView()
               } else if current.isLocal {
-                Label(String(localized: "Active"), systemImage: "checkmark.circle.fill")
+                Label(String(localized: "Active"), systemImage: AppIcon.active)
                   .font(.caption)
                   .foregroundStyle(.green)
               }
             }
             .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
+          .adaptiveButtonStyle(.plain)
           .disabled(isEnteringLocalLibrary)
         }
       #endif

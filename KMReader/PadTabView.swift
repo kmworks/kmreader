@@ -92,11 +92,9 @@ import SwiftUI
           }
         }
 
-        if !current.isLocal {
-          Tab(TabItem.server.title, systemImage: TabItem.server.icon, value: PadTab.server) {
-            PushableNavigationStack {
-              rootContent(for: .server)
-            }
+        Tab(TabItem.server.title, systemImage: TabItem.server.icon, value: PadTab.server) {
+          PushableNavigationStack {
+            rootContent(for: .server)
           }
         }
 
@@ -124,7 +122,7 @@ import SwiftUI
         reconcileBrowseScope()
       }
       .onChange(of: current.isLocal) { _, isLocal in
-        if isLocal && (selection == .offline || selection == .server) {
+        if isLocal && selection == .offline {
           selection = .home
         }
       }

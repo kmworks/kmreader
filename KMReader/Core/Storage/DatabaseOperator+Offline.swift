@@ -318,6 +318,38 @@ extension DatabaseOperator {
     }
   }
 
+  /// Clears all reading progress so the book returns to the unread state
+  /// (matching Komga's `DELETE /api/v1/books/{id}/read-progress`).
+  func clearReadingProgress(bookId: String) {
+    let instanceId = AppConfig.current.instanceId
+    do {
+      try write { db in
+        guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
+        let oldStatus = readingStatus(
+          progressCompleted: book.progressCompleted,
+          progressPage: book.progressPage
+        )
+        book.updateReadProgress(nil)
+        try save(book, db: db)
+        try PendingProgress
+          .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
+          .deleteAll(db)
+
+        if oldStatus != 0 {
+          updateSeriesReadingCounts(
+            db: db,
+            seriesId: book.seriesId,
+            instanceId: instanceId,
+            oldStatus: oldStatus,
+            newStatus: 0
+          )
+        }
+      }
+    } catch {
+      logger.error("Failed to clear reading progress: \(error)")
+    }
+  }
+
   func updateEpubReadingProgressFromTotalProgression(
     bookId: String,
     totalProgression: Double?,

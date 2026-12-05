@@ -526,6 +526,20 @@ actor ThumbnailCache {
 
     let instanceId = AppConfig.current.instanceId
 
+    if instanceId == LocalInstance.instanceId {
+      guard
+        let thumbnailData = try? await LocalCoverLoader.generateCoverData(
+          id: bookId, type: .page, page: pageNumber)
+      else { return nil }
+      return await writeOfflineThumbnail(
+        thumbnailData,
+        to: thumbnailURL,
+        bookId: bookId,
+        pageNumber: pageNumber,
+        cacheNamespaceId: cacheNamespaceId
+      )
+    }
+
     // Try common image extensions
     let extensions = ["jpg", "jpeg", "png", "webp", "avif", "gif"]
     var offlinePageURL: URL?
@@ -550,6 +564,22 @@ actor ThumbnailCache {
       return nil
     }
 
+    return await writeOfflineThumbnail(
+      thumbnailData,
+      to: thumbnailURL,
+      bookId: bookId,
+      pageNumber: pageNumber,
+      cacheNamespaceId: cacheNamespaceId
+    )
+  }
+
+  private func writeOfflineThumbnail(
+    _ thumbnailData: Data,
+    to thumbnailURL: URL,
+    bookId: String,
+    pageNumber: Int,
+    cacheNamespaceId: String
+  ) async -> URL? {
     // Ensure directory exists
     let typeDir = thumbnailURL.deletingLastPathComponent()
     if !fileManager.fileExists(atPath: typeDir.path) {

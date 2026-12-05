@@ -16,6 +16,7 @@ nonisolated enum LocalCatalogWriter {
     fileMtime: Date?,
     relativePath: String,
     partialHash: String,
+    fullHash: String,
     metadata: ExtractedLocalBookMetadata
   ) async throws -> Book {
     let instanceId = LocalInstance.instanceId
@@ -73,7 +74,7 @@ nonisolated enum LocalCatalogWriter {
       titleSortLock: nil,
       summary: metadata.summary,
       summaryLock: nil,
-      readingDirection: nil,
+      readingDirection: metadata.readingDirection,
       readingDirectionLock: nil,
       publisher: metadata.publisher,
       publisherLock: nil,
@@ -118,11 +119,11 @@ nonisolated enum LocalCatalogWriter {
       seriesId: seriesId,
       libraryId: libraryId,
       instanceId: instanceId,
-      name: fileName,
+      name: (fileName as NSString).deletingPathExtension,
       url: "local://\(relativePath)",
       number: numberSort,
-      created: fileMtime ?? now,
-      lastModified: fileMtime ?? now,
+      created: now,
+      lastModified: now,
       sizeBytes: fileSize,
       size: formattedSize,
       media: media,
@@ -141,8 +142,8 @@ nonisolated enum LocalCatalogWriter {
       instanceId: instanceId,
       name: seriesTitle,
       url: "local://\(relativePath)",
-      created: fileMtime ?? now,
-      lastModified: fileMtime ?? now,
+      created: now,
+      lastModified: now,
       booksCount: 1,
       booksReadCount: 0,
       booksUnreadCount: 1,
@@ -164,7 +165,8 @@ nonisolated enum LocalCatalogWriter {
       relativePath: relativePath,
       fileSize: fileSize,
       fileMtime: fileMtime,
-      partialHash: partialHash
+      partialHash: partialHash,
+      fullHash: fullHash
     )
 
     try await database.saveLocalBook(book: book, series: series, file: localFile)

@@ -5,13 +5,6 @@
 
 import Foundation
 
-nonisolated enum LocalSourceKind: String, Codable, Sendable {
-  /// Files copied into the app's managed `Documents/LocalLibrary/` directory.
-  case managed
-  /// User-owned folder referenced in place through a security-scoped bookmark.
-  case folder
-}
-
 /// A local library root bound 1:1 to a `KomgaLibrary` in the local instance.
 nonisolated struct LocalSource: Codable, Equatable, Sendable {
   var instanceId: String

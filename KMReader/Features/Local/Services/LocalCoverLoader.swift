@@ -13,6 +13,7 @@ import UniformTypeIdentifiers
 nonisolated enum LocalCoverLoader {
   private static let maxCoverDimension: CGFloat = 300
 
+  @concurrent
   static func generateCoverData(
     id: String,
     type: ThumbnailType,
@@ -26,13 +27,8 @@ nonisolated enum LocalCoverLoader {
     switch type {
     case .page:
       guard let page else { throw AppErrorType.noRenderablePages }
-      guard
-        let url = try await BookContentStore.shared.pageImageURL(
-          instanceId: instanceId, bookId: id, pageNumber: page, fileExtension: "jpg")
-      else {
-        throw AppErrorType.fileNotFound(path: "page-\(page)")
-      }
-      return try downsampleJPEG(at: url)
+      return try await pageThumbnailData(
+        bookId: id, page: page, database: database)
 
     case .book:
       return try await bookCoverData(bookId: id, database: database)
@@ -53,6 +49,7 @@ nonisolated enum LocalCoverLoader {
     }
   }
 
+  @concurrent
   private static func bookCoverData(
     bookId: String,
     database: DatabaseOperator
@@ -69,7 +66,7 @@ nonisolated enum LocalCoverLoader {
 
     if record.mediaProfile == MediaProfile.pdf.rawValue,
       let pdfURL = await BookContentStore.shared.pdfURL(instanceId: instanceId, bookId: bookId),
-      let pdfData = renderFirstPDFPage(at: pdfURL)
+      let pdfData = renderPDFPage(at: pdfURL, pageIndex: 0)
     {
       return pdfData
     }
@@ -86,55 +83,48 @@ nonisolated enum LocalCoverLoader {
     return try downsampleJPEG(at: url)
   }
 
-  private static func renderFirstPDFPage(at url: URL) -> Data? {
-    guard let document = PDFDocument(url: url), let page = document.page(at: 0) else {
-      return nil
+  @concurrent
+  private static func pageThumbnailData(
+    bookId: String,
+    page: Int,
+    database: DatabaseOperator
+  ) async throws -> Data {
+    let instanceId = LocalInstance.instanceId
+    let record = try await database.read { db in
+      try KomgaBook.fetchOne(
+        db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
     }
-    let bounds = page.bounds(for: .mediaBox).standardized
+    if record?.mediaProfile == MediaProfile.pdf.rawValue,
+      let pdfURL = await BookContentStore.shared.pdfURL(instanceId: instanceId, bookId: bookId),
+      let data = renderPDFPage(at: pdfURL, pageIndex: page - 1)
+    {
+      return data
+    }
+
+    guard
+      let url = try await BookContentStore.shared.pageImageURL(
+        instanceId: instanceId, bookId: bookId, pageNumber: page, fileExtension: "jpg")
+    else {
+      throw AppErrorType.fileNotFound(path: "page-\(page)")
+    }
+    return try downsampleJPEG(at: url)
+  }
+
+  private static func renderPDFPage(at url: URL, pageIndex: Int) -> Data? {
+    guard let document = PDFDocument(url: url),
+      pageIndex >= 0, pageIndex < document.pageCount,
+      let page = document.page(at: pageIndex)
+    else { return nil }
+
+    let bounds = LocalMetadataExtractor.pdfPageSize(page)
     guard bounds.width > 0, bounds.height > 0 else { return nil }
-
-    let scale = min(
-      maxCoverDimension / bounds.width,
-      maxCoverDimension / bounds.height
+    let scale = min(maxCoverDimension / bounds.width, maxCoverDimension / bounds.height)
+    let size = CGSize(
+      width: max(1, (bounds.width * scale).rounded()),
+      height: max(1, (bounds.height * scale).rounded())
     )
-    let width = Int(max(1, (bounds.width * scale).rounded()))
-    let height = Int(max(1, (bounds.height * scale).rounded()))
-
-    guard
-      let context = CGContext(
-        data: nil,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: 0,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-      )
-    else { return nil }
-
-    context.interpolationQuality = .high
-    context.setShouldAntialias(true)
-    context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-    context.saveGState()
-    context.scaleBy(
-      x: CGFloat(width) / bounds.width,
-      y: CGFloat(height) / bounds.height
-    )
-    context.translateBy(x: -bounds.minX, y: -bounds.minY)
-    page.draw(with: .mediaBox, to: context)
-    context.restoreGState()
-
-    guard let image = context.makeImage() else { return nil }
-    let data = NSMutableData()
-    guard
-      let destination = CGImageDestinationCreateWithData(
-        data, UTType.jpeg.identifier as CFString, 1, nil)
-    else { return nil }
-    CGImageDestinationAddImage(
-      destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-    guard CGImageDestinationFinalize(destination) else { return nil }
-    return data as Data
+    let image = page.thumbnail(of: size, for: .mediaBox)
+    return PlatformHelper.jpegData(from: image)
   }
 
   private static func downsampleJPEG(at url: URL) throws -> Data {

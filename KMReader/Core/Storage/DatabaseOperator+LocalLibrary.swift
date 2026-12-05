@@ -7,34 +7,6 @@ import Foundation
 import GRDB
 
 extension DatabaseOperator {
-  func fetchLocalSource(instanceId: String, libraryId: String) -> LocalSource? {
-    try? read { db in
-      try LocalSource.fetchOne(db, key: ["instance_id": instanceId, "library_id": libraryId])
-    }
-  }
-
-  func fetchLocalSources(instanceId: String) -> [LocalSource] {
-    (try? read { db in
-      try LocalSource
-        .filter(Column("instance_id") == instanceId)
-        .fetchAll(db)
-    }) ?? []
-  }
-
-  func upsertLocalSource(_ source: LocalSource) throws {
-    try write { db in
-      var source = source
-      try source.save(db)
-    }
-  }
-
-  func saveLocalLibrary(_ library: KomgaLibrary) throws {
-    try write { db in
-      var library = library
-      try library.save(db)
-    }
-  }
-
   func fetchLocalLibraryRecord(instanceId: String, libraryId: String) -> KomgaLibrary? {
     try? read { db in
       try KomgaLibrary
@@ -49,11 +21,19 @@ extension DatabaseOperator {
     }
   }
 
-  func fetchLocalBookFileByHash(instanceId: String, partialHash: String) -> LocalBookFile? {
-    guard !partialHash.isEmpty else { return nil }
+  func fetchLocalBookFiles(instanceId: String, libraryId: String) -> [LocalBookFile] {
+    (try? read { db in
+      try LocalBookFile
+        .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+        .fetchAll(db)
+    }) ?? []
+  }
+
+  func fetchLocalBookFileByFullHash(instanceId: String, fullHash: String) -> LocalBookFile? {
+    guard !fullHash.isEmpty else { return nil }
     return try? read { db in
       try LocalBookFile
-        .filter(Column("instance_id") == instanceId && Column("partial_hash") == partialHash)
+        .filter(Column("instance_id") == instanceId && Column("full_hash") == fullHash)
         .fetchOne(db)
     }
   }
@@ -89,6 +69,12 @@ extension DatabaseOperator {
       try LocalBookFile.deleteOne(db, key: ["instance_id": instanceId, "book_id": bookId])
       try KomgaBook.deleteOne(db, key: compositeId)
       try EpubBookmark
+        .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
+        .deleteAll(db)
+      try MangaTranslationRecord
+        .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
+        .deleteAll(db)
+      try PendingProgress
         .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
         .deleteAll(db)
       try db.execute(
@@ -127,20 +113,42 @@ extension DatabaseOperator {
         .fetchOne(db)
     else { return nil }
 
-    let books =
-      try KomgaBook
-      .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
-      .fetchAll(db)
+    let libraryRow = try Row.fetchOne(
+      db,
+      sql: """
+        SELECT COUNT(*) AS books_count, COALESCE(SUM(size_bytes), 0) AS total_size
+        FROM komga_books
+        WHERE instance_id = ? AND library_id = ?
+        """,
+      arguments: [instanceId, libraryId]
+    )
+    let libraryBooks: Int = libraryRow?["books_count"] ?? 0
+    let librarySize: Double = libraryRow?["total_size"] ?? 0
     let seriesCount =
       try KomgaSeries
       .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
       .fetchCount(db)
 
-    let totalSize = Double(books.reduce(Int64(0)) { $0 + $1.sizeBytes })
-    library.booksCount = Double(books.count)
+    library.booksCount = Double(libraryBooks)
     library.seriesCount = Double(seriesCount)
-    library.fileSize = totalSize
+    library.fileSize = librarySize
     try library.save(db)
+
+    let aggregateRow = try Row.fetchOne(
+      db,
+      sql: """
+        SELECT COUNT(*) AS books_count, COALESCE(SUM(size_bytes), 0) AS total_size
+        FROM komga_books
+        WHERE instance_id = ?
+        """,
+      arguments: [instanceId]
+    )
+    let allBooks: Int = aggregateRow?["books_count"] ?? 0
+    let allSize: Double = aggregateRow?["total_size"] ?? 0
+    let allSeriesCount =
+      try KomgaSeries
+      .filter(Column("instance_id") == instanceId)
+      .fetchCount(db)
 
     let allLibrariesId = KomgaLibrary.allLibrariesId
     var aggregate =
@@ -151,9 +159,9 @@ extension DatabaseOperator {
         libraryId: allLibrariesId,
         name: "All Libraries"
       )
-    aggregate.booksCount = Double(books.count)
-    aggregate.seriesCount = Double(seriesCount)
-    aggregate.fileSize = totalSize
+    aggregate.booksCount = Double(allBooks)
+    aggregate.seriesCount = Double(allSeriesCount)
+    aggregate.fileSize = allSize
     aggregate.sidecarsCount = 0
     try save(aggregate, db: db)
     return library

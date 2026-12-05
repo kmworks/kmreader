@@ -23,6 +23,8 @@ nonisolated enum AppIcon {
   static let more = "ellipsis"
   static let close = "xmark"
   static let confirm = "checkmark"
+  /// Filled in every context: active-instance indicator.
+  static let active = "checkmark.circle.fill"
   static let add = "plus"
   static let addRow = "plus.circle.fill"
   static let details = "info.circle"

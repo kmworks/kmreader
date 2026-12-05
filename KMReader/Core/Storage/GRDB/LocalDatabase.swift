@@ -211,6 +211,17 @@ nonisolated enum LocalDatabase {
       )
     }
 
+    migrator.registerMigration("00018_add_local_book_full_hash") { db in
+      try db.alter(table: "local_book_files") { table in
+        table.add(column: "full_hash", .text)
+      }
+      try db.create(
+        index: "idx_local_book_files_full_hash",
+        on: "local_book_files",
+        columns: ["instance_id", "full_hash"]
+      )
+    }
+
     try migrator.migrate(writer)
   }
 

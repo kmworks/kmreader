@@ -920,17 +920,11 @@ class ReaderViewModel {
     {
       if updatesLoadingState {
         updateLoadingProgress(ReaderLoadingProgress.complete)
-        updateLoadingDetail(String(localized: "Using downloaded book files"))
-      } else {
-        updateNextBookOfflineState(.ready(bookId: book.id))
-      }
-      return
-    }
-    let status = await OfflineManager.shared.getDownloadStatus(bookId: book.id)
-    if case .downloaded = status {
-      if updatesLoadingState {
-        updateLoadingProgress(ReaderLoadingProgress.complete)
-        updateLoadingDetail(String(localized: "Using downloaded book files"))
+        if AppConfig.current.isLocal {
+          updateLoadingDetail(String(localized: "Using local book files"))
+        } else {
+          updateLoadingDetail(String(localized: "Using downloaded book files"))
+        }
       } else {
         updateNextBookOfflineState(.ready(bookId: book.id))
       }

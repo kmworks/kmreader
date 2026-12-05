@@ -12,6 +12,15 @@ struct OldTabView: View {
   @State private var homePath = NavigationPath()
 
   var body: some View {
+    tabContent
+      .onChange(of: current.isLocal) { _, isLocal in
+        if isLocal && selectedTab == .offline {
+          selectedTab = .home
+        }
+      }
+  }
+
+  private var tabContent: some View {
     TabView(selection: $selectedTab) {
       PushableNavigationStack(path: $homePath) {
         rootContent(for: .home)

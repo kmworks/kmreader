@@ -11,17 +11,19 @@ import UniformTypeIdentifiers
 struct LocalLibraryImportButton: View {
   var showsTitle: Bool = false
 
-  @State private var importer = LocalLibraryImporter()
+  @State private var importer = LocalLibraryImporter.shared
   @State private var showFileImporter = false
 
   #if os(iOS) || os(macOS)
     private var allowedTypes: [UTType] {
-      [
-        .pdf,
-        .archive,
-        UTType(filenameExtension: "cbz") ?? .archive,
-        UTType(filenameExtension: "cbr") ?? .archive,
-      ]
+      var types: [UTType] = [.pdf, .zip]
+      if let cbz = UTType("com.kmworks.kmreader.cbz") {
+        types.append(cbz)
+      }
+      if let cbr = UTType("com.kmworks.kmreader.cbr") {
+        types.append(cbr)
+      }
+      return types
     }
   #endif
 
