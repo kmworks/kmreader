@@ -29,6 +29,14 @@ extension DatabaseOperator {
     }
   }
 
+  func fetchLocalBookFileByPath(instanceId: String, relativePath: String) throws -> LocalBookFile? {
+    try read { db in
+      try LocalBookFile
+        .filter(Column("instance_id") == instanceId && Column("relative_path") == relativePath)
+        .fetchOne(db)
+    }
+  }
+
   func fetchLocalBookFileByFullHash(instanceId: String, fullHash: String) -> LocalBookFile? {
     guard !fullHash.isEmpty else { return nil }
     return try? read { db in

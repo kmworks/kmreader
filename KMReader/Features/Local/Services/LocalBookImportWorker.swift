@@ -46,24 +46,36 @@ nonisolated enum LocalBookImportWorker {
     }
 
     let root = try BookStorageLayout.localLibraryDirectory()
+    let instanceId = LocalInstance.instanceId
+    let (partialHash, fullHash) = try await hashes(for: url)
+
+    if let existing = await database.fetchLocalBookFileByFullHash(
+      instanceId: instanceId, fullHash: fullHash)
+    {
+      let existingURL = root.appendingPathComponent(existing.relativePath)
+      if FileManager.default.fileExists(atPath: existingURL.path) {
+        return .duplicate
+      }
+    }
+
+    let existingPaths = Set(
+      (try await database.fetchLocalBookFiles(
+        instanceId: instanceId, libraryId: LocalInstance.defaultLibraryId))
+        .map(\.relativePath)
+    )
     let bookId = UUID().uuidString
     let destination = availableDestinationURL(
       in: root,
       originalFileName: url.lastPathComponent,
       fallbackStem: bookId,
-      ext: ext
+      ext: ext,
+      reservedPaths: existingPaths
     )
+    let stagingURL = root.appendingPathComponent(".\(bookId).importing")
 
     do {
-      try coordinatedCopy(from: url, to: destination)
-      let (partialHash, fullHash) = try await hashes(for: destination)
-      if await database.fetchLocalBookFileByFullHash(
-        instanceId: LocalInstance.instanceId, fullHash: fullHash) != nil
-      {
-        try? FileManager.default.removeItem(at: destination)
-        return .duplicate
-      }
-
+      try coordinatedCopy(from: url, to: stagingURL)
+      try FileManager.default.moveItem(at: stagingURL, to: destination)
       let metadata = try await LocalMetadataExtractor.extract(
         from: destination,
         fallbackTitle: url.lastPathComponent
@@ -85,18 +97,20 @@ nonisolated enum LocalBookImportWorker {
         )
       )
     } catch {
+      try? FileManager.default.removeItem(at: stagingURL)
       try? FileManager.default.removeItem(at: destination)
       throw error
     }
   }
 
   /// Builds a readable, filesystem-safe destination under `LocalLibrary/`,
-  /// suffixing `-2`, `-3`, … when a different file already uses the name.
+  /// suffixing `-2`, `-3`, … when a file on disk or in GRDB uses the name.
   static func availableDestinationURL(
     in root: URL,
     originalFileName: String,
     fallbackStem: String,
-    ext: String
+    ext: String,
+    reservedPaths: Set<String> = []
   ) -> URL {
     let rawStem = (originalFileName as NSString).deletingPathExtension
     let invalidCharacters = CharacterSet(charactersIn: "/:\\\0")
@@ -108,20 +122,49 @@ nonisolated enum LocalBookImportWorker {
     let baseStem = sanitized.isEmpty ? fallbackStem : sanitized
 
     let fileManager = FileManager.default
-    var candidate = root.appendingPathComponent(baseStem).appendingPathExtension(ext)
+    func isTaken(_ name: String) -> Bool {
+      reservedPaths.contains(name) || fileManager.fileExists(atPath: root.appendingPathComponent(name).path)
+    }
+
+    var candidateName = "\(baseStem).\(ext)"
     var suffix = 2
-    while fileManager.fileExists(atPath: candidate.path) {
-      candidate = root.appendingPathComponent("\(baseStem)-\(suffix)").appendingPathExtension(ext)
+    while isTaken(candidateName) {
+      candidateName = "\(baseStem)-\(suffix).\(ext)"
       suffix += 1
     }
-    return candidate
+    return root.appendingPathComponent(candidateName)
   }
 
-  /// Returns `(partialHash, fullHash)`: a fast size + head/tail fingerprint for
-  /// diagnostics and a full SHA-256 used for exact duplicate detection.
+  /// Returns `(partialHash, fullHash)` using a coordinated read, verifying the
+  /// file did not change while it was being hashed.
   @concurrent
   static func hashes(for fileURL: URL) async throws -> (partial: String, full: String) {
-    try computeHashes(for: fileURL)
+    var result: (String, String)?
+    var accessorError: Error?
+    var coordinatedError: NSError?
+    NSFileCoordinator().coordinate(
+      readingItemAt: fileURL,
+      options: [.withoutChanges],
+      error: &coordinatedError
+    ) { coordinatedURL in
+      do {
+        result = try computeHashes(for: coordinatedURL)
+      } catch {
+        accessorError = error
+      }
+    }
+
+    if let accessorError {
+      throw accessorError
+    }
+    if let coordinatedError {
+      throw coordinatedError
+    }
+    guard let result else {
+      throw AppErrorType.operationFailed(
+        message: "Unable to read \(fileURL.lastPathComponent).")
+    }
+    return result
   }
 
   private static func coordinatedCopy(from sourceURL: URL, to destination: URL) throws {
@@ -148,8 +191,13 @@ nonisolated enum LocalBookImportWorker {
   }
 
   private static func computeHashes(for fileURL: URL) throws -> (partial: String, full: String) {
-    let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-    let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+    func fingerprint() throws -> (Int64, Date?) {
+      let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+      let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+      return (size, attributes[.modificationDate] as? Date)
+    }
+
+    let (size, mtime) = try fingerprint()
     let chunkSize = 64 * 1024
 
     let handle = try FileHandle(forReadingFrom: fileURL)
@@ -176,6 +224,12 @@ nonisolated enum LocalBookImportWorker {
       fullHasher.update(data: chunk)
     }
     let full = fullHasher.finalize().map { String(format: "%02x", $0) }.joined()
+
+    let (sizeAfter, mtimeAfter) = try fingerprint()
+    guard sizeAfter == size, mtimeAfter == mtime else {
+      throw AppErrorType.operationFailed(
+        message: "File changed while being read: \(fileURL.lastPathComponent).")
+    }
     return (partial, full)
   }
 }

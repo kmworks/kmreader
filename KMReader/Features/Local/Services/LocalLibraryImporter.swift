@@ -31,7 +31,7 @@ final class LocalLibraryImporter {
 
     do {
       try await LocalInstanceService.ensureLocalInstance()
-      await LocalLibraryReconciler.shared.reconcileIfNeeded()
+      await LocalLibraryReconciler.shared.reconcileIfNeeded(force: true)
     } catch {
       ErrorManager.shared.alert(error: error)
       return []
@@ -110,6 +110,14 @@ final class LocalLibraryImporter {
         )
         return book
       } catch let error as DatabaseError where error.resultCode == .SQLITE_CONSTRAINT {
+        let existing = try? await database.fetchLocalBookFileByPath(
+          instanceId: LocalInstance.instanceId,
+          relativePath: prepared.destination.lastPathComponent
+        )
+        if existing?.bookId == prepared.bookId {
+          // A concurrent reconcile already adopted this copy; keep the file.
+          return await database.fetchBook(id: prepared.bookId)
+        }
         try? FileManager.default.removeItem(at: prepared.destination)
         logger.info("⏭️ Skipping concurrently imported local file: \(prepared.sourceFileName)")
         return nil

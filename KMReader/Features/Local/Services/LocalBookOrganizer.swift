@@ -18,6 +18,7 @@ enum LocalBookOrganizer {
     let originalURL = BookStorageLayout.localLibraryDirectoryURL()
       .appendingPathComponent(file.relativePath)
     try? FileManager.default.removeItem(at: originalURL)
+    await LocalCoverLoader.evictCachedDocument(path: originalURL.path)
     let derivedDirectory = BookStorageLayout.bookDirectoryURL(
       instanceId: instanceId, bookId: bookId)
     try? FileManager.default.removeItem(at: derivedDirectory)

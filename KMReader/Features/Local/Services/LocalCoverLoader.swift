@@ -15,12 +15,25 @@ nonisolated enum LocalCoverLoader {
 
   /// Actor-isolated PDF document cache so jump-sheet thumbnails don't reopen
   /// large PDFs on every page while keeping `PDFDocument` off shared state.
+  /// Keyed by path + size + mtime so replacing a file at the same path never
+  /// serves a stale document.
   private actor PDFDocumentCache {
+    private struct Key: Hashable {
+      let path: String
+      let fileSize: Int64
+      let modificationTime: TimeInterval
+    }
+
     static let shared = PDFDocumentCache()
-    private var documents: [String: PDFDocument] = [:]
+    private var documents: [Key: PDFDocument] = [:]
 
     func pageImage(at url: URL, pageIndex: Int, maxDimension: CGFloat) -> CGImage? {
-      let key = url.path
+      let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+      let key = Key(
+        path: url.path,
+        fileSize: (attributes?[.size] as? NSNumber)?.int64Value ?? 0,
+        modificationTime: (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+      )
       let document: PDFDocument?
       if let cached = documents[key] {
         document = cached
@@ -39,6 +52,14 @@ nonisolated enum LocalCoverLoader {
       else { return nil }
       return LocalCoverLoader.renderPageImage(page, maxDimension: maxDimension)
     }
+
+    func evict(path: String) {
+      documents = documents.filter { $0.key.path != path }
+    }
+  }
+
+  static func evictCachedDocument(path: String) async {
+    await PDFDocumentCache.shared.evict(path: path)
   }
 
   @concurrent
