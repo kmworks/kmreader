@@ -26,7 +26,7 @@ struct SettingsAccountView: View {
             VStack(alignment: .leading, spacing: 2) {
               Text(current.username.isEmpty ? String(localized: "User") : current.username)
                 .font(.headline)
-              if current.isAdmin {
+              if current.capabilities.canManageServer {
                 Text(String(localized: "Admin"))
                   .font(.caption)
                   .foregroundColor(.secondary)

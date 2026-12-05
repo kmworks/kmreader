@@ -291,7 +291,7 @@ struct SeriesDetailView: View {
       loadedSeriesId = seriesId
       #if os(iOS) || os(macOS)
         Task {
-          await KomfIntegrationStore.shared.refresh(isAdmin: current.isAdmin)
+          await KomfIntegrationStore.shared.refresh()
         }
       #endif
       await refreshSeriesData()
@@ -300,7 +300,7 @@ struct SeriesDetailView: View {
       clearReadingTargetForContextChange()
       #if os(iOS) || os(macOS)
         Task {
-          await KomfIntegrationStore.shared.refresh(isAdmin: current.isAdmin)
+          await KomfIntegrationStore.shared.refresh()
         }
       #endif
       Task {

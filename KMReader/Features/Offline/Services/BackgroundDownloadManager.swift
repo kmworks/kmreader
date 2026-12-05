@@ -124,6 +124,10 @@ import OSLog
       reportByteProgress: Bool,
       logAsInfo: Bool
     ) {
+      guard !AppConfig.current.isLocal else {
+        onDownloadFailed?(bookId, pageNumber, APIError.noServer)
+        return
+      }
       var request = URLRequest(url: url)
       addAuthHeaders(to: &request)
 

@@ -19,7 +19,7 @@ nonisolated enum ServerStatsService {
   }
 
   static func getServerStats() async throws -> ServerStatsResponse {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     return try await apiClient.request(path: "/api/v1/stats/server")

@@ -164,7 +164,7 @@ struct OneshotDetailView: View {
       loadedSeriesId = seriesId
       #if os(iOS) || os(macOS)
         Task {
-          await KomfIntegrationStore.shared.refresh(isAdmin: current.isAdmin)
+          await KomfIntegrationStore.shared.refresh()
         }
       #endif
       await refreshOneshotData()

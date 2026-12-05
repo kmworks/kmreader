@@ -63,7 +63,7 @@ struct LibraryRowView: View {
       }
     }
     .contextMenu {
-      if current.isAdmin && !isOffline {
+      if current.capabilities.canManageServer && !isOffline {
         if let onEdit {
           Button {
             onEdit()

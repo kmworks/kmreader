@@ -199,7 +199,11 @@ struct LibraryListContent: View {
   }
 
   private func triggerMetricsUpdate(force: Bool) async {
-    guard loadMetrics, current.isAdmin && !isOffline, !current.instanceId.isEmpty else { return }
+    guard loadMetrics, current.capabilities.canManageServer && !isOffline,
+      !current.instanceId.isEmpty
+    else {
+      return
+    }
 
     let shouldLoad = force || alwaysRefreshMetrics || needsMetricsReload()
 
@@ -244,7 +248,7 @@ struct LibraryListContent: View {
       LibraryRowTextContent(
         name: String(localized: "All Libraries"),
         fileSize: allLibrariesEntry?.fileSize,
-        metricsText: current.isAdmin
+        metricsText: current.capabilities.canManageServer
           ? allLibrariesEntry.flatMap { LibraryMetricsText.metrics(for: $0) } : nil
       )
 
@@ -269,7 +273,7 @@ struct LibraryListContent: View {
       }
     }
     .contextMenu {
-      if current.isAdmin && !isOffline {
+      if current.capabilities.canManageServer && !isOffline {
         allLibrariesContextMenu()
       }
     }

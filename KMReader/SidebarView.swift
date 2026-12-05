@@ -149,7 +149,7 @@ struct SidebarView: View {
               count: library.displayBookCount
             )
             .contextMenu {
-              if current.isAdmin && !isOffline {
+              if current.capabilities.canManageServer && !isOffline {
                 ForEach(LibraryAction.allCases, id: \.self) { action in
                   Button {
                     action.perform(for: library.libraryId)

@@ -57,6 +57,10 @@ nonisolated struct KomgaInstance: Codable, Equatable, Sendable {
 }
 
 nonisolated extension KomgaInstance {
+  var isLocal: Bool {
+    id == LocalInstance.id
+  }
+
   var displayName: String {
     name.isEmpty ? serverURL : name
   }

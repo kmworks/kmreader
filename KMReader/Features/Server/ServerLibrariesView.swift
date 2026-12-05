@@ -49,7 +49,7 @@ struct ServerLibrariesView: View {
     )
     .platformNavigationTitle(ServerSection.libraries.title)
     .toolbar {
-      if current.isAdmin && !isOffline {
+      if current.capabilities.canManageServer && !isOffline {
         ToolbarItem(placement: .primaryAction) {
           Button {
             showAddSheet = true

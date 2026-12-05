@@ -56,7 +56,9 @@ struct ServerCardView: View {
             .foregroundColor(.secondary)
         #else
           HStack(spacing: 8) {
-            ServerEndpointQuickSwitchMenu(model: endpointsModel, authViewModel: authViewModel)
+            if !current.isLocal {
+              ServerEndpointQuickSwitchMenu(model: endpointsModel, authViewModel: authViewModel)
+            }
             NavigationLink(value: NavDestination.settingsServers) {
               Label(String(localized: "server.switch"), systemImage: "arrow.left.arrow.right")
             }
@@ -75,12 +77,14 @@ struct ServerCardView: View {
         )
       }
 
-      InfoRow(
-        label: String(localized: "Server"),
-        value: ServerEndpoint.displayURL(
-          for: current.serverURL.isEmpty ? current.serverDisplayName : current.serverURL),
-        icon: "globe"
-      )
+      if !current.isLocal {
+        InfoRow(
+          label: String(localized: "Server"),
+          value: ServerEndpoint.displayURL(
+            for: current.serverURL.isEmpty ? current.serverDisplayName : current.serverURL),
+          icon: "globe"
+        )
+      }
 
     }
     .padding(12)
@@ -99,7 +103,7 @@ struct ServerCardView: View {
   }
 
   private var roleLabel: String? {
-    guard accountDisplayValue != nil else { return nil }
+    guard accountDisplayValue != nil, !current.isLocal else { return nil }
     return current.isAdmin
       ? String(localized: "user.role.admin") : String(localized: "user.role.user")
   }

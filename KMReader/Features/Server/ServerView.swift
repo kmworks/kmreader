@@ -18,31 +18,33 @@ struct ServerView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         ServerCardView(authViewModel: authViewModel)
-        if current.isAdmin {
+        if current.capabilities.canManageServer {
           managementSection
         }
         accountSection
-        Button {
-          if isOffline {
-            Task {
-              await reconnect()
+        if !current.isLocal {
+          Button {
+            if isOffline {
+              Task {
+                await reconnect()
+              }
+            } else {
+              authViewModel.enterOfflineMode()
             }
-          } else {
-            authViewModel.enterOfflineMode()
+          } label: {
+            if isCheckingConnection {
+              LoadingIcon()
+            } else {
+              Label(
+                isOffline
+                  ? String(localized: "Reconnect")
+                  : String(localized: "Enter Offline Mode"),
+                systemImage: isOffline ? AppIcon.connectionOnline : AppIcon.connectionOffline)
+            }
           }
-        } label: {
-          if isCheckingConnection {
-            LoadingIcon()
-          } else {
-            Label(
-              isOffline
-                ? String(localized: "Reconnect")
-                : String(localized: "Enter Offline Mode"),
-              systemImage: isOffline ? AppIcon.connectionOnline : AppIcon.connectionOffline)
-          }
+          .adaptiveButtonStyle(.bordered)
+          .disabled(isCheckingConnection)
         }
-        .adaptiveButtonStyle(.bordered)
-        .disabled(isCheckingConnection)
       }
       .padding(.horizontal)
       .padding(.vertical, 12)

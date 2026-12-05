@@ -9,7 +9,7 @@ nonisolated enum ManagementService {
   private static let apiClient = APIClient.shared
 
   static func getMetric(_ metricName: String, tags: [MetricTag]? = nil) async throws -> Metric {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     let path = "/actuator/metrics/\(metricName)"
@@ -46,7 +46,7 @@ nonisolated enum ManagementService {
   }
 
   static func getUpdateCheck() async throws -> ServerUpdateCheck? {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     guard ServerProfileService.supports(.updateCheck, instanceId: AppConfig.current.instanceId) else {
@@ -56,21 +56,21 @@ nonisolated enum ManagementService {
   }
 
   static func getHealth() async throws -> ActuatorHealthResponse {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     return try await apiClient.request(path: "/actuator/health")
   }
 
   static func getScheduledTasks() async throws -> ActuatorScheduledTasksResponse {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     return try await apiClient.request(path: "/actuator/scheduledtasks")
   }
 
   static func getSessions() async throws -> ActuatorSessionsResponse {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     return try await apiClient.request(path: "/actuator/sessions")
@@ -80,7 +80,7 @@ nonisolated enum ManagementService {
   /// (400 when absent). kmrs answers the same request, and also accepts an
   /// absent username for the cross-user listing in `getSessions`.
   static func getSessions(username: String) async throws -> ActuatorSessionsResponse {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     return try await apiClient.request(
@@ -123,7 +123,7 @@ nonisolated enum ManagementService {
   }
 
   static func deleteSession(id: String) async throws {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     let _: EmptyResponse = try await apiClient.request(
@@ -133,7 +133,7 @@ nonisolated enum ManagementService {
   }
 
   static func shutdown() async throws {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     let _: EmptyResponse = try await apiClient.request(
@@ -143,7 +143,7 @@ nonisolated enum ManagementService {
   }
 
   static func downloadLogFile(destinationURL: URL) async throws {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     _ = try await apiClient.requestFileWithProgress(
@@ -156,7 +156,7 @@ nonisolated enum ManagementService {
   /// HEAD probe for the logfile endpoint: 404 means the server exposes no log
   /// file (Komga without `logging.file.name`), so the button stays hidden.
   static func isLogfileAvailable() async throws -> Bool {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     do {
@@ -169,7 +169,7 @@ nonisolated enum ManagementService {
   }
 
   static func cancelAllTasks() async throws {
-    guard AppConfig.current.isAdmin else {
+    guard AppConfig.capabilities.canManageServer else {
       throw AppErrorType.operationNotAllowed(message: "Admin access required")
     }
     let _: EmptyResponse = try await apiClient.request(

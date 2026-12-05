@@ -51,6 +51,10 @@ struct Current: Equatable, Sendable {
     self.sessionToken = sessionToken
   }
 
+  nonisolated var isLocal: Bool {
+    instanceId == LocalInstance.instanceId
+  }
+
   var userRoles: [UserRole] {
     roles.map { UserRole(rawValue: $0) }
   }

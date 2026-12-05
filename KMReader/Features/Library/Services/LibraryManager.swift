@@ -32,6 +32,13 @@ class LibraryManager {
     guard !hasLoaded else { return }
 
     isLoading = true
+    defer { isLoading = false }
+
+    // Local libraries live in GRDB; never fetch or replace them over the network.
+    if AppConfig.current.isLocal {
+      hasLoaded = true
+      return
+    }
 
     do {
       let fullLibraries = try await LibraryService.getLibraries()
@@ -41,8 +48,6 @@ class LibraryManager {
     } catch {
       ErrorManager.shared.alert(error: error)
     }
-
-    isLoading = false
   }
 
   func getLibrary(id: String) async -> LibraryInfo? {

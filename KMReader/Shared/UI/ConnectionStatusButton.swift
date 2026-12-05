@@ -15,6 +15,7 @@ struct ConnectionStatusButton: View {
   }
 
   @AppStorage("isOffline") private var isOffline: Bool = false
+  @AppStorage("currentAccount") private var current: Current = .init()
 
   private var isCheckingConnection: Bool {
     authViewModel.bootstrapState == .validating
@@ -35,23 +36,25 @@ struct ConnectionStatusButton: View {
   }
 
   var body: some View {
-    Button {
-      if isOffline {
-        Task {
-          await reconnect()
+    if !current.isLocal {
+      Button {
+        if isOffline {
+          Task {
+            await reconnect()
+          }
+        } else {
+          authViewModel.enterOfflineMode()
         }
-      } else {
-        authViewModel.enterOfflineMode()
+      } label: {
+        Image(systemName: isOffline ? AppIcon.connectionOffline : AppIcon.connectionOnline)
+          .foregroundStyle(connectionStatusColor)
+          .contentShape(Rectangle())
+          .symbolEffect(.pulse, options: .repeating, isActive: isCheckingConnection)
       }
-    } label: {
-      Image(systemName: isOffline ? AppIcon.connectionOffline : AppIcon.connectionOnline)
-        .foregroundStyle(connectionStatusColor)
-        .contentShape(Rectangle())
-        .symbolEffect(.pulse, options: .repeating, isActive: isCheckingConnection)
+      .disabled(isCheckingConnection)
+      .accessibilityLabel(actionTitle)
+      .help(actionTitle)
     }
-    .disabled(isCheckingConnection)
-    .accessibilityLabel(actionTitle)
-    .help(actionTitle)
   }
 
   private func reconnect() async {

@@ -125,12 +125,11 @@ class AuthViewModel {
 
   func logout(clearCurrent: Bool = false) {
     LocalDeviceAuthenticationService.shared.clearProtectedAccess()
+    InstanceLifecycleCoordinator.shared.deactivate()
     let instanceId = AppConfig.current.instanceId
     let libraryIds = AppConfig.dashboard.libraryIds
     Task {
       await DashboardLibrarySelectionStore.persistSelection(libraryIds, instanceId: instanceId)
-      // Disconnect SSE before logout
-      await SSEService.shared.disconnect(resettingCursor: true)
       try? await AuthService.logout(clearCurrent: clearCurrent)
     }
     // ViewModel-specific cleanup
@@ -161,6 +160,10 @@ class AuthViewModel {
   /// Returns true if server is reachable, false if offline/unreachable.
   /// 401 errors trigger logout.
   func loadCurrentUser(timeout: TimeInterval? = nil) async -> Bool {
+    if AppConfig.current.isLocal {
+      markSessionReady()
+      return true
+    }
     isLoading = true
     bootstrapState = .validating
     defer { isLoading = false }
@@ -211,10 +214,16 @@ class AuthViewModel {
     }
   }
 
+  /// Marks a server-less session ready without a user/profile round-trip.
+  func markSessionReady() {
+    bootstrapState = .ready
+  }
+
   /// User explicitly opted into offline mode: drop pending dashboard
   /// auto-refreshes, persist the manual flag (no automatic recovery), and
   /// disconnect SSE. Reconnecting stays an explicit user action.
   func enterOfflineMode() {
+    guard !AppConfig.current.isLocal else { return }
     DashboardRefreshCoordinator.shared.cancelPendingAutoRefresh(clearDeferred: true)
     AppConfig.enterManualOfflineMode()
     Task {
@@ -224,17 +233,9 @@ class AuthViewModel {
 
   /// Manual exit from offline mode: probe the server first, and stay offline
   /// when it does not answer — a failed retry keeps the current offline
-  /// classification (manual or auto) instead of reclassifying. On success
-  /// flip back online, reconnect SSE, and reload dashboard sections.
+  /// classification (manual or auto) instead of reclassifying.
   func reconnect() async -> Bool {
-    let serverReachable = await loadCurrentUser()
-    let reconnected = serverReachable && AppConfig.isLoggedIn
-    guard reconnected else { return false }
-    AppConfig.exitOfflineMode()
-    await SSEService.shared.connect()
-    ErrorManager.shared.notify(message: String(localized: "settings.connection_restored"))
-    await DashboardSectionRefreshNotifier.postAll(source: .manual, reason: "Reconnected")
-    return true
+    await InstanceLifecycleCoordinator.shared.reconnect(using: self)
   }
 
   func switchEndpoint(_ endpoint: ServerEndpoint, of instance: ServerDisplayItem) async -> Bool {
@@ -245,6 +246,9 @@ class AuthViewModel {
   }
 
   func switchTo(instance: ServerDisplayItem, preferredEndpoint: ServerEndpoint? = nil) async -> Bool {
+    if instance.instanceId == LocalInstance.instanceId {
+      return await switchToLocalInstance(instance: instance)
+    }
     if instance.protected {
       let authenticated = await LocalDeviceAuthenticationService.shared.authenticateProtectedAccess(
         reason: String(localized: "Authenticate to switch to this protected server.")
@@ -263,7 +267,12 @@ class AuthViewModel {
 
     // Ensure current session is logged out before switching to a new instance when sharing a single session
     await DashboardLibrarySelectionStore.persistCurrentSelection()
-    try? await AuthService.logout()
+    if AppConfig.current.isLocal {
+      APIClient.shared.setAuthToken("")
+      AppConfig.clearAuthData()
+    } else {
+      try? await AuthService.logout()
+    }
 
     // Establish stateful session before switching
     var targetURL = preferredEndpoint?.normalizedURL ?? instance.serverURL
@@ -361,6 +370,42 @@ class AuthViewModel {
       ErrorManager.shared.alert(error: error)
       return false
     }
+  }
+
+  private func switchToLocalInstance(instance: ServerDisplayItem) async -> Bool {
+    isSwitching = true
+    switchingInstanceId = instance.instanceId
+    ServerEndpointSwitchService.shared.beginInstanceSwitch()
+    defer {
+      ServerEndpointSwitchService.shared.endInstanceSwitch()
+      isSwitching = false
+      switchingInstanceId = nil
+    }
+
+    await DashboardLibrarySelectionStore.persistCurrentSelection()
+    if AppConfig.current.isLocal {
+      APIClient.shared.setAuthToken("")
+      AppConfig.clearAuthData()
+    } else {
+      try? await AuthService.logout()
+    }
+    await SSEService.shared.disconnect(notify: false, resettingCursor: true)
+
+    AppConfig.current = Current(
+      serverURL: "",
+      serverDisplayName: instance.displayName,
+      authToken: "",
+      authMethod: .basicAuth,
+      username: "",
+      isAdmin: false,
+      instanceId: LocalInstance.instanceId
+    )
+    AppConfig.isLoggedIn = true
+
+    await DashboardLibrarySelectionStore.loadSelection(for: LocalInstance.instanceId)
+    bootstrapState = .ready
+    ErrorManager.shared.notify(message: String(localized: "Switched to \(instance.name)"))
+    return true
   }
 
   private func applyLoginConfiguration(
