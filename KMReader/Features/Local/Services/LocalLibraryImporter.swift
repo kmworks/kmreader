@@ -97,34 +97,7 @@ final class LocalLibraryImporter {
       return nil
 
     case .prepared(let prepared):
-      do {
-        let book = try await LocalCatalogWriter.upsertOneshot(
-          bookId: prepared.bookId,
-          fileName: prepared.sourceFileName,
-          fileSize: prepared.fileSize,
-          fileMtime: prepared.fileMtime,
-          relativePath: prepared.destination.lastPathComponent,
-          partialHash: prepared.partialHash,
-          fullHash: prepared.fullHash,
-          metadata: prepared.metadata
-        )
-        return book
-      } catch let error as DatabaseError where error.resultCode == .SQLITE_CONSTRAINT {
-        let existing = try? await database.fetchLocalBookFileByPath(
-          instanceId: LocalInstance.instanceId,
-          relativePath: prepared.destination.lastPathComponent
-        )
-        if existing?.bookId == prepared.bookId {
-          // A concurrent reconcile already adopted this copy; keep the file.
-          return await database.fetchBook(id: prepared.bookId)
-        }
-        try? FileManager.default.removeItem(at: prepared.destination)
-        logger.info("⏭️ Skipping concurrently imported local file: \(prepared.sourceFileName)")
-        return nil
-      } catch {
-        try? FileManager.default.removeItem(at: prepared.destination)
-        throw error
-      }
+      return try await LocalLibraryReconciler.shared.commitImport(prepared)
     }
   }
 }

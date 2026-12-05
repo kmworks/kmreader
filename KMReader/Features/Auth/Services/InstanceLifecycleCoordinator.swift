@@ -49,7 +49,7 @@ final class InstanceLifecycleCoordinator {
       do {
         _ = try await LocalInstanceService.ensureLocalInstance()
       } catch {
-        logger.error("Failed to prepare local instance: \(error.localizedDescription)")
+        logger.error("Failed to prepare local instance: \(error.diagnosticDescription)")
       }
       Task {
         await LocalLibraryReconciler.shared.reconcileIfNeeded()

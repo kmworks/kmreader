@@ -8,13 +8,14 @@ import Foundation
 
 /// Performs security-scoped reads, coordinated copies, hashing, and metadata
 /// extraction for local imports off the main actor and cache actors.
+/// Directory commits are owned by `LocalLibraryReconciler`.
 nonisolated enum LocalBookImportWorker {
   private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf"]
 
   struct PreparedImport: Sendable {
     let bookId: String
     let sourceFileName: String
-    let destination: URL
+    let stagingURL: URL
     let fileSize: Int64
     let fileMtime: Date?
     let partialHash: String
@@ -47,40 +48,31 @@ nonisolated enum LocalBookImportWorker {
 
     let root = try BookStorageLayout.localLibraryDirectory()
     let instanceId = LocalInstance.instanceId
-    let (partialHash, fullHash) = try await hashes(for: url)
 
+    // Fast pre-check against existing mappings avoids writing duplicates to disk.
+    let sourceHashes = try await hashes(for: url)
     if let existing = await database.fetchLocalBookFileByFullHash(
-      instanceId: instanceId, fullHash: fullHash)
+      instanceId: instanceId, fullHash: sourceHashes.full),
+      FileManager.default.fileExists(atPath: root.appendingPathComponent(existing.relativePath).path)
     {
-      let existingURL = root.appendingPathComponent(existing.relativePath)
-      if FileManager.default.fileExists(atPath: existingURL.path) {
-        return .duplicate
-      }
+      return .duplicate
     }
 
-    let existingPaths = Set(
-      (try await database.fetchLocalBookFiles(
-        instanceId: instanceId, libraryId: LocalInstance.defaultLibraryId))
-        .map(\.relativePath)
-    )
+    // Stage as a hidden dot-file keeping the real extension so PDFKit/archive
+    // readers work and reconciles never observe a half-copied visible file.
     let bookId = UUID().uuidString
-    let destination = availableDestinationURL(
-      in: root,
-      originalFileName: url.lastPathComponent,
-      fallbackStem: bookId,
-      ext: ext,
-      reservedPaths: existingPaths
-    )
-    let stagingURL = root.appendingPathComponent(".\(bookId).importing")
+    let stagingURL = root.appendingPathComponent(".\(bookId)-staging.\(ext)")
 
     do {
       try coordinatedCopy(from: url, to: stagingURL)
-      try FileManager.default.moveItem(at: stagingURL, to: destination)
+      // Hash the staged copy so the stored fingerprint always matches the bytes
+      // that will be cataloged, even if the source changed between reads.
+      let (partialHash, fullHash) = try await hashes(for: stagingURL)
       let metadata = try await LocalMetadataExtractor.extract(
-        from: destination,
+        from: stagingURL,
         fallbackTitle: url.lastPathComponent
       )
-      let attributes = try? FileManager.default.attributesOfItem(atPath: destination.path)
+      let attributes = try? FileManager.default.attributesOfItem(atPath: stagingURL.path)
       let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
       let fileMtime = attributes?[.modificationDate] as? Date
 
@@ -88,7 +80,7 @@ nonisolated enum LocalBookImportWorker {
         PreparedImport(
           bookId: bookId,
           sourceFileName: url.lastPathComponent,
-          destination: destination,
+          stagingURL: stagingURL,
           fileSize: fileSize,
           fileMtime: fileMtime,
           partialHash: partialHash,
@@ -98,7 +90,6 @@ nonisolated enum LocalBookImportWorker {
       )
     } catch {
       try? FileManager.default.removeItem(at: stagingURL)
-      try? FileManager.default.removeItem(at: destination)
       throw error
     }
   }

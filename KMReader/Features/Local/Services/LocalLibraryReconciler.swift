@@ -5,34 +5,38 @@
 
 import Foundation
 
-/// Coalesces reconciliation of `Documents/LocalLibrary/` with GRDB so instance
-/// activation, foregrounding, and imports never catalog, rename, or prune the
-/// same file twice.
+/// Sole owner of `Documents/LocalLibrary/` commits and `local_book_files`
+/// reconciliation. Activation, foregrounding, and imports serialize through
+/// this actor so a file and its GRDB mapping are never observed half-written.
 actor LocalLibraryReconciler {
   static let shared = LocalLibraryReconciler()
 
   private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf"]
 
   private let logger = AppLogger(.offline)
+  private let launchDate = Date()
   private var inFlightTask: Task<Void, Never>?
+  private var scanGeneration = 0
   private var hasCompletedInitialScan = false
   private var attemptedFingerprints = Set<String>()
 
   private init() {}
 
-  /// Joins an in-flight reconcile if one is running; otherwise starts one.
+  /// Joins an in-flight reconcile if one is running. A `force` caller that
+  /// joined a run started before its request schedules one fresh follow-up scan.
   func reconcileIfNeeded(force: Bool = false) async {
+    let requestedGeneration = scanGeneration
     if let inFlightTask {
       await inFlightTask.value
-      return
+      if !force || scanGeneration > requestedGeneration {
+        return
+      }
     }
     if !force, hasCompletedInitialScan {
       return
     }
-    if force {
-      attemptedFingerprints.removeAll()
-    }
 
+    scanGeneration += 1
     let task = Task {
       await performReconcile()
     }
@@ -41,33 +45,71 @@ actor LocalLibraryReconciler {
     inFlightTask = nil
   }
 
+  /// Atomically moves a staged import into `LocalLibrary/` and writes its GRDB
+  /// rows inside the same `DatabaseOperator` transaction.
+  func commitImport(_ prepared: LocalBookImportWorker.PreparedImport) async throws -> Book? {
+    _ = try await LocalInstanceService.ensureLocalInstance()
+    let database = try await DatabaseOperator.database()
+    let instanceId = LocalInstance.instanceId
+    let libraryId = LocalInstance.defaultLibraryId
+    let root = BookStorageLayout.localLibraryDirectoryURL()
+
+    if let existing = await database.fetchLocalBookFileByFullHash(
+      instanceId: instanceId, fullHash: prepared.fullHash),
+      FileManager.default.fileExists(atPath: root.appendingPathComponent(existing.relativePath).path)
+    {
+      try? FileManager.default.removeItem(at: prepared.stagingURL)
+      return nil
+    }
+
+    let existingPaths = Set(
+      try await database.fetchLocalBookFiles(
+        instanceId: instanceId, libraryId: libraryId
+      )
+      .map(\.relativePath)
+    )
+    let destination = LocalBookImportWorker.availableDestinationURL(
+      in: root,
+      originalFileName: prepared.sourceFileName,
+      fallbackStem: prepared.bookId,
+      ext: prepared.stagingURL.pathExtension,
+      reservedPaths: existingPaths
+    )
+
+    do {
+      return try await LocalCatalogWriter.upsertOneshot(
+        bookId: prepared.bookId,
+        fileName: prepared.sourceFileName,
+        fileSize: prepared.fileSize,
+        fileMtime: prepared.fileMtime,
+        relativePath: destination.lastPathComponent,
+        partialHash: prepared.partialHash,
+        fullHash: prepared.fullHash,
+        metadata: prepared.metadata,
+        stagingURL: prepared.stagingURL,
+        destination: destination
+      )
+    } catch {
+      try? FileManager.default.removeItem(at: prepared.stagingURL)
+      throw error
+    }
+  }
+
   private func performReconcile() async {
+    do {
+      _ = try await LocalInstanceService.ensureLocalInstance()
+    } catch {
+      logger.error("⏭️ Skipping local reconcile; instance unavailable: \(error.diagnosticDescription)")
+      return
+    }
+
     let instanceId = LocalInstance.instanceId
     let libraryId = LocalInstance.defaultLibraryId
     let root = BookStorageLayout.localLibraryDirectoryURL()
     let fileManager = FileManager.default
 
-    var isDirectory: ObjCBool = false
-    let directoryExists = fileManager.fileExists(atPath: root.path, isDirectory: &isDirectory)
-    let directoryContents: [URL]
-    if directoryExists {
-      // An unreadable directory (e.g. before first device unlock) is never an
-      // empty library: abort without pruning any catalog rows.
-      do {
-        directoryContents = try fileManager.contentsOfDirectory(
-          at: root,
-          includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
-          options: [.skipsHiddenFiles]
-        )
-      } catch {
-        logger.error("⏭️ Skipping local reconcile; directory unreadable: \(error.diagnosticDescription)")
-        return
-      }
-    } else {
-      // The user deleted the whole LocalLibrary folder in Files: prune stale rows.
-      directoryContents = []
-    }
-
+    // Read mappings before listing the directory so a file committed in between
+    // is present in `diskPaths` rather than mistaken for a missing original.
     let database: DatabaseOperator
     let existingFiles: [LocalBookFile]
     do {
@@ -79,8 +121,40 @@ actor LocalLibraryReconciler {
       return
     }
 
+    var isDirectory: ObjCBool = false
+    let directoryExists = fileManager.fileExists(atPath: root.path, isDirectory: &isDirectory)
+    let directoryContents: [URL]
+    if directoryExists {
+      // An unreadable directory (e.g. before first device unlock) is never an
+      // empty library: abort without pruning any catalog rows.
+      do {
+        directoryContents = try fileManager.contentsOfDirectory(
+          at: root,
+          includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
+          options: []
+        )
+      } catch {
+        logger.error("⏭️ Skipping local reconcile; directory unreadable: \(error.diagnosticDescription)")
+        return
+      }
+    } else {
+      // The user deleted the whole LocalLibrary folder in Files: prune stale rows.
+      directoryContents = []
+    }
+
+    // Clean up staging files orphaned by a previous launch's interruption.
+    for url in directoryContents
+    where url.lastPathComponent.hasSuffix("-staging.\(url.pathExtension)") && url.lastPathComponent.hasPrefix(".") {
+      let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+      if let mtime, mtime < launchDate {
+        try? fileManager.removeItem(at: url)
+      }
+    }
+
     let diskFiles = directoryContents.filter { url in
-      guard Self.supportedExtensions.contains(url.pathExtension.lowercased()) else { return false }
+      guard !url.lastPathComponent.hasPrefix("."),
+        Self.supportedExtensions.contains(url.pathExtension.lowercased())
+      else { return false }
       let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
       return values?.isRegularFile == true && (values?.fileSize ?? 0) > 0
     }
@@ -168,11 +242,12 @@ actor LocalLibraryReconciler {
       logger.warning("⏭️ Skipping local prune pass because some files could not be read")
     } else {
       for mapping in missingMappings {
+        let originalURL = root.appendingPathComponent(mapping.relativePath)
+        guard !fileManager.fileExists(atPath: originalURL.path) else { continue }
         do {
           guard try await database.deleteLocalBook(instanceId: instanceId, bookId: mapping.bookId) != nil else {
             continue
           }
-          let originalURL = root.appendingPathComponent(mapping.relativePath)
           try? fileManager.removeItem(at: originalURL)
           let derivedDirectory = BookStorageLayout.bookDirectoryURL(
             instanceId: instanceId, bookId: mapping.bookId)

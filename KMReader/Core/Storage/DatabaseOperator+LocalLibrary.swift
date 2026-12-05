@@ -29,14 +29,6 @@ extension DatabaseOperator {
     }
   }
 
-  func fetchLocalBookFileByPath(instanceId: String, relativePath: String) throws -> LocalBookFile? {
-    try read { db in
-      try LocalBookFile
-        .filter(Column("instance_id") == instanceId && Column("relative_path") == relativePath)
-        .fetchOne(db)
-    }
-  }
-
   func fetchLocalBookFileByFullHash(instanceId: String, fullHash: String) -> LocalBookFile? {
     guard !fullHash.isEmpty else { return nil }
     return try? read { db in
@@ -79,20 +71,40 @@ extension DatabaseOperator {
     }
   }
 
+  /// Saves a local book and its catalog rows. When `stagingURL` and
+  /// `destination` are provided, the staged file is moved into place inside
+  /// the same write transaction so a committed mapping never points at a
+  /// missing file (and a failed write rolls the move back).
   func saveLocalBook(
     book: KomgaBook,
     series: KomgaSeries,
-    file: LocalBookFile
+    file: LocalBookFile,
+    stagingURL: URL? = nil,
+    destination: URL? = nil
   ) throws {
     try write { db in
-      var series = series
-      var book = book
-      var file = file
-      try series.save(db)
-      try book.save(db)
-      try file.save(db)
-      _ = try refreshLocalLibraryMetrics(
-        db: db, instanceId: file.instanceId, libraryId: file.libraryId)
+      if let stagingURL, let destination {
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+          throw AppErrorType.operationFailed(
+            message: "Destination already exists: \(destination.lastPathComponent)")
+        }
+        try FileManager.default.moveItem(at: stagingURL, to: destination)
+      }
+      do {
+        var series = series
+        var book = book
+        var file = file
+        try series.save(db)
+        try book.save(db)
+        try file.save(db)
+        _ = try refreshLocalLibraryMetrics(
+          db: db, instanceId: file.instanceId, libraryId: file.libraryId)
+      } catch {
+        if let stagingURL, let destination {
+          try? FileManager.default.moveItem(at: destination, to: stagingURL)
+        }
+        throw error
+      }
     }
   }
 
