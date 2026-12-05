@@ -222,6 +222,37 @@ nonisolated extension KomgaReadList: FetchableRecord, MutablePersistableRecord {
   }
 }
 
+nonisolated extension LocalSource: FetchableRecord, MutablePersistableRecord {
+  nonisolated static let databaseTableName = "local_sources"
+
+  enum CodingKeys: String, CodingKey {
+    case instanceId = "instance_id"
+    case libraryId = "library_id"
+    case kind
+    case bookmarkData = "bookmark_data"
+    case displayPath = "display_path"
+    case lastScannedAt = "last_scanned_at"
+    case createdAt = "created_at"
+  }
+}
+
+nonisolated extension LocalBookFile: FetchableRecord, MutablePersistableRecord {
+  nonisolated static let databaseTableName = "local_book_files"
+
+  enum CodingKeys: String, CodingKey {
+    case instanceId = "instance_id"
+    case bookId = "book_id"
+    case libraryId = "library_id"
+    case sourceLibraryId = "source_library_id"
+    case relativePath = "relative_path"
+    case fileSize = "file_size"
+    case fileMtime = "file_mtime"
+    case partialHash = "partial_hash"
+    case fullHash = "full_hash"
+    case seriesOverride = "series_override"
+  }
+}
+
 nonisolated extension CustomFont: FetchableRecord, MutablePersistableRecord {
   nonisolated static let databaseTableName = "custom_fonts"
 

@@ -167,13 +167,19 @@ actor ThumbnailCache {
         try FileManager.default.createDirectory(at: typeDir, withIntermediateDirectories: true)
       }
 
-      let path: String
-      if case .page = type, let pageNum = page {
-        path = "/api/v1/books/\(id)/pages/\(pageNum)/thumbnail"
+      let data: Data
+      if AppConfig.current.isLocal {
+        data = try await LocalCoverLoader.generateCoverData(id: id, type: type, page: page)
       } else {
-        path = "/api/v1/\(type.pathSegment)/\(id)/thumbnail"
+        let path: String
+        if case .page = type, let pageNum = page {
+          path = "/api/v1/books/\(id)/pages/\(pageNum)/thumbnail"
+        } else {
+          path = "/api/v1/\(type.pathSegment)/\(id)/thumbnail"
+        }
+        let (remoteData, _, _) = try await APIClient.shared.requestData(path: path)
+        data = remoteData
       }
-      let (data, _, _) = try await APIClient.shared.requestData(path: path)
       let oldFileSize: Int64?
       if FileManager.default.fileExists(atPath: fileURL.path),
         let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
@@ -510,12 +516,19 @@ actor ThumbnailCache {
   ) async -> URL? {
     let cacheNamespaceId = Self.currentCacheNamespaceId()
 
-    // Check if book is downloaded offline
-    guard await OfflineManager.shared.isBookDownloaded(bookId: bookId) else {
+    // Check if book is readable on device (downloaded or local)
+    guard
+      await BookContentStore.shared.isLocallyReadable(
+        instanceId: AppConfig.current.instanceId, bookId: bookId)
+    else {
       return nil
     }
 
     let instanceId = AppConfig.current.instanceId
+
+    // Local covers (books and pages) go through the main fetch path, which
+    // joins in-flight loads per key and renders via `LocalCoverLoader`.
+    guard instanceId != LocalInstance.instanceId else { return nil }
 
     // Try common image extensions
     let extensions = ["jpg", "jpeg", "png", "webp", "avif", "gif"]
@@ -541,6 +554,22 @@ actor ThumbnailCache {
       return nil
     }
 
+    return await writeOfflineThumbnail(
+      thumbnailData,
+      to: thumbnailURL,
+      bookId: bookId,
+      pageNumber: pageNumber,
+      cacheNamespaceId: cacheNamespaceId
+    )
+  }
+
+  private func writeOfflineThumbnail(
+    _ thumbnailData: Data,
+    to thumbnailURL: URL,
+    bookId: String,
+    pageNumber: Int,
+    cacheNamespaceId: String
+  ) async -> URL? {
     // Ensure directory exists
     let typeDir = thumbnailURL.deletingLastPathComponent()
     if !fileManager.fileExists(atPath: typeDir.path) {

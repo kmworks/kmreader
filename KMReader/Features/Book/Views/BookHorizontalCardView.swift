@@ -18,6 +18,7 @@ struct BookHorizontalCardView: View {
   @AppStorage("thumbnailBlurUnreadCovers") private var thumbnailBlurUnreadCovers: Bool = false
   @State private var showReadListPicker = false
   @State private var showEditSheet = false
+  @State private var showDeleteLocalConfirmation = false
 
   private var coverBlurRadius: CGFloat {
     thumbnailBlurUnreadCovers && item.isUnread ? CoverBlurStyle.unreadRadius : 0
@@ -38,6 +39,9 @@ struct BookHorizontalCardView: View {
         #endif
       },
       onDeleteRequested: onDeleteRequested,
+      onDeleteLocalRequested: {
+        showDeleteLocalConfirmation = true
+      },
       onEditRequested: {
         showEditSheet = true
       },
@@ -100,6 +104,21 @@ struct BookHorizontalCardView: View {
     }
     .sheet(isPresented: $showEditSheet) {
       BookEditSheet(book: item.book)
+    }
+    .alert(String(localized: "Delete from Device"), isPresented: $showDeleteLocalConfirmation) {
+      Button(String(localized: "Cancel"), role: .cancel) {}
+      Button(String(localized: "Delete"), role: .destructive) {
+        Task {
+          do {
+            try await LocalBookOrganizer.deleteBook(bookId: item.bookId)
+            onMutationCompleted?()
+          } catch {
+            ErrorManager.shared.alert(error: error)
+          }
+        }
+      }
+    } message: {
+      Text(String(localized: "This will delete the book file and its reading progress from this device."))
     }
   }
 

@@ -42,7 +42,7 @@ private struct DeepLinkRoutingModifier<Selection: Equatable>: ViewModifier {
         selection = search
       }
     case .downloads:
-      selection = downloads
+      selection = AppConfig.current.isLocal ? home : downloads
     }
   }
 

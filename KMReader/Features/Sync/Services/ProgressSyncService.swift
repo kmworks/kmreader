@@ -22,6 +22,7 @@ actor ProgressSyncService {
   /// the server state as converged once this returns and safely pull after.
   func syncPendingProgress(instanceId: String, showsNotifications: Bool = true) async {
     guard !Task.isCancelled, AppConfig.current.instanceId == instanceId else { return }
+    guard instanceId != LocalInstance.instanceId else { return }
     logger.debug("🚀 Starting pending progress sync for instance \(instanceId)")
 
     if isSyncing {

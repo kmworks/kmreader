@@ -1,0 +1,241 @@
+//
+// LocalCoverLoader.swift
+//
+//
+
+import Foundation
+import GRDB
+import ImageIO
+import PDFKit
+import UniformTypeIdentifiers
+
+/// Generates cover thumbnail JPEG data for local-instance books without a server.
+nonisolated enum LocalCoverLoader {
+  private static let maxCoverDimension: CGFloat = 300
+
+  /// Actor-isolated PDF document cache so jump-sheet thumbnails don't reopen
+  /// large PDFs on every page while keeping `PDFDocument` off shared state.
+  /// Keyed by path + size + mtime so replacing a file at the same path never
+  /// serves a stale document.
+  private actor PDFDocumentCache {
+    private struct Key: Hashable {
+      let path: String
+      let fileSize: Int64
+      let modificationTime: TimeInterval
+    }
+
+    static let shared = PDFDocumentCache()
+    private var documents: [Key: PDFDocument] = [:]
+
+    func pageImage(at url: URL, pageIndex: Int, maxDimension: CGFloat) -> CGImage? {
+      let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+      let key = Key(
+        path: url.path,
+        fileSize: (attributes?[.size] as? NSNumber)?.int64Value ?? 0,
+        modificationTime: (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+      )
+      let document: PDFDocument?
+      if let cached = documents[key] {
+        document = cached
+      } else {
+        document = PDFDocument(url: url)
+        if let document {
+          if documents.count >= 4 {
+            documents.removeAll(keepingCapacity: true)
+          }
+          documents[key] = document
+        }
+      }
+      guard let document,
+        pageIndex >= 0, pageIndex < document.pageCount,
+        let page = document.page(at: pageIndex)
+      else { return nil }
+      return LocalCoverLoader.renderPageImage(page, maxDimension: maxDimension)
+    }
+
+    func evict(path: String) {
+      documents = documents.filter { $0.key.path != path }
+    }
+  }
+
+  static func evictCachedDocument(path: String) async {
+    await PDFDocumentCache.shared.evict(path: path)
+  }
+
+  @concurrent
+  static func generateCoverData(
+    id: String,
+    type: ThumbnailType,
+    page: Int?
+  ) async throws -> Data {
+    let instanceId = LocalInstance.instanceId
+    guard let database = await DatabaseOperator.databaseIfConfigured() else {
+      throw APIError.noServer
+    }
+
+    switch type {
+    case .page:
+      guard let page else { throw AppErrorType.noRenderablePages }
+      return try await pageThumbnailData(
+        bookId: id, page: page, database: database)
+
+    case .book:
+      return try await bookCoverData(bookId: id, database: database)
+
+    case .series:
+      let books = try await database.read { db in
+        try KomgaBook
+          .filter(Column("instance_id") == instanceId && Column("series_id") == id)
+          .order(KomgaBook.Columns.metaNumberSort)
+          .limit(1)
+          .fetchAll(db)
+      }
+      guard let first = books.first else { throw AppErrorType.resourceNotFound(message: "No books") }
+      return try await bookCoverData(bookId: first.bookId, database: database)
+
+    case .collection, .readlist, .smartList:
+      throw AppErrorType.resourceNotFound(message: "No local cover available.")
+    }
+  }
+
+  @concurrent
+  private static func bookCoverData(
+    bookId: String,
+    database: DatabaseOperator
+  ) async throws -> Data {
+    let instanceId = LocalInstance.instanceId
+    guard
+      let record = try await database.read({ db in
+        try KomgaBook.fetchOne(
+          db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+      })
+    else {
+      throw AppErrorType.resourceNotFound(message: "Book not found.")
+    }
+
+    if record.mediaProfile == MediaProfile.pdf.rawValue,
+      let pdfURL = await BookContentStore.shared.pdfURL(instanceId: instanceId, bookId: bookId),
+      let pdfData = await renderPDFPage(at: pdfURL, pageIndex: 0)
+    {
+      return pdfData
+    }
+
+    guard let firstPage = record.pages?.first else {
+      throw AppErrorType.noRenderablePages
+    }
+    guard
+      let url = try await BookContentStore.shared.pageImageURL(
+        instanceId: instanceId, bookId: bookId, page: firstPage)
+    else {
+      throw AppErrorType.fileNotFound(path: firstPage.fileName)
+    }
+    return try downsampleJPEG(at: url)
+  }
+
+  @concurrent
+  private static func pageThumbnailData(
+    bookId: String,
+    page: Int,
+    database: DatabaseOperator
+  ) async throws -> Data {
+    let instanceId = LocalInstance.instanceId
+    let record = try await database.read { db in
+      try KomgaBook.fetchOne(
+        db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+    }
+    if record?.mediaProfile == MediaProfile.pdf.rawValue,
+      let pdfURL = await BookContentStore.shared.pdfURL(instanceId: instanceId, bookId: bookId),
+      let data = await renderPDFPage(at: pdfURL, pageIndex: page - 1)
+    {
+      return data
+    }
+
+    guard
+      let url = try await BookContentStore.shared.pageImageURL(
+        instanceId: instanceId, bookId: bookId, pageNumber: page, fileExtension: "jpg")
+    else {
+      throw AppErrorType.fileNotFound(path: "page-\(page)")
+    }
+    return try downsampleJPEG(at: url)
+  }
+
+  private static func renderPDFPage(at url: URL, pageIndex: Int) async -> Data? {
+    guard
+      let image = await PDFDocumentCache.shared.pageImage(
+        at: url, pageIndex: pageIndex, maxDimension: maxCoverDimension)
+    else { return nil }
+    return encodeJPEG(image)
+  }
+
+  fileprivate static func renderPageImage(_ page: PDFPage, maxDimension: CGFloat) -> CGImage? {
+    let bounds = LocalMetadataExtractor.pdfPageSize(page)
+    guard bounds.width > 0, bounds.height > 0 else { return nil }
+
+    let scale = min(maxDimension / bounds.width, maxDimension / bounds.height)
+    let width = Int(max(1, (bounds.width * scale).rounded()))
+    let height = Int(max(1, (bounds.height * scale).rounded()))
+
+    guard
+      let context = CGContext(
+        data: nil,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      )
+    else { return nil }
+
+    context.interpolationQuality = .high
+    context.setShouldAntialias(true)
+    context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    context.saveGState()
+    context.scaleBy(
+      x: CGFloat(width) / bounds.width,
+      y: CGFloat(height) / bounds.height
+    )
+    page.draw(with: .mediaBox, to: context)
+    context.restoreGState()
+    return context.makeImage()
+  }
+
+  private static func downsampleJPEG(at url: URL) throws -> Data {
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, options) else {
+      throw AppErrorType.dataCorrupted(message: "Unreadable cover image.")
+    }
+
+    let thumbnailOptions =
+      [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: maxCoverDimension,
+      ] as CFDictionary
+
+    guard
+      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions)
+    else {
+      throw AppErrorType.dataCorrupted(message: "Unable to decode cover image.")
+    }
+
+    guard let data = encodeJPEG(image) else {
+      throw AppErrorType.unknown(message: "Unable to encode cover image.")
+    }
+    return data
+  }
+
+  private static func encodeJPEG(_ image: CGImage) -> Data? {
+    let data = NSMutableData()
+    guard
+      let destination = CGImageDestinationCreateWithData(
+        data, UTType.jpeg.identifier as CFString, 1, nil)
+    else { return nil }
+    CGImageDestinationAddImage(
+      destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+    guard CGImageDestinationFinalize(destination) else { return nil }
+    return data as Data
+  }
+}

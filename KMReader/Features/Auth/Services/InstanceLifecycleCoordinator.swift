@@ -45,6 +45,17 @@ final class InstanceLifecycleCoordinator {
     // independent of the offline-gated, debounced network catch-up.
     await ReadListReadingService.shared.refreshSnapshot()
 
+    if AppConfig.current.isLocal {
+      do {
+        _ = try await LocalInstanceService.ensureLocalInstance()
+      } catch {
+        logger.error("Failed to prepare local instance: \(error.diagnosticDescription)")
+      }
+      Task {
+        await LocalLibraryReconciler.shared.reconcileIfNeeded()
+      }
+    }
+
     if authViewModel.bootstrapState == .requiresValidation {
       if AppConfig.current.isLocal {
         authViewModel.markSessionReady()
@@ -130,6 +141,11 @@ final class InstanceLifecycleCoordinator {
       guard AppConfig.isLoggedIn else { return }
       if let database = await DatabaseOperator.databaseIfConfigured() {
         await database.updateInstanceLastUsed(instanceId: AppConfig.current.instanceId)
+      }
+      if AppConfig.current.isLocal {
+        Task {
+          await LocalLibraryReconciler.shared.reconcileIfNeeded(force: true)
+        }
       }
       if AppConfig.capabilities.canSync, !AppConfig.offlinePaused {
         OfflineManager.shared.triggerSync(

@@ -12,6 +12,7 @@ struct BookContextMenu: View {
   var onReadBook: ((Bool) -> Void)?
   var onShowReadListPicker: (() -> Void)? = nil
   var onDeleteRequested: (() -> Void)? = nil
+  var onDeleteLocalRequested: (() -> Void)? = nil
   var onEditRequested: (() -> Void)? = nil
   var onMutationCompleted: (() -> Void)? = nil
   var showSeriesNavigation: Bool = true
@@ -23,11 +24,13 @@ struct BookContextMenu: View {
     Group {
       detailsSection
 
-      if !isOffline {
-        Button {
-          deferMenuActionPresentation { onShowReadListPicker?() }
-        } label: {
-          Label("Add to Read List", systemImage: ContentIcon.readList)
+      if !isOffline || current.isLocal {
+        if !current.isLocal {
+          Button {
+            deferMenuActionPresentation { onShowReadListPicker?() }
+          } label: {
+            Label("Add to Read List", systemImage: ContentIcon.readList)
+          }
         }
         if !book.isCompleted {
           Button {
@@ -45,7 +48,7 @@ struct BookContextMenu: View {
         }
         Divider()
 
-        if current.isAdmin {
+        if current.capabilities.canManageServer {
           Menu {
             Button {
               deferMenuActionPresentation { onEditRequested?() }
@@ -79,26 +82,40 @@ struct BookContextMenu: View {
         }
       }
 
-      Button {
-        Task {
-          let previousStatus = downloadStatus
-          await OfflineManager.shared.toggleDownload(
-            instanceId: current.instanceId, info: book.downloadInfo)
-          // Removal and cancellation carry their own undo toasts; a plain one would
-          // queue behind and report the outcome even when the user undoes.
-          switch previousStatus {
-          case .notDownloaded, .failed:
-            ErrorManager.shared.notify(message: previousStatus.toggledNotification)
-          case .downloaded, .pending:
-            break
+      if current.isLocal {
+        Button(role: .destructive) {
+          deferMenuActionPresentation {
+            if let onDeleteRequested {
+              onDeleteRequested()
+            } else {
+              onDeleteLocalRequested?()
+            }
           }
-          onMutationCompleted?()
+        } label: {
+          Label("Delete from Device", systemImage: AppIcon.delete)
         }
-      } label: {
-        Label(downloadStatus.menuLabel, systemImage: downloadStatus.menuIcon)
+      } else {
+        Button {
+          Task {
+            let previousStatus = downloadStatus
+            await OfflineManager.shared.toggleDownload(
+              instanceId: current.instanceId, info: book.downloadInfo)
+            // Removal and cancellation carry their own undo toasts; a plain one would
+            // queue behind and report the outcome even when the user undoes.
+            switch previousStatus {
+            case .notDownloaded, .failed:
+              ErrorManager.shared.notify(message: previousStatus.toggledNotification)
+            case .downloaded, .pending:
+              break
+            }
+            onMutationCompleted?()
+          }
+        } label: {
+          Label(downloadStatus.menuLabel, systemImage: downloadStatus.menuIcon)
+        }
       }
 
-      if !isOffline {
+      if !isOffline || current.isLocal {
         Divider()
         Button {
           refreshCover()
@@ -135,6 +152,11 @@ struct BookContextMenu: View {
   private func markAsRead(bookId: String) {
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markAsRead(bookId: bookId)
+          onMutationCompleted?()
+          return
+        }
         try await BookService.markAsRead(bookId: bookId)
         _ = try await SyncService.syncBookAndSeries(bookId: bookId, seriesId: book.seriesId)
         await ContentProjectionNotifier.postBookAndSeriesDidChange(
@@ -157,6 +179,11 @@ struct BookContextMenu: View {
   private func markAsUnread(bookId: String) {
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markAsUnread(bookId: bookId)
+          onMutationCompleted?()
+          return
+        }
         try await BookService.markAsUnread(bookId: bookId)
         _ = try await SyncService.syncBookAndSeries(bookId: bookId, seriesId: book.seriesId)
         await ContentProjectionNotifier.postBookAndSeriesDidChange(

@@ -64,6 +64,23 @@ nonisolated enum BookStorageLayout {
       .appendingPathComponent(bookId, isDirectory: true)
   }
 
+  /// Root of the server-less managed library in `Documents/LocalLibrary/`.
+  /// Unlike `OfflineBooks`, originals here are user-owned and stay included in
+  /// device backups. Never creates the directory.
+  static func localLibraryDirectoryURL() -> URL {
+    let documents =
+      FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+      ?? FileManager.default.temporaryDirectory
+    return documents.appendingPathComponent("LocalLibrary", isDirectory: true)
+  }
+
+  /// Creating write-path accessor for the managed local library root.
+  static func localLibraryDirectory() throws -> URL {
+    let url = localLibraryDirectoryURL()
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+  }
+
   /// Remove all offline downloads for a specific instance.
   static func removeOfflineData(for instanceId: String) {
     let url = offlineDirectoryURL(for: instanceId)

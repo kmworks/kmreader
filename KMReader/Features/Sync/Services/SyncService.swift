@@ -371,6 +371,7 @@ nonisolated enum SyncService {
 
   /// Batch sync multiple books and series concurrently with a single commit
   static func syncVisitedItems(bookIds: Set<String>, seriesIds: Set<String>) async {
+    guard !AppConfig.current.isLocal else { return }
     guard !bookIds.isEmpty || !seriesIds.isEmpty else { return }
 
     do {

@@ -47,7 +47,8 @@ struct OneshotDetailView: View {
   }
 
   private var shareURL: URL? {
-    KomgaWebLinkBuilder.oneshot(serverURL: current.serverURL, seriesId: seriesId)
+    guard !current.isLocal else { return nil }
+    return KomgaWebLinkBuilder.oneshot(serverURL: current.serverURL, seriesId: seriesId)
   }
 
   var body: some View {
@@ -114,7 +115,11 @@ struct OneshotDetailView: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This will permanently delete \(book?.metadata.title ?? "this oneshot") from Komga.")
+      if current.isLocal {
+        Text(String(localized: "This will delete the book file and its reading progress from this device."))
+      } else {
+        Text("This will permanently delete \(book?.metadata.title ?? "this oneshot") from Komga.")
+      }
     }
     .sheet(isPresented: $showCollectionPicker) {
       CollectionPickerSheet(
@@ -304,6 +309,11 @@ struct OneshotDetailView: View {
     guard let book = book else { return }
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markAsRead(bookId: book.id)
+          await refreshOneshotData()
+          return
+        }
         try await BookService.markAsRead(bookId: book.id)
         _ = try? await SyncService.syncBookAndSeries(bookId: book.id, seriesId: seriesId)
         await ContentProjectionNotifier.postBookAndSeriesDidChange(
@@ -327,6 +337,11 @@ struct OneshotDetailView: View {
     guard let book = book else { return }
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markAsUnread(bookId: book.id)
+          await refreshOneshotData()
+          return
+        }
         try await BookService.markAsUnread(bookId: book.id)
         _ = try? await SyncService.syncBookAndSeries(bookId: book.id, seriesId: seriesId)
         await ContentProjectionNotifier.postBookAndSeriesDidChange(
@@ -349,6 +364,12 @@ struct OneshotDetailView: View {
   private func deleteOneshot() {
     Task {
       do {
+        if current.isLocal {
+          guard let book else { return }
+          try await LocalBookOrganizer.deleteBook(bookId: book.id)
+          dismiss()
+          return
+        }
         if let series = seriesItem?.series {
           try await SeriesDeletionService.deleteSeries(series, instanceId: current.instanceId)
         } else {
@@ -434,7 +455,7 @@ struct OneshotDetailView: View {
         }
       #endif
 
-      if current.isAdmin {
+      if current.capabilities.canManageServer {
         Button {
           deferMenuActionPresentation { showEditSheet = true }
         } label: {
@@ -470,30 +491,32 @@ struct OneshotDetailView: View {
         #endif
       }
 
-      Divider()
+      if !current.isLocal {
+        Divider()
 
-      Button {
-        #if os(macOS)
-          // Present in a standalone window: a view-attached sheet triggered
-          // from an NSMenu action can wedge the app on macOS 15.
-          PickerWindowOpener.shared.open(.collection(seriesId: seriesId))
-        #else
-          deferMenuActionPresentation { showCollectionPicker = true }
-        #endif
-      } label: {
-        Label("Add to Collection", systemImage: ContentIcon.collection)
-      }
+        Button {
+          #if os(macOS)
+            // Present in a standalone window: a view-attached sheet triggered
+            // from an NSMenu action can wedge the app on macOS 15.
+            PickerWindowOpener.shared.open(.collection(seriesId: seriesId))
+          #else
+            deferMenuActionPresentation { showCollectionPicker = true }
+          #endif
+        } label: {
+          Label("Add to Collection", systemImage: ContentIcon.collection)
+        }
 
-      Button {
-        #if os(macOS)
-          if let book {
-            PickerWindowOpener.shared.open(.readList(bookId: book.id))
-          }
-        #else
-          deferMenuActionPresentation { showReadListPicker = true }
-        #endif
-      } label: {
-        Label("Add to Read List", systemImage: ContentIcon.readList)
+        Button {
+          #if os(macOS)
+            if let book {
+              PickerWindowOpener.shared.open(.readList(bookId: book.id))
+            }
+          #else
+            deferMenuActionPresentation { showReadListPicker = true }
+          #endif
+        } label: {
+          Label("Add to Read List", systemImage: ContentIcon.readList)
+        }
       }
 
       Divider()
@@ -518,11 +541,19 @@ struct OneshotDetailView: View {
 
       Divider()
 
-      if current.isAdmin {
+      if current.capabilities.canManageServer {
         Button(role: .destructive) {
           deferMenuActionPresentation { showDeleteConfirmation = true }
         } label: {
           Label("Delete Oneshot", systemImage: AppIcon.delete)
+        }
+      }
+
+      if current.isLocal {
+        Button(role: .destructive) {
+          deferMenuActionPresentation { showDeleteConfirmation = true }
+        } label: {
+          Label("Delete from Device", systemImage: AppIcon.delete)
         }
       }
 

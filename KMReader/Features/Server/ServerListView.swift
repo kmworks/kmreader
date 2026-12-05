@@ -31,6 +31,7 @@ struct ServerListView: View {
   @State private var showLogoutAlert = false
   @State private var protectedServerCount = 0
   @State private var isAuthenticatingProtectedServers = false
+  @State private var isEnteringLocalLibrary = false
 
   private var isDeleteAlertPresented: Binding<Bool> {
     Binding(
@@ -54,7 +55,8 @@ struct ServerListView: View {
   }
 
   private var visibleInstances: [ServerDisplayItem] {
-    canShowProtectedServers ? allInstances : allInstances.filter { !$0.protected }
+    let komgaInstances = allInstances.filter { $0.id != LocalInstance.id }
+    return canShowProtectedServers ? komgaInstances : komgaInstances.filter { !$0.protected }
   }
 
   var body: some View {
@@ -125,6 +127,39 @@ struct ServerListView: View {
         }
       }
       .listRowBackground(Color.clear)
+
+      #if os(iOS) || os(macOS)
+        Section {
+          Button {
+            enterLocalLibrary()
+          } label: {
+            HStack(spacing: 12) {
+              Image(systemName: ContentIcon.library)
+                .font(.title2)
+                .foregroundStyle(.secondary)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(String(localized: "On My Device"))
+                  .font(.body.weight(.medium))
+                  .foregroundStyle(.primary)
+                Text(String(localized: "Read books stored on this device without a server."))
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+              Spacer()
+              if isEnteringLocalLibrary {
+                ProgressView()
+              } else if current.isLocal {
+                Label(String(localized: "Active"), systemImage: AppIcon.active)
+                  .font(.caption)
+                  .foregroundStyle(.green)
+              }
+            }
+            .contentShape(Rectangle())
+          }
+          .adaptiveButtonStyle(.plain)
+          .disabled(isEnteringLocalLibrary)
+        }
+      #endif
 
       if !visibleInstances.isEmpty {
         Section {
@@ -285,6 +320,15 @@ struct ServerListView: View {
 
   private func isSwitching(_ instance: ServerDisplayItem) -> Bool {
     authViewModel.isSwitching && authViewModel.switchingInstanceId == instance.instanceId
+  }
+
+  private func enterLocalLibrary() {
+    guard !current.isLocal else { return }
+    isEnteringLocalLibrary = true
+    Task {
+      defer { isEnteringLocalLibrary = false }
+      _ = await LocalInstanceService.enterLocalLibrary(authViewModel: authViewModel)
+    }
   }
 
   private func switchTo(_ instance: ServerDisplayItem) {

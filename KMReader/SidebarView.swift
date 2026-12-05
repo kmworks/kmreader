@@ -116,8 +116,10 @@ struct SidebarView: View {
       NavigationLink(value: NavDestination.home) {
         Label(TabItem.home.title, systemImage: "house")
       }
-      NavigationLink(value: NavDestination.offline) {
-        Label(TabItem.offline.title, systemImage: TabItem.offline.icon)
+      if !current.isLocal {
+        NavigationLink(value: NavDestination.offline) {
+          Label(TabItem.offline.title, systemImage: TabItem.offline.icon)
+        }
       }
       NavigationLink(value: NavDestination.server) {
         Label(TabItem.server.title, systemImage: TabItem.server.icon)

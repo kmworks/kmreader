@@ -175,6 +175,59 @@ nonisolated enum LocalDatabase {
       }
     }
 
+    migrator.registerMigration("00017_add_local_mode") { db in
+      try db.create(table: "local_sources") { table in
+        table.column("instance_id", .text).notNull()
+        table.column("library_id", .text).notNull()
+        table.column("kind", .text).notNull()
+        table.column("bookmark_data", .blob)
+        table.column("display_path", .text)
+        table.column("last_scanned_at", .datetime)
+        table.column("created_at", .datetime).notNull()
+        table.primaryKey(["instance_id", "library_id"])
+      }
+
+      try db.create(table: "local_book_files") { table in
+        table.column("instance_id", .text).notNull()
+        table.column("book_id", .text).notNull()
+        table.column("library_id", .text).notNull()
+        table.column("source_library_id", .text)
+        table.column("relative_path", .text).notNull()
+        table.column("file_size", .integer).notNull()
+        table.column("file_mtime", .datetime)
+        table.column("partial_hash", .text)
+        table.column("series_override", .text)
+        table.primaryKey(["instance_id", "book_id"])
+      }
+      try db.create(
+        index: "idx_local_book_files_library",
+        on: "local_book_files",
+        columns: ["instance_id", "library_id"]
+      )
+      try db.create(
+        index: "idx_local_book_files_hash",
+        on: "local_book_files",
+        columns: ["instance_id", "partial_hash"]
+      )
+    }
+
+    migrator.registerMigration("00018_add_local_book_full_hash") { db in
+      try db.alter(table: "local_book_files") { table in
+        table.add(column: "full_hash", .text)
+      }
+      try db.create(
+        index: "idx_local_book_files_full_hash",
+        on: "local_book_files",
+        columns: ["instance_id", "full_hash"]
+      )
+      try db.create(
+        index: "idx_local_book_files_unique_path",
+        on: "local_book_files",
+        columns: ["instance_id", "relative_path"],
+        unique: true
+      )
+    }
+
     try migrator.migrate(writer)
   }
 

@@ -6,9 +6,9 @@
 import SwiftUI
 
 /// The dashboard's empty-library guidance, shown once the library list has
-/// loaded empty while online. Reads the scope store itself so the
-/// refreshable-carrying `DashboardView` body never observes state its refresh
-/// mutates (a carrier re-render cancels the in-flight refresh action).
+/// loaded empty while online (or in local mode before any books are imported).
+/// Reads the scope store itself so the refreshable-carrying `DashboardView`
+/// body never observes state its refresh mutates.
 struct DashboardEmptyLibraryGuidanceView: View {
   let scopeStore: LibraryScopeStore
   let onCreateLibrary: () -> Void
@@ -17,7 +17,18 @@ struct DashboardEmptyLibraryGuidanceView: View {
   @AppStorage("isOffline") private var isOffline: Bool = false
 
   var body: some View {
-    if scopeStore.hasLoaded && scopeStore.libraries.isEmpty && !isOffline {
+    if current.isLocal {
+      if scopeStore.hasLoaded && scopeStore.libraries.allSatisfy({ ($0.booksCount ?? 0) == 0 }) {
+        ContentUnavailableView {
+          Label(String(localized: "No Books Yet"), systemImage: ContentIcon.book)
+        } description: {
+          Text(String(localized: "Import CBZ, CBR, or PDF files from Files to start reading."))
+        } actions: {
+          LocalLibraryImportButton(showsTitle: true)
+            .adaptiveButtonStyle(.borderedProminent)
+        }
+      }
+    } else if scopeStore.hasLoaded && scopeStore.libraries.isEmpty && !isOffline {
       DashboardEmptyLibraryView(isAdmin: current.isAdmin, onCreateLibrary: onCreateLibrary)
     }
   }

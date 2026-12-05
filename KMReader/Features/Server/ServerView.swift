@@ -21,8 +21,8 @@ struct ServerView: View {
         if current.capabilities.canManageServer {
           managementSection
         }
-        accountSection
         if !current.isLocal {
+          accountSection
           Button {
             if isOffline {
               Task {

@@ -485,6 +485,20 @@ actor ReaderProgressDispatchService {
     _ update: PageUpdate,
     isFlush: Bool
   ) async -> ProgressUpdateResult {
+    if AppConfig.current.isLocal {
+      do {
+        let database = try await DatabaseOperator.database()
+        await database.updateReadingProgress(
+          bookId: update.bookId, page: update.page, completed: update.completed)
+        return .serverUpdated
+      } catch {
+        logger.error(
+          "❌ [Progress/Page] Local update failed: book=\(update.bookId), version=\(update.version), page=\(update.page), error=\(error.localizedDescription)"
+        )
+        return .failed
+      }
+    }
+
     if AppConfig.isOffline {
       do {
         try await Self.performPageProgressOfflineUpdate(update)

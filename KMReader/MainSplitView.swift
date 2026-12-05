@@ -58,6 +58,11 @@ import SwiftUI
         downloads: .offline,
         search: .browseSearch
       )
+      .onChange(of: current.isLocal) { _, isLocal in
+        if isLocal && nav == .offline {
+          nav = .home
+        }
+      }
       .onChange(of: dashboard.libraryIds) { _, pinnedIds in
         // The Pinned row only exists while pins do; an emptied pinned set is
         // the full set, which the All row already represents.
