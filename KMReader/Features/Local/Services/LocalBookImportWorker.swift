@@ -53,17 +53,24 @@ nonisolated enum LocalBookImportWorker {
     let root = try BookStorageLayout.localLibraryDirectory()
     let instanceId = LocalInstance.instanceId
 
-    // Cheap head/tail fingerprint pre-check avoids both reading and writing
-    // full multi-hundred-MB duplicates; the exact full hash runs on the copy.
+    // Cheap head/tail fingerprint pre-check avoids reading full multi-hundred-MB
+    // files in the common (new-file) case; a partial match is confirmed with the
+    // full SHA-256 so distinct files sharing head/tail bytes are never skipped.
     let (sourceSize, sourcePartialHash) = try await partialHash(for: url)
-    if let existing = await database.fetchLocalBookFileByPartialHash(
+    if let candidate = await database.fetchLocalBookFileByPartialHash(
       instanceId: instanceId,
       partialHash: sourcePartialHash,
       fileSize: sourceSize
     ),
-      FileManager.default.fileExists(atPath: root.appendingPathComponent(existing.relativePath).path)
+      FileManager.default.fileExists(atPath: root.appendingPathComponent(candidate.relativePath).path)
     {
-      return .duplicate
+      let sourceHashes = try await hashes(for: url)
+      if let existing = await database.fetchLocalBookFileByFullHash(
+        instanceId: instanceId, fullHash: sourceHashes.full),
+        FileManager.default.fileExists(atPath: root.appendingPathComponent(existing.relativePath).path)
+      {
+        return .duplicate
+      }
     }
 
     // Stage as a hidden dot-file keeping the real extension so PDFKit/archive

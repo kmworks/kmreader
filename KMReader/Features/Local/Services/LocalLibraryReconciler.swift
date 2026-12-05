@@ -33,6 +33,9 @@ actor LocalLibraryReconciler {
         if inFlightTask == task {
           inFlightTask = nil
         }
+        // If the joined scan bailed out early (`hasCompletedInitialScan` still
+        // false), non-forced waiters intentionally retry once rather than
+        // leaving the library unreconciled until the next foreground.
         continue
       }
       if !force, hasCompletedInitialScan {
