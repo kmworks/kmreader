@@ -139,7 +139,7 @@ struct ReaderContentService {
     }
 
     if resolvedPages.contains(where: { !$0.hasValidDimensions }) {
-      resolvedPages = await OfflineManager.shared.fillMissingPageDimensions(
+      resolvedPages = await BookContentStore.shared.fillMissingPageDimensions(
         instanceId: AppConfig.current.instanceId,
         bookId: book.id,
         pages: resolvedPages

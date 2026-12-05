@@ -30,6 +30,7 @@ class DownloadProgressTracker {
   @ObservationIgnored private var lastProgressUpdate: [String: Date] = [:]
   @ObservationIgnored private let progressUpdateInterval: TimeInterval = 0.2
   @ObservationIgnored private let progressUpdateDelta = 0.002
+  @ObservationIgnored private var progressContinuations: [String: [UUID: AsyncStream<Double>.Continuation]] = [:]
 
   /// Whether a download is currently active
   var isDownloading: Bool {
@@ -81,6 +82,50 @@ class DownloadProgressTracker {
 
     lastProgressUpdate[bookId] = now
     progress[bookId] = clampedValue
+    if let continuations = progressContinuations[bookId] {
+      for (_, continuation) in continuations {
+        continuation.yield(clampedValue)
+      }
+      if clampedValue == 1.0 {
+        finishProgressStream(for: bookId)
+      }
+    }
+  }
+
+  /// Emits the current progress immediately (if any), then throttled updates,
+  /// finishing when the download reaches 1.0 or its progress is cleared.
+  func progressStream(for bookId: String) -> AsyncStream<Double> {
+    let id = UUID()
+    let current = progress[bookId]
+    return AsyncStream { continuation in
+      if let current {
+        continuation.yield(current)
+        if current == 1.0 {
+          continuation.finish()
+          return
+        }
+      }
+      progressContinuations[bookId, default: [:]][id] = continuation
+      continuation.onTermination = { [weak self] _ in
+        Task { @MainActor [weak self] in
+          self?.removeProgressContinuation(bookId: bookId, id: id)
+        }
+      }
+    }
+  }
+
+  private func removeProgressContinuation(bookId: String, id: UUID) {
+    progressContinuations[bookId]?.removeValue(forKey: id)
+    if progressContinuations[bookId]?.isEmpty == true {
+      progressContinuations.removeValue(forKey: bookId)
+    }
+  }
+
+  private func finishProgressStream(for bookId: String) {
+    guard let continuations = progressContinuations.removeValue(forKey: bookId) else { return }
+    for (_, continuation) in continuations {
+      continuation.finish()
+    }
   }
 
   func updateProgress(bookId: String, receivedBytes: Int64, expectedBytes: Int64?) {
@@ -91,6 +136,7 @@ class DownloadProgressTracker {
   func clearProgress(bookId: String) {
     progress.removeValue(forKey: bookId)
     lastProgressUpdate.removeValue(forKey: bookId)
+    finishProgressStream(for: bookId)
   }
 
   func startDownload(bookName: String) {

@@ -937,64 +937,42 @@ class ReaderViewModel {
       clearLoadingProgress()
     }
 
-    switch status {
-    case .notDownloaded, .failed, .pending:
-      await OfflineManager.shared.downloadForReading(
-        instanceId: AppConfig.current.instanceId,
-        info: downloadInfo
-      )
-      updateNextBookOfflineState(.downloading(bookId: book.id, progress: nil))
-    case .downloaded:
+    updateNextBookOfflineState(.downloading(bookId: book.id, progress: nil))
+
+    let progressTask = Task { [weak self] in
+      let stream = DownloadProgressTracker.shared.progressStream(for: book.id)
+      for await progress in stream {
+        guard !Task.isCancelled, let self else { return }
+        self.updateNextBookOfflineState(.downloading(bookId: book.id, progress: progress))
+        guard updatesLoadingState else { continue }
+        if progress >= 1 {
+          self.updateLoadingProgress(ReaderLoadingProgress.complete)
+          let status = self.offlinePostDownloadStatus(for: downloadInfo.kind)
+          self.updateLoadingTitle(status.title)
+          self.updateLoadingDetail(status.detail)
+        } else if progress > 0 {
+          self.updateLoadingProgress(progress)
+          self.updateLoadingTitle(String(localized: "Downloading book..."))
+          self.updateLoadingDetail(String(localized: "Downloading book content"))
+        } else {
+          self.clearLoadingProgress()
+          self.updateLoadingTitle(String(localized: "Downloading book..."))
+          self.updateLoadingDetail(String(localized: "Waiting for offline download to start"))
+        }
+      }
+    }
+    defer { progressTask.cancel() }
+
+    try await OfflineManager.shared.ensureReadableForReading(
+      instanceId: AppConfig.current.instanceId,
+      info: downloadInfo
+    )
+
+    if updatesLoadingState {
       updateLoadingProgress(ReaderLoadingProgress.complete)
       updateLoadingDetail(String(localized: "Using downloaded book files"))
-      return
-    }
-
-    while true {
-      if AppConfig.isOffline {
-        throw AppErrorType.networkUnavailable
-      }
-
-      let currentStatus = await OfflineManager.shared.getDownloadStatus(bookId: book.id)
-      switch currentStatus {
-      case .downloaded:
-        if updatesLoadingState {
-          updateLoadingProgress(ReaderLoadingProgress.complete)
-          updateLoadingDetail(String(localized: "Using downloaded book files"))
-        } else {
-          updateNextBookOfflineState(.ready(bookId: book.id))
-        }
-        return
-      case .failed(let error):
-        throw AppErrorType.operationFailed(message: error)
-      case .notDownloaded:
-        throw AppErrorType.operationFailed(
-          message: String(localized: "Download did not start. Please try again.")
-        )
-      case .pending:
-        let progress = DownloadProgressTracker.shared.progress[book.id]
-        updateNextBookOfflineState(.downloading(bookId: book.id, progress: progress))
-        if updatesLoadingState,
-          let progress
-        {
-          if progress >= 1 {
-            updateLoadingProgress(ReaderLoadingProgress.complete)
-            let status = offlinePostDownloadStatus(for: downloadInfo.kind)
-            updateLoadingTitle(status.title)
-            updateLoadingDetail(status.detail)
-          } else if progress > 0 {
-            updateLoadingProgress(progress)
-            updateLoadingTitle(String(localized: "Downloading book..."))
-            updateLoadingDetail(String(localized: "Downloading book content"))
-          } else {
-            clearLoadingProgress()
-            updateLoadingTitle(String(localized: "Downloading book..."))
-            updateLoadingDetail(String(localized: "Waiting for offline download to start"))
-          }
-        }
-      }
-
-      try await Task.sleep(for: .milliseconds(200))
+    } else {
+      updateNextBookOfflineState(.ready(bookId: book.id))
     }
   }
 
@@ -1060,7 +1038,7 @@ class ReaderViewModel {
 
     let instanceId = AppConfig.current.instanceId
     guard
-      let offlinePDFURL = await OfflineManager.shared.getOfflinePDFURL(
+      let offlinePDFURL = await BookContentStore.shared.pdfURL(
         instanceId: instanceId,
         bookId: book.id
       )
@@ -1124,7 +1102,7 @@ class ReaderViewModel {
     logger.debug("🧪 Preparing offline PDF assets for DIVINA reader, book \(book.id)")
 
     guard
-      let offlinePDFURL = await OfflineManager.shared.getOfflinePDFURL(
+      let offlinePDFURL = await BookContentStore.shared.pdfURL(
         instanceId: instanceId,
         bookId: book.id
       )

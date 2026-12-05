@@ -522,7 +522,7 @@ actor ThumbnailCache {
     var offlinePageURL: URL?
 
     for ext in extensions {
-      if let url = try? await OfflineManager.shared.getOfflinePageImageURL(
+      if let url = try? await BookContentStore.shared.pageImageURL(
         instanceId: instanceId, bookId: bookId, pageNumber: pageNumber, fileExtension: ext)
       {
         offlinePageURL = url

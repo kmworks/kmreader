@@ -475,7 +475,7 @@ final class ReaderPageLoadScheduler {
       var failure: ReaderPageLoadFailure?
 
       do {
-        if let offlineURL = try await OfflineManager.shared.getOfflinePageImageURL(
+        if let offlineURL = try await BookContentStore.shared.pageImageURL(
           instanceId: AppConfig.current.instanceId,
           bookId: currentBookId,
           page: page
@@ -493,7 +493,7 @@ final class ReaderPageLoadScheduler {
       }
 
       let instanceId = AppConfig.current.instanceId
-      if let offlinePDFURL = await OfflineManager.shared.getOfflinePDFURL(
+      if let offlinePDFURL = await BookContentStore.shared.pdfURL(
         instanceId: instanceId,
         bookId: currentBookId
       ) {

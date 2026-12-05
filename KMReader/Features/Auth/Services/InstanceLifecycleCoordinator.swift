@@ -111,12 +111,17 @@ final class InstanceLifecycleCoordinator {
   }
 
   /// Online → offline transition.
-  func handleWentOffline() {
+  func handleWentOffline() async {
+    // Start/stop recovery synchronously before the actor hop so a quick
+    // offline → online flip cannot leave a stale recovery loop running.
     if AppConfig.connectionState.allowsAutomaticRecovery {
       OfflineRecoveryService.shared.startIfNeeded()
     } else {
       OfflineRecoveryService.shared.stop()
     }
+    // Downloads keep `.pending` for automatic resume, but readers waiting on
+    // them must unblock immediately instead of waiting for connectivity.
+    await OfflineManager.shared.failReadingWaitersForOffline()
   }
 
   func handleScenePhase(_ phase: ScenePhase) async {
