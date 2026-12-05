@@ -14,7 +14,6 @@ actor LocalLibraryReconciler {
   private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf"]
 
   private let logger = AppLogger(.offline)
-  private let launchDate = Date()
   private var inFlightTask: Task<Void, Never>?
   private var scanGeneration = 0
   private var hasCompletedInitialScan = false
@@ -23,26 +22,37 @@ actor LocalLibraryReconciler {
   private init() {}
 
   /// Joins an in-flight reconcile if one is running. A `force` caller that
-  /// joined a run started before its request schedules one fresh follow-up scan.
+  /// joined a run started before its request schedules (or joins) one fresh
+  /// follow-up scan and waits for it to finish.
   func reconcileIfNeeded(force: Bool = false) async {
     let requestedGeneration = scanGeneration
-    if let inFlightTask {
-      await inFlightTask.value
-      if !force || scanGeneration > requestedGeneration {
+    while true {
+      if let task = inFlightTask {
+        await task.value
+        // Only clear the handle if no newer run has replaced it meanwhile.
+        if inFlightTask == task {
+          inFlightTask = nil
+        }
+        continue
+      }
+      if !force, hasCompletedInitialScan {
         return
       }
-    }
-    if !force, hasCompletedInitialScan {
+      if force, scanGeneration > requestedGeneration {
+        return
+      }
+
+      scanGeneration += 1
+      let task = Task {
+        await performReconcile()
+      }
+      inFlightTask = task
+      await task.value
+      if inFlightTask == task {
+        inFlightTask = nil
+      }
       return
     }
-
-    scanGeneration += 1
-    let task = Task {
-      await performReconcile()
-    }
-    inFlightTask = task
-    await task.value
-    inFlightTask = nil
   }
 
   /// Atomically moves a staged import into `LocalLibrary/` and writes its GRDB
@@ -142,13 +152,15 @@ actor LocalLibraryReconciler {
       directoryContents = []
     }
 
-    // Clean up staging files orphaned by a previous launch's interruption.
+    // Clean up staging files orphaned by a previous process's interruption.
+    // Current-process staging files carry `sessionToken` and are never touched.
+    let currentStagingPrefix = ".\(LocalBookImportWorker.sessionToken)-"
     for url in directoryContents
-    where url.lastPathComponent.hasSuffix("-staging.\(url.pathExtension)") && url.lastPathComponent.hasPrefix(".") {
-      let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-      if let mtime, mtime < launchDate {
-        try? fileManager.removeItem(at: url)
-      }
+    where url.lastPathComponent.hasSuffix("-staging.\(url.pathExtension)")
+      && url.lastPathComponent.hasPrefix(".")
+      && !url.lastPathComponent.hasPrefix(currentStagingPrefix)
+    {
+      try? fileManager.removeItem(at: url)
     }
 
     let diskFiles = directoryContents.filter { url in
@@ -245,10 +257,15 @@ actor LocalLibraryReconciler {
         let originalURL = root.appendingPathComponent(mapping.relativePath)
         guard !fileManager.fileExists(atPath: originalURL.path) else { continue }
         do {
-          guard try await database.deleteLocalBook(instanceId: instanceId, bookId: mapping.bookId) != nil else {
+          guard
+            try await database.deleteLocalBook(
+              instanceId: instanceId,
+              bookId: mapping.bookId,
+              expectedRelativePath: mapping.relativePath
+            ) != nil
+          else {
             continue
           }
-          try? fileManager.removeItem(at: originalURL)
           let derivedDirectory = BookStorageLayout.bookDirectoryURL(
             instanceId: instanceId, bookId: mapping.bookId)
           try? fileManager.removeItem(at: derivedDirectory)

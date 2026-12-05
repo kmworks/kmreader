@@ -29,6 +29,23 @@ extension DatabaseOperator {
     }
   }
 
+  func fetchLocalBookFileByPartialHash(
+    instanceId: String,
+    partialHash: String,
+    fileSize: Int64
+  ) -> LocalBookFile? {
+    guard !partialHash.isEmpty else { return nil }
+    return try? read { db in
+      try LocalBookFile
+        .filter(
+          Column("instance_id") == instanceId
+            && Column("partial_hash") == partialHash
+            && Column("file_size") == fileSize
+        )
+        .fetchOne(db)
+    }
+  }
+
   func fetchLocalBookFileByFullHash(instanceId: String, fullHash: String) -> LocalBookFile? {
     guard !fullHash.isEmpty else { return nil }
     return try? read { db in
@@ -105,16 +122,25 @@ extension DatabaseOperator {
         }
         throw error
       }
+      // If the SQLite COMMIT itself fails after this closure returns, the
+      // moved file is adopted by the next reconcile rather than lost.
     }
   }
 
   /// Deletes a local book's database rows and refreshes library metrics.
+  /// When `expectedRelativePath` is given, refuses to delete a row that has
+  /// been re-linked to a different file since the caller's snapshot.
   /// Returns the file mapping so the caller can remove managed files on disk.
-  func deleteLocalBook(instanceId: String, bookId: String) throws -> LocalBookFile? {
+  func deleteLocalBook(
+    instanceId: String,
+    bookId: String,
+    expectedRelativePath: String? = nil
+  ) throws -> LocalBookFile? {
     try write { db in
       guard
         let file = try LocalBookFile.fetchOne(
-          db, key: ["instance_id": instanceId, "book_id": bookId])
+          db, key: ["instance_id": instanceId, "book_id": bookId]),
+        expectedRelativePath == nil || file.relativePath == expectedRelativePath
       else { return nil }
 
       let compositeId = CompositeID.generate(instanceId: instanceId, id: bookId)

@@ -10,6 +10,10 @@ import Foundation
 /// extraction for local imports off the main actor and cache actors.
 /// Directory commits are owned by `LocalLibraryReconciler`.
 nonisolated enum LocalBookImportWorker {
+  /// Identifies staging files created by this app launch so reconciles only
+  /// remove orphaned staging files left behind by earlier processes.
+  static let sessionToken = UUID().uuidString
+
   private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf"]
 
   struct PreparedImport: Sendable {
@@ -49,10 +53,14 @@ nonisolated enum LocalBookImportWorker {
     let root = try BookStorageLayout.localLibraryDirectory()
     let instanceId = LocalInstance.instanceId
 
-    // Fast pre-check against existing mappings avoids writing duplicates to disk.
-    let sourceHashes = try await hashes(for: url)
-    if let existing = await database.fetchLocalBookFileByFullHash(
-      instanceId: instanceId, fullHash: sourceHashes.full),
+    // Cheap head/tail fingerprint pre-check avoids both reading and writing
+    // full multi-hundred-MB duplicates; the exact full hash runs on the copy.
+    let (sourceSize, sourcePartialHash) = try await partialHash(for: url)
+    if let existing = await database.fetchLocalBookFileByPartialHash(
+      instanceId: instanceId,
+      partialHash: sourcePartialHash,
+      fileSize: sourceSize
+    ),
       FileManager.default.fileExists(atPath: root.appendingPathComponent(existing.relativePath).path)
     {
       return .duplicate
@@ -61,7 +69,7 @@ nonisolated enum LocalBookImportWorker {
     // Stage as a hidden dot-file keeping the real extension so PDFKit/archive
     // readers work and reconciles never observe a half-copied visible file.
     let bookId = UUID().uuidString
-    let stagingURL = root.appendingPathComponent(".\(bookId)-staging.\(ext)")
+    let stagingURL = root.appendingPathComponent(".\(sessionToken)-\(bookId)-staging.\(ext)")
 
     do {
       try coordinatedCopy(from: url, to: stagingURL)
@@ -156,6 +164,59 @@ nonisolated enum LocalBookImportWorker {
         message: "Unable to read \(fileURL.lastPathComponent).")
     }
     return result
+  }
+
+  /// Reads only the size and first/last 64 KiB for the duplicate pre-check.
+  @concurrent
+  static func partialHash(for fileURL: URL) async throws -> (size: Int64, partialHash: String) {
+    var result: (Int64, String)?
+    var accessorError: Error?
+    var coordinatedError: NSError?
+    NSFileCoordinator().coordinate(
+      readingItemAt: fileURL,
+      options: [.withoutChanges],
+      error: &coordinatedError
+    ) { coordinatedURL in
+      do {
+        result = try computePartialHash(for: coordinatedURL)
+      } catch {
+        accessorError = error
+      }
+    }
+
+    if let accessorError {
+      throw accessorError
+    }
+    if let coordinatedError {
+      throw coordinatedError
+    }
+    guard let result else {
+      throw AppErrorType.operationFailed(
+        message: "Unable to read \(fileURL.lastPathComponent).")
+    }
+    return result
+  }
+
+  private static func computePartialHash(for fileURL: URL) throws -> (size: Int64, partialHash: String) {
+    let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+    let size = (attributes[.size] as? NSNumber)?.int64Value ?? 0
+    let chunkSize = 64 * 1024
+
+    let handle = try FileHandle(forReadingFrom: fileURL)
+    defer { try? handle.close() }
+
+    let head = try handle.read(upToCount: chunkSize) ?? Data()
+    var tail = Data()
+    if size > Int64(chunkSize) {
+      try handle.seek(toOffset: UInt64(size - Int64(chunkSize)))
+      tail = try handle.read(upToCount: chunkSize) ?? Data()
+    }
+
+    var hasher = SHA256()
+    hasher.update(data: Data("\(size):".utf8))
+    hasher.update(data: head)
+    hasher.update(data: tail)
+    return (size, hasher.finalize().map { String(format: "%02x", $0) }.joined())
   }
 
   private static func coordinatedCopy(from sourceURL: URL, to destination: URL) throws {
