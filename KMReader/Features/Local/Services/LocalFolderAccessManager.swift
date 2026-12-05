@@ -55,16 +55,16 @@ actor LocalFolderAccessManager {
           libraryId: source.libraryId,
           bookmarkData: refreshed
         )
-        // Never hand back a scope that was released while we awaited.
-        guard let current = activeScopes[source.libraryId], current.url == resolved.url else {
-          throw AppErrorType.operationFailed(message: "Folder access was released.")
-        }
       } catch {
         AppLogger(.offline).error(
           "Failed to refresh stale folder bookmark for \(source.libraryId): \(error.diagnosticDescription)")
       }
     }
-    return resolved.url
+    // Never hand back a scope that was released while we awaited.
+    guard let current = activeScopes[source.libraryId], current.url == resolved.url else {
+      throw AppErrorType.operationFailed(message: "Folder access was released.")
+    }
+    return current.url
   }
 
   func release(libraryId: String) {

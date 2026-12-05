@@ -119,10 +119,14 @@ nonisolated enum LocalFolderScanner {
           if isDir.boolValue {
             subfolders.append(entry)
           } else if supportedExtensions.contains(entry.pathExtension.lowercased()) {
+            // Symlink metadata reports the link's own size/mtime; read the target's.
+            let targetValues = try? entry.resolvingSymlinksInPath().resourceValues(
+              forKeys: [.fileSizeKey, .contentModificationDateKey])
             scanned.append(
               makeScannedFile(
                 entry, rootURL: rootURL, libraryId: libraryId, seriesFolder: nil,
-                size: values.fileSize ?? 0, mtime: values.contentModificationDate)
+                size: targetValues?.fileSize ?? 0,
+                mtime: targetValues?.contentModificationDate ?? values.contentModificationDate)
             )
           }
           continue
@@ -150,7 +154,7 @@ nonisolated enum LocalFolderScanner {
         let children = try fileManager.contentsOfDirectory(
           at: subfolder,
           includingPropertiesForKeys: [
-            .isRegularFileKey, .fileSizeKey, .contentModificationDateKey,
+            .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey,
           ],
           options: []
         )
@@ -165,19 +169,28 @@ nonisolated enum LocalFolderScanner {
             let values = try child.resourceValues(forKeys: [
               .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey,
             ])
-            if values.isSymbolicLink == true,
-              !FileManager.default.fileExists(atPath: child.path)
-            {
-              hasUnreadableEntries = true
-              continue
+            if values.isSymbolicLink == true {
+              var isDir: ObjCBool = false
+              guard FileManager.default.fileExists(atPath: child.path, isDirectory: &isDir) else {
+                hasUnreadableEntries = true
+                continue
+              }
+              // A symlink to a directory (even named `X.epub`) is not a book file.
+              guard !isDir.boolValue else { continue }
             }
             guard values.isRegularFile == true || values.isSymbolicLink == true,
               supportedExtensions.contains(child.pathExtension.lowercased())
             else { continue }
+            let targetValues =
+              values.isSymbolicLink == true
+              ? try? child.resolvingSymlinksInPath().resourceValues(
+                forKeys: [.fileSizeKey, .contentModificationDateKey])
+              : nil
             scanned.append(
               makeScannedFile(
                 child, rootURL: rootURL, libraryId: libraryId, seriesFolder: folderName,
-                size: values.fileSize ?? 0, mtime: values.contentModificationDate)
+                size: targetValues?.fileSize ?? values.fileSize ?? 0,
+                mtime: targetValues?.contentModificationDate ?? values.contentModificationDate)
             )
           } catch {
             hasUnreadableEntries = true

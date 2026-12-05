@@ -6,24 +6,29 @@
 import Foundation
 
 extension LocalLibraryReconciler {
+  @discardableResult
   func reconcileLinkedLibraries(
     database: DatabaseOperator,
     onlyLibraryId: String? = nil
-  ) async {
+  ) async -> Bool {
     let instanceId = LocalInstance.instanceId
     let sources: [LocalSource]
     do {
       sources = try await database.fetchLocalSources(instanceId: instanceId)
     } catch {
       logger.error("⏭️ Skipping linked reconcile; sources unreadable: \(error.diagnosticDescription)")
-      return
+      return false
     }
 
     var allChangedBookIds: [String] = []
+    var allCompleted = true
+    var matchedRequestedLibrary = onlyLibraryId == nil
     for source in sources where source.kind == .folder {
       if let onlyLibraryId, source.libraryId != onlyLibraryId { continue }
-      let changed = await reconcileLinkedFolder(source, database: database)
-      allChangedBookIds.append(contentsOf: changed)
+      matchedRequestedLibrary = true
+      let result = await reconcileLinkedFolder(source, database: database)
+      allChangedBookIds.append(contentsOf: result.changed)
+      allCompleted = allCompleted && result.completed
     }
 
     if !allChangedBookIds.isEmpty {
@@ -36,6 +41,7 @@ extension LocalLibraryReconciler {
       await DashboardSectionRefreshNotifier.postAll(
         source: .auto, reason: "Linked libraries reconciled")
     }
+    return allCompleted && matchedRequestedLibrary
   }
 
   /// Reconciles one linked folder. If the folder is disconnected, evicted to
@@ -43,7 +49,7 @@ extension LocalLibraryReconciler {
   private func reconcileLinkedFolder(
     _ source: LocalSource,
     database: DatabaseOperator
-  ) async -> [String] {
+  ) async -> (changed: [String], completed: Bool) {
     let instanceId = LocalInstance.instanceId
     let libraryId = source.libraryId
 
@@ -53,7 +59,7 @@ extension LocalLibraryReconciler {
     } catch {
       logger.warning(
         "⏭️ Linked folder unavailable, skipping reconcile: \(source.displayPath ?? libraryId)")
-      return []
+      return ([], false)
     }
 
     var scan: LocalFolderScanner.FolderScanResult
@@ -69,7 +75,7 @@ extension LocalLibraryReconciler {
       } catch {
         logger.warning(
           "⏭️ Linked folder scan failed, skipping prune for \(libraryId): \(error.diagnosticDescription)")
-        return []
+        return ([], false)
       }
     }
 
@@ -82,7 +88,7 @@ extension LocalLibraryReconciler {
         instanceId: instanceId, libraryId: libraryId)
     } catch {
       logger.error("⏭️ Linked mappings unreadable for \(libraryId): \(error.diagnosticDescription)")
-      return []
+      return ([], false)
     }
 
     let scannedPaths = Set(scan.files.map(\.relativePath))
@@ -112,6 +118,7 @@ extension LocalLibraryReconciler {
           || !LocalBookImportWorker.mtimesMatch(existing.fileMtime, scanned.fileMtime)
       else { continue }
       let fingerprint = "\(scanned.relativePath):\(scanned.fileSize):\(scanned.fileMtime?.timeIntervalSince1970 ?? 0)"
+      guard !unparseableFingerprints.contains(fingerprint) else { continue }
       let (partialHash, fullHash): (String, String)
       do {
         (partialHash, fullHash) = try await LocalBookImportWorker.hashes(for: scanned.url)
@@ -179,7 +186,9 @@ extension LocalLibraryReconciler {
 
       do {
         if let index = missingMappings.firstIndex(where: { $0.fullHash == fullHash }) {
-          let mapping = missingMappings.remove(at: index)
+          let mapping = missingMappings[index]
+          // Resolve the series *before* removing the mapping so single-book
+          // folder renames still match their former member paths.
           let resolvedSeries = try await ensureSeries(
             for: scanned.seriesFolder,
             libraryId: libraryId,
@@ -188,6 +197,7 @@ extension LocalLibraryReconciler {
             missingMappings: missingMappings,
             database: database
           )
+          missingMappings.remove(at: index)
           try await database.updateLocalBookLocation(
             instanceId: instanceId,
             bookId: mapping.bookId,
@@ -285,7 +295,7 @@ extension LocalLibraryReconciler {
     // and a removed library row is never re-inserted.
     try? await database.updateLocalSourceLastScannedAt(
       instanceId: instanceId, libraryId: libraryId, date: Date())
-    return changedBookIds
+    return (changedBookIds, true)
   }
 
   /// Resolves (or creates) the `LocalSeriesSource` mapping for a first-level

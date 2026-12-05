@@ -143,8 +143,9 @@ actor LocalLibraryReconciler {
             lastFullScanGeneration = myGeneration
           }
         } else if let database = try? await DatabaseOperator.database() {
-          await reconcileLinkedLibraries(database: database, onlyLibraryId: libraryId)
-          libraryScanGenerations[libraryId] = myGeneration
+          if await reconcileLinkedLibraries(database: database, onlyLibraryId: libraryId) {
+            libraryScanGenerations[libraryId] = myGeneration
+          }
         }
       }
       inFlightTask = task
@@ -321,7 +322,9 @@ actor LocalLibraryReconciler {
       let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
       let fileMtime = attributes?[.modificationDate] as? Date
       let fingerprint = "\(fileURL.lastPathComponent):\(fileSize):\(fileMtime?.timeIntervalSince1970 ?? 0)"
-      guard !attemptedFingerprints.contains(fingerprint) else { continue }
+      guard !attemptedFingerprints.contains(fingerprint),
+        !unparseableFingerprints.contains(fingerprint)
+      else { continue }
 
       let partialHash: String
       let fullHash: String
@@ -359,10 +362,19 @@ actor LocalLibraryReconciler {
 
         let stem = (fileURL.lastPathComponent as NSString).deletingPathExtension
         let bookId = UUID(uuidString: stem)?.uuidString ?? UUID().uuidString
-        let metadata = try await LocalMetadataExtractor.extract(
-          from: fileURL,
-          fallbackTitle: stem
-        )
+        let metadata: ExtractedLocalBookMetadata
+        do {
+          metadata = try await LocalMetadataExtractor.extract(
+            from: fileURL,
+            fallbackTitle: stem
+          )
+        } catch {
+          attemptedFingerprints.insert(fingerprint)
+          unparseableFingerprints.insert(fingerprint)
+          logger.warning(
+            "⏭️ Skipping unreadable local file \(fileURL.lastPathComponent): \(error.diagnosticDescription)")
+          continue
+        }
         let book = try await LocalCatalogWriter.upsertBook(
           bookId: bookId,
           fileName: fileURL.lastPathComponent,
