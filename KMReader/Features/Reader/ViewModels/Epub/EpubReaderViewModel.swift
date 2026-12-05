@@ -257,7 +257,7 @@
         }
         try await ensureOfflineReady(downloadInfo: downloadInfo, instanceId: instanceId)
         loadingStage = .preparingOfflineResources
-        _ = try await OfflineManager.shared.prepareOfflineWebPubIfNeeded(
+        _ = try await BookContentStore.shared.prepareWebPubIfNeeded(
           instanceId: instanceId,
           info: downloadInfo
         )
@@ -274,7 +274,7 @@
         publicationReadingProgression = manifest.metadata?.readingProgression
 
         guard
-          let offlineRoot = await OfflineManager.shared.getOfflineWebPubRootURL(
+          let offlineRoot = await BookContentStore.shared.webPubRootURL(
             instanceId: instanceId,
             bookId: bookId
           )
@@ -446,88 +446,41 @@
       loadingStage = .downloading
       updateDownloadProgress(0.0, receivedBytes: 0, expectedBytes: nil)
 
-      switch status {
-      case .notDownloaded, .failed, .pending:
-        await OfflineManager.shared.downloadForReading(
-          instanceId: instanceId,
-          info: downloadInfo
-        )
-      case .downloaded:
-        return
-      }
-
-      while true {
-        if AppConfig.isOffline {
-          throw AppErrorType.networkUnavailable
-        }
-
-        let currentStatus = await OfflineManager.shared.getDownloadStatus(bookId: bookId)
-        switch currentStatus {
-        case .downloaded:
-          updateDownloadProgress(1.0)
-          return
-        case .failed(let error):
-          throw AppErrorType.operationFailed(message: error)
-        case .notDownloaded:
-          throw AppErrorType.operationFailed(
-            message: String(localized: "Download did not start. Please try again.")
-          )
-        case .pending:
-          if let progress = DownloadProgressTracker.shared.progress[bookId] {
-            updateDownloadProgress(progress)
-            if progress >= 1 {
-              updateLoadingStage(.finalizingOfflineDownload)
-            }
+      let progressTask = Task { [weak self] in
+        let stream = DownloadProgressTracker.shared.progressStream(for: downloadInfo.bookId)
+        for await progress in stream {
+          guard !Task.isCancelled, let self else { return }
+          self.updateDownloadProgress(progress)
+          if progress >= 1 {
+            self.updateLoadingStage(.finalizingOfflineDownload)
           }
         }
-
-        try await Task.sleep(for: .milliseconds(200))
       }
+      defer { progressTask.cancel() }
+
+      try await OfflineManager.shared.ensureReadableForReading(
+        instanceId: instanceId, info: downloadInfo)
+      updateDownloadProgress(1.0)
     }
 
     private func waitForDownloadAndReload(
       bookId: String,
       shouldResumeFromProgression: Bool
     ) async {
-      while true {
-        if AppConfig.isOffline {
-          errorMessage = AppErrorType.networkUnavailable.localizedDescription
-          loadingStage = .idle
-          isLoading = false
-          return
-        }
-
-        let status = await OfflineManager.shared.getDownloadStatus(bookId: bookId)
-        switch status {
-        case .downloaded:
-          await load(
-            bookId: bookId,
-            shouldResumeFromProgression: shouldResumeFromProgression
-          )
-          return
-        case .failed(let error):
-          errorMessage = AppErrorType.operationFailed(message: error).localizedDescription
-          loadingStage = .idle
-          isLoading = false
-          return
-        case .notDownloaded:
-          errorMessage =
-            AppErrorType.operationFailed(
-              message: String(localized: "Download did not start. Please try again.")
-            ).localizedDescription
-          loadingStage = .idle
-          isLoading = false
-          return
-        case .pending:
-          if let progress = DownloadProgressTracker.shared.progress[bookId] {
-            updateDownloadProgress(progress)
-            if progress >= 1 {
-              updateLoadingStage(.finalizingOfflineDownload)
-            }
-          }
-        }
-
-        try? await Task.sleep(for: .milliseconds(300))
+      guard let downloadInfo, downloadInfo.bookId == bookId else { return }
+      let instanceId = AppConfig.current.instanceId
+      do {
+        try await ensureOfflineReady(downloadInfo: downloadInfo, instanceId: instanceId)
+        await load(
+          bookId: bookId,
+          shouldResumeFromProgression: shouldResumeFromProgression
+        )
+      } catch is CancellationError {
+        return
+      } catch {
+        errorMessage = error.localizedDescription
+        loadingStage = .idle
+        isLoading = false
       }
     }
 
@@ -637,7 +590,7 @@
       return readingOrder.indices.first { index in
         guard let href = readingOrder[index].href else { return false }
         let canonical = chapterURLCache[index].flatMap { EpubResourceScheme.url(for: $0, rootURL: rootURL) }
-        let legacy = OfflineManager.legacyWebPubResourceURL(root: rootURL, href: href)
+        let legacy = BookStorageLayout.legacyWebPubResourceURL(root: rootURL, href: href)
         return canonical == resourceURL || EpubResourceScheme.url(for: legacy, rootURL: rootURL) == resourceURL
       }
     }
@@ -1131,7 +1084,7 @@
       guard let root = resourceRootURL, readingOrder.indices.contains(index),
         let href = readingOrder[index].href
       else { return nil }
-      let resolved = OfflineManager.resolvedWebPubResourceURL(root: root, href: href)
+      let resolved = BookStorageLayout.resolvedWebPubResourceURL(root: root, href: href)
       resolvedChapterURLs[index] = resolved
       return resolved
     }
@@ -1971,7 +1924,7 @@
             pending[index] = length
           } else {
             guard let href = link.href else { continue }
-            let url = OfflineManager.resolvedWebPubResourceURL(root: root, href: href)
+            let url = BookStorageLayout.resolvedWebPubResourceURL(root: root, href: href)
             guard let data = try? Data(contentsOf: url) else { continue }
             let length = max(1, ReaderXHTMLParser.textLength(from: data, baseURL: url) ?? 0)
             lengths[key] = length
@@ -2006,7 +1959,7 @@
       chapterURLCache = Dictionary(
         uniqueKeysWithValues: readingOrder.enumerated().compactMap { index, link in
           guard let href = link.href else { return nil }
-          return (index, OfflineManager.webPubResourceURL(root: root, href: href))
+          return (index, BookStorageLayout.webPubResourceURL(root: root, href: href))
         })
     }
 

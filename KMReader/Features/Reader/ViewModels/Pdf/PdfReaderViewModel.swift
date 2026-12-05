@@ -96,14 +96,14 @@
         let instanceId = AppConfig.current.instanceId
         try await ensureOfflineReady(downloadInfo: downloadInfo, instanceId: instanceId)
 
-        var offlineURL = await OfflineManager.shared.getOfflinePDFURL(
+        var offlineURL = await BookContentStore.shared.pdfURL(
           instanceId: instanceId,
           bookId: book.id
         )
         if offlineURL == nil && !AppConfig.isOffline {
           await OfflineManager.shared.retryDownload(instanceId: instanceId, bookId: book.id)
           try await ensureOfflineReady(downloadInfo: downloadInfo, instanceId: instanceId)
-          offlineURL = await OfflineManager.shared.getOfflinePDFURL(
+          offlineURL = await BookContentStore.shared.pdfURL(
             instanceId: instanceId,
             bookId: book.id
           )
@@ -270,41 +270,21 @@
       loadingStage = .downloading
       updateDownloadProgress(0.0, receivedBytes: 0, expectedBytes: nil)
 
-      switch status {
-      case .notDownloaded, .failed, .pending:
-        await OfflineManager.shared.downloadForReading(instanceId: instanceId, info: downloadInfo)
-      case .downloaded:
-        updateDownloadProgress(1.0)
-        return
-      }
-
-      while true {
-        if AppConfig.isOffline {
-          throw AppErrorType.networkUnavailable
-        }
-
-        let currentStatus = await OfflineManager.shared.getDownloadStatus(bookId: bookId)
-        switch currentStatus {
-        case .downloaded:
-          updateDownloadProgress(1.0)
-          return
-        case .failed(let error):
-          throw AppErrorType.operationFailed(message: error)
-        case .notDownloaded:
-          throw AppErrorType.operationFailed(
-            message: String(localized: "Download did not start. Please try again.")
-          )
-        case .pending:
-          if let progress = DownloadProgressTracker.shared.progress[bookId] {
-            updateDownloadProgress(progress)
-            if progress >= 1 {
-              updateLoadingStage(.finalizingOfflineDownload)
-            }
+      let progressTask = Task { [weak self] in
+        let stream = DownloadProgressTracker.shared.progressStream(for: downloadInfo.bookId)
+        for await progress in stream {
+          guard !Task.isCancelled, let self else { return }
+          self.updateDownloadProgress(progress)
+          if progress >= 1 {
+            self.updateLoadingStage(.finalizingOfflineDownload)
           }
         }
-
-        try await Task.sleep(for: .milliseconds(200))
       }
+      defer { progressTask.cancel() }
+
+      try await OfflineManager.shared.ensureReadableForReading(
+        instanceId: instanceId, info: downloadInfo)
+      updateDownloadProgress(1.0)
     }
 
     private func updateDownloadProgress(

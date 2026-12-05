@@ -20,7 +20,7 @@ actor PanelPageImageLoader {
 
   private func resolvedFileURL(bookId: String, page: BookPage) async -> URL? {
     // 1. Offline downloaded content
-    if let offlineURL = try? await OfflineManager.shared.getOfflinePageImageURL(
+    if let offlineURL = try? await BookContentStore.shared.pageImageURL(
       instanceId: AppConfig.current.instanceId,
       bookId: bookId,
       page: page

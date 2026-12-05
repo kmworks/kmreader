@@ -64,12 +64,6 @@ struct DownloadInfo: Sendable {
 /// Progress is tracked via DownloadProgressTracker for UI display.
 @globalActor
 actor OfflineManager {
-  private struct ArchivePathIndexCacheKey: Hashable {
-    let path: String
-    let fileSize: Int64
-    let modificationTime: TimeInterval
-  }
-
   static let shared = OfflineManager()
 
   private var activeTasks: [String: Task<Void, Never>] = [:]
@@ -87,10 +81,6 @@ actor OfflineManager {
   #endif
 
   private let logger = AppLogger(.offline)
-  private var pageImageCachesByInstanceId: [String: ImageCache] = [:]
-  private var archivePathIndexesByCacheKey: [ArchivePathIndexCacheKey: [String: String]] = [:]
-  private static let archivePathIndexCacheLimit = 8
-
   private init() {
     _ = NotificationCenter.default.addObserver(
       forName: .fileDownloadProgress,
@@ -175,69 +165,13 @@ actor OfflineManager {
     }
   #endif
 
-  private static let directoryName = "OfflineBooks"
-  private static let epubFileName = "book.epub"
-  private static let pdfFileName = "book.pdf"
-  private static let archivePagesFileName = ".archive-pages.json"
-  private static let webPubManifestFileName = ".webpub-manifest.json"
-  private static let pdfPreparationStampFileName = ".pdf-prepared.stamp"
-  private nonisolated static let pdfPreparationStampVersion = "prepared-v4"
-
-  nonisolated static func pdfPreparationCompletionFlag(
-    renderQuality: PdfOfflineRenderQuality
-  ) -> String {
-    "\(pdfPreparationStampVersion)-\(renderQuality.rawValue)"
-  }
-
-  // MARK: - Paths
-
-  /// Base directory for all offline books.
-  private static func baseDirectory() -> URL {
-    let supportDirectory = (try? AppStorageDirectory.supportDirectory()) ?? FileManager.default.temporaryDirectory
-    let base = supportDirectory.appendingPathComponent(directoryName, isDirectory: true)
-    migrateLegacyDirectoryIfNeeded(to: base)
-    ensureDirectoryExists(at: base)
-    excludeFromBackupIfNeeded(at: base)
-    return base
-  }
-
-  /// Namespaced directory for a specific instance's offline books.
-  private static func offlineDirectory(for instanceId: String) -> URL {
-    let url = offlineDirectoryURL(for: instanceId)
-    ensureDirectoryExists(at: url)
-    excludeFromBackupIfNeeded(at: url)
-    return url
-  }
-
-  /// On-disk location for an instance's offline books. Unlike `offlineDirectory`, never creates it.
-  private static func offlineDirectoryURL(for instanceId: String) -> URL {
-    let sanitized = instanceId.isEmpty ? "default" : instanceId
-    return baseDirectory().appendingPathComponent(sanitized, isDirectory: true)
-  }
-
-  /// Remove all offline downloads for a specific instance.
-  nonisolated static func removeOfflineData(for instanceId: String) {
-    let url = offlineDirectoryURL(for: instanceId)
-    try? FileManager.default.removeItem(at: url)
-  }
-
   private func bookDirectory(instanceId: String, bookId: String) -> URL {
-    let url = Self.offlineDirectory(for: instanceId)
-      .appendingPathComponent(bookId, isDirectory: true)
-    Self.ensureDirectoryExists(at: url)
-    Self.excludeFromBackupIfNeeded(at: url)
-    return url
-  }
-
-  /// On-disk location for a book's offline files. Unlike `bookDirectory`, never creates it.
-  private static func bookDirectoryURL(instanceId: String, bookId: String) -> URL {
-    offlineDirectoryURL(for: instanceId)
-      .appendingPathComponent(bookId, isDirectory: true)
+    BookStorageLayout.bookDirectory(instanceId: instanceId, bookId: bookId)
   }
 
   /// Removes the book's offline directory if present. Never creates it.
   private func removeBookDirectory(instanceId: String, bookId: String) {
-    let dir = Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
+    let dir = BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
     guard FileManager.default.fileExists(atPath: dir.path) else { return }
     do {
       try FileManager.default.removeItem(at: dir)
@@ -251,75 +185,18 @@ actor OfflineManager {
   /// that failed or were cancelled before writing content don't leave empty shells
   /// behind. Directories with partial content are kept for resume on retry.
   private func removeBookDirectoryIfEmpty(instanceId: String, bookId: String) {
-    let dir = Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
+    let dir = BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
     var isDir: ObjCBool = false
     guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir),
       isDir.boolValue
     else { return }
     do {
-      guard try !Self.directoryContainsFiles(dir) else { return }
+      guard try !BookStorageLayout.directoryContainsFiles(dir) else { return }
       try FileManager.default.removeItem(at: dir)
       logger.info("🗑️ Removed empty offline directory for book: \(bookId)")
     } catch {
       logger.error("❌ Failed to remove empty offline directory \(bookId): \(error)")
     }
-  }
-
-  /// On-disk location of a book's extracted WebPub root. Never creates it; write paths
-  /// create the directory themselves when extracting resources.
-  private static func webPubRootDirectoryURL(bookDir: URL) -> URL {
-    bookDir.appendingPathComponent("webpub", isDirectory: true)
-  }
-
-  nonisolated static func webPubResourceURL(root: URL, href: String) -> URL {
-    let relativePath = webPubRelativePath(from: href)
-    return root.appendingPathComponent(relativePath, isDirectory: false)
-  }
-
-  nonisolated private static func webPubRelativePath(from href: String) -> String {
-    if let resourcePath = manifestResourcePath(from: href),
-      let normalizedPath = normalizeArchivePath(resourcePath)
-    {
-      let components = normalizedPath.split(separator: "/").map(String.init)
-      let sanitized = FileNameHelper.sanitizedWebPubComponents(components)
-      if !sanitized.isEmpty {
-        return sanitized.joined(separator: "/")
-      }
-    }
-
-    return legacyWebPubRelativePath(from: href)
-  }
-
-  nonisolated private static func legacyWebPubRelativePath(from href: String) -> String {
-    let cleaned = href.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !cleaned.isEmpty else {
-      return FileNameHelper.sanitizedFileName("resource", defaultBaseName: "resource")
-    }
-
-    let hrefURL = URL(string: cleaned)
-    let rawPath = hrefURL?.path.isEmpty == false ? hrefURL!.path : cleaned
-    let trimmedPath = rawPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    let components = trimmedPath.split(separator: "/").map(String.init)
-
-    var sanitized = components.enumerated().compactMap { index, component -> String? in
-      if component == "." || component == ".." {
-        return nil
-      }
-      let fallback = index == components.count - 1 ? "resource" : "dir"
-      return FileNameHelper.sanitizedPathComponent(component, fallback: fallback)
-    }
-
-    if sanitized.isEmpty {
-      return FileNameHelper.sanitizedFileName("resource", defaultBaseName: "resource")
-    }
-
-    let query = URLComponents(string: cleaned)?.query
-    if let query, !query.isEmpty {
-      let suffix = "--q-" + FileNameHelper.sanitizedPathComponent(query, fallback: "q")
-      sanitized[sanitized.count - 1] += suffix
-    }
-
-    return sanitized.joined(separator: "/")
   }
 
   // MARK: - Public API
@@ -365,11 +242,38 @@ actor OfflineManager {
         downloadedSize: downloadedSize,
         syncSeriesStatus: syncSeriesStatus
       )
+      switch status {
+      case .downloaded, .failed, .notDownloaded:
+        resumeReadingWaiters(instanceId: instanceId, bookId: bookId, status: status)
+      case .pending:
+        break
+      }
       return true
     } catch {
       logger.error("❌ Failed to persist download status for book \(bookId): \(error)")
       return false
     }
+  }
+
+  func markBookFailed(bookId: String, instanceId: String, message: String) async {
+    await persistDownloadStatus(
+      bookId: bookId, instanceId: instanceId, status: .failed(error: message))
+    await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
+    await refreshQueueStatus(instanceId: instanceId)
+  }
+
+  func refreshDownloadedBookSize(instanceId: String, bookId: String) async {
+    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return }
+    let bookDir = BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
+    guard let size = try? BookStorageLayout.calculateDirectorySize(bookDir) else { return }
+
+    await persistDownloadStatus(
+      bookId: bookId,
+      instanceId: instanceId,
+      status: .downloaded,
+      downloadedSize: size
+    )
+    await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
   }
 
   /// `nil` means the queue could not be read, which is not an empty queue.
@@ -392,26 +296,6 @@ actor OfflineManager {
       return true
     }
     return false
-  }
-
-  func getOfflineWebPubRootURL(instanceId: String, bookId: String) async -> URL? {
-    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return nil }
-    let root = Self.webPubRootDirectoryURL(
-      bookDir: Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId))
-    return FileManager.default.fileExists(atPath: root.path) ? root : nil
-  }
-
-  // Legacy downloads used the full resource URL as the relative path. Resolve
-  // that layout only when a resource is requested; new extractions use canonical paths.
-  nonisolated static func resolvedWebPubResourceURL(root: URL, href: String) -> URL {
-    let destination = webPubResourceURL(root: root, href: href)
-    if FileManager.default.fileExists(atPath: destination.path) { return destination }
-    let legacy = legacyWebPubResourceURL(root: root, href: href)
-    return FileManager.default.fileExists(atPath: legacy.path) ? legacy : destination
-  }
-
-  nonisolated static func legacyWebPubResourceURL(root: URL, href: String) -> URL {
-    root.appendingPathComponent(legacyWebPubRelativePath(from: href))
   }
 
   func toggleDownload(instanceId: String, info: DownloadInfo) async {
@@ -476,6 +360,87 @@ actor OfflineManager {
     await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
     await refreshQueueStatus(instanceId: instanceId)
     await syncDownloadQueue(instanceId: instanceId)
+  }
+
+  private var readingDownloadWaiters: [String: [UUID: CheckedContinuation<DownloadStatus, Never>]] =
+    [:]
+
+  private func readingWaiterKey(instanceId: String, bookId: String) -> String {
+    "\(instanceId)/\(bookId)"
+  }
+
+  /// Waits until a book is downloaded for reading, fails, or is cancelled.
+  /// Resumed directly from `persistDownloadStatus` instead of polling.
+  func ensureReadableForReading(instanceId: String, info: DownloadInfo) async throws {
+    if case .downloaded = await getDownloadStatus(bookId: info.bookId, instanceId: instanceId) {
+      return
+    }
+    guard !AppConfig.isOffline else { throw AppErrorType.networkUnavailable }
+
+    let key = readingWaiterKey(instanceId: instanceId, bookId: info.bookId)
+    let waiterID = UUID()
+
+    let status = await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        readingDownloadWaiters[key, default: [:]][waiterID] = continuation
+        Task {
+          await self.startReadingDownloadIfNeeded(instanceId: instanceId, info: info)
+        }
+      }
+    } onCancel: {
+      Task { await self.removeReadingWaiter(key: key, waiterID: waiterID) }
+    }
+
+    try Task.checkCancellation()
+    switch status {
+    case .downloaded:
+      return
+    case .failed(let error):
+      throw AppErrorType.operationFailed(message: error)
+    case .notDownloaded:
+      throw AppErrorType.operationFailed(
+        message: String(localized: "Download did not start. Please try again.")
+      )
+    case .pending:
+      try await ensureReadableForReading(instanceId: instanceId, info: info)
+    }
+  }
+
+  private func startReadingDownloadIfNeeded(instanceId: String, info: DownloadInfo) async {
+    if case .downloaded = await getDownloadStatus(bookId: info.bookId, instanceId: instanceId) {
+      resumeReadingWaiters(instanceId: instanceId, bookId: info.bookId, status: .downloaded)
+      return
+    }
+    await downloadForReading(instanceId: instanceId, info: info)
+    let status = await getDownloadStatus(bookId: info.bookId, instanceId: instanceId)
+    switch status {
+    case .downloaded, .failed, .notDownloaded:
+      resumeReadingWaiters(instanceId: instanceId, bookId: info.bookId, status: status)
+    case .pending:
+      if AppConfig.isOffline {
+        resumeReadingWaiters(
+          instanceId: instanceId, bookId: info.bookId,
+          status: .failed(error: AppErrorType.networkUnavailable.localizedDescription))
+      }
+    }
+  }
+
+  private func removeReadingWaiter(key: String, waiterID: UUID) {
+    guard let continuation = readingDownloadWaiters[key]?.removeValue(forKey: waiterID) else {
+      return
+    }
+    if readingDownloadWaiters[key]?.isEmpty == true {
+      readingDownloadWaiters.removeValue(forKey: key)
+    }
+    continuation.resume(returning: .notDownloaded)
+  }
+
+  private func resumeReadingWaiters(instanceId: String, bookId: String, status: DownloadStatus) {
+    let key = readingWaiterKey(instanceId: instanceId, bookId: bookId)
+    guard let waiters = readingDownloadWaiters.removeValue(forKey: key) else { return }
+    for (_, continuation) in waiters {
+      continuation.resume(returning: status)
+    }
   }
 
   func downloadForReading(instanceId: String, info: DownloadInfo) async {
@@ -756,7 +721,7 @@ actor OfflineManager {
   /// Returns the number of orphaned directories deleted and total bytes freed.
   func cleanupOrphanedFiles() async throws -> (deletedCount: Int, bytesFreed: Int64) {
     let fm = FileManager.default
-    let baseDir = Self.baseDirectory()
+    let baseDir = BookStorageLayout.baseDirectory()
     guard let instanceDirNames = try? fm.contentsOfDirectory(atPath: baseDir.path) else {
       return (0, 0)
     }
@@ -782,7 +747,7 @@ actor OfflineManager {
       totalDeletedCount += result.deletedCount
       totalBytesFreed += result.bytesFreed
 
-      if Self.isDirectoryEmpty(at: instanceDir) {
+      if BookStorageLayout.isDirectoryEmpty(at: instanceDir) {
         try? fm.removeItem(at: instanceDir)
       }
     }
@@ -840,7 +805,7 @@ actor OfflineManager {
       // files may count as lost content.
       let hasFiles: Bool
       do {
-        hasFiles = try Self.directoryContainsFiles(bookDir)
+        hasFiles = try BookStorageLayout.directoryContainsFiles(bookDir)
       } catch {
         uninspectableCount += 1
         if firstInspectionError == nil {
@@ -863,7 +828,7 @@ actor OfflineManager {
         break
       }
 
-      if let size = try? Self.calculateDirectorySize(bookDir) {
+      if let size = try? BookStorageLayout.calculateDirectorySize(bookDir) {
         bytesFreed += size
       }
 
@@ -1226,7 +1191,7 @@ actor OfflineManager {
             bookId: info.bookId,
             manifest: webPubManifest
           )
-          try Self.writeWebPubManifestSidecar(webPubManifest, to: bookDir)
+          try BookStorageLayout.writeWebPubManifestSidecar(webPubManifest, to: bookDir)
           try await scheduleBackgroundEpubDownload(
             instanceId: instanceId,
             info: info,
@@ -1388,7 +1353,7 @@ actor OfflineManager {
       info: DownloadInfo,
       bookDir: URL
     ) async throws {
-      let destinationURL = bookDir.appendingPathComponent(Self.pdfFileName)
+      let destinationURL = bookDir.appendingPathComponent(BookStorageLayout.pdfFileName)
       if FileManager.default.fileExists(atPath: destinationURL.path) {
         logger.info("✅ Background PDF already exists for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
@@ -1474,10 +1439,10 @@ actor OfflineManager {
       info: DownloadInfo,
       bookDir: URL
     ) async throws {
-      let destinationURL = bookDir.appendingPathComponent(Self.epubFileName)
+      let destinationURL = bookDir.appendingPathComponent(BookStorageLayout.epubFileName)
       if FileManager.default.fileExists(atPath: destinationURL.path) {
         do {
-          try await validateEpubArchiveFile(destinationURL, bookId: info.bookId)
+          try await BookContentStore.shared.validateEpubArchiveFile(destinationURL, bookId: info.bookId)
         } catch {
           logger.warning(
             "⚠️ Existing EPUB failed validation, removing and redownloading: \(info.bookId): \(error.diagnosticDescription)"
@@ -1655,444 +1620,6 @@ actor OfflineManager {
   func cancelDownload(bookId: String) async {
     let instanceId = AppConfig.current.instanceId
     await cancelDownload(bookId: bookId, instanceId: instanceId)
-  }
-
-  // MARK: - Accessors for Reader
-
-  func getOfflinePageImageURL(
-    instanceId: String, bookId: String, pageNumber: Int, fileExtension: String
-  ) async throws -> URL? {
-    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return nil }
-    let dir = Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
-
-    let file = dir.appendingPathComponent("page-\(pageNumber).\(fileExtension)")
-    if FileManager.default.fileExists(atPath: file.path) {
-      return file
-    }
-    if let database = try? await DatabaseOperator.database() {
-      let pages = await database.fetchPages(id: bookId, instanceId: instanceId)
-      if let page = pages?.first(where: { $0.number == pageNumber }) {
-        return try await getOfflinePageImageURL(instanceId: instanceId, bookId: bookId, page: page)
-      }
-    }
-    return nil
-  }
-
-  func getOfflinePageImageURL(
-    instanceId: String, bookId: String, page: BookPage
-  ) async throws -> URL? {
-    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return nil }
-    let dir = Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
-
-    for file in offlinePageImageFileURLs(bookDir: dir, page: page) {
-      if FileManager.default.fileExists(atPath: file.path) {
-        return file
-      }
-    }
-
-    let cache = pageImageCache(for: instanceId)
-    if await cache.hasImage(bookId: bookId, page: page) {
-      return cache.imageFileURL(bookId: bookId, page: page)
-    }
-
-    guard let archiveFile = existingArchivedPageSourceURL(in: dir) else {
-      return nil
-    }
-
-    do {
-      let data = try await archivedPageData(from: archiveFile, page: page)
-
-      await cache.storeImageData(data, bookId: bookId, page: page)
-      let cachedURL = cache.imageFileURL(bookId: bookId, page: page)
-      return FileManager.default.fileExists(atPath: cachedURL.path) ? cachedURL : nil
-    } catch {
-      logger.error(
-        "❌ Failed to materialize archived page \(page.number) for book \(bookId): \(error)"
-      )
-      throw error
-    }
-  }
-
-  func fillMissingPageDimensions(
-    instanceId: String,
-    bookId: String,
-    pages: [BookPage]
-  ) async -> [BookPage] {
-    let pagesMissingDimensions = pages.filter { !$0.hasValidDimensions }
-    guard !pagesMissingDimensions.isEmpty else { return pages }
-
-    let bookDir = Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
-    let cache = pageImageCache(for: instanceId)
-    var localFileURLsByEntryPath: [String: URL] = [:]
-
-    for page in pagesMissingDimensions {
-      let candidateURLs =
-        offlinePageImageFileURLs(bookDir: bookDir, page: page) + [
-          cache.imageFileURL(bookId: bookId, page: page)
-        ]
-      if let fileURL = candidateURLs.first(where: {
-        FileManager.default.fileExists(atPath: $0.path)
-      }) {
-        localFileURLsByEntryPath[page.fileName] = fileURL
-      }
-    }
-
-    var pixelSizesByEntryPath = await Task.detached(priority: .userInitiated) {
-      localFileURLsByEntryPath.reduce(into: [String: CGSize]()) { result, item in
-        if let pixelSize = ArchiveExtractionService.imagePixelSize(at: item.value) {
-          result[item.key] = pixelSize
-        }
-      }
-    }.value
-
-    let unresolvedEntryPaths = Set(
-      pagesMissingDimensions.lazy
-        .map(\.fileName)
-        .filter { pixelSizesByEntryPath[$0] == nil }
-    )
-
-    if !unresolvedEntryPaths.isEmpty,
-      let archiveFile = existingArchivedPageSourceURL(in: bookDir)
-    {
-      do {
-        let archivePixelSizes = try await Task.detached(priority: .userInitiated) {
-          try ArchiveExtractionService.imagePixelSizes(
-            from: archiveFile,
-            entryPaths: unresolvedEntryPaths,
-            normalizePath: Self.normalizeArchivePath
-          )
-        }.value
-        pixelSizesByEntryPath.merge(archivePixelSizes) { current, _ in current }
-      } catch {
-        logger.warning(
-          "⚠️ Failed to read missing page dimensions from archive for book \(bookId): \(error)"
-        )
-      }
-    }
-
-    guard !pixelSizesByEntryPath.isEmpty else { return pages }
-
-    var resolvedCount = 0
-    let resolvedPages = pages.map { page in
-      guard !page.hasValidDimensions,
-        let pixelSize = pixelSizesByEntryPath[page.fileName]
-      else {
-        return page
-      }
-
-      resolvedCount += 1
-      return page.withDimensions(
-        width: Int(pixelSize.width),
-        height: Int(pixelSize.height)
-      )
-    }
-    guard resolvedCount > 0 else { return pages }
-
-    if let database = await DatabaseOperator.databaseIfConfigured() {
-      await database.updateBookPages(
-        bookId: bookId,
-        instanceId: instanceId,
-        pages: resolvedPages
-      )
-    }
-
-    if existingArchivedPageSourceURL(in: bookDir) != nil {
-      do {
-        try Self.writeArchivePagesSidecar(resolvedPages, to: bookDir)
-      } catch {
-        logger.warning(
-          "⚠️ Failed to persist resolved page dimensions sidecar for book \(bookId): \(error)"
-        )
-      }
-    }
-
-    logger.info(
-      "✅ Filled missing page dimensions for book \(bookId): resolved=\(resolvedCount), missing=\(pagesMissingDimensions.count - resolvedCount)"
-    )
-    return resolvedPages
-  }
-
-  func storeOfflinePageImage(
-    instanceId: String,
-    bookId: String,
-    pageNumber: Int,
-    fileExtension: String,
-    data: Data,
-    replaceExisting: Bool = false
-  ) async -> URL? {
-    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return nil }
-    let dir = bookDirectory(instanceId: instanceId, bookId: bookId)
-    let file = dir.appendingPathComponent("page-\(pageNumber).\(fileExtension)")
-
-    if FileManager.default.fileExists(atPath: file.path), !replaceExisting {
-      return file
-    }
-
-    do {
-      try data.write(to: file, options: .atomic)
-      Self.excludeFromBackupIfNeeded(at: file)
-      return file
-    } catch {
-      logger.error(
-        "❌ Failed to store offline page image for book \(bookId) page \(pageNumber): \(error)")
-      return nil
-    }
-  }
-
-  func clearOfflinePageImageDerivatives(instanceId: String, bookId: String, pageNumber: Int) async {
-    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return }
-    let dir = Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
-    let baseName = "page-\(pageNumber)@2x"
-    let candidates = ["png", "jpg", "jpeg"].map { fileExtension in
-      dir.appendingPathComponent(baseName).appendingPathExtension(fileExtension)
-    }
-
-    for fileURL in candidates where FileManager.default.fileExists(atPath: fileURL.path) {
-      do {
-        try FileManager.default.removeItem(at: fileURL)
-      } catch {
-        logger.error("❌ Failed to remove offline page derivative \(fileURL.lastPathComponent): \(error)")
-      }
-    }
-  }
-
-  func refreshDownloadedBookSize(instanceId: String, bookId: String) async {
-    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return }
-    let bookDir = Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
-    guard let size = try? Self.calculateDirectorySize(bookDir) else { return }
-
-    await persistDownloadStatus(
-      bookId: bookId,
-      instanceId: instanceId,
-      status: .downloaded,
-      downloadedSize: size
-    )
-    await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
-  }
-
-  func readOfflinePDFPreparationStamp(instanceId: String, bookId: String) async -> String? {
-    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return nil }
-    let file = Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId).appendingPathComponent(
-      Self.pdfPreparationStampFileName
-    )
-    guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-    guard let data = try? Data(contentsOf: file) else { return nil }
-    return String(data: data, encoding: .utf8)?
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
-  func writeOfflinePDFPreparationStamp(instanceId: String, bookId: String, stamp: String) async {
-    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return }
-    let file = bookDirectory(instanceId: instanceId, bookId: bookId).appendingPathComponent(
-      Self.pdfPreparationStampFileName
-    )
-    guard let data = stamp.data(using: .utf8) else { return }
-    do {
-      try data.write(to: file)
-      Self.excludeFromBackupIfNeeded(at: file)
-    } catch {
-      logger.error("❌ Failed to write PDF preparation stamp for book \(bookId): \(error)")
-    }
-  }
-
-  func getOfflineEpubURL(instanceId: String, bookId: String) async -> URL? {
-    guard await isBookDownloaded(bookId: bookId) else { return nil }
-    let file = Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId).appendingPathComponent(
-      Self.epubFileName
-    )
-    return FileManager.default.fileExists(atPath: file.path) ? file : nil
-  }
-
-  func getOfflinePDFURL(instanceId: String, bookId: String) async -> URL? {
-    guard await isBookDownloaded(bookId: bookId, instanceId: instanceId) else { return nil }
-    let file = Self.bookDirectoryURL(instanceId: instanceId, bookId: bookId).appendingPathComponent(
-      Self.pdfFileName
-    )
-    return FileManager.default.fileExists(atPath: file.path) ? file : nil
-  }
-
-  func prepareOfflineWebPubIfNeeded(instanceId: String, info: DownloadInfo) async throws -> Bool {
-    guard await isBookDownloaded(bookId: info.bookId, instanceId: instanceId) else { return false }
-    guard case .epubWebPub = info.kind else { return false }
-
-    let bookDir = bookDirectory(instanceId: instanceId, bookId: info.bookId)
-    guard let epubFile = existingEpubFileURL(in: bookDir) else { return false }
-
-    var manifest = try? Self.readWebPubManifestSidecar(from: bookDir)
-    if manifest == nil {
-      manifest = try? await DatabaseOperator.database().fetchWebPubManifest(
-        bookId: info.bookId,
-        instanceId: instanceId
-      )
-    }
-    guard let manifest else {
-      throw AppErrorType.missingRequiredData(
-        message: "Missing WebPub manifest for offline EPUB extraction."
-      )
-    }
-
-    try Task.checkCancellation()
-    do {
-      try extractEpubToWebPub(
-        epubFile: epubFile,
-        bookId: info.bookId,
-        manifest: manifest,
-        bookDir: bookDir
-      )
-    } catch {
-      let fileSize =
-        (try? epubFile.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? -1
-      var magicHex = "unreadable"
-      if let handle = try? FileHandle(forReadingFrom: epubFile) {
-        if let head = try? handle.read(upToCount: 16), !head.isEmpty {
-          magicHex = head.map { String(format: "%02x", $0) }.joined()
-        }
-        try? handle.close()
-      }
-      logger.error(
-        "❌ EPUB WebPub extraction failed for book \(info.bookId), epubFile=\(epubFile.lastPathComponent), epubFileSize=\(fileSize), magic=\(magicHex), error=\(error.diagnosticDescription)"
-      )
-      await discardCorruptEpubIfUnreadable(
-        epubFile: epubFile,
-        bookId: info.bookId,
-        instanceId: instanceId
-      )
-      throw error
-    }
-    try Task.checkCancellation()
-    do {
-      try FileManager.default.removeItem(at: epubFile)
-    } catch {
-      logger.warning("⚠️ Failed to remove prepared EPUB file for book \(info.bookId): \(error)")
-    }
-
-    await refreshDownloadedBookSize(instanceId: instanceId, bookId: info.bookId)
-    return true
-  }
-
-  // MARK: - Resource Fetchers (Offline-Aware)
-
-  func getBookPages(bookId: String) async throws -> [BookPage] {
-    if let pages = try? await DatabaseOperator.database().fetchPages(id: bookId) {
-      return pages
-    }
-    throw APIError.offline
-  }
-
-  func getBookTOC(bookId: String) async throws -> [ReaderTOCEntry] {
-    if let toc = try? await DatabaseOperator.database().fetchTOC(id: bookId) {
-      return toc
-    }
-    throw APIError.offline
-  }
-
-  func updateLocalProgress(bookId: String, page: Int, completed: Bool) async {
-    try? await DatabaseOperator.database().updateReadingProgress(
-      bookId: bookId, page: page, completed: completed)
-  }
-
-  private nonisolated static func calculateDirectorySize(_ url: URL) throws -> Int64 {
-    guard
-      let enumerator = FileManager.default.enumerator(
-        at: url,
-        includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey],
-        options: [.skipsHiddenFiles]
-      )
-    else {
-      return 0
-    }
-
-    var total: Int64 = 0
-    for case let fileURL as URL in enumerator {
-      let attrs = try fileURL.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
-      // Only count files, not directories
-      if attrs.isDirectory == false {
-        total += Int64(attrs.fileSize ?? 0)
-      }
-    }
-    return total
-  }
-
-  /// Whether the directory tree holds at least one file; a missing directory holds
-  /// none. Throws when any directory in the tree cannot be read, because callers
-  /// take `false` as permission to delete. Reads each level in one call instead of
-  /// keeping a directory enumerator open, so scanning many book directories in a
-  /// row holds no file descriptors between calls.
-  private nonisolated static func directoryContainsFiles(_ url: URL) throws -> Bool {
-    let entries: [URL]
-    do {
-      entries = try FileManager.default.contentsOfDirectory(
-        at: url,
-        includingPropertiesForKeys: [.isDirectoryKey],
-        options: [.skipsHiddenFiles]
-      )
-    } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-      return false
-    }
-
-    var subdirectories: [URL] = []
-    for entry in entries {
-      guard try entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
-        return true
-      }
-      subdirectories.append(entry)
-    }
-
-    for subdirectory in subdirectories where try directoryContainsFiles(subdirectory) {
-      return true
-    }
-    return false
-  }
-
-  private nonisolated static func directoryContainsPageImages(_ url: URL) -> Bool {
-    guard
-      let fileURLs = try? FileManager.default.contentsOfDirectory(
-        at: url,
-        includingPropertiesForKeys: [.isRegularFileKey],
-        options: [.skipsHiddenFiles]
-      )
-    else {
-      return false
-    }
-
-    return fileURLs.contains { fileURL in
-      guard fileURL.lastPathComponent.hasPrefix("page-") else { return false }
-      return (try? fileURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-    }
-  }
-
-  private static func writeArchivePagesSidecar(
-    _ pages: [BookPage],
-    to bookDir: URL
-  ) throws {
-    ensureDirectoryExists(at: bookDir)
-    let fileURL = bookDir.appendingPathComponent(archivePagesFileName)
-    let data = try JSONEncoder().encode(pages)
-    try data.write(to: fileURL, options: [.atomic])
-    excludeFromBackupIfNeeded(at: fileURL)
-  }
-
-  private static func readArchivePagesSidecar(from bookDir: URL) throws -> [BookPage] {
-    let fileURL = bookDir.appendingPathComponent(archivePagesFileName)
-    let data = try Data(contentsOf: fileURL)
-    return try JSONDecoder().decode([BookPage].self, from: data)
-  }
-
-  private static func writeWebPubManifestSidecar(
-    _ manifest: WebPubPublication,
-    to bookDir: URL
-  ) throws {
-    ensureDirectoryExists(at: bookDir)
-    let fileURL = bookDir.appendingPathComponent(webPubManifestFileName)
-    let data = try JSONEncoder().encode(manifest)
-    try data.write(to: fileURL, options: [.atomic])
-    excludeFromBackupIfNeeded(at: fileURL)
-  }
-
-  private static func readWebPubManifestSidecar(from bookDir: URL) throws -> WebPubPublication {
-    let fileURL = bookDir.appendingPathComponent(webPubManifestFileName)
-    let data = try Data(contentsOf: fileURL)
-    return try JSONDecoder().decode(WebPubPublication.self, from: data)
   }
 
   // MARK: - Private Helpers
@@ -2598,12 +2125,12 @@ actor OfflineManager {
       // Validate EPUB downloads the same way image archives are validated: a
       // corrupt or non-archive file must fail the download here instead of
       // surfacing later as a reader error.
-      let epubFile = bookDir.appendingPathComponent(Self.epubFileName)
+      let epubFile = bookDir.appendingPathComponent(BookStorageLayout.epubFileName)
       if FileManager.default.fileExists(atPath: epubFile.path) {
         switch info.kind {
         case .epubWebPub, .epubDivina:
           do {
-            try await validateEpubArchiveFile(epubFile, bookId: bookId)
+            try await BookContentStore.shared.validateEpubArchiveFile(epubFile, bookId: bookId)
           } catch {
             let recoveryMessage =
               "Downloaded EPUB file is corrupt or unreadable. Please retry downloading this book."
@@ -2682,7 +2209,7 @@ actor OfflineManager {
     let pages = try await BookService.getBookPages(id: bookId)
     try? await DatabaseOperator.database().updateBookPages(bookId: bookId, pages: pages)
     if let bookDir {
-      try Self.writeArchivePagesSidecar(pages, to: bookDir)
+      try BookStorageLayout.writeArchivePagesSidecar(pages, to: bookDir)
     }
 
     return pages
@@ -2714,7 +2241,7 @@ actor OfflineManager {
 
     let archiveFile = bookDir.appendingPathComponent(format.fileName)
     _ = try await BookService.downloadBookFile(bookId: bookId, to: archiveFile)
-    Self.excludeFromBackupIfNeeded(at: archiveFile)
+    BookStorageLayout.excludeFromBackupIfNeeded(at: archiveFile)
 
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 1.0)
     #if os(iOS)
@@ -2726,7 +2253,7 @@ actor OfflineManager {
     #endif
 
     try Task.checkCancellation()
-    try await validateImageArchiveFile(archiveFile: archiveFile, pages: pages)
+    try await BookContentStore.shared.validateImageArchiveFile(archiveFile: archiveFile, pages: pages)
 
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 1.0)
     #if os(iOS)
@@ -2747,7 +2274,7 @@ actor OfflineManager {
         bookId: bookId,
         manifest: webPubManifest
       )
-      try Self.writeWebPubManifestSidecar(webPubManifest, to: bookDir)
+      try BookStorageLayout.writeWebPubManifestSidecar(webPubManifest, to: bookDir)
     case .epubDivina:
       let manifest = try await BookService.getBookManifest(id: bookId)
       await saveDivinaManifestTOC(bookId: bookId, manifest: manifest)
@@ -2758,10 +2285,10 @@ actor OfflineManager {
 
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 0.0)
 
-    let epubFile = bookDir.appendingPathComponent(Self.epubFileName)
+    let epubFile = bookDir.appendingPathComponent(BookStorageLayout.epubFileName)
     _ = try await BookService.downloadBookFile(bookId: bookId, to: epubFile)
-    Self.excludeFromBackupIfNeeded(at: epubFile)
-    try await validateEpubArchiveFile(epubFile, bookId: bookId)
+    BookStorageLayout.excludeFromBackupIfNeeded(at: epubFile)
+    try await BookContentStore.shared.validateEpubArchiveFile(epubFile, bookId: bookId)
 
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 1.0)
     #if os(iOS)
@@ -2775,7 +2302,7 @@ actor OfflineManager {
   ) async throws {
     guard case .archiveImages(let format) = info.kind else { return }
     let archiveFile = bookDir.appendingPathComponent(format.fileName)
-    var pages = (try? Self.readArchivePagesSidecar(from: bookDir)) ?? []
+    var pages = (try? BookStorageLayout.readArchivePagesSidecar(from: bookDir)) ?? []
     if pages.isEmpty {
       pages = (try? await DatabaseOperator.database().fetchPages(id: info.bookId)) ?? []
     }
@@ -2784,142 +2311,31 @@ actor OfflineManager {
         message: "Missing page metadata for offline image archive validation."
       )
     }
-    try await validateImageArchiveFile(archiveFile: archiveFile, pages: pages)
+    try await BookContentStore.shared.validateImageArchiveFile(archiveFile: archiveFile, pages: pages)
   }
 
   private func downloadPdfFile(bookId: String, to bookDir: URL) async throws {
-    let fileURL = bookDir.appendingPathComponent(Self.pdfFileName)
+    let fileURL = bookDir.appendingPathComponent(BookStorageLayout.pdfFileName)
     _ = try await BookService.downloadBookFile(bookId: bookId, to: fileURL)
-    Self.excludeFromBackupIfNeeded(at: fileURL)
+    BookStorageLayout.excludeFromBackupIfNeeded(at: fileURL)
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 1.0)
     #if os(iOS)
       await updateDownloadLiveActivityProgress(bookId: bookId, progress: 1.0)
     #endif
   }
 
-  private func extractEpubToWebPub(
-    epubFile: URL,
-    bookId: String,
-    manifest: WebPubPublication,
-    bookDir: URL
-  ) throws {
-    let root = bookDir.appendingPathComponent("webpub", isDirectory: true)
-    Self.ensureDirectoryExists(at: root)
-    Self.excludeFromBackupIfNeeded(at: root)
-
-    let resourceLinks = collectWebPubResourceLinks(from: manifest)
-    let hrefs = Array(Set(resourceLinks))
-
-    guard !hrefs.isEmpty else { return }
-
-    // Komga already normalizes EPUB hrefs to publication resource keys.
-    var archivePathToDestination: [String: URL] = [:]
-    for href in hrefs {
-      guard let archivePath = Self.manifestResourcePath(from: href),
-        let normalizedArchivePath = Self.normalizeArchivePath(archivePath)
-      else { continue }
-      let destination = Self.webPubResourceURL(root: root, href: href)
-      archivePathToDestination[normalizedArchivePath] = destination
-    }
-
-    let extracted = try ArchiveExtractionService.extractFiles(
-      from: epubFile,
-      destinationsByArchivePath: archivePathToDestination,
-      normalizePath: Self.normalizeArchivePath
-    )
-
-    let extractedPaths = Set(extracted.map(\.archivePath))
-    for link in manifest.readingOrder {
-      guard let href = link.href,
-        let path = Self.manifestResourcePath(from: href),
-        let normalized = Self.normalizeArchivePath(path),
-        extractedPaths.contains(normalized)
-      else {
-        throw AppErrorType.dataCorrupted(
-          message: "Offline EPUB files are incomplete. Please delete and re-download this book.")
-      }
-    }
-
-    for file in extracted {
-      Self.excludeFromBackupIfNeeded(at: file.destination.deletingLastPathComponent())
-      Self.excludeFromBackupIfNeeded(at: file.destination)
-    }
-  }
-
-  private func validateEpubArchiveFile(_ epubFile: URL, bookId: String) async throws {
-    let paths = try await archivePathIndex(for: epubFile)
-    guard !paths.isEmpty else {
-      throw AppErrorType.dataCorrupted(
-        message: "Downloaded EPUB archive has no readable entries."
-      )
-    }
-  }
-
-  /// Self-heal after a failed reader-open extraction: if the EPUB file itself
-  /// is not a readable archive, the download is corrupt, so remove it and
-  /// mark the book as failed — the next reader open re-downloads instead of
-  /// failing again on the same file. Extraction failures with a readable
-  /// archive (unsafe paths, disk full, ...) keep the file to avoid an
-  /// endless re-download loop.
-  private func discardCorruptEpubIfUnreadable(
-    epubFile: URL,
-    bookId: String,
-    instanceId: String
-  ) async {
-    do {
-      try await validateEpubArchiveFile(epubFile, bookId: bookId)
-    } catch {
-      logger.warning(
-        "🧹 Removing corrupt EPUB and resetting download state for book \(bookId): \(error.diagnosticDescription)"
-      )
-      try? FileManager.default.removeItem(at: epubFile)
-      await persistDownloadStatus(
-        bookId: bookId,
-        instanceId: instanceId,
-        status: .failed(
-          error: "Downloaded EPUB file is corrupt or unreadable. Please retry downloading this book."
-        )
-      )
-      await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
-      await refreshQueueStatus(instanceId: instanceId)
-    }
-  }
-
-  private func validateImageArchiveFile(
-    archiveFile: URL,
-    pages: [BookPage]
-  ) async throws {
-    guard !pages.isEmpty else {
-      throw AppErrorType.missingRequiredData(
-        message: "Book page metadata is empty for offline archive validation."
-      )
-    }
-
-    let requiredPaths = try Self.requiredArchivePaths(for: pages)
-    let availablePathsByNormalizedPath = try await archivePathIndex(for: archiveFile)
-    let availablePaths = Set(availablePathsByNormalizedPath.keys)
-
-    guard requiredPaths.isSubset(of: availablePaths) else {
-      let missingPage = pages.first { page in
-        guard let normalizedPath = Self.normalizeArchivePath(page.fileName) else { return true }
-        return !availablePaths.contains(normalizedPath)
-      }
-      let missingPath = missingPage?.fileName ?? "unknown"
-      throw AppErrorType.missingRequiredData(
-        message: "Archive is missing page resource: \(missingPath)."
-      )
-    }
-  }
-
   private func hasCompletedOfflineResources(kind: DownloadContentKind, bookDir: URL) -> Bool {
     switch kind {
     case .archiveImages:
-      return existingImageArchiveFileURL(in: bookDir) != nil || Self.directoryContainsPageImages(bookDir)
+      return BookStorageLayout.existingImageArchiveFileURL(in: bookDir) != nil
+        || BookStorageLayout.directoryContainsPageImages(bookDir)
     case .epubWebPub:
-      return existingEpubFileURL(in: bookDir) != nil
-        || (try? Self.directoryContainsFiles(Self.webPubRootDirectoryURL(bookDir: bookDir))) == true
+      return BookStorageLayout.existingEpubFileURL(in: bookDir) != nil
+        || (try? BookStorageLayout.directoryContainsFiles(BookStorageLayout.webPubRootDirectoryURL(bookDir: bookDir)))
+          == true
     case .epubDivina:
-      return existingEpubFileURL(in: bookDir) != nil || Self.directoryContainsPageImages(bookDir)
+      return BookStorageLayout.existingEpubFileURL(in: bookDir) != nil
+        || BookStorageLayout.directoryContainsPageImages(bookDir)
     default:
       return true
     }
@@ -2928,217 +2344,6 @@ actor OfflineManager {
   private func imageArchiveFileURL(for kind: DownloadContentKind, bookDir: URL) -> URL? {
     guard case .archiveImages(let format) = kind else { return nil }
     return bookDir.appendingPathComponent(format.fileName)
-  }
-
-  private func existingEpubFileURL(in bookDir: URL) -> URL? {
-    let file = bookDir.appendingPathComponent(Self.epubFileName)
-    return FileManager.default.fileExists(atPath: file.path) ? file : nil
-  }
-
-  private func offlinePageImageFileURLs(bookDir: URL, page: BookPage) -> [URL] {
-    let preferredExtension = page.detectedUTType?.preferredFilenameExtension?.lowercased() ?? "jpg"
-    let fallbackExtension = (page.fileName as NSString).pathExtension.lowercased()
-    let extensions =
-      ([preferredExtension, fallbackExtension].filter { !$0.isEmpty } + ["png", "jpg"])
-      .reduce(into: [String]()) { result, fileExtension in
-        if !result.contains(fileExtension) {
-          result.append(fileExtension)
-        }
-      }
-
-    return extensions.map { fileExtension in
-      bookDir.appendingPathComponent("page-\(page.number).\(fileExtension)")
-    }
-  }
-
-  private func existingImageArchiveFileURL(in bookDir: URL) -> URL? {
-    let formats: [DownloadedImageArchiveFormat] = [.cbz, .cbr]
-    return
-      formats
-      .map { bookDir.appendingPathComponent($0.fileName) }
-      .first { FileManager.default.fileExists(atPath: $0.path) }
-  }
-
-  private func existingArchivedPageSourceURL(in bookDir: URL) -> URL? {
-    existingImageArchiveFileURL(in: bookDir) ?? existingEpubFileURL(in: bookDir)
-  }
-
-  private func pageImageCache(for instanceId: String) -> ImageCache {
-    let key = instanceId.isEmpty ? "default" : instanceId
-    if let cache = pageImageCachesByInstanceId[key] {
-      return cache
-    }
-
-    let cache = ImageCache(instanceId: key)
-    pageImageCachesByInstanceId[key] = cache
-    return cache
-  }
-
-  private func archivePathIndex(
-    for archiveFile: URL,
-    priority: TaskPriority = .utility
-  ) async throws -> [String: String] {
-    let key = Self.archivePathIndexCacheKey(for: archiveFile)
-    if let cachedIndex = archivePathIndexesByCacheKey[key] {
-      return cachedIndex
-    }
-
-    let index = try await Task.detached(priority: priority) {
-      try ArchiveExtractionService.regularArchivePaths(
-        in: archiveFile,
-        normalizePath: Self.normalizeArchivePath
-      )
-    }.value
-
-    archivePathIndexesByCacheKey = archivePathIndexesByCacheKey.filter {
-      $0.key.path != key.path
-    }
-
-    if archivePathIndexesByCacheKey.count >= Self.archivePathIndexCacheLimit,
-      let evictedKey = archivePathIndexesByCacheKey.keys.first
-    {
-      archivePathIndexesByCacheKey.removeValue(forKey: evictedKey)
-    }
-    archivePathIndexesByCacheKey[key] = index
-    return index
-  }
-
-  private func archivedPageData(from archiveFile: URL, page: BookPage) async throws -> Data {
-    do {
-      return try await Self.archiveEntryData(
-        from: archiveFile,
-        entryPath: page.fileName,
-        priority: .userInitiated
-      )
-    } catch {
-      guard let normalizedPath = Self.normalizeArchivePath(page.fileName) else {
-        throw error
-      }
-
-      let archivePathIndex = try await archivePathIndex(
-        for: archiveFile,
-        priority: .userInitiated
-      )
-      guard let fallbackEntryPath = archivePathIndex[normalizedPath],
-        fallbackEntryPath != page.fileName
-      else {
-        throw error
-      }
-
-      return try await Self.archiveEntryData(
-        from: archiveFile,
-        entryPath: fallbackEntryPath,
-        priority: .userInitiated
-      )
-    }
-  }
-
-  private static func archiveEntryData(
-    from archiveFile: URL,
-    entryPath: String,
-    priority: TaskPriority
-  ) async throws -> Data {
-    try await Task.detached(priority: priority) {
-      try ArchiveExtractionService.fileData(
-        from: archiveFile,
-        entryPath: entryPath
-      )
-    }.value
-  }
-
-  private static func archivePathIndexCacheKey(for fileURL: URL) -> ArchivePathIndexCacheKey {
-    let values = try? fileURL.resourceValues(forKeys: [
-      .fileSizeKey,
-      .contentModificationDateKey,
-    ])
-
-    return ArchivePathIndexCacheKey(
-      path: fileURL.standardizedFileURL.path,
-      fileSize: Int64(values?.fileSize ?? -1),
-      modificationTime: values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? -1
-    )
-  }
-
-  private static func requiredArchivePaths(for pages: [BookPage]) throws -> Set<String> {
-    var requiredPaths: Set<String> = []
-    for page in pages {
-      guard let normalizedPath = normalizeArchivePath(page.fileName) else {
-        throw AppErrorType.invalidFileURL(url: page.fileName)
-      }
-      requiredPaths.insert(normalizedPath)
-    }
-    return requiredPaths
-  }
-
-  nonisolated private static func manifestResourcePath(from href: String) -> String? {
-    let trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return nil }
-
-    var path = URLComponents(string: trimmed)?.path ?? trimmed
-    if let range = path.range(of: "/resource/", options: .backwards) {
-      path = String(path[range.upperBound...])
-    }
-
-    let withoutFragment = path.split(separator: "#", maxSplits: 1).first.map(String.init) ?? path
-    let withoutQuery =
-      withoutFragment.split(separator: "?", maxSplits: 1).first.map(String.init) ?? withoutFragment
-    let decodedPath = withoutQuery.removingPercentEncoding ?? withoutQuery
-    return decodedPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-  }
-
-  nonisolated private static func normalizeArchivePath(_ path: String) -> String? {
-    // Komga's archive extractors may decode malformed path bytes as `?`, while
-    // Swift can surface U+FFFD. Normalize that replacement marker before
-    // comparing server page paths with local archive entries.
-    let path = path.replacingOccurrences(of: "\u{FFFD}", with: "?")
-
-    // Treat both `/` and `\` as separators. CBR archives created on Windows tooling
-    // use backslashes inside entry paths, and Komga returns those verbatim in
-    // `BookPage.fileName`. libarchive normalizes RAR `\` to `/` when extracting, so
-    // matching the dictionary key and the staged relative path requires both sides
-    // to canonicalize to the same form.
-    let components =
-      path
-      .split(whereSeparator: { $0 == "/" || $0 == "\\" })
-      .map(String.init)
-    guard !components.isEmpty else { return nil }
-
-    var normalized: [String] = []
-    for component in components {
-      switch component {
-      case "", ".":
-        continue
-      case "..":
-        guard !normalized.isEmpty else { return nil }
-        normalized.removeLast()
-      default:
-        normalized.append(component)
-      }
-    }
-
-    guard !normalized.isEmpty else { return nil }
-    return normalized.joined(separator: "/")
-  }
-
-  private func collectWebPubResourceLinks(from manifest: WebPubPublication) -> [String] {
-    let collections = [
-      manifest.readingOrder,
-      manifest.resources,
-      manifest.images,
-      manifest.links,
-      manifest.pageList,
-      manifest.toc,
-      manifest.landmarks,
-    ]
-
-    return collections.flatMap { links in
-      links.compactMap { link in
-        guard let href = link.href, !href.isEmpty else { return nil }
-        if link.templated == true { return nil }
-        if href.hasPrefix("#") || href.hasPrefix("data:") { return nil }
-        return href
-      }
-    }
   }
 
   private func downloadPages(instanceId: String, bookId: String, to bookDir: URL) async throws {
@@ -3196,7 +2401,7 @@ actor OfflineManager {
               let (data, _) = try await BookService.getBookPage(
                 bookId: bookId, page: page.number)
               try data.write(to: dest, options: [.atomic])
-              Self.excludeFromBackupIfNeeded(at: dest)
+              BookStorageLayout.excludeFromBackupIfNeeded(at: dest)
             }
           }
           active += 1
@@ -3233,15 +2438,16 @@ actor OfflineManager {
       return true
     }
 
-    let cache = pageImageCache(for: instanceId)
-    guard await cache.hasImage(bookId: bookId, page: page) else {
+    guard
+      let cachedURL = await BookContentStore.shared.cachedPageImageURL(
+        instanceId: instanceId, bookId: bookId, page: page)
+    else {
       return false
     }
 
-    let cachedURL = cache.imageFileURL(bookId: bookId, page: page)
     do {
       try FileManager.default.copyItem(at: cachedURL, to: destination)
-      Self.excludeFromBackupIfNeeded(at: destination)
+      BookStorageLayout.excludeFromBackupIfNeeded(at: destination)
       return true
     } catch {
       logger.error("❌ Failed to copy cached page for book \(bookId) page \(page.number): \(error)")
@@ -3286,7 +2492,7 @@ actor OfflineManager {
     bookDir: URL
   ) {
     Task.detached {
-      guard let size = try? Self.calculateDirectorySize(bookDir) else { return }
+      guard let size = try? BookStorageLayout.calculateDirectorySize(bookDir) else { return }
       await self.persistDownloadStatus(
         bookId: bookId,
         instanceId: instanceId,
@@ -3296,103 +2502,6 @@ actor OfflineManager {
     }
   }
 
-  // MARK: - File System Helpers
-
-  private static func ensureDirectoryExists(at url: URL) {
-    try? AppStorageDirectory.ensureDirectoryExists(at: url)
-  }
-
-  private static func excludeFromBackupIfNeeded(at url: URL) {
-    var values = URLResourceValues()
-    values.isExcludedFromBackup = true
-    var target = url
-    try? target.setResourceValues(values)
-  }
-
-  private static func migrateLegacyDirectoryIfNeeded(to destination: URL) {
-    let legacy = legacyBaseDirectory()
-    var legacyIsDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: legacy.path, isDirectory: &legacyIsDirectory),
-      legacyIsDirectory.boolValue
-    else {
-      return
-    }
-
-    var destinationIsDirectory: ObjCBool = false
-    let destinationExists = FileManager.default.fileExists(
-      atPath: destination.path, isDirectory: &destinationIsDirectory)
-
-    if !destinationExists {
-      if (try? FileManager.default.moveItem(at: legacy, to: destination)) != nil {
-        return
-      }
-    } else if destinationIsDirectory.boolValue, isDirectoryEmpty(at: destination) {
-      do {
-        try FileManager.default.removeItem(at: destination)
-        try FileManager.default.moveItem(at: legacy, to: destination)
-        return
-      } catch {
-        // Fall back to merge.
-      }
-    }
-
-    mergeDirectoryContents(from: legacy, to: destination)
-    if isDirectoryEmpty(at: legacy) {
-      try? FileManager.default.removeItem(at: legacy)
-    }
-  }
-
-  private static func legacyBaseDirectory() -> URL {
-    let documentsDir =
-      FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-      ?? FileManager.default.temporaryDirectory
-    return documentsDir.appendingPathComponent(directoryName, isDirectory: true)
-  }
-
-  private static func mergeDirectoryContents(from source: URL, to destination: URL) {
-    guard
-      let items = try? FileManager.default.contentsOfDirectory(
-        at: source,
-        includingPropertiesForKeys: [.isDirectoryKey],
-        options: [.skipsHiddenFiles]
-      )
-    else {
-      return
-    }
-
-    for item in items {
-      let destinationURL = destination.appendingPathComponent(item.lastPathComponent)
-      var sourceIsDirectory: ObjCBool = false
-      FileManager.default.fileExists(atPath: item.path, isDirectory: &sourceIsDirectory)
-
-      var destinationIsDirectory: ObjCBool = false
-      let destinationExists = FileManager.default.fileExists(
-        atPath: destinationURL.path, isDirectory: &destinationIsDirectory)
-
-      if !destinationExists {
-        try? FileManager.default.moveItem(at: item, to: destinationURL)
-        excludeFromBackupIfNeeded(at: destinationURL)
-        continue
-      }
-
-      if sourceIsDirectory.boolValue && destinationIsDirectory.boolValue {
-        mergeDirectoryContents(from: item, to: destinationURL)
-        if isDirectoryEmpty(at: item) {
-          try? FileManager.default.removeItem(at: item)
-        }
-        continue
-      }
-
-      try? FileManager.default.removeItem(at: item)
-    }
-  }
-
-  private static func isDirectoryEmpty(at url: URL) -> Bool {
-    guard let contents = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
-      return false
-    }
-    return contents.isEmpty
-  }
 }
 
 // MARK: - Helper Extension

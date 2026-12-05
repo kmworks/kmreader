@@ -77,7 +77,7 @@ actor PdfOfflinePreparationService {
   ) async -> URL? {
     guard pageNumber > 0 else { return nil }
 
-    if let existingURL = try? await OfflineManager.shared.getOfflinePageImageURL(
+    if let existingURL = try? await BookContentStore.shared.pageImageURL(
       instanceId: instanceId,
       bookId: bookId,
       pageNumber: pageNumber,
@@ -118,9 +118,9 @@ actor PdfOfflinePreparationService {
     let taskKey = "\(instanceId)|\(bookId)"
     logger.debug("🚧 Start offline PDF preparation for book \(bookId), instance \(instanceId)")
     let renderQuality = AppConfig.pdfOfflineRenderQuality
-    let completionFlag = OfflineManager.pdfPreparationCompletionFlag(renderQuality: renderQuality)
+    let completionFlag = BookStorageLayout.pdfPreparationCompletionFlag(renderQuality: renderQuality)
 
-    let existingStamp = await OfflineManager.shared.readOfflinePDFPreparationStamp(
+    let existingStamp = await BookContentStore.shared.readPDFPreparationStamp(
       instanceId: instanceId,
       bookId: bookId
     )
@@ -159,7 +159,7 @@ actor PdfOfflinePreparationService {
         && result.skippedImageCount == 0
         && (result.renderedImageCount + result.reusedImageCount) == totalPages
       if shouldWriteStamp {
-        await OfflineManager.shared.writeOfflinePDFPreparationStamp(
+        await BookContentStore.shared.writePDFPreparationStamp(
           instanceId: instanceId,
           bookId: bookId,
           stamp: completionFlag
@@ -231,7 +231,7 @@ actor PdfOfflinePreparationService {
       renderQuality: PdfOfflineRenderQuality
     ) async -> URL? {
       await Task.detached(priority: .userInitiated) {
-        if let existingURL = try? await OfflineManager.shared.getOfflinePageImageURL(
+        if let existingURL = try? await BookContentStore.shared.pageImageURL(
           instanceId: instanceId,
           bookId: bookId,
           pageNumber: pageNumber,
@@ -247,7 +247,7 @@ actor PdfOfflinePreparationService {
           return nil
         }
 
-        return await OfflineManager.shared.storeOfflinePageImage(
+        return await BookContentStore.shared.storePageImage(
           instanceId: instanceId,
           bookId: bookId,
           pageNumber: pageNumber,
@@ -334,7 +334,7 @@ actor PdfOfflinePreparationService {
           let fallbackPixelSize = targetPixelSize(for: pdfPage, renderQuality: renderQuality)
 
           if !forceRerenderImages,
-            let offlineURL = try? await OfflineManager.shared.getOfflinePageImageURL(
+            let offlineURL = try? await BookContentStore.shared.pageImageURL(
               instanceId: instanceId,
               bookId: bookId,
               pageNumber: pageNumber,
@@ -387,7 +387,7 @@ actor PdfOfflinePreparationService {
           )
           pages.append(bookPage)
 
-          let storedURL = await OfflineManager.shared.storeOfflinePageImage(
+          let storedURL = await BookContentStore.shared.storePageImage(
             instanceId: instanceId,
             bookId: bookId,
             pageNumber: pageNumber,
@@ -397,7 +397,7 @@ actor PdfOfflinePreparationService {
           )
           if storedURL != nil {
             if forceRerenderImages {
-              await OfflineManager.shared.clearOfflinePageImageDerivatives(
+              await BookContentStore.shared.clearPageImageDerivatives(
                 instanceId: instanceId,
                 bookId: bookId,
                 pageNumber: pageNumber
