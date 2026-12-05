@@ -8,6 +8,7 @@ import SwiftUI
 struct LibraryListContent: View {
   @AppStorage("currentAccount") private var current: Current = .init()
   @AppStorage("dashboard") private var dashboard: DashboardConfiguration = DashboardConfiguration()
+  @AppStorage("isOffline") private var isOffline: Bool = false
 
   @State private var isLoading = false
   @State private var isLoadingMetrics = false
@@ -198,7 +199,9 @@ struct LibraryListContent: View {
   }
 
   private func triggerMetricsUpdate(force: Bool) async {
-    guard loadMetrics, current.capabilities.canAdministerOnline, !current.instanceId.isEmpty else {
+    guard loadMetrics, current.capabilities.canManageServer && !isOffline,
+      !current.instanceId.isEmpty
+    else {
       return
     }
 
@@ -270,7 +273,7 @@ struct LibraryListContent: View {
       }
     }
     .contextMenu {
-      if current.capabilities.canAdministerOnline {
+      if current.capabilities.canManageServer && !isOffline {
         allLibrariesContextMenu()
       }
     }

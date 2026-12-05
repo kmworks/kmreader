@@ -10,6 +10,7 @@ struct SidebarView: View {
   let store: SidebarItemsStore
 
   @AppStorage("currentAccount") private var current: Current = .init()
+  @AppStorage("isOffline") private var isOffline: Bool = false
   @AppStorage("dashboard") private var dashboard: DashboardConfiguration = .init()
 
   @AppStorage("sidebarLibrariesExpanded") private var librariesExpanded: Bool = true
@@ -148,7 +149,7 @@ struct SidebarView: View {
               count: library.displayBookCount
             )
             .contextMenu {
-              if current.capabilities.canAdministerOnline {
+              if current.capabilities.canManageServer && !isOffline {
                 ForEach(LibraryAction.allCases, id: \.self) { action in
                   Button {
                     action.perform(for: library.libraryId)

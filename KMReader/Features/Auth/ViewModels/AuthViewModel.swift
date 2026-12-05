@@ -235,7 +235,7 @@ class AuthViewModel {
   /// when it does not answer — a failed retry keeps the current offline
   /// classification (manual or auto) instead of reclassifying.
   func reconnect() async -> Bool {
-    await InstanceLifecycleCoordinator.shared.reconnect()
+    await InstanceLifecycleCoordinator.shared.reconnect(using: self)
   }
 
   func switchEndpoint(_ endpoint: ServerEndpoint, of instance: ServerDisplayItem) async -> Bool {
@@ -267,7 +267,12 @@ class AuthViewModel {
 
     // Ensure current session is logged out before switching to a new instance when sharing a single session
     await DashboardLibrarySelectionStore.persistCurrentSelection()
-    try? await AuthService.logout()
+    if AppConfig.current.isLocal {
+      APIClient.shared.setAuthToken("")
+      AppConfig.clearAuthData()
+    } else {
+      try? await AuthService.logout()
+    }
 
     // Establish stateful session before switching
     var targetURL = preferredEndpoint?.normalizedURL ?? instance.serverURL
@@ -378,7 +383,12 @@ class AuthViewModel {
     }
 
     await DashboardLibrarySelectionStore.persistCurrentSelection()
-    try? await AuthService.logout()
+    if AppConfig.current.isLocal {
+      APIClient.shared.setAuthToken("")
+      AppConfig.clearAuthData()
+    } else {
+      try? await AuthService.logout()
+    }
     await SSEService.shared.disconnect(notify: false, resettingCursor: true)
 
     AppConfig.current = Current(

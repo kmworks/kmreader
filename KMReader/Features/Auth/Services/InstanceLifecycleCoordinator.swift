@@ -9,20 +9,18 @@ import SwiftUI
 /// Single owner of instance activation, deactivation, and connectivity-driven
 /// side effects (SSE, offline recovery, profile/komf/tracker refresh, sync).
 @MainActor
-@Observable
 final class InstanceLifecycleCoordinator {
   static let shared = InstanceLifecycleCoordinator()
 
   private let logger = AppLogger(.auth)
-  private weak var authViewModel: AuthViewModel?
 
   private init() {}
 
   /// Wire long-lived recovery callbacks. Safe to call repeatedly.
   func configure(authViewModel: AuthViewModel) {
-    self.authViewModel = authViewModel
-    OfflineRecoveryService.shared.probe = { [weak self] in
-      await self?.attemptAutoOfflineRecovery() ?? .stop
+    OfflineRecoveryService.shared.probe = { [weak self, weak authViewModel] in
+      guard let authViewModel else { return .stop }
+      return await self?.attemptAutoOfflineRecovery(using: authViewModel) ?? .stop
     }
     NetworkPathMonitorService.shared.onPathBecameSatisfied = {
       guard AppConfig.connectionState.allowsAutomaticRecovery else { return }
@@ -91,6 +89,9 @@ final class InstanceLifecycleCoordinator {
 
   /// Offline → online transition.
   func handleCameOnline() async {
+    // Stop any recovery loop before the first await so a network blip during
+    // the sync below can start a fresh loop without being killed here.
+    OfflineRecoveryService.shared.stop()
     // Re-establish SSE after recovery; without this the connection stays down
     // until the next foreground transition.
     if AppConfig.enableSSE {
@@ -107,9 +108,6 @@ final class InstanceLifecycleCoordinator {
       OfflineManager.shared.triggerSync(
         instanceId: AppConfig.current.instanceId, restart: true)
     }
-    // Loop may still be running if the exit was driven by a non-probe path
-    // (login flow, manual reconnect).
-    OfflineRecoveryService.shared.stop()
   }
 
   /// Online → offline transition.
@@ -151,8 +149,8 @@ final class InstanceLifecycleCoordinator {
 
   /// Manual exit from offline mode: probe the server first, and stay offline
   /// when it does not answer.
-  func reconnect() async -> Bool {
-    guard let authViewModel, !AppConfig.current.isLocal else { return false }
+  func reconnect(using authViewModel: AuthViewModel) async -> Bool {
+    guard !AppConfig.current.isLocal else { return false }
     let serverReachable = await authViewModel.loadCurrentUser()
     let reconnected = serverReachable && AppConfig.isLoggedIn
     guard reconnected else { return false }
@@ -165,8 +163,10 @@ final class InstanceLifecycleCoordinator {
 
   /// Probe the server while in auto-offline mode and exit offline on success.
   /// Returns `.recovered` iff this call transitioned offline → online.
-  func attemptAutoOfflineRecovery() async -> OfflineRecoveryService.ProbeResult {
-    guard AppConfig.isLoggedIn, let authViewModel else { return .stop }
+  func attemptAutoOfflineRecovery(
+    using authViewModel: AuthViewModel
+  ) async -> OfflineRecoveryService.ProbeResult {
+    guard AppConfig.isLoggedIn else { return .stop }
     guard AppConfig.connectionState.allowsAutomaticRecovery else { return .stop }
 
     let reachable = await authViewModel.loadCurrentUser()

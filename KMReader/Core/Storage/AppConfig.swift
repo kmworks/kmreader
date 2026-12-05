@@ -18,8 +18,11 @@ enum AppConfig {
       return Current()
     }
     set {
+      let wasLocal = current.isLocal
       UserDefaults.standard.set(newValue.rawValue, forKey: "currentAccount")
-      syncConnectionStateProjection()
+      if wasLocal != newValue.isLocal {
+        syncConnectionStateProjection()
+      }
     }
   }
 
@@ -228,7 +231,8 @@ enum AppConfig {
       }
       if let raw = UserDefaults.standard.string(forKey: "serverConnectionState"),
         let state = ServerConnectionState(rawValue: raw),
-        state != .localOnly
+        state != .localOnly,
+        state.isOffline == UserDefaults.standard.bool(forKey: "isOffline")
       {
         return state
       }
@@ -242,12 +246,14 @@ enum AppConfig {
     }
   }
 
+  /// Synced projection of `connectionState.isOffline` for hot-path reads.
   static nonisolated var isOffline: Bool {
-    connectionState.isOffline
+    UserDefaults.standard.bool(forKey: "isOffline")
   }
 
+  /// Synced projection of `connectionState.allowsAutomaticRecovery`.
   static nonisolated var offlineWasAutomatic: Bool {
-    connectionState.allowsAutomaticRecovery
+    UserDefaults.standard.bool(forKey: "offlineWasAutomatic")
   }
 
   /// Transition to offline mode because a connection failure or bootstrap step
@@ -284,11 +290,13 @@ enum AppConfig {
   }
 
   private static nonisolated func persistConnectionState(_ state: ServerConnectionState) {
-    UserDefaults.standard.set(state.allowsAutomaticRecovery, forKey: "offlineWasAutomatic")
-    UserDefaults.standard.set(state.isOffline, forKey: "isOffline")
+    // Write the source of truth first so observers of `isOffline` never read
+    // a stale state; provenance is still written before `isOffline`.
     if !current.isLocal {
       UserDefaults.standard.set(state.rawValue, forKey: "serverConnectionState")
     }
+    UserDefaults.standard.set(state.allowsAutomaticRecovery, forKey: "offlineWasAutomatic")
+    UserDefaults.standard.set(state.isOffline, forKey: "isOffline")
   }
 
   private static nonisolated func syncConnectionStateProjection() {
