@@ -27,6 +27,8 @@ nonisolated enum LocalEpubOPFParser {
     var spineIdrefs: [String] = []
     var spineTocId: String?
     var pageProgressionDirection: String?
+    var seriesTitle: String?
+    var seriesIndex: Double?
   }
 
   static func parse(data: Data, opfDir: String) throws -> Package {
@@ -44,6 +46,9 @@ nonisolated enum LocalEpubOPFParser {
     private let opfDir: String
     private var currentElement = ""
     private var currentText = ""
+    private var collectionElementId: String?
+    private var collectionMetaId: String?
+    private var activeRefine: (id: String, property: String)?
 
     init(opfDir: String) {
       self.opfDir = opfDir
@@ -63,6 +68,19 @@ nonisolated enum LocalEpubOPFParser {
       case "meta":
         if attributeDict["name"] == "cover" {
           package.coverMetaId = attributeDict["content"]
+        } else if attributeDict["name"] == "calibre:series" {
+          package.seriesTitle = attributeDict["content"]
+        } else if attributeDict["name"] == "calibre:series_index" {
+          package.seriesIndex = attributeDict["content"].flatMap(Double.init)
+        } else if attributeDict["property"] == "belongs-to-collection",
+          let id = attributeDict["id"]
+        {
+          collectionElementId = id
+          collectionMetaId = id
+        } else if let refines = attributeDict["refines"], refines.hasPrefix("#"),
+          let property = attributeDict["property"]
+        {
+          activeRefine = (String(refines.dropFirst()), property)
         }
       case "item":
         if let id = attributeDict["id"], let rawHref = attributeDict["href"],
@@ -125,6 +143,18 @@ nonisolated enum LocalEpubOPFParser {
         package.creators.append(value)
       case "subject" where !package.subjects.contains(value):
         package.subjects.append(value)
+      case "meta":
+        if let refine = activeRefine {
+          activeRefine = nil
+          if refine.id == collectionMetaId, refine.property == "group-position" {
+            package.seriesIndex = Double(value)
+          }
+        } else if collectionElementId != nil {
+          collectionElementId = nil
+          if package.seriesTitle == nil {
+            package.seriesTitle = value
+          }
+        }
       default:
         break
       }

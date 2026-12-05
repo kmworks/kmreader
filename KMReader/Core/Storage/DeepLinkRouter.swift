@@ -44,6 +44,10 @@ final class DeepLinkRouter {
   private init() {}
 
   func handle(url: URL) {
+    if url.isFileURL {
+      LocalExternalImportCoordinator.shared.handleIncomingFile(url)
+      return
+    }
     if let link = DeepLink(url: url) {
       pendingDeepLink = link
     }

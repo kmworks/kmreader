@@ -65,6 +65,7 @@ struct MainApp: App {
   @State private var databaseFailureDetails: String?
   @State private var authViewModel: AuthViewModel
   @State private var readerPresentation = ReaderPresentationManager()
+  @State private var externalImportCoordinator = LocalExternalImportCoordinator.shared
   private let deepLinkRouter = DeepLinkRouter.shared
 
   init() {
@@ -192,6 +193,28 @@ struct MainApp: App {
     #endif
     .task {
       await StoreManager.shared.start()
+    }
+    .onChange(of: databaseQueue != nil, initial: true) { _, isReady in
+      if isReady {
+        externalImportCoordinator.onDatabaseReady()
+      }
+    }
+    .alert(
+      String(localized: "Import to On My Device?"),
+      isPresented: $externalImportCoordinator.showServerImportPrompt
+    ) {
+      Button(String(localized: "Import")) {
+        externalImportCoordinator.confirmServerImport()
+      }
+      Button(String(localized: "Cancel"), role: .cancel) {
+        externalImportCoordinator.cancelServerImport()
+      }
+    } message: {
+      Text(
+        String(
+          localized:
+            "These files will be added to your local library. You can switch to On My Device anytime from the server list."
+        ))
     }
   }
 

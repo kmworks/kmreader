@@ -120,11 +120,23 @@ nonisolated enum LocalEpubParser {
     default: readingDirection = nil
     }
 
+    let seriesIndex = package.seriesIndex
+    let seriesNumber: String?
+    if let seriesIndex {
+      if let intValue = Int(exactly: seriesIndex) {
+        seriesNumber = String(intValue)
+      } else {
+        seriesNumber = String(seriesIndex)
+      }
+    } else {
+      seriesNumber = nil
+    }
+
     let metadata = ExtractedLocalBookMetadata(
       title: title,
-      seriesTitle: nil,
-      number: nil,
-      numberSort: nil,
+      seriesTitle: LocalEpubXMLSupport.nonEmpty(package.seriesTitle),
+      number: seriesNumber,
+      numberSort: seriesIndex,
       summary: LocalEpubXMLSupport.nonEmpty(package.summary),
       authors: authors,
       publisher: LocalEpubXMLSupport.nonEmpty(package.publisher),

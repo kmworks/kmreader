@@ -103,6 +103,13 @@ struct BrowseView: View {
     return Binding(get: { effectiveScope }, set: { browseScope = $0 })
   }
 
+  private var localRescanLibraryId: String? {
+    if case .library(let libraryId) = menuScopeBinding.wrappedValue {
+      return libraryId
+    }
+    return nil
+  }
+
   private var resolvedLibraryIds: [String] {
     if let libraryIds {
       return libraryIds
@@ -157,7 +164,9 @@ struct BrowseView: View {
                 showsPresets: true,
                 isFilterEnabled: true,
                 onShowPresets: { showSavedFilters = true },
-                onShowFilter: { showFilterSheet = true }
+                onShowFilter: { showFilterSheet = true },
+                showsLocalLibraryActions: libraryTab,
+                localRescanLibraryId: localRescanLibraryId
               )
             }
           }

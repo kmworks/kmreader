@@ -31,6 +31,38 @@ extension DatabaseOperator {
     }
   }
 
+  /// Finds or creates a metadata-derived series (e.g. EPUB `belongs-to-collection`)
+  /// for root-level local books sharing the same series title.
+  func ensureLocalMetadataSeries(
+    instanceId: String,
+    libraryId: String,
+    title: String
+  ) throws -> String {
+    let mappingKey = "series:\(title)"
+    return try write { db in
+      if let existing =
+        try LocalSeriesSource
+        .filter(
+          Column("instance_id") == instanceId
+            && Column("library_id") == libraryId
+            && Column("relative_path") == mappingKey
+        )
+        .fetchOne(db)
+      {
+        return existing.seriesId
+      }
+      let seriesId = UUID().uuidString
+      var mapping = LocalSeriesSource(
+        instanceId: instanceId,
+        seriesId: seriesId,
+        libraryId: libraryId,
+        relativePath: mappingKey
+      )
+      try mapping.save(db)
+      return seriesId
+    }
+  }
+
   func saveLocalSeriesSource(_ mapping: LocalSeriesSource) throws {
     try write { db in
       var mapping = mapping
