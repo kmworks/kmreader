@@ -5,7 +5,7 @@ description: Use when observing or driving an iOS simulator for KMReader debuggi
 
 # simulator — iOS simulator interaction
 
-On Xcode 27+, drive simulator touches, hierarchy, and screenshots through the **`xcode-mcp` skill** (`~/.agents/skills/xcode-mcp/SKILL.md`, backed by `xcrun mcpbridge`). It works headlessly without `Simulator.app` and uses real `hitPoint` coordinates from the view hierarchy.
+On Xcode 27+, drive simulator touches, hierarchy, and screenshots through the repo-vendored **`misc/xcode_mcp.py`** client (backed by `xcrun mcpbridge`, the official Xcode 27 MCP server). It works headlessly on any machine with Xcode 27+ without `Simulator.app` or external tools, using real `hitPoint` coordinates from the view hierarchy.
 
 ## Build & Install
 
@@ -24,15 +24,14 @@ Note: `xcrun simctl install` may rotate the app's data container UUID; always re
 
 ## Interaction (Official Xcode MCP Bridge)
 
-Load the `xcode-mcp` skill and use `{baseDir}/scripts/xcode_mcp.py`:
+Use the vendored `misc/xcode_mcp.py` client (`list`, `schema`, `call`, `device-start`, `synth`, `device-stop`, or import `MCPBridge` in a Python verification script):
 
 ```bash
-XCODE_MCP=~/.agents/skills/xcode-mcp/scripts/xcode_mcp.py
-python3 "$XCODE_MCP" open-workspace "$PWD/KMReader.xcodeproj"   # first time only, requests user approval
-KEY=$(python3 "$XCODE_MCP" device-start "$UDID" "KMReader Verify")
-python3 "$XCODE_MCP" synth "$KEY" "" --activate com.everpcpc.Komga --grep Button
-python3 "$XCODE_MCP" synth "$KEY" "t 158 822" --activate com.everpcpc.Komga --grep Books
-python3 "$XCODE_MCP" device-stop "$KEY"
+python3 misc/xcode_mcp.py open-workspace "$PWD/KMReader.xcodeproj"   # first time only, requests user approval
+KEY=$(python3 misc/xcode_mcp.py device-start "$UDID" "KMReader Verify")
+python3 misc/xcode_mcp.py synth "$KEY" "" --activate com.everpcpc.Komga --grep Button
+python3 misc/xcode_mcp.py synth "$KEY" "t 158 822" --activate com.everpcpc.Komga --grep Books
+python3 misc/xcode_mcp.py device-stop "$KEY"
 ```
 
 - Always tap using `hitPoint: {x, y}` from the latest hierarchy capture; re-capture after every action and `device-stop` when finished.
