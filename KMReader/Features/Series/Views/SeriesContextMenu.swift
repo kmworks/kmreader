@@ -36,6 +36,14 @@ struct SeriesContextMenu: View {
     booksUnreadCount + booksInProgressCount > 0
   }
 
+  private var canDownload: Bool {
+    current.capabilities.canReadOnline
+  }
+
+  private var downloadActions: [SeriesDownloadAction] {
+    SeriesDownloadAction.availableActions(for: status, canDownload: canDownload)
+  }
+
   private var readLabel: String {
     if booksReadCount > 0 {
       return String(localized: "Resume Reading")
@@ -154,10 +162,6 @@ struct SeriesContextMenu: View {
         }
       }
 
-      let canDownload = current.capabilities.canDownloadOffline
-      let downloadActions = SeriesDownloadAction.availableActions(for: status).filter {
-        canDownload || !$0.requiresDownloadPermission
-      }
       if canDownload {
         Menu {
           Button {

@@ -20,7 +20,13 @@ struct BookReaderView: View {
   @AppStorage("isOffline") private var isOffline: Bool = false
   @AppStorage("offlineFirstReading") private var offlineFirstReading: Bool = false
 
-  @State private var localReadability: Bool?
+  private struct LocalReadability: Equatable {
+    let bookId: String
+    let instanceId: String
+    let isReadable: Bool
+  }
+
+  @State private var localReadability: LocalReadability?
 
   private var mediaProfile: MediaProfile {
     book.media.mediaProfileValue ?? .unknown
@@ -46,17 +52,31 @@ struct BookReaderView: View {
     }
   }
 
+  private var bookKind: DownloadContentKind {
+    book.downloadInfo.kind
+  }
+
   /// True when the account's roles allow opening the reader without first
   /// proving the book is already on device.
   private var hasOnlineReadPermission: Bool {
     let capabilities = current.capabilities
     if requiresDownloadedFile {
-      return capabilities.canDownloadOffline
+      return capabilities.canDownload(bookKind)
     }
-    if capabilities.shouldDownloadBeforeReading(preferOfflineFirst: offlineFirstReading) {
-      return capabilities.canDownloadOffline
+    if capabilities.shouldDownloadBeforeReading(
+      preferOfflineFirst: offlineFirstReading, kind: bookKind)
+    {
+      return capabilities.canDownload(bookKind)
     }
     return capabilities.canStreamPages
+  }
+
+  private var isBookLocallyReadable: Bool? {
+    guard let localReadability,
+      localReadability.bookId == book.id,
+      localReadability.instanceId == current.instanceId
+    else { return nil }
+    return localReadability.isReadable
   }
 
   private var permissionCheckID: String {
@@ -64,10 +84,14 @@ struct BookReaderView: View {
   }
 
   private var denialMessage: String {
-    if requiresDownloadedFile {
+    let capabilities = current.capabilities
+    guard capabilities.canReadOnline else {
+      return String(localized: "error.readingPermissionRequired")
+    }
+    if requiresDownloadedFile || bookKind != .pages {
       return String(localized: "error.downloadPermissionRequired")
     }
-    return String(localized: "error.readingPermissionRequired")
+    return String(localized: "error.pageStreamingPermissionRequired")
   }
 
   var body: some View {
@@ -78,9 +102,9 @@ struct BookReaderView: View {
           title: "Book has been deleted",
           onClose: closeReader
         )
-      } else if current.isLocal || isOffline || hasOnlineReadPermission || localReadability == true {
+      } else if current.isLocal || isOffline || hasOnlineReadPermission || isBookLocallyReadable == true {
         readerContent
-      } else if localReadability == false {
+      } else if isBookLocallyReadable == false {
         ReaderUnavailableView(
           icon: "lock.circle",
           title: "Reading Not Permitted",
@@ -92,12 +116,14 @@ struct BookReaderView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(PlatformHelper.systemBackgroundColor.readerIgnoresSafeArea())
           .task(id: permissionCheckID) {
-            localReadability = nil
             guard !current.isLocal, !isOffline, !hasOnlineReadPermission else { return }
+            let instanceId = current.instanceId
+            let bookId = book.id
             let readable = await BookContentStore.shared.isLocallyReadable(
-              instanceId: current.instanceId, bookId: book.id)
+              instanceId: instanceId, bookId: bookId)
             guard !Task.isCancelled else { return }
-            localReadability = readable
+            localReadability = LocalReadability(
+              bookId: bookId, instanceId: instanceId, isReadable: readable)
           }
       }
     }

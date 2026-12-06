@@ -20,6 +20,10 @@ struct ReadListContextMenu: View {
   @AppStorage("currentAccount") private var current: Current = .init()
   @AppStorage("isOffline") private var isOffline: Bool = false
 
+  private var canDownload: Bool {
+    current.capabilities.canReadOnline
+  }
+
   private var offlineActions: ReadListOfflineActions {
     ReadListOfflineActions(
       readListId: readListId,
@@ -42,7 +46,6 @@ struct ReadListContextMenu: View {
       ReadListStopReadingButton(readListId: readListId, instanceId: current.instanceId)
 
       if !isOffline {
-        let canDownload = current.capabilities.canDownloadOffline
         if canDownload || downloadStatus != .notDownloaded {
           Divider()
           if canDownload {

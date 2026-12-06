@@ -601,8 +601,9 @@ extension DatabaseOperator {
 
   @discardableResult
   func queueBooksOffline(bookIds: [String], instanceId: String) -> Int {
+    let capabilities = AppConfig.capabilities
     guard !bookIds.isEmpty, instanceId != LocalInstance.instanceId,
-      AppConfig.capabilities.canDownloadOffline
+      capabilities.canReadOnline
     else { return 0 }
     var queuedCount = 0
     var affectedSeriesIds = Set<String>()
@@ -612,6 +613,7 @@ extension DatabaseOperator {
         var books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
         let now = Date.now
         for index in books.indices {
+          guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
           if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true {
             continue
           }

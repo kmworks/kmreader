@@ -107,4 +107,16 @@ enum SeriesDownloadAction: String, Identifiable, CaseIterable {
       return availableActions(for: status)
     }
   }
+
+  static func availableActions(
+    for status: SeriesDownloadStatus, canDownload: Bool
+  ) -> [SeriesDownloadAction] {
+    availableActions(for: status).filter { canDownload || !$0.requiresDownloadPermission }
+  }
+
+  static func availableReadListActions(
+    for status: SeriesDownloadStatus, canDownload: Bool
+  ) -> [SeriesDownloadAction] {
+    availableReadListActions(for: status).filter { canDownload || !$0.requiresDownloadPermission }
+  }
 }

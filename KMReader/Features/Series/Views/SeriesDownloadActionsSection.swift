@@ -20,10 +20,8 @@ struct SeriesDownloadActionsSection: View {
   }
 
   private var actions: [SeriesDownloadAction] {
-    let canDownload = current.capabilities.canDownloadOffline
-    return SeriesDownloadAction.availableActions(for: status).filter {
-      canDownload || !$0.requiresDownloadPermission
-    }
+    SeriesDownloadAction.availableActions(
+      for: status, canDownload: current.capabilities.canReadOnline)
   }
 
   @State private var pendingAction: SeriesDownloadAction?
@@ -60,7 +58,7 @@ struct SeriesDownloadActionsSection: View {
         .optimizedControlSize()
       }
 
-      if current.capabilities.canDownloadOffline {
+      if current.capabilities.canReadOnline {
         Menu {
           Button {
             updatePolicy(.manual)

@@ -82,7 +82,9 @@ struct BookContextMenu: View {
         }
       }
 
-      if current.capabilities.canDownloadOffline || downloadStatus != .notDownloaded {
+      if current.capabilities.canDownload(book.downloadInfo.kind)
+        || downloadStatus == .pending || downloadStatus == .downloaded
+      {
         Button {
           Task {
             let previousStatus = downloadStatus
@@ -100,6 +102,19 @@ struct BookContextMenu: View {
           }
         } label: {
           Label(downloadStatus.menuLabel, systemImage: downloadStatus.menuIcon)
+        }
+      } else if downloadStatus != .notDownloaded {
+        Button(role: .destructive) {
+          Task {
+            await OfflineManager.shared.deleteBookWithUndo(
+              instanceId: current.instanceId,
+              bookId: book.id,
+              message: String(localized: "notification.book.offlineRemoved")
+            )
+            onMutationCompleted?()
+          }
+        } label: {
+          Label("Remove Offline", systemImage: AppIcon.delete)
         }
       } else if current.isLocal && !book.isLinkedLocalBook {
         Button(role: .destructive) {

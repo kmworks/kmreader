@@ -14,10 +14,8 @@ struct ReadListDownloadActionMenuItems: View {
   @AppStorage("currentAccount") private var current: Current = .init()
 
   private var availableActions: [SeriesDownloadAction] {
-    let canDownload = current.capabilities.canDownloadOffline
-    return SeriesDownloadAction.availableReadListActions(for: status).filter {
-      canDownload || !$0.requiresDownloadPermission
-    }
+    SeriesDownloadAction.availableReadListActions(
+      for: status, canDownload: current.capabilities.canReadOnline)
   }
 
   var body: some View {

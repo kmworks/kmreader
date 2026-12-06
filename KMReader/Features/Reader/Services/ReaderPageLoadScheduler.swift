@@ -515,7 +515,7 @@ final class ReaderPageLoadScheduler {
 
       guard AppConfig.capabilities.canStreamPages else {
         self.logger.warning("⛔️ Page streaming not permitted for book \(currentBookId)")
-        return (nil, .permissionDenied)
+        return (nil, failure ?? .permissionDenied)
       }
 
       self.logger.info("📥 Downloading page \(page.number) for book \(currentBookId)")

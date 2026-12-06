@@ -24,8 +24,9 @@ struct ReadListDownloadActionsSection: View {
   }
 
   private var hasDownloadActions: Bool {
-    current.capabilities.canDownloadOffline
-      || SeriesDownloadAction.availableReadListActions(for: status).isEmpty == false
+    !SeriesDownloadAction.availableReadListActions(
+      for: status, canDownload: current.capabilities.canReadOnline
+    ).isEmpty
   }
 
   var body: some View {
@@ -47,7 +48,7 @@ struct ReadListDownloadActionsSection: View {
         .optimizedControlSize()
       }
 
-      if current.capabilities.canDownloadOffline {
+      if current.capabilities.canReadOnline {
         Menu {
           ReadListOfflinePolicyMenuItems(
             policy: policy,

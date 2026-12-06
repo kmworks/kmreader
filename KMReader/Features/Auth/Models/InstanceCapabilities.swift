@@ -54,13 +54,20 @@ nonisolated struct InstanceCapabilities: Equatable, Sendable {
     canStreamPages || canDownloadOffline
   }
 
-  /// Whether DIVINA should download a book before reading it, given the
-  /// offline-first preference and server roles. Falls back to streaming when
-  /// downloads are not granted, and to downloading when streaming is not granted.
-  func shouldDownloadBeforeReading(preferOfflineFirst: Bool) -> Bool {
+  /// Whether DIVINA should download the current book before reading it.
+  /// Downloads first when offline-first is enabled, or as a fallback when
+  /// page streaming is not granted for this book's content kind.
+  func shouldDownloadBeforeReading(preferOfflineFirst: Bool, kind: DownloadContentKind) -> Bool {
     guard !isLocal else { return false }
-    if preferOfflineFirst && canDownloadOffline { return true }
-    return !canStreamPages && canDownloadOffline
+    return (preferOfflineFirst || !canStreamPages) && canDownload(kind)
+  }
+
+  /// Whether DIVINA should download the next book in the background. Only an
+  /// explicit offline-first opt-in downloads ahead; fallback downloads wait
+  /// until the reader actually navigates to that book.
+  func shouldPreloadNextBookOffline(preferOfflineFirst: Bool, kind: DownloadContentKind) -> Bool {
+    guard !isLocal else { return false }
+    return preferOfflineFirst && canDownload(kind)
   }
 
   /// Permission required to save a book for offline reading: page-by-page

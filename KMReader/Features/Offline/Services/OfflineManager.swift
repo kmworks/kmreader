@@ -18,47 +18,6 @@ import UniformTypeIdentifiers
   private typealias BackgroundTaskID = Int
 #endif
 
-/// Simple Sendable struct for download info.
-nonisolated enum DownloadContentKind: Equatable, Sendable {
-  case pages
-  case archiveImages(DownloadedImageArchiveFormat)
-  case epubWebPub
-  case epubDivina
-  case pdf
-}
-
-nonisolated enum DownloadedImageArchiveFormat: Equatable, Sendable {
-  case cbz
-  case cbr
-
-  init?(fileExtension: String) {
-    switch fileExtension.lowercased() {
-    case "cbz":
-      self = .cbz
-    case "cbr":
-      self = .cbr
-    default:
-      return nil
-    }
-  }
-
-  var fileName: String {
-    switch self {
-    case .cbz:
-      return "book.cbz"
-    case .cbr:
-      return "book.cbr"
-    }
-  }
-}
-
-struct DownloadInfo: Sendable {
-  let bookId: String
-  let seriesTitle: String?
-  let bookInfo: String
-  let kind: DownloadContentKind
-}
-
 /// Actor for managing offline book downloads with proper thread isolation.
 /// Download status is persisted in the local database via KomgaBook.downloadStatus.
 /// Progress is tracked via DownloadProgressTracker for UI display.
@@ -372,9 +331,11 @@ actor OfflineManager {
   }
 
   func retryDownload(instanceId: String, bookId: String) async {
-    guard canStartDownload(instanceId: instanceId) else {
+    let kind = await DatabaseOperator.databaseIfConfigured()?.fetchBook(id: bookId)?.downloadInfo
+      .kind
+    guard canStartDownload(instanceId: instanceId, kind: kind) else {
       await MainActor.run {
-        ErrorManager.shared.alert(error: permissionError())
+        ErrorManager.shared.alert(error: permissionError(for: kind))
       }
       return
     }
@@ -1112,10 +1073,6 @@ actor OfflineManager {
       return
     }
 
-    // Keep queued books pending rather than failing the whole queue when the
-    // account has neither download nor streaming permission.
-    guard canStartDownload(instanceId: instanceId) else { return }
-
     if await startNextReadingDownload(instanceId: instanceId) {
       return
     }
@@ -1144,7 +1101,7 @@ actor OfflineManager {
 
     await syncMissingOfflineEpubProgressions(instanceId: instanceId)
 
-    let pending: [Book]
+    var pending: [Book]
     do {
       pending = try await DatabaseOperator.database().fetchPendingBooks(instanceId: instanceId, limit: 1)
     } catch {
@@ -1152,10 +1109,21 @@ actor OfflineManager {
       return
     }
 
-    guard let nextBook = pending.first else { return }
-
-    // Proceed to download even if it's read, as it was likely manually requested or reader is opening it.
-    await startDownload(instanceId: instanceId, info: nextBook.downloadInfo)
+    while let nextBook = pending.first {
+      // Proceed to download even if it's read, as it was likely manually requested or reader is opening it.
+      if await startDownload(instanceId: instanceId, info: nextBook.downloadInfo) {
+        return
+      }
+      // Unauthorized or synchronously failed books were marked failed; advance
+      // to the next pending book instead of stalling behind them.
+      do {
+        pending = try await DatabaseOperator.database().fetchPendingBooks(
+          instanceId: instanceId, limit: 1)
+      } catch {
+        logger.error("❌ Failed to read the download queue: \(error)")
+        return
+      }
+    }
   }
 
   private func addReadingDownloadRequest(instanceId: String, info: DownloadInfo) {
@@ -1265,8 +1233,11 @@ actor OfflineManager {
     )
   }
 
-  private func startDownload(instanceId: String, info: DownloadInfo) async {
-    guard activeTasks[info.bookId] == nil else { return }
+  /// Returns true when a download task is now running for the book, or false
+  /// when the book was blocked or failed before any transfer started.
+  @discardableResult
+  private func startDownload(instanceId: String, info: DownloadInfo) async -> Bool {
+    guard activeTasks[info.bookId] == nil else { return true }
     guard canStartDownload(instanceId: instanceId, kind: info.kind) else {
       logger.warning("⛔️ Download blocked by account permissions: \(info.bookId)")
       await persistDownloadStatus(
@@ -1276,7 +1247,7 @@ actor OfflineManager {
       )
       await postDownloadProjectionDidChange(bookId: info.bookId, instanceId: instanceId)
       await refreshQueueStatus(instanceId: instanceId)
-      return
+      return false
     }
 
     await ensureSeriesRow(instanceId: instanceId, bookId: info.bookId)
@@ -1292,17 +1263,18 @@ actor OfflineManager {
 
     #if os(iOS)
       // Use background downloads on iOS for all content kinds.
-      await startBackgroundDownload(instanceId: instanceId, info: info, bookDir: bookDir)
+      return await startBackgroundDownload(instanceId: instanceId, info: info, bookDir: bookDir)
     #else
       // Use in-process downloads on macOS/tvOS
       await startForegroundDownload(instanceId: instanceId, info: info, bookDir: bookDir)
+      return true
     #endif
   }
 
   #if os(iOS)
     private func startBackgroundDownload(
       instanceId: String, info: DownloadInfo, bookDir: URL
-    ) async {
+    ) async -> Bool {
       logger.info("⬇️ Starting background download for book: \(info.bookInfo) (\(info.bookId))")
 
       do {
@@ -1357,14 +1329,14 @@ actor OfflineManager {
             pages: pages
           )
         }
+        return true
       } catch {
         if isPermanentNotFound(error) {
           logger.info(
             "🧹 Book \(info.bookId) no longer exists on server; removing local record"
           )
           await removeBookAfterPermanentNotFound(bookId: info.bookId, instanceId: instanceId)
-          await syncDownloadQueue(instanceId: instanceId)
-          return
+          return false
         }
         logger.error("❌ Failed to start background download for \(info.bookId): \(error)")
         await BackgroundDownloadManager.shared.cancelDownloads(forBookId: info.bookId)
@@ -1378,7 +1350,7 @@ actor OfflineManager {
         )
         await postDownloadProjectionDidChange(bookId: info.bookId, instanceId: instanceId)
         await refreshQueueStatus(instanceId: instanceId)
-        await syncDownloadQueue(instanceId: instanceId)
+        return false
       }
     }
 
@@ -2669,52 +2641,6 @@ actor OfflineManager {
     }
   }
 
-}
-
-// MARK: - Helper Extension
-
-extension Book {
-  var downloadInfo: DownloadInfo {
-    let kind: DownloadContentKind
-    if let archiveFormat = downloadedImageArchiveFormat {
-      kind = .archiveImages(archiveFormat)
-    } else if media.mediaProfileValue == .pdf {
-      kind = .pdf
-    } else if media.mediaProfileValue == .epub {
-      kind = (media.epubDivinaCompatible ?? false) ? .epubDivina : .epubWebPub
-    } else {
-      kind = .pages
-    }
-
-    return DownloadInfo(
-      bookId: id,
-      seriesTitle: oneshot ? nil : seriesTitle,
-      bookInfo: oneshot ? "\(metadata.title)" : "#\(metadata.number) - \(metadata.title)",
-      kind: kind
-    )
-  }
-
-  private var downloadedImageArchiveFormat: DownloadedImageArchiveFormat? {
-    if let urlExtension = URL(string: url)?.pathExtension.lowercased() {
-      return DownloadedImageArchiveFormat(fileExtension: urlExtension)
-    }
-
-    let mediaType = media.mediaType
-      .split(separator: ";")
-      .first?
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-      .lowercased()
-
-    switch mediaType {
-    case "application/vnd.comicbook+zip", "application/x-cbz", "application/zip":
-      return .cbz
-    case "application/vnd.comicbook-rar", "application/x-cbr", "application/vnd.rar",
-      "application/x-rar-compressed":
-      return .cbr
-    default:
-      return nil
-    }
-  }
 }
 
 private func postDownloadTitle(for kind: DownloadContentKind) -> String {

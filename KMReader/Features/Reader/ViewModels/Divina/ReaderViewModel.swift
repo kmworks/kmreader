@@ -122,12 +122,18 @@ class ReaderViewModel {
     case nextPreload
     case previousPreload
 
-    var shouldEnsureOfflineReady: Bool {
+    func shouldEnsureOfflineReady(
+      for book: Book,
+      capabilities: InstanceCapabilities,
+      preferOfflineFirst: Bool
+    ) -> Bool {
       switch self {
       case .nextPreload:
-        return true
+        return capabilities.shouldPreloadNextBookOffline(
+          preferOfflineFirst: preferOfflineFirst, kind: book.downloadInfo.kind)
       case .previousPreload:
-        return false
+        return capabilities.shouldDownloadBeforeReading(
+          preferOfflineFirst: preferOfflineFirst, kind: book.downloadInfo.kind)
       }
     }
   }
@@ -720,10 +726,15 @@ class ReaderViewModel {
   }
 
   private func fetchSegmentPages(for book: Book, purpose: SegmentFetchPurpose) async -> [BookPage]? {
+    let shouldEnsureOfflineReady = purpose.shouldEnsureOfflineReady(
+      for: book,
+      capabilities: AppConfig.capabilities,
+      preferOfflineFirst: AppConfig.offlineFirstReading
+    )
     guard
       let fetchedPages = await contentService.fetchSegmentPages(
         for: book,
-        shouldEnsureOfflineReady: purpose.shouldEnsureOfflineReady,
+        shouldEnsureOfflineReady: shouldEnsureOfflineReady,
         ensureOfflineReady: {
           try await self.ensureOfflineReady(book: book, updatesLoadingState: false)
         }
@@ -879,7 +890,8 @@ class ReaderViewModel {
 
     do {
       if AppConfig.capabilities.shouldDownloadBeforeReading(
-        preferOfflineFirst: AppConfig.offlineFirstReading)
+        preferOfflineFirst: AppConfig.offlineFirstReading,
+        kind: book.downloadInfo.kind)
       {
         try await ensureOfflineReady(book: book, updatesLoadingState: true)
       }

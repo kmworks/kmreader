@@ -132,7 +132,7 @@ struct DashboardSectionDetailView: View {
         .padding(.horizontal)
         .padding(.vertical, 4)
 
-        if section.supportsDownloadLatest && current.capabilities.canDownloadOffline {
+        if section.supportsDownloadLatest && current.capabilities.canReadOnline {
           Menu {
             downloadMenuItems
           } label: {
@@ -270,7 +270,7 @@ struct DashboardSectionDetailView: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
-            if section.supportsDownloadLatest && current.capabilities.canDownloadOffline {
+            if section.supportsDownloadLatest && current.capabilities.canReadOnline {
               Divider()
               downloadMenuItems
             }
@@ -721,7 +721,7 @@ struct DashboardSectionDetailView: View {
 
   private func queueLatestBooksOffline() {
     guard section.supportsDownloadLatest, !isOffline,
-      current.capabilities.canDownloadOffline
+      current.capabilities.canReadOnline
     else { return }
     guard !isQueueingOffline else { return }
 
@@ -764,7 +764,7 @@ struct DashboardSectionDetailView: View {
 
   private func queueAllBooksOffline() {
     guard section.supportsDownloadAll, !isOffline,
-      current.capabilities.canDownloadOffline
+      current.capabilities.canReadOnline
     else { return }
     guard !isQueueingOffline else { return }
 

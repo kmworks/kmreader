@@ -60,27 +60,50 @@ struct BookActionsSection: View {
         }
         .adaptiveButtonStyle(.bordered)
 
-        if let downloadStatus,
-          current.capabilities.canDownloadOffline || downloadStatus != .notDownloaded
-        {
-          Button {
-            Task {
-              await OfflineManager.shared.toggleDownload(
-                instanceId: current.instanceId, info: book.downloadInfo)
+        if let downloadStatus {
+          if current.capabilities.canDownload(book.downloadInfo.kind)
+            || downloadStatus == .pending || downloadStatus == .downloaded
+          {
+            Button {
+              Task {
+                await OfflineManager.shared.toggleDownload(
+                  instanceId: current.instanceId, info: book.downloadInfo)
+              }
+            } label: {
+              HStack(spacing: 4) {
+                Image(systemName: downloadStatus.menuIcon)
+                  .font(.caption2)
+                Text(downloadStatus.menuLabel)
+                  .font(.caption)
+                  .fontWeight(.medium)
+                  .lineLimit(1)
+              }
             }
-          } label: {
-            HStack(spacing: 4) {
-              Image(systemName: downloadStatus.menuIcon)
-                .font(.caption2)
-              Text(downloadStatus.menuLabel)
-                .font(.caption)
-                .fontWeight(.medium)
-                .lineLimit(1)
+            .adaptiveButtonStyle(.bordered)
+            .optimizedControlSize()
+            .tint(downloadStatus.menuColor)
+          } else if downloadStatus != .notDownloaded {
+            Button(role: .destructive) {
+              Task {
+                await OfflineManager.shared.deleteBookWithUndo(
+                  instanceId: current.instanceId,
+                  bookId: book.id,
+                  message: String(localized: "notification.book.offlineRemoved")
+                )
+              }
+            } label: {
+              HStack(spacing: 4) {
+                Image(systemName: AppIcon.delete)
+                  .font(.caption2)
+                Text("Remove Offline")
+                  .font(.caption)
+                  .fontWeight(.medium)
+                  .lineLimit(1)
+              }
             }
+            .adaptiveButtonStyle(.bordered)
+            .optimizedControlSize()
           }
-          .adaptiveButtonStyle(.bordered)
-          .optimizedControlSize()
-          .tint(downloadStatus.menuColor)
         }
       }
       .font(.caption)
