@@ -485,6 +485,12 @@ actor LocalLibraryReconciler {
 
     do {
       let sources = try await database.fetchLocalSources(instanceId: instanceId)
+      let validIds = Set(sources.map(\.libraryId) + [LocalInstance.defaultLibraryId])
+      if !completed.isSubset(of: validIds) {
+        completed.formIntersection(validIds)
+        AppConfig.localMetadataSeriesBackfilledLibraryIds =
+          AppConfig.localMetadataSeriesBackfilledLibraryIds.filter { validIds.contains($0) }
+      }
       for source in sources where source.kind == .folder && !completed.contains(source.libraryId) {
         do {
           let rootURL = try await LocalFolderAccessManager.shared.retainedRootURL(for: source)

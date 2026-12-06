@@ -194,13 +194,6 @@ struct MainApp: App {
     .task {
       await StoreManager.shared.start()
     }
-    .onChange(of: databaseQueue != nil, initial: true) { _, isReady in
-      if isReady {
-        externalImportCoordinator.onDatabaseReady()
-      } else {
-        externalImportCoordinator.onDatabaseUnavailable()
-      }
-    }
   }
 
   #if os(macOS)
@@ -449,6 +442,13 @@ struct MainApp: App {
       .onChange(of: databaseFailureDetails != nil) { _, failed in
         if failed {
           externalImportCoordinator.cancelPendingAfterStartupFailure()
+        }
+      }
+      .onChange(of: databaseQueue != nil, initial: true) { _, isReady in
+        if isReady {
+          externalImportCoordinator.onDatabaseReady()
+        } else {
+          externalImportCoordinator.onDatabaseUnavailable()
         }
       }
       .onOpenURL { url in
