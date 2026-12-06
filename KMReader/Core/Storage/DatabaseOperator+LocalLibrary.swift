@@ -655,15 +655,17 @@ extension DatabaseOperator {
   /// violate UNIQUE(instance_id, relative_path). Empty series are swept only
   /// after the whole batch settles, keeping series claimed by deferred
   /// adoptions (`retainingSeriesIds`) alive.
+  @discardableResult
   func applyLocalBookRelocations(
     _ moves: [LocalBookRelocation],
     deletingBookIds: [String],
     parkingBookIds: [String] = [],
     retainingSeriesIds: Set<String> = [],
     instanceId: String
-  ) throws {
-    guard !moves.isEmpty || !deletingBookIds.isEmpty || !parkingBookIds.isEmpty else { return }
-    try write { db in
+  ) throws -> Set<String> {
+    guard !moves.isEmpty || !deletingBookIds.isEmpty || !parkingBookIds.isEmpty else { return [] }
+    return try write { db in
+      var appliedMoveIds = Set<String>()
       var affectedOldSeriesIds = Set<String>()
       for bookId in deletingBookIds {
         if let book = try KomgaBook.fetchOne(
@@ -714,6 +716,7 @@ extension DatabaseOperator {
           fileInode: move.fileInode,
           pruneEmptySeries: false
         )
+        appliedMoveIds.insert(move.bookId)
       }
       for seriesId in affectedOldSeriesIds {
         let remainingBooks =
@@ -730,6 +733,24 @@ extension DatabaseOperator {
             .deleteAll(db)
         }
       }
+      return appliedMoveIds
+    }
+  }
+
+  /// Removes a local series shell (and its source mapping) if no books
+  /// reference it anymore, e.g. after a retained deferred adoption failed.
+  func deleteLocalSeriesIfEmpty(instanceId: String, seriesId: String) async {
+    try? write { db in
+      guard
+        try KomgaBook
+          .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
+          .fetchCount(db) == 0
+      else { return }
+      try KomgaSeries.deleteOne(
+        db, key: CompositeID.generate(instanceId: instanceId, id: seriesId))
+      try LocalSeriesSource
+        .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
+        .deleteAll(db)
     }
   }
 

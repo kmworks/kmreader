@@ -31,6 +31,9 @@ actor BookContentStore {
   private var archivePathIndexesByCacheKey: [ArchivePathIndexCacheKey: [String: String]] = [:]
   private var webPubPreparations: [String: WebPubPreparation] = [:]
   private static let archivePathIndexCacheLimit = 8
+  /// Identifies staging folders created by this app launch so only folders
+  /// left behind by earlier processes are swept, never a concurrent job's.
+  private static let webPubSessionToken = UUID().uuidString
 
   private init() {}
 
@@ -453,22 +456,19 @@ actor BookContentStore {
     }
 
     try Task.checkCancellation()
-    // Only sweep stale staging folders from terminated runs; a concurrent
-    // job for the same book may still own a fresh webpub.tmp-* directory.
-    let staleCutoff = Date().addingTimeInterval(-600)
+    let currentPrefix = "webpub.tmp-\(Self.webPubSessionToken)-"
     if let siblings = try? FileManager.default.contentsOfDirectory(
-      at: bookDir, includingPropertiesForKeys: [.contentModificationDateKey], options: [])
+      at: bookDir, includingPropertiesForKeys: nil, options: [])
     {
-      for sibling in siblings where sibling.lastPathComponent.hasPrefix("webpub.tmp-") {
-        let modified = try? sibling.resourceValues(forKeys: [.contentModificationDateKey])
-          .contentModificationDate
-        if let modified, modified < staleCutoff {
-          try? FileManager.default.removeItem(at: sibling)
-        }
+      for sibling in siblings
+      where sibling.lastPathComponent.hasPrefix("webpub.tmp-")
+        && !sibling.lastPathComponent.hasPrefix(currentPrefix)
+      {
+        try? FileManager.default.removeItem(at: sibling)
       }
     }
     let stagingRoot = bookDir.appendingPathComponent(
-      "webpub.tmp-\(UUID().uuidString)", isDirectory: true)
+      "\(currentPrefix)\(UUID().uuidString)", isDirectory: true)
     defer {
       try? FileManager.default.removeItem(at: stagingRoot)
     }
@@ -479,7 +479,6 @@ actor BookContentStore {
         stagingRoot: stagingRoot
       )
     } catch {
-      try? FileManager.default.removeItem(at: stagingRoot)
       let fileSize =
         (try? epubFile.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? -1
       var magicHex = "unreadable"

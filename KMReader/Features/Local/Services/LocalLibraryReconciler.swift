@@ -526,6 +526,9 @@ actor LocalLibraryReconciler {
         }
       }
     }
+    if !displacedBookIds.isEmpty {
+      attemptedFingerprints.removeAll()
+    }
 
     // Pass 1c: genuine in-place replacements keep their book id and progress.
     for candidate in modifiedCandidates where !moveCandidatePaths.contains(candidate.scanned.relativePath) {
@@ -702,14 +705,14 @@ actor LocalLibraryReconciler {
         missingMappings.contains(where: { $0.bookId == bookId })
       })
     do {
-      try await database.applyLocalBookRelocations(
+      let appliedMoveIds = try await database.applyLocalBookRelocations(
         pendingRelocations,
         deletingBookIds: hadReadFailure ? [] : unmatchedDisplacedIds,
         parkingBookIds: hadReadFailure ? unmatchedDisplacedIds : [],
         retainingSeriesIds: Set(pendingAdoptions.compactMap(\.seriesId)),
         instanceId: instanceId
       )
-      for relocation in pendingRelocations {
+      for relocation in pendingRelocations where appliedMoveIds.contains(relocation.bookId) {
         if let scanned = scannedByPath[relocation.newRelativePath] {
           attemptedFingerprints.insert(scanned.fingerprint)
         }
@@ -734,13 +737,19 @@ actor LocalLibraryReconciler {
         "❌ Failed to apply local book relocations for \(libraryId): \(error.diagnosticDescription)")
     }
 
+    let occupiedBookIds = Set(existingFiles.map(\.bookId)).union(pendingRelocations.map(\.bookId))
     for adoption in pendingAdoptions {
       let scanned = adoption.scanned
       let stem = scanned.url.deletingPathExtension().lastPathComponent
-      let bookId =
-        libraryId == LocalInstance.defaultLibraryId
-        ? (UUID(uuidString: stem)?.uuidString ?? UUID().uuidString)
-        : UUID().uuidString
+      let bookId: String
+      if libraryId == LocalInstance.defaultLibraryId,
+        let uuidStem = UUID(uuidString: stem)?.uuidString,
+        !occupiedBookIds.contains(uuidStem)
+      {
+        bookId = uuidStem
+      } else {
+        bookId = UUID().uuidString
+      }
       do {
         let book = try await LocalCatalogWriter.upsertBook(
           bookId: bookId,
@@ -763,6 +772,9 @@ actor LocalLibraryReconciler {
         logger.info("📚 Adopted local book: \(scanned.relativePath)")
       } catch {
         hadReadFailure = true
+        if let seriesId = adoption.seriesId {
+          await database.deleteLocalSeriesIfEmpty(instanceId: instanceId, seriesId: seriesId)
+        }
         logger.error(
           "❌ Failed to adopt local book \(scanned.relativePath): \(error.diagnosticDescription)")
       }
