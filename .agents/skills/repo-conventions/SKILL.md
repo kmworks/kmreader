@@ -52,7 +52,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Reader startup trusts that preparation boundary: it never scans files or queries download state per chapter.
 - WebView EPUB adapters handle both provisional and committed load failures, accept only their current `WKNavigation`, and route failures through the view model to the recovery screen.
 - `epubRenderingEngine` defaults to `.webView`; macOS uses WebView only, and unsupported CoreText EPUB features surface an error rather than silently falling back.
-- Both EPUB engines share `EpubReaderViewModel`'s committed chapter/page. Renderers report through `EpubPageViewController` and never write the view model or commit transitions directly.
+- Both EPUB engines share `EpubReaderViewModel`'s committed chapter/page. Renderers report through `EpubPageViewController` and never write the view model or commit transitions directly. Shared chapter hosts lay out their inset container before sampling the renderer viewport so Curl pages never mount at zero size.
+- Converting a saved EPUB position to Float never moves it onto the previous page. Legacy WebPub path lookup is retained only as compatibility debt (`AGENTS.md` rule 17) for books extracted by older app versions.
 - Engine, theme, or viewport changes restore the saved position, and only the latest layout generation may commit.
 - `CoreTextEpubLayoutOperation` is created per reload and shared only within that reload's pipelines; no global layout session is shared.
 - CoreText layout starts only after the chapter view is attached to a window with final safe-area geometry, and reapplies saved anchors across geometry changes until explicit user navigation.
@@ -66,12 +67,12 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Adapters retain one typed destination enum (never separate flags) and validate navigation identity plus layout generation before committing; unresolved semantic destinations never animate a guessed page.
 - `prepareTurnTarget` sets `.page(subPageIndex)` for explicit page turns so a stale `.fraction` cannot re-resolve and loop; programmatic turns keep semantic requests until their measured landing, and cancelled gestures never cancel restoration.
 - Device positions (`epub_local_positions`) take precedence over the remote locator cache (`epubProgressionRaw`); remote refresh and offline sync never write device positions.
-- Automatic remote restoration is allowed only on the first load without a saved position. Later remote checks surface `EpubRemoteProgressBanner` (Jump / Continue Here), never auto-dismiss an unresolved choice, and hold uploads until resolved.
+- Automatic remote restoration is allowed only on the first load without a saved position. Later remote checks surface `EpubRemoteProgressBanner` (Jump / Continue Here), never auto-dismiss an unresolved choice, never change pagination geometry, and disable its actions while navigation is pending; held uploads wait until resolved.
 - Unmapped remote positions must never restore as page zero; held local positions persist with `needs_upload` and release later without changing their timestamp.
 - Chapter identity uses canonical `EpubResourceScheme` URLs, never raw file URLs or basename suffixes; split spine items without their own TOC entry inherit the nearest preceding chapter title.
 - `positionBackStack` is the single back stack: seeks, TOC picks, bookmark picks, and link jumps push the committed origin; ordinary page turns and same-page releases never push, and popping never re-pushes.
 - All WebView and CoreText link taps funnel through `navigateToURL`; footnote detection probes the link *target* (`EpubFootnoteExtractor`) so cross-references and TOC anchors still jump.
-- Footnote previews are native (never page-JS), dismiss on Escape before closing the reader, and dismiss on any committed landing.
+- Footnote previews are native (never page-JS), dismiss on Escape before closing the reader, and dismiss on any committed landing. A target inside a note collection previews only its own item, not the whole collection; failed image inlining marks the preview truncated while keeping Open Full Note reachable.
 - Theme changes restore publisher inline styles before applying overrides, and each injection replaces its own event listeners.
 - Real single-page content and reused CoreText layouts still report measured landings even when the page index is unchanged. Cross-chapter fragment navigation applies both when pagination becomes ready and when an already-paginated host becomes current; link commands stay in the view model until their landing commits, and missing link anchors fall back to chapter start.
 - EPUB end-page continuation resolves through `ReaderContentService.resolveAdjacentBooks` with the same skip-read rules as other readers, discarding stale or cancelled results.
@@ -81,6 +82,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Running header/footer labels live on the page surface; only the running header/footer is customizable (controls header/footer stay fixed).
 - Native ready handlers never synthesize positions; a provisional page count of one never rewrites a command to page zero; negative page indexes are never committed.
 - `EpubProgressScrubberView` displays page-start `totalSeekFraction` while persisted completion percentages keep their existing semantics. It shares one seek-target resolver for preview and landing, tracks drags 1:1 without implicit animation, and never changes the controls bar height when expanded. Releasing inside the current page's band creates no request or back-stack push.
+- Measured EPUB page counts persist per viewport/preferences/theme in `page-counts.json` in the offline WebPub root; preference cache keys are precomputed so scrubbing never re-serializes theme JSON per chapter per frame. Cancelled sessions never publish text weights into another load, spine hrefs are indexed once at startup, and scrub boundaries never walk the whole book per tick.
 - `chapterPageCounts` keeps its measured-or-1 contract so navigation and neighbor preloading never consume estimates.
 - Paged and scrolled WebView pagination must wait for in-flight images (`fullExtentGuardScript`) before finalizing any extent-dependent destination (last page, any page target past page 0, fraction, fragment), and must ignore callbacks from superseded script invocations.
 
@@ -121,7 +123,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Translation progress shows as phase icons on the focused page only, never an overlay or toast. Config, network, and provider errors notify even on automatic attempts; recognition/no-text errors notify only on manual retry.
 - Translation caches key on displayed geometry and a synchronous language/provider/model stamp; UIKit/AppKit hosts re-render via `.mangaTranslation` invalidation, dismissing the translation settings sheet clears and re-runs the session table, and matching source/target primary languages skip inference.
 - Panel Mode is iOS paged DIVINA (LTR/RTL) only, pins Cover and single-page layout, persists per book (`AppConfig.panelMode(for:)`), and carries across books within a session without saving for the next book.
-- Panel Mode entry is only the bottom-bar leading capsule (no long-press or menu entry); Double Tap and Long Press actions never trigger it, and zoom guards check `engaged`, never `isZoomed`.
+- Panel Mode entry is only the bottom-bar leading capsule (no long-press or menu entry); Double Tap and Long Press actions never trigger it, and zoom guards check `engaged`, never `isZoomed`. Button-driven exit awaits zoom-out completion before restoring the saved layout and transition.
 - Panel Mode keeps walk state in `PanelModeController` without host callbacks, disables double-tap recognizers while engaged, and uses `PanelZoomController` (clearing its target also clears pending zoom).
 - Panel detection runs on the original unrotated, unsplit page; page generations reject stale results, transient failures are never cached, and enabling Panel Mode never downloads a model implicitly (an uninstalled model opens the management view). The provider is replaced on active model version changes, keeping the old model usable until the replacement is prepared.
 - The Manga Tools settings page sits directly below DIVINA Reader and owns translation config plus Panel Mode model management and zoom fill (also shown in compact in-reader Reader Settings when the direction supports Panel Mode). The catalog and packages carry Manga109-s attribution.
@@ -182,6 +184,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Managed originals live in `Documents/LocalLibrary/` and MUST remain included in device backups and visible in the Files app. Only disposable derived artifacts (WebPub trees, PDF derivatives, extracted pages) belong in `Application Support/OfflineBooks/<localInstanceId>/<bookId>/`.
 - Delete from Device is managed-only and removes the original file before its GRDB rows inside the reconciler's exclusive queue; removing a linked library deletes only GRDB rows, derived artifacts, and caches.
 - Linked-folder libraries (`LocalSourceKind.folder`) index user folders in place via security-scoped bookmarks retained only during active Local Mode sessions. Linked originals are never copied, modified, or deleted.
+- Managed local imports become oneshots (`seriesId == bookId`) unless grouped by EPUB series metadata. Local cover rendering runs off-actor so it never blocks cache lookups; the coverless-EPUB negative cache is inode-keyed and never caches transient read or parse failures.
 - Linked-folder root files are oneshots (unless grouped by EPUB series metadata), first-level subfolders are series, and deeper nesting is ignored. Linked locations use `<libraryId>/<pathInFolder>` keys (`LocalBookLocation`).
 - `LocalLibraryReconciler.shared` is the sole serial owner of managed commits, deletions, and scans. `reconcileOnForeground()` throttles automatic scans (failed scans clear the throttle); imports join an in-flight initial scan and reuse batch path reservations; each reconcile posts at most one coalesced change notification.
 - Reconcile reads mappings before listing the directory and re-checks `fileExists` before pruning. Only staging files from other process tokens are swept, duplicate hashes are scoped per library, and series metric refreshes throw on SQL errors.
@@ -227,7 +230,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 ### Smart Lists & Reading Trackers
 
 - Smart lists are kmrs-only, online-only DTOs (lists are not mirrored in GRDB; fetched member books/series are). Pins are client-local per instance; member queries reuse browse search filters without dropping lossy server predicates.
-- Smart-list member lists revalidate on every book/series projection change and `.smartListMembershipDidChange`, never gated on `isSensitiveToReadingProgress`. Edit sheets send `search` only when the filter diverges from its baseline; visibility/sharing is admin-only, target is fixed after creation, sort is never stored (hiding preset saving), and smart lists have no download action.
+- Smart-list member lists revalidate on every book/series projection change and `.smartListMembershipDidChange` (triggered by remote read-progress SSE), never gated on `isSensitiveToReadingProgress`. Remote smart-list SSE events debounce through `ListProjectionSyncService` into `.smartListsDidChange`.
+- Smart-list edit sheets send `search` only when the filter diverges from its baseline; visibility/sharing is admin-only, target is fixed after creation, sort is never stored (hiding preset saving), and smart lists have no download action.
 - The Lists-page smart-list strip hides when unsupported, empty, or offline, and the library scope does not filter it.
 - Reading trackers are kmrs per-user integrations (no native OAuth, never relay KMReader credentials to a provider); preferences clear on account switch, series actions are gated by per-user library preferences, management is online-only on iOS/macOS, and tvOS has no tracker UI.
 - Trackers never submit empty remote fields, never call remote update on binding-only saves, never edit provider entries on unlink, and do not mirror server-side progress aggregation. Disconnect and unlink always require confirmation.
@@ -252,7 +256,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 ### Page Structure, Search & Pagination
 
 - Browse and list surfaces split shell from content: the shell owns chrome, toolbar, and `.refreshable`; the content view owns the scrollable lists and receives real filter-sheet bindings (never `.constant`).
-- Submitting a search queries Series, Books, Collections, and Read Lists by default (`SearchViewModel`, with `syncAutomaticBooks: false` so search never stalls behind automatic-policy hydration), guarding re-appearing loads with `hasLoaded`/`loadedKey` (committed only when uncancelled) and discarding stale responses by search/load ID. Child errors surface as one inline error with Retry.
+- Submitting a search queries Series, Books, Collections, and Read Lists by default (`SearchViewModel`), applying stored browse options and `searchIgnoreFilters` for series/books, with `syncAutomaticBooks: false` so search never stalls behind automatic-policy hydration.
+- `SearchViewModel` guards re-appearing loads with `hasLoaded`/`loadedKey` (committed only when uncancelled) and discards stale responses by search/load ID. Child errors surface as one inline error with Retry.
 - On iPad/macOS, the Dashboard search overlay appears only after a non-blank submit while the Dashboard stays mounted underneath; pushing a category uses the enclosing stack so popping restores the overlay. The search overview carries no `BrowseActionsMenu`, and `SearchCategoryDetailView` disables Filter while its query is empty.
 - iOS search/dashboard strips use header links and iOS 18+ trailing overscroll via `\.pushNavDestination` (header link only on iOS 17) rather than a trailing View All card; macOS and tvOS keep `SearchViewAllCard` because they have no overscroll trigger. Collection and read-list search scope applies server-side only, and remote collection/read-list SSE events trigger a `ListProjectionSyncService` full sync.
 - Paginate with `PaginationState(pageSize: 50)`: notification refreshes revalidate the loaded window via `replaceItems` (`reset()` only on initial load or explicit user action), and `.task` initial loads guard on a loaded-ID key so popping back from a child never resets pagination.
@@ -267,15 +272,16 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 ### Dashboard & Pull-to-Refresh
 
 - Dashboard sections share `DashboardSectionLayout`, render nothing when empty, and never animate their first fill. The scope header always renders so sections never jump when libraries arrive, and its connection-status icon is the Dashboard's only connection-status indicator.
-- All section loads live in the central `DashboardViewModel` owned by `DashboardView` — never in section-view `.task`, lifecycle, or notification modifiers. Newer reloads supersede in-flight loads; never reintroduce load-once flags or `isLoading` guards that drop reloads.
-- Dashboard progress sections revalidate on `.readingProgress`; other sections revalidate only when `isSensitiveToReadingProgress`. Strips show the first page only, with deeper browsing on the section detail page.
+- Dashboard progress sections revalidate on `.readingProgress`; other sections revalidate only when `isSensitiveToReadingProgress`.
+- Dashboard and Lists outer-page strips show the first page only, with deeper browsing on the section or single-type detail page.
 - A `.refreshable` closure must await the reload it triggers, and the view carrying `.refreshable` must not read state mutated by that reload (keep view models on the shell, render state in child views). Fast-loading surfaces use `refreshableWithMinimumHold`.
-- `DashboardRefreshCoordinator` handles only auto-refresh debounce and reader-session deferral; external reloads arrive as root-observed notifications. iOS/macOS Dashboards have no toolbar refresh button; tvOS keeps its header refresh button only while online.
+- `DashboardRefreshCoordinator` handles only auto-refresh debounce and reader-session deferral; external reloads arrive as root-observed notifications. iOS/macOS Dashboards have no toolbar refresh button; tvOS keeps its header refresh button only when SSE is enabled and the instance is online.
 - `LibraryScopeStore.load()` skips no-change assignments on every property so store reads never trigger spurious `@Observable` invalidations that cancel `.refreshable`.
 - On iPhone, the Offline page pins its search bar (`navigationBarDrawer(displayMode: .always)`); library/account changes reload `OfflineView` children via `refreshTrigger` rather than replaying stale queries.
 - `readListsInProgress` is an opt-in dashboard section driven by `ReadListReadingService.continuations`, continuing the in-progress book or the next unread after the last book read; On Deck and Keep Reading remain server-native sections. Library scope hides a continuation card without changing which book the list resolves to.
 - `readListsInProgress` renders one card per list (most recent first, no pagination or detail page); while off, `isAvailable` hides it from Settings/Reset and ordered read-list pages show `ReadListContinuationHintView`.
-- Section offline downloads live only on `DashboardSectionDetailView`, never in the Dashboard home toolbar.
+- All section loads live in the central `DashboardViewModel` owned by `DashboardView` — never in section-view `.task`, lifecycle, or notification modifiers. Newer reloads supersede in-flight loads; never reintroduce load-once flags or `isLoading` guards that drop reloads.
+- Section offline downloads live only on `DashboardSectionDetailView` (toolbar on iOS/macOS, inline on tvOS), offering latest 20 books for supporting sections and the whole section for Keep Reading / On Deck; never in the Dashboard home toolbar.
 
 ### Cards
 
@@ -291,6 +297,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 
 - Shared detail heroes and header zones follow the injected `detailHeroCentered` environment value (never read `horizontalSizeClass` inside shared hero subviews); content sections below the header always stay leading.
 - Detail pages follow the fixed section hierarchy (hero → action card → timestamps → summary → chips → headline/membership sections) inside an eager `VStack` `ScrollView`, never a `LazyVStack`.
+- Series, ReadList, and Collection details use the two-column `DetailWideLayoutView` (identity/about in the rail, lists in the right column) only when the detail column is at least `LayoutConfig.detailWideLayoutMinimumWidth` wide (iPad also requires regular size class); tvOS and narrow columns stay single-column.
 - Book heroes navigate to the series through the series title link (no View Series button); state color appears only as text; headline titles are plain.
 - All chip rows use `DetailChipFlow` (no per-field chip containers) and share one neutral fill constant; never use `scrollClipDisabled()` on wide-layout rails, and keep rail and main column as independent `ScrollView`s.
 - komf is an admin-only kmrs integration gated by `KomfIntegrationStore.isAvailable` (a 409 re-reads the profile). Series and oneshot detail ellipsis menus carry a `Komf` submenu with Identify / Match / Reset Metadata (iOS/macOS), while `SeriesContextMenu` carries Identify / Match only.
@@ -305,7 +312,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Split-view sidebars use a single Lists row, never per-item expandable sections.
 - Series continue-reading on iPhone uses `tabViewBottomAccessory` on iOS 26.1+ (kept attached with `isEnabled` toggling visibility; never reintroduce a floating `safeAreaInset` bar), resolving the reading target from the local projection first.
 - `NavDestination.browseLibrary` carries its `LibrarySelection` in the destination value (no side channels). Deep links route through `deepLinkRouting(selection:path:home:downloads:search:searchDestination:)`; book/series links reset and push the home stack in one atomic assignment.
-- Scope menus filter series/books only via the `BrowseContentTypeMenu` chip (never a segmented picker), are icon-only on iOS/macOS, and are always shown regardless of library count.
+- Content-type switching always uses the `BrowseContentTypeMenu` chip (never a segmented picker) and offers series/books only.
+- Scope menus are icon-only on iOS/macOS and always shown regardless of library count.
 - Scope menu placement: iPhone trailing just left of the actions menu, iPad `.cancellationAction`, macOS `.navigation`. Glyphs are `line.3.horizontal` (all), `line.3.horizontal.decrease` (single library), and `checklist` (pinned subset); library rows carry no icons, and Pinned appears only while pins exist. The iPhone Search placeholder never shows a duplicate scope picker.
 
 ### Layout Toggle, Toolbars & Settings
@@ -315,11 +323,12 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Navigation-bar titles are hidden on iOS/tvOS (`platformNavigationTitle` is macOS-only, never combined with `inlineNavigationTitle`); add no scroll-driven title visibility state. iPhone tab roots use `InlineLargeTitleToolbarItem`; pushed pages use `inlineNavigationTitle`.
 - Share toolbar chrome through `InlineLargeTitleToolbarItem` and `LibraryScopeToolbarItem`.
 - Keep at most one trailing toolbar button per content page (two when a primary action accompanies the ellipsis menu, plus the iPhone scope capsule); conditional trailing buttons sit inside unconditional ones. Route menu-triggered sheets through `deferMenuActionPresentation` and never put filter buttons into the system overflow menu; detail pages carry no Filter toolbar entries.
-- Settings pages carry no group titles and follow the group order: Server (iPhone) / Display / Reading Stats / Reader (Reader Preferences, DIVINA Reader, Manga Tools, PDF, EPUB) / server management (iPhone, admin) / Behavior / Advanced / About. Libraries is admin-only.
+- Settings pages carry no group titles and follow the group order: Server (iPhone) / Display / Reading Stats / Reader (Reader Preferences, DIVINA Reader, Manga Tools, PDF, EPUB) / server management (iPhone, admin) / Behavior / Advanced / About.
+- Libraries is admin-only on Komga instances (also visible in Local Mode). Settings stays reachable offline, Account is hidden in Local Mode, and System Features (Handoff/Spotlight) is linked on iOS only.
 - `ReaderPreferencesView` also holds session toggles (Keep Screen Awake, Reader Live Activity, Auto Full Screen), offline-reading toggles (Offline-first, Auto Delete Read), and the read-list continuation toggle.
 - Reading Stats has its own Settings group above Reader (tvOS also keeps its dashboard header button). In-reader settings sheets stay compact with no description text.
 - Manga Tools settings open with Text Direction and language pickers, show status via `ErrorManager` (no standalone status rows), keep provider rows selection-only (test/edit/delete in swipe/context menus, test results in a sheet-local alert), and expose destructive cache clearing as a toolbar action.
-- Present the Settings connection control as a plain state-reflecting action (`ConnectionStatusButton` in the trailing toolbar of every Settings page), never a navigation row; a failed reconnect probe keeps the offline classification.
+- Present the Settings connection control as a plain state-reflecting action (`ConnectionStatusButton` on the root iOS Settings toolbar — hidden for local instances — and the macOS Settings window toolbar), never a navigation row; the Server page keeps its own enter-offline/reconnect button, and a failed reconnect probe keeps the offline classification.
 - Attach `.sheet`/`.onAppear` to the `Form`, never to a `Group` or `Section` inside it (SwiftUI duplicates the modifier onto every row); new settings pages register a `SettingsSection` case.
 
 ### Notifications
