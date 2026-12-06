@@ -276,7 +276,47 @@ nonisolated enum BookStorageLayout {
       }
 
     return extensions.map { fileExtension in
-      bookDir.appendingPathComponent("page-\(page.number).\(fileExtension)")
+      renderedPageFileURL(bookDir: bookDir, pageNumber: page.number, fileExtension: fileExtension)
+    }
+  }
+
+  static func renderedPageFileURL(
+    bookDir: URL, pageNumber: Int, fileExtension: String = "png"
+  ) -> URL {
+    bookDir.appendingPathComponent("page-\(pageNumber).\(fileExtension)")
+  }
+
+  static func pageDerivativeFileURLs(bookDir: URL, pageNumber: Int) -> [URL] {
+    ["png", "jpg", "jpeg"].map {
+      bookDir.appendingPathComponent("page-\(pageNumber)@2x.\($0)")
+    }
+  }
+
+  @discardableResult
+  static func storeRenderedPageImage(
+    data: Data,
+    bookDir: URL,
+    pageNumber: Int,
+    replaceExisting: Bool
+  ) -> URL? {
+    ensureDirectoryExists(at: bookDir)
+    let file = renderedPageFileURL(bookDir: bookDir, pageNumber: pageNumber)
+    if FileManager.default.fileExists(atPath: file.path), !replaceExisting {
+      return file
+    }
+    do {
+      try data.write(to: file, options: .atomic)
+      excludeFromBackupIfNeeded(at: file)
+      return file
+    } catch {
+      return nil
+    }
+  }
+
+  static func clearPageDerivatives(bookDir: URL, pageNumber: Int) {
+    for fileURL in pageDerivativeFileURLs(bookDir: bookDir, pageNumber: pageNumber)
+    where FileManager.default.fileExists(atPath: fileURL.path) {
+      try? FileManager.default.removeItem(at: fileURL)
     }
   }
 

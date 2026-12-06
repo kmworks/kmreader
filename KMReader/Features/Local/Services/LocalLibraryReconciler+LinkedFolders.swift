@@ -154,7 +154,6 @@ extension LocalLibraryReconciler {
       missingSuffixesByFolder[folderName, default: []].append(suffix)
     }
     for (missingFolder, formerSuffixes) in missingSuffixesByFolder {
-      guard !formerSuffixes.isEmpty else { continue }
       let stillMissing = formerSuffixes.contains { suffix in
         !scannedPaths.contains("\(libraryId)/\(folder)/\(suffix)")
       }

@@ -120,7 +120,7 @@ final class LocalLibraryImporter {
     var outcomes: [FileImportOutcome] = []
     var imported: [Book] = []
     var failures: [String] = []
-    var reservedPaths = Set<String>()
+    var reservedPaths: Set<String>?
 
     for url in urls {
       if Task.isCancelled { break }
@@ -173,7 +173,7 @@ final class LocalLibraryImporter {
   private func importSingleFile(
     _ url: URL,
     database: DatabaseOperator,
-    reservedPaths: inout Set<String>
+    reservedPaths: inout Set<String>?
   ) async throws -> FileImportResult {
     let outcome = try await LocalBookImportWorker.prepareImport(from: url, database: database)
     switch outcome {

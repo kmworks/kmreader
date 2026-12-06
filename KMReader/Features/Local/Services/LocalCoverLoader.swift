@@ -239,11 +239,12 @@ nonisolated enum LocalCoverLoader {
 
   private static func extractEpubCover(epubURL: URL, record: KomgaBook) async throws -> Data? {
     let attributes = try? FileManager.default.attributesOfItem(atPath: epubURL.path)
-    let missKey =
-      "\(epubURL.path)|\((attributes?[.size] as? NSNumber)?.int64Value ?? 0)|"
-      + "\((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)|"
-      + "\((attributes?[.systemFileNumber] as? NSNumber)?.int64Value ?? 0)"
-    if await EpubCoverMissCache.shared.contains(missKey) {
+    let missKey: String? = attributes.map {
+      "\(epubURL.path)|\(($0[.size] as? NSNumber)?.int64Value ?? 0)|"
+        + "\(($0[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)|"
+        + "\(($0[.systemFileNumber] as? NSNumber)?.int64Value ?? 0)"
+    }
+    if let missKey, await EpubCoverMissCache.shared.contains(missKey) {
       return nil
     }
 
@@ -254,17 +255,20 @@ nonisolated enum LocalCoverLoader {
     let coverLink = images.first(where: { $0.rel == "cover" }) ?? images.first
     var coverHref = coverLink?.href
 
-    if coverHref == nil,
-      let parsed = try? await LocalEpubParser.parse(
-        fileURL: epubURL, fallbackTitle: record.name)
-    {
+    if coverHref == nil {
+      // Only a successful parse with no cover entry counts as a cover miss;
+      // transient read/coordination failures must not hide the cover.
+      guard
+        let parsed = try? await LocalEpubParser.parse(
+          fileURL: epubURL, fallbackTitle: record.name)
+      else { return nil }
       coverHref = parsed.metadata.coverArchiveEntry
     }
 
     guard let href = coverHref,
       let entryPath = BookStorageLayout.manifestResourcePath(from: href)
     else {
-      await EpubCoverMissCache.shared.insert(missKey)
+      if let missKey { await EpubCoverMissCache.shared.insert(missKey) }
       return nil
     }
 
@@ -273,7 +277,7 @@ nonisolated enum LocalCoverLoader {
       normalizePath: BookStorageLayout.normalizeArchivePath
     )
     guard let original = entries[entryPath] ?? entries[entryPath.lowercased()] else {
-      await EpubCoverMissCache.shared.insert(missKey)
+      if let missKey { await EpubCoverMissCache.shared.insert(missKey) }
       return nil
     }
     let data = try ArchiveExtractionService.fileData(from: epubURL, entryPath: original)

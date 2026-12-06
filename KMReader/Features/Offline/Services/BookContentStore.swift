@@ -117,7 +117,8 @@ actor BookContentStore {
     }
     let dir = source.derivedDirectory
 
-    let file = dir.appendingPathComponent("page-\(pageNumber).\(fileExtension)")
+    let file = BookStorageLayout.renderedPageFileURL(
+      bookDir: dir, pageNumber: pageNumber, fileExtension: fileExtension)
     if FileManager.default.fileExists(atPath: file.path) {
       return file
     }
@@ -278,53 +279,6 @@ actor BookContentStore {
   }
 
   // MARK: - Derived Artifacts
-
-  func storePageImage(
-    instanceId: String,
-    bookId: String,
-    pageNumber: Int,
-    fileExtension: String,
-    data: Data,
-    replaceExisting: Bool = false
-  ) async -> URL? {
-    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
-      return nil
-    }
-    let dir = source.derivedDirectory
-    BookStorageLayout.ensureDirectoryExists(at: dir)
-    let file = dir.appendingPathComponent("page-\(pageNumber).\(fileExtension)")
-
-    if FileManager.default.fileExists(atPath: file.path), !replaceExisting {
-      return file
-    }
-
-    do {
-      try data.write(to: file, options: .atomic)
-      BookStorageLayout.excludeFromBackupIfNeeded(at: file)
-      return file
-    } catch {
-      logger.error(
-        "❌ Failed to store offline page image for book \(bookId) page \(pageNumber): \(error)")
-      return nil
-    }
-  }
-
-  func clearPageImageDerivatives(instanceId: String, bookId: String, pageNumber: Int) async {
-    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else { return }
-    let dir = source.derivedDirectory
-    let baseName = "page-\(pageNumber)@2x"
-    let candidates = ["png", "jpg", "jpeg"].map { fileExtension in
-      dir.appendingPathComponent(baseName).appendingPathExtension(fileExtension)
-    }
-
-    for fileURL in candidates where FileManager.default.fileExists(atPath: fileURL.path) {
-      do {
-        try FileManager.default.removeItem(at: fileURL)
-      } catch {
-        logger.error("❌ Failed to remove offline page derivative \(fileURL.lastPathComponent): \(error)")
-      }
-    }
-  }
 
   func readPDFPreparationStamp(instanceId: String, bookId: String) async -> String? {
     guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {

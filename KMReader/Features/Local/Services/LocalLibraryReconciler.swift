@@ -151,7 +151,7 @@ actor LocalLibraryReconciler {
   /// caches the library's taken filenames across a multi-file import batch.
   func commitImport(
     _ prepared: LocalBookImportWorker.PreparedImport,
-    reservedPaths: inout Set<String>
+    reservedPaths: inout Set<String>?
   ) async throws -> Book? {
     try await enqueue {
       let instanceId = LocalInstance.instanceId
@@ -177,15 +177,16 @@ actor LocalLibraryReconciler {
           return nil
         }
 
-        let existingPaths = try await database.fetchLocalBookFilePaths(
-          instanceId: instanceId, libraryId: libraryId)
-        reservedPaths.formUnion(existingPaths)
+        if reservedPaths == nil {
+          reservedPaths = try await database.fetchLocalBookFilePaths(
+            instanceId: instanceId, libraryId: libraryId)
+        }
         let destination = LocalBookImportWorker.availableDestinationURL(
           in: root,
           originalFileName: prepared.sourceFileName,
           fallbackStem: prepared.bookId,
           ext: prepared.stagingURL.pathExtension,
-          reservedPaths: existingPaths
+          reservedPaths: reservedPaths ?? []
         )
 
         let book = try await LocalCatalogWriter.upsertBook(
@@ -202,7 +203,7 @@ actor LocalLibraryReconciler {
           stagingURL: prepared.stagingURL,
           destination: destination
         )
-        reservedPaths.insert(destination.lastPathComponent)
+        reservedPaths?.insert(destination.lastPathComponent)
         return book
       } catch {
         try? FileManager.default.removeItem(at: prepared.stagingURL)
@@ -404,6 +405,9 @@ actor LocalLibraryReconciler {
     await postLibraryChanges(
       bookIds: allChangedBookIds, source: .auto, reason: "Local library reconciled")
     hasCompletedInitialScan = true
+    if result.completed {
+      lastAutomaticScanAt = Date()
+    }
     return result.completed
   }
 
