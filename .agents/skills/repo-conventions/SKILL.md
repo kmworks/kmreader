@@ -311,12 +311,12 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 
 - iPhone has four content tabs plus system Search (Dashboard, Library, Lists, Offline) — no Server tab — with Settings pushed from the iPhone-only Dashboard gear.
 - iPadOS 18+ uses `PadTabView` (`sidebarAdaptable`, no search tab — search lives on the Dashboard via `.searchable` submitted at the same modifier level, and no `.id(nav)` root recreation); iPad users on iOS 18+ can opt into the classic split shell via `useClassicPadNavigation`.
-- macOS and iOS 17 iPad use `MainSplitView` + `SidebarView`, iOS 17 iPhone uses `OldTabView`, and tvOS keeps its own tabs including Settings.
+- macOS and iOS 17 iPad use `MainSplitView` + `SidebarView`, iOS 17 iPhone uses `OldTabView`, and tvOS uses `TVTabView` (tvOS 18+) or `OldTabView` (tvOS 17), including Settings.
 - Browsing a single library is navigation on every platform; the Pinned aggregate leads in the sidebar, tab section, and scope menu, and removing the last pin redirects it to All. iPhone pushed single-library pages carry no scope menu.
 - In Local Mode, hide the Offline tab/link on every shell but keep the Server tab/link on iPad/macOS as the route back to Komga servers. Library admin actions live in Settings → Libraries, not on tab/sidebar rows.
 - Split-view sidebars use a single Lists row, never per-item expandable sections.
 - Series continue-reading on iPhone uses `tabViewBottomAccessory` on iOS 26.1+ (kept attached with `isEnabled` toggling visibility; never reintroduce a floating `safeAreaInset` bar), resolving the reading target from the local projection first.
-- `NavDestination.browseLibrary` carries its `LibrarySelection` in the destination value (no side channels). Deep links route through `deepLinkRouting(selection:path:home:downloads:search:searchDestination:)`; book/series links reset and push the home stack in one atomic assignment.
+- `NavDestination.browseLibrary` carries its `LibrarySelection` in the destination value (no side channels). Every tab/split shell attaches `deepLinkRouting(selection:path:home:downloads:search:searchDestination:)`, consuming `DeepLinkRouter.pendingDeepLink` on appear and on change; book/series links reset and push the home stack in one atomic assignment.
 - Content-type switching always uses the `BrowseContentTypeMenu` chip (never a segmented picker) and offers series/books only.
 - Scope menus are icon-only on iOS/macOS and always shown regardless of library count.
 - Scope menu placement: iPhone trailing just left of the actions menu, iPad `.cancellationAction`, macOS `.navigation`. Glyphs are `line.3.horizontal` (all), `line.3.horizontal.decrease` (single library), and `checklist` (pinned subset); library rows carry no icons, and Pinned appears only while pins exist. The iPhone Search placeholder never shows a duplicate scope picker.
