@@ -41,6 +41,9 @@ struct ExternalImportPromptHost<Content: View>: View {
             onCancel: {
               isPresented = false
               coordinator.cancelServerImport(owner: windowId)
+            },
+            onExternalDismiss: {
+              releaseClaim()
             }
           )
         }

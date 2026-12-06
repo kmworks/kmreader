@@ -462,6 +462,11 @@ extension SeriesDetailView {
   private func markSeriesAsRead() {
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markSeriesAsRead(seriesId: seriesId)
+          await refreshSeriesData()
+          return
+        }
         try await SeriesService.markAsRead(seriesId: seriesId)
         _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
         try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
@@ -484,6 +489,11 @@ extension SeriesDetailView {
   private func markSeriesAsUnread() {
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markSeriesAsUnread(seriesId: seriesId)
+          await refreshSeriesData()
+          return
+        }
         try await SeriesService.markAsUnread(seriesId: seriesId)
         _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
         try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
@@ -565,7 +575,7 @@ extension SeriesDetailView {
         continueReading()
       }
     }
-    if let item {
+    if let item, current.capabilities.canDownloadOffline {
       SeriesDownloadActionsSection(
         seriesId: item.seriesId,
         status: item.downloadStatus,
@@ -631,16 +641,18 @@ extension SeriesDetailView {
         Divider()
       }
 
-      Button {
-        #if os(macOS)
-          // Present in a standalone window: a view-attached sheet triggered
-          // from an NSMenu action can wedge the app on macOS 15.
-          PickerWindowOpener.shared.open(.collection(seriesId: seriesId))
-        #else
-          deferMenuActionPresentation { showCollectionPicker = true }
-        #endif
-      } label: {
-        Label("Add to Collection", systemImage: ContentIcon.collection)
+      if !current.isLocal {
+        Button {
+          #if os(macOS)
+            // Present in a standalone window: a view-attached sheet triggered
+            // from an NSMenu action can wedge the app on macOS 15.
+            PickerWindowOpener.shared.open(.collection(seriesId: seriesId))
+          #else
+            deferMenuActionPresentation { showCollectionPicker = true }
+          #endif
+        } label: {
+          Label("Add to Collection", systemImage: ContentIcon.collection)
+        }
       }
 
       if series != nil {

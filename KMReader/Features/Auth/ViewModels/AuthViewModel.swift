@@ -267,6 +267,10 @@ class AuthViewModel {
 
     // Ensure current session is logged out before switching to a new instance when sharing a single session
     await DashboardLibrarySelectionStore.persistCurrentSelection()
+    let outgoingInstanceId = AppConfig.current.instanceId
+    if outgoingInstanceId != instance.instanceId {
+      await OfflineManager.shared.suspendForInstanceSwitch(from: outgoingInstanceId)
+    }
     if AppConfig.current.isLocal {
       APIClient.shared.setAuthToken("")
       AppConfig.clearAuthData()
@@ -383,6 +387,10 @@ class AuthViewModel {
     }
 
     await DashboardLibrarySelectionStore.persistCurrentSelection()
+    let outgoingInstanceId = AppConfig.current.instanceId
+    if outgoingInstanceId != LocalInstance.instanceId {
+      await OfflineManager.shared.suspendForInstanceSwitch(from: outgoingInstanceId)
+    }
     if AppConfig.current.isLocal {
       APIClient.shared.setAuthToken("")
       AppConfig.clearAuthData()

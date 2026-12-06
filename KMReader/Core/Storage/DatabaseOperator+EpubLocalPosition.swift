@@ -20,7 +20,7 @@ extension DatabaseOperator {
   /// Remote refreshes only update the book's separate progression cache.
   func saveLocalEpubProgression(
     instanceId: String, bookId: String, progression: R2Progression,
-    page: Int, synchronize: Bool
+    page: Int, mode: ProgressPersistenceMode
   ) throws -> Bool {
     let encoder = JSONEncoder()
     encoder.dateEncodingStrategy = .iso8601
@@ -38,7 +38,7 @@ extension DatabaseOperator {
           ON CONFLICT(instance_id, book_id) DO UPDATE SET
             progression = excluded.progression, modified = excluded.modified,
             page = excluded.page, needs_upload = excluded.needs_upload
-          """, arguments: [instanceId, bookId, data, progression.modified, page, !synchronize])
+          """, arguments: [instanceId, bookId, data, progression.modified, page, mode == .deferred])
       if var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) {
         let previous = readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage)
         let fraction = min(max(Double(progression.locator.locations?.totalProgression ?? 0), 0), 1)
@@ -58,7 +58,7 @@ extension DatabaseOperator {
             oldStatus: previous, newStatus: current)
         }
       }
-      if synchronize {
+      if mode != .localOnly {
         let pending = PendingProgress(
           instanceId: instanceId, bookId: bookId,
           page: page, completed: false, progressionData: data, createdAt: progression.modified)

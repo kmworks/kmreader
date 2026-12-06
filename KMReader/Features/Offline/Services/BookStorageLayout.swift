@@ -18,9 +18,22 @@ nonisolated enum BookStorageLayout {
   private static let pdfPreparationStampVersion = "prepared-v4"
 
   static func pdfPreparationCompletionFlag(
-    renderQuality: PdfOfflineRenderQuality
+    renderQuality: PdfOfflineRenderQuality,
+    sourceStamp: String? = nil
   ) -> String {
-    "\(pdfPreparationStampVersion)-\(renderQuality.rawValue)"
+    let base = "\(pdfPreparationStampVersion)-\(renderQuality.rawValue)"
+    guard let sourceStamp, !sourceStamp.isEmpty else { return base }
+    return "\(base)-\(sourceStamp)"
+  }
+
+  /// Size + millisecond mtime fingerprint of a local source file.
+  static func sourceModificationStamp(for url: URL) -> String? {
+    guard
+      let values = try? url.resourceValues(forKeys: [
+        .fileSizeKey, .contentModificationDateKey,
+      ]), let size = values.fileSize, let mtime = values.contentModificationDate
+    else { return nil }
+    return "\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
   }
 
   // MARK: - Directories
@@ -98,12 +111,21 @@ nonisolated enum BookStorageLayout {
     return root.appendingPathComponent(relativePath, isDirectory: false)
   }
 
+  /// Whether `url` resolves strictly inside `root` (never `root` itself or a sibling).
+  static func isContained(_ url: URL, in root: URL) -> Bool {
+    let rootPath = root.standardizedFileURL.path
+    let targetPath = url.standardizedFileURL.path
+    return targetPath.hasPrefix(rootPath + "/")
+  }
+
   // Legacy downloads used the full resource URL as the relative path. Resolve
   // that layout only when a resource is requested; new extractions use canonical paths.
   static func resolvedWebPubResourceURL(root: URL, href: String) -> URL {
     let destination = webPubResourceURL(root: root, href: href)
+    guard isContained(destination, in: root) else { return root }
     if FileManager.default.fileExists(atPath: destination.path) { return destination }
     let legacy = legacyWebPubResourceURL(root: root, href: href)
+    guard isContained(legacy, in: root) else { return destination }
     return FileManager.default.fileExists(atPath: legacy.path) ? legacy : destination
   }
 
@@ -132,7 +154,8 @@ nonisolated enum BookStorageLayout {
     }
 
     let hrefURL = URL(string: cleaned)
-    let rawPath = hrefURL?.path.isEmpty == false ? hrefURL!.path : cleaned
+    let urlPath = hrefURL?.path ?? ""
+    let rawPath = urlPath.isEmpty ? cleaned : urlPath
     let trimmedPath = rawPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     let components = trimmedPath.split(separator: "/").map(String.init)
 

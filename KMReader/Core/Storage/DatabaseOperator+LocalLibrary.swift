@@ -74,6 +74,13 @@ extension DatabaseOperator {
     }
   }
 
+  func fetchBooksForLocalSeries(instanceId: String, seriesId: String) async throws -> [Book] {
+    let rows = try read { db in
+      try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
+    }
+    return rows.map { $0.toBook() }
+  }
+
   func fetchBookSeriesId(instanceId: String, bookId: String) -> String? {
     try? read { db in
       try KomgaBook.fetchOne(
@@ -197,7 +204,7 @@ extension DatabaseOperator {
     // Remove the now-empty oneshot series shell.
     try KomgaSeries.deleteOne(
       db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
-    refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: seriesId)
+    try refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: seriesId)
     _ = try refreshLocalLibraryMetrics(
       db: db, instanceId: instanceId, libraryId: book.libraryId)
     return true
@@ -392,6 +399,24 @@ extension DatabaseOperator {
     }
   }
 
+  func fetchLocalBookFilePaths(instanceId: String, libraryId: String) async throws -> Set<String> {
+    try read { db in
+      let paths = try String.fetchAll(
+        db,
+        sql: "SELECT relative_path FROM local_book_files WHERE instance_id = ? AND library_id = ?",
+        arguments: [instanceId, libraryId]
+      )
+      return Set(paths)
+    }
+  }
+
+  func fetchLocalSource(instanceId: String, libraryId: String) -> LocalSource? {
+    try? read { db in
+      try LocalSource.fetchOne(
+        db, key: ["instance_id": instanceId, "library_id": libraryId])
+    }
+  }
+
   func fetchLocalBookFiles(instanceId: String, libraryId: String) throws -> [LocalBookFile] {
     try read { db in
       try LocalBookFile
@@ -400,29 +425,59 @@ extension DatabaseOperator {
     }
   }
 
+  func updateLocalBookFileMtime(
+    instanceId: String,
+    bookId: String,
+    fileSize: Int64,
+    fileMtime: Date?
+  ) async {
+    try? write { db in
+      guard
+        var file = try LocalBookFile.fetchOne(
+          db, key: ["instance_id": instanceId, "book_id": bookId])
+      else { return }
+      file.fileSize = fileSize
+      file.fileMtime = fileMtime
+      try file.save(db)
+    }
+  }
+
   func fetchLocalBookFileByPartialHash(
     instanceId: String,
+    libraryId: String? = nil,
     partialHash: String,
     fileSize: Int64
   ) -> LocalBookFile? {
     guard !partialHash.isEmpty else { return nil }
     return try? read { db in
-      try LocalBookFile
+      var query =
+        LocalBookFile
         .filter(
           Column("instance_id") == instanceId
             && Column("partial_hash") == partialHash
             && Column("file_size") == fileSize
         )
-        .fetchOne(db)
+      if let libraryId {
+        query = query.filter(Column("library_id") == libraryId)
+      }
+      return try query.fetchOne(db)
     }
   }
 
-  func fetchLocalBookFileByFullHash(instanceId: String, fullHash: String) -> LocalBookFile? {
+  func fetchLocalBookFileByFullHash(
+    instanceId: String,
+    libraryId: String? = nil,
+    fullHash: String
+  ) -> LocalBookFile? {
     guard !fullHash.isEmpty else { return nil }
     return try? read { db in
-      try LocalBookFile
+      var query =
+        LocalBookFile
         .filter(Column("instance_id") == instanceId && Column("full_hash") == fullHash)
-        .fetchOne(db)
+      if let libraryId {
+        query = query.filter(Column("library_id") == libraryId)
+      }
+      return try query.fetchOne(db)
     }
   }
 
@@ -489,8 +544,27 @@ extension DatabaseOperator {
       }
       book.pages = metadata.pages
       book.tableOfContents = metadata.tableOfContents.isEmpty ? nil : metadata.tableOfContents
+      let oldManifestRaw = book.webPubManifestRaw
       book.webPubManifestRaw = metadata.webPubManifest.flatMap { RawCodableStore.encode($0) }
+      if pagesCount > 0, let progress = book.readProgress, progress.page > pagesCount {
+        book.updateReadProgress(
+          ReadProgress(
+            page: max(0, pagesCount - 1),
+            completed: progress.completed,
+            readDate: progress.readDate,
+            created: progress.created,
+            lastModified: progress.lastModified
+          ))
+      }
       try save(book, db: db)
+      if metadata.webPubManifest != nil, oldManifestRaw != book.webPubManifestRaw {
+        try db.execute(
+          sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
+          arguments: [instanceId, bookId]
+        )
+        book.epubProgressionRaw = nil
+        try save(book, db: db)
+      }
 
       if book.oneshot,
         var series = try KomgaSeries.fetchOne(
@@ -673,10 +747,10 @@ extension DatabaseOperator {
             .filter(Column("instance_id") == instanceId && Column("series_id") == oldSeriesId)
             .deleteAll(db)
         } else {
-          refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: oldSeriesId)
+          try refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: oldSeriesId)
         }
       }
-      refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: targetSeriesId)
+      try refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: targetSeriesId)
     }
   }
 
@@ -756,7 +830,7 @@ extension DatabaseOperator {
         }
         try book.save(db)
         try file.save(db)
-        refreshLocalSeriesMetrics(db: db, instanceId: file.instanceId, seriesId: book.seriesId)
+        try refreshLocalSeriesMetrics(db: db, instanceId: file.instanceId, seriesId: book.seriesId)
         if oldSeriesId != book.seriesId {
           if try KomgaBook
             .filter(Column("instance_id") == file.instanceId && Column("series_id") == oldSeriesId)
@@ -770,7 +844,7 @@ extension DatabaseOperator {
               )
               .deleteAll(db)
           } else {
-            refreshLocalSeriesMetrics(db: db, instanceId: file.instanceId, seriesId: oldSeriesId)
+            try refreshLocalSeriesMetrics(db: db, instanceId: file.instanceId, seriesId: oldSeriesId)
           }
         }
         _ = try refreshLocalLibraryMetrics(
@@ -834,7 +908,7 @@ extension DatabaseOperator {
             .filter(Column("instance_id") == instanceId && Column("series_id") == book.seriesId)
             .deleteAll(db)
         } else {
-          refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: book.seriesId)
+          try refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: book.seriesId)
         }
       }
 
@@ -846,13 +920,13 @@ extension DatabaseOperator {
 
   /// Recomputes a local series' book/read/unread/in-progress counts from its
   /// member books inside the current transaction.
-  func refreshLocalSeriesMetrics(db: Database, instanceId: String, seriesId: String) {
+  func refreshLocalSeriesMetrics(db: Database, instanceId: String, seriesId: String) throws {
     guard
-      var series = try? KomgaSeries.fetchOne(
+      var series = try KomgaSeries.fetchOne(
         db, key: CompositeID.generate(instanceId: instanceId, id: seriesId))
     else { return }
 
-    let row = try? Row.fetchOne(
+    let row = try Row.fetchOne(
       db,
       sql: """
         SELECT
@@ -872,7 +946,7 @@ extension DatabaseOperator {
     series.booksInProgressCount = inProgress
     series.booksUnreadCount = max(0, total - read - inProgress)
     series.lastModified = Date()
-    try? series.save(db)
+    try series.save(db)
   }
 
   @discardableResult

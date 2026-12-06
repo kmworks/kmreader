@@ -96,7 +96,7 @@ nonisolated enum LocalFolderScanner {
 
     for entry in entries {
       let name = entry.lastPathComponent
-      if name == ".DS_Store" || name == "__MACOSX" || name.hasSuffix("-staging.\(entry.pathExtension)") {
+      if name == ".DS_Store" || name == "__MACOSX" {
         continue
       }
       // iCloud `.icloud` placeholders are handled per-file by
@@ -160,9 +160,7 @@ nonisolated enum LocalFolderScanner {
         )
         for child in children {
           let childName = child.lastPathComponent
-          if childName == ".DS_Store" || childName.hasSuffix("-staging.\(child.pathExtension)")
-            || childName.hasPrefix(".")
-          {
+          if childName == ".DS_Store" || childName.hasPrefix(".") {
             continue
           }
           do {

@@ -67,7 +67,7 @@ struct ServerLibrariesView: View {
             Button {
               showFolderImporter = true
             } label: {
-              Image(systemName: AppIcon.add)
+              Image(systemName: AppIcon.addFolder)
             }
             .accessibilityLabel(String(localized: "Add Folder Library"))
             .help(String(localized: "Add Folder Library"))

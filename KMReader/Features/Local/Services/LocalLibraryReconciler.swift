@@ -5,18 +5,32 @@
 
 import Foundation
 
-/// Sole owner of `Documents/LocalLibrary/` commits and `local_book_files`
-/// reconciliation. Activation, foregrounding, and imports serialize through
-/// this actor so a file and its GRDB mapping are never observed half-written.
+/// Sole owner of `Documents/LocalLibrary/` commits, local book deletion, and
+/// `local_book_files` reconciliation. Every scan, import commit, and deletion
+/// runs through one FIFO `enqueue` queue so a file and its GRDB mapping are
+/// never observed half-written or interleaved with another mutation.
 actor LocalLibraryReconciler {
   static let shared = LocalLibraryReconciler()
 
-  private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf", "epub"]
+  static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf", "epub"]
+
+  struct ScannedLocalFile {
+    let url: URL
+    let relativePath: String
+    let seriesFolder: String?
+    let fileSize: Int64
+    let fileMtime: Date?
+
+    var fingerprint: String {
+      "\(relativePath):\(fileSize):\(fileMtime?.timeIntervalSince1970 ?? 0)"
+    }
+  }
 
   let logger = AppLogger(.offline)
   var attemptedFingerprints = Set<String>()
   var unparseableFingerprints = Set<String>()
-  private var inFlightTask: Task<Void, Never>?
+  private var isExecutingOperation = false
+  private var operationWaiters: [CheckedContinuation<Void, Never>] = []
   private var scanGeneration = 0
   private var hasCompletedInitialScan = false
   private var lastFullScanGeneration = 0
@@ -24,44 +38,84 @@ actor LocalLibraryReconciler {
 
   private init() {}
 
-  /// Joins an in-flight reconcile if one is running. A `force` caller that
-  /// joined a run started before its request schedules (or joins) one fresh
-  /// follow-up scan and waits for it to finish.
+  /// Serializes every catalog/filesystem mutation in FIFO order using an
+  /// actor-isolated continuation queue (no unstructured tasks or closures sent
+  /// across isolation boundaries).
+  @discardableResult
+  func enqueue<T>(_ operation: () async throws -> T) async rethrows -> T {
+    await acquireOperationSlot()
+    defer { releaseOperationSlot() }
+    return try await operation()
+  }
+
+  private func acquireOperationSlot() async {
+    if !isExecutingOperation {
+      isExecutingOperation = true
+      return
+    }
+    await withCheckedContinuation { continuation in
+      operationWaiters.append(continuation)
+    }
+  }
+
+  private func releaseOperationSlot() {
+    if operationWaiters.isEmpty {
+      isExecutingOperation = false
+    } else {
+      operationWaiters.removeFirst().resume()
+    }
+  }
+
+  /// Joins any queued/in-flight operation; a forced scan requested while an
+  /// earlier scan is queued is coalesced once that scan completes.
   @discardableResult
   func reconcileIfNeeded(force: Bool = false) async -> Bool {
     let requestedGeneration = scanGeneration
-    while true {
-      if let task = inFlightTask {
-        await task.value
-        // Only clear the handle if no newer run has replaced it meanwhile.
-        if inFlightTask == task {
-          inFlightTask = nil
-        }
-        // If the joined scan bailed out early (`hasCompletedInitialScan` still
-        // false), non-forced waiters intentionally retry once rather than
-        // leaving the library unreconciled until the next foreground.
-        continue
-      }
-      if !force, hasCompletedInitialScan {
+    return await enqueue {
+      if !force, self.hasCompletedInitialScan {
         return false
       }
-      if force, lastFullScanGeneration > requestedGeneration {
+      if force, self.lastFullScanGeneration > requestedGeneration {
         return true
       }
-
-      scanGeneration += 1
-      let myGeneration = scanGeneration
-      var didComplete = false
-      let task = Task {
-        didComplete = await performReconcile()
-        if didComplete {
-          lastFullScanGeneration = myGeneration
-        }
+      self.scanGeneration += 1
+      let myGeneration = self.scanGeneration
+      let didComplete = await self.performReconcile()
+      if didComplete {
+        self.lastFullScanGeneration = myGeneration
       }
-      inFlightTask = task
-      await task.value
-      if inFlightTask == task {
-        inFlightTask = nil
+      return didComplete
+    }
+  }
+
+  /// Rescans a single library after queued operations finish, unless an
+  /// earlier queued scan already covered this library.
+  @discardableResult
+  func rescanLibrary(libraryId: String) async -> Bool {
+    let isFullScan = libraryId == LocalInstance.defaultLibraryId
+    let requestedGeneration = scanGeneration
+    return await enqueue {
+      let coveredGeneration =
+        isFullScan
+        ? self.lastFullScanGeneration
+        : max(self.lastFullScanGeneration, self.libraryScanGenerations[libraryId] ?? 0)
+      if coveredGeneration > requestedGeneration {
+        return true
+      }
+      self.scanGeneration += 1
+      let myGeneration = self.scanGeneration
+      var didComplete = false
+      if isFullScan {
+        didComplete = await self.performReconcile()
+        if didComplete {
+          self.lastFullScanGeneration = myGeneration
+        }
+      } else if let database = try? await DatabaseOperator.database() {
+        didComplete = await self.reconcileLinkedLibraries(
+          database: database, onlyLibraryId: libraryId)
+        if didComplete {
+          self.libraryScanGenerations[libraryId] = myGeneration
+        }
       }
       return didComplete
     }
@@ -70,125 +124,110 @@ actor LocalLibraryReconciler {
   /// Atomically moves a staged import into `LocalLibrary/` and writes its GRDB
   /// rows inside the same `DatabaseOperator` transaction.
   func commitImport(_ prepared: LocalBookImportWorker.PreparedImport) async throws -> Book? {
-    _ = try await LocalInstanceService.ensureLocalInstance()
-    let database = try await DatabaseOperator.database()
-    let instanceId = LocalInstance.instanceId
-    let libraryId = LocalInstance.defaultLibraryId
-    let root = BookStorageLayout.localLibraryDirectoryURL()
+    try await enqueue {
+      let instanceId = LocalInstance.instanceId
+      let libraryId = LocalInstance.defaultLibraryId
+      let root = BookStorageLayout.localLibraryDirectoryURL()
+      let database: DatabaseOperator
+      do {
+        _ = try await LocalInstanceService.ensureLocalInstance()
+        database = try await DatabaseOperator.database()
+      } catch {
+        try? FileManager.default.removeItem(at: prepared.stagingURL)
+        throw error
+      }
 
-    if let existing = await database.fetchLocalBookFileByFullHash(
-      instanceId: instanceId, fullHash: prepared.fullHash),
-      FileManager.default.fileExists(atPath: root.appendingPathComponent(existing.relativePath).path)
-    {
-      try? FileManager.default.removeItem(at: prepared.stagingURL)
-      return nil
-    }
+      do {
+        if let existing = await database.fetchLocalBookFileByFullHash(
+          instanceId: instanceId,
+          libraryId: libraryId,
+          fullHash: prepared.fullHash),
+          FileManager.default.fileExists(atPath: root.appendingPathComponent(existing.relativePath).path)
+        {
+          try? FileManager.default.removeItem(at: prepared.stagingURL)
+          return nil
+        }
 
-    let existingPaths = Set(
-      try await database.fetchLocalBookFiles(
-        instanceId: instanceId, libraryId: libraryId
-      )
-      .map(\.relativePath)
-    )
-    let destination = LocalBookImportWorker.availableDestinationURL(
-      in: root,
-      originalFileName: prepared.sourceFileName,
-      fallbackStem: prepared.bookId,
-      ext: prepared.stagingURL.pathExtension,
-      reservedPaths: existingPaths
-    )
+        let existingPaths = try await database.fetchLocalBookFilePaths(
+          instanceId: instanceId, libraryId: libraryId)
+        let destination = LocalBookImportWorker.availableDestinationURL(
+          in: root,
+          originalFileName: prepared.sourceFileName,
+          fallbackStem: prepared.bookId,
+          ext: prepared.stagingURL.pathExtension,
+          reservedPaths: existingPaths
+        )
 
-    do {
-      return try await LocalCatalogWriter.upsertBook(
-        bookId: prepared.bookId,
-        fileName: prepared.sourceFileName,
-        fileSize: prepared.fileSize,
-        fileMtime: prepared.fileMtime,
-        relativePath: destination.lastPathComponent,
-        partialHash: prepared.partialHash,
-        fullHash: prepared.fullHash,
-        metadata: prepared.metadata,
-        metadataSeriesTitle: prepared.metadata.seriesGroupingTitle,
-        stagingURL: prepared.stagingURL,
-        destination: destination
-      )
-    } catch {
-      try? FileManager.default.removeItem(at: prepared.stagingURL)
-      throw error
+        let book = try await LocalCatalogWriter.upsertBook(
+          bookId: prepared.bookId,
+          fileName: prepared.sourceFileName,
+          fileSize: prepared.fileSize,
+          fileMtime: prepared.fileMtime,
+          relativePath: destination.lastPathComponent,
+          partialHash: prepared.partialHash,
+          fullHash: prepared.fullHash,
+          metadata: prepared.metadata,
+          metadataSeriesTitle: prepared.metadata.seriesGroupingTitle,
+          stagingURL: prepared.stagingURL,
+          destination: destination
+        )
+        return book
+      } catch {
+        try? FileManager.default.removeItem(at: prepared.stagingURL)
+        throw error
+      }
     }
   }
 
-  /// Rescans a single library after any in-flight scan finishes, unless a
-  /// newer completed scan already covered this library.
-  @discardableResult
-  func rescanLibrary(libraryId: String) async -> Bool {
-    let isFullScan = libraryId == LocalInstance.defaultLibraryId
-    let requestedGeneration = scanGeneration
-    while true {
-      if let task = inFlightTask {
-        await task.value
-        if inFlightTask == task {
-          inFlightTask = nil
-        }
-        continue
-      }
-      let coveredGeneration =
-        isFullScan
-        ? lastFullScanGeneration
-        : max(lastFullScanGeneration, libraryScanGenerations[libraryId] ?? 0)
-      if coveredGeneration > requestedGeneration {
-        return true
+  /// Deletes a managed book's original file before removing its catalog rows,
+  /// serialized with scans and imports. A crash between the two steps leaves a
+  /// dangling row that the next reconcile safely prunes (never a resurrection).
+  func deleteBook(bookId: String) async throws {
+    try await enqueue {
+      let instanceId = LocalInstance.instanceId
+      let database = try await DatabaseOperator.database()
+      guard let mapping = await database.fetchLocalBookFile(instanceId: instanceId, bookId: bookId)
+      else { return }
+      guard mapping.libraryId == LocalInstance.defaultLibraryId else {
+        throw AppErrorType.operationFailed(
+          message: String(localized: "Books in a linked folder cannot be deleted from KMReader."))
       }
 
-      scanGeneration += 1
-      let myGeneration = scanGeneration
-      var didComplete = false
-      let task = Task {
-        if isFullScan {
-          didComplete = await performReconcile()
-          if didComplete {
-            lastFullScanGeneration = myGeneration
-          }
-        } else if let database = try? await DatabaseOperator.database() {
-          didComplete = await reconcileLinkedLibraries(database: database, onlyLibraryId: libraryId)
-          if didComplete {
-            libraryScanGenerations[libraryId] = myGeneration
-          }
-        }
+      let originalURL = BookStorageLayout.localLibraryDirectoryURL()
+        .appendingPathComponent(mapping.relativePath)
+      if FileManager.default.fileExists(atPath: originalURL.path) {
+        try FileManager.default.removeItem(at: originalURL)
       }
-      inFlightTask = task
-      await task.value
-      if inFlightTask == task {
-        inFlightTask = nil
-      }
-      return didComplete
+      guard
+        try await database.deleteLocalBook(
+          instanceId: instanceId, bookId: bookId, expectedRelativePath: mapping.relativePath) != nil
+      else { return }
+
+      await LocalCoverLoader.evictCachedDocument(path: originalURL.path)
+      let derivedDirectory = BookStorageLayout.bookDirectoryURL(
+        instanceId: instanceId, bookId: bookId)
+      try? FileManager.default.removeItem(at: derivedDirectory)
+      await CacheManager.clearCache(forBookId: bookId)
+
+      await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+        bookIds: [bookId],
+        instanceId: instanceId,
+        reason: .content
+      )
+      await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
+      await DashboardSectionRefreshNotifier.postAll(
+        source: .manual, reason: "Local book deleted")
     }
   }
 
-  /// Removes a linked library while owning `inFlightTask` so no new scan can
-  /// start mid-removal and retain the released folder scope. User files on
-  /// disk are never touched.
+  /// Removes a linked library without touching user files on disk.
   func removeLinkedLibrary(libraryId: String) async throws {
     guard libraryId != LocalInstance.defaultLibraryId else { return }
-    while let task = inFlightTask {
-      await task.value
-      if inFlightTask == task {
-        inFlightTask = nil
+    try await enqueue {
+      self.scanGeneration += 1
+      if let error = await self.performRemoveLinkedLibrary(libraryId: libraryId) {
+        throw error
       }
-    }
-
-    scanGeneration += 1
-    var removalError: Error?
-    let removalTask = Task {
-      removalError = await performRemoveLinkedLibrary(libraryId: libraryId)
-    }
-    inFlightTask = removalTask
-    await removalTask.value
-    if inFlightTask == removalTask {
-      inFlightTask = nil
-    }
-    if let removalError {
-      throw removalError
     }
   }
 
@@ -221,11 +260,8 @@ actor LocalLibraryReconciler {
         instanceId: instanceId, bookId: file.bookId)
       try? fileManager.removeItem(at: derivedDirectory)
       if let rootURL {
-        let prefix = "\(libraryId)/"
-        let pathInFolder =
-          file.relativePath.hasPrefix(prefix)
-          ? String(file.relativePath.dropFirst(prefix.count))
-          : file.relativePath
+        let pathInFolder = LocalBookLocation.pathInFolder(
+          relativePath: file.relativePath, libraryId: libraryId)
         await LocalCoverLoader.evictCachedDocument(
           path: rootURL.appendingPathComponent(pathInFolder).path)
       }
@@ -258,17 +294,11 @@ actor LocalLibraryReconciler {
     let libraryId = LocalInstance.defaultLibraryId
     let root = BookStorageLayout.localLibraryDirectoryURL()
     let fileManager = FileManager.default
-
-    // Read mappings before listing the directory so a file committed in between
-    // is present in `diskPaths` rather than mistaken for a missing original.
     let database: DatabaseOperator
-    let existingFiles: [LocalBookFile]
     do {
       database = try await DatabaseOperator.database()
-      existingFiles = try await database.fetchLocalBookFiles(
-        instanceId: instanceId, libraryId: libraryId)
     } catch {
-      logger.error("⏭️ Skipping local reconcile; mappings unreadable: \(error.diagnosticDescription)")
+      logger.error("⏭️ Skipping local reconcile; database unavailable: \(error.diagnosticDescription)")
       return false
     }
 
@@ -276,8 +306,6 @@ actor LocalLibraryReconciler {
     let directoryExists = fileManager.fileExists(atPath: root.path, isDirectory: &isDirectory)
     let directoryContents: [URL]
     if directoryExists {
-      // An unreadable directory (e.g. before first device unlock) is never an
-      // empty library: abort without pruning any catalog rows.
       do {
         directoryContents = try fileManager.contentsOfDirectory(
           at: root,
@@ -289,12 +317,10 @@ actor LocalLibraryReconciler {
         return false
       }
     } else {
-      // The user deleted the whole LocalLibrary folder in Files: prune stale rows.
       directoryContents = []
     }
 
     // Clean up staging files orphaned by a previous process's interruption.
-    // Current-process staging files carry `sessionToken` and are never touched.
     let currentStagingPrefix = ".\(LocalBookImportWorker.sessionToken)-"
     for url in directoryContents
     where url.lastPathComponent.hasSuffix("-staging.\(url.pathExtension)")
@@ -311,104 +337,330 @@ actor LocalLibraryReconciler {
       let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
       return values?.isRegularFile == true && (values?.fileSize ?? 0) > 0
     }
-    let mappedPaths = Set(existingFiles.map(\.relativePath))
-    let diskPaths = Set(diskFiles.map(\.lastPathComponent))
-    var missingMappings = existingFiles.filter { !diskPaths.contains($0.relativePath) }
-    let unmappedDiskFiles = diskFiles.filter { !mappedPaths.contains($0.lastPathComponent) }
+    let scanned = diskFiles.map { url in
+      let values = try? url.resourceValues(forKeys: [
+        .fileSizeKey, .contentModificationDateKey,
+      ])
+      return ScannedLocalFile(
+        url: url,
+        relativePath: url.lastPathComponent,
+        seriesFolder: nil,
+        fileSize: Int64(values?.fileSize ?? 0),
+        fileMtime: values?.contentModificationDate
+      )
+    }
 
-    // A previously skipped duplicate may now be the renamed original of a
-    // missing mapping, so re-evaluate skipped files whenever rows go missing.
+    let result = await reconcileLibraryFiles(
+      libraryId: libraryId,
+      scannedFiles: scanned,
+      canPrune: true,
+      originalURL: { root.appendingPathComponent($0) },
+      originalExists: { fileManager.fileExists(atPath: $0.path) },
+      resolveFolderSeries: { _, _, _ in nil },
+      database: database
+    )
+
+    if AppConfig.current.isLocal {
+      await reconcileLinkedLibraries(database: database)
+    }
+    await backfillMetadataSeriesIfNeeded(database: database, instanceId: instanceId)
+    try? await database.deleteEmptyMetadataSeriesMappings(instanceId: instanceId)
+
+    if !result.changed.isEmpty {
+      await postLibraryChanges(bookIds: result.changed, source: .auto, reason: "Local library reconciled")
+    }
+    hasCompletedInitialScan = true
+    return result.completed
+  }
+
+  func postLibraryChanges(bookIds: [String], source: DashboardRefreshSource, reason: String) async {
+    guard !bookIds.isEmpty else { return }
+    let instanceId = LocalInstance.instanceId
+    await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+      bookIds: bookIds,
+      instanceId: instanceId,
+      reason: .content
+    )
+    await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
+    await DashboardSectionRefreshNotifier.postAll(source: source, reason: reason)
+  }
+
+  /// Shared reconcile pipeline for managed and linked libraries:
+  /// hash-check modified files for moves first, refresh genuine in-place edits,
+  /// re-link or adopt unmapped files, then prune confirmed-missing mappings.
+  func reconcileLibraryFiles(
+    libraryId: String,
+    scannedFiles: [ScannedLocalFile],
+    canPrune: Bool,
+    originalURL: (String) -> URL,
+    originalExists: (URL) -> Bool,
+    resolveFolderSeries: (
+      _ folder: String,
+      _ missingMappings: [LocalBookFile],
+      _ scannedPaths: Set<String>
+    ) async throws -> String?,
+    database: DatabaseOperator
+  ) async -> (changed: [String], completed: Bool) {
+    let instanceId = LocalInstance.instanceId
+    let existingFiles: [LocalBookFile]
+    do {
+      existingFiles = try await database.fetchLocalBookFiles(
+        instanceId: instanceId, libraryId: libraryId)
+    } catch {
+      logger.error("⏭️ Local mappings unreadable for \(libraryId): \(error.diagnosticDescription)")
+      return ([], false)
+    }
+
+    let scannedPaths = Set(scannedFiles.map(\.relativePath))
+    let mappedPaths = Set(existingFiles.map(\.relativePath))
+    let scannedByPath = Dictionary(
+      scannedFiles.map { ($0.relativePath, $0) },
+      uniquingKeysWith: { first, _ in first }
+    )
+
+    var missingMappings = existingFiles.filter { !scannedPaths.contains($0.relativePath) }
+    var filesToMatch = scannedFiles.filter { !mappedPaths.contains($0.relativePath) }
     if !missingMappings.isEmpty {
       attemptedFingerprints.removeAll()
     }
 
     var changedBookIds: [String] = []
-    var hadReadFailure = false
+    var hadReadFailure = !canPrune
+    var precomputedHashes: [String: (partial: String, full: String)] = [:]
 
-    for fileURL in unmappedDiskFiles {
-      let attributes = try? fileManager.attributesOfItem(atPath: fileURL.path)
-      let fileSize = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-      let fileMtime = attributes?[.modificationDate] as? Date
-      let fingerprint = "\(fileURL.lastPathComponent):\(fileSize):\(fileMtime?.timeIntervalSince1970 ?? 0)"
+    // Pass 1a: hash every mapped file whose size or mtime changed.
+    var modifiedCandidates: [(existing: LocalBookFile, scanned: ScannedLocalFile, fullHash: String)] = []
+    for existing in existingFiles {
+      guard let scanned = scannedByPath[existing.relativePath],
+        existing.fileSize != scanned.fileSize
+          || !LocalBookImportWorker.mtimesMatch(existing.fileMtime, scanned.fileMtime)
+      else { continue }
+      guard !unparseableFingerprints.contains(scanned.fingerprint) else { continue }
+
+      do {
+        let hashes = try await LocalBookImportWorker.hashes(for: scanned.url)
+        precomputedHashes[scanned.relativePath] = hashes
+        if existing.fullHash != hashes.full {
+          modifiedCandidates.append((existing, scanned, hashes.full))
+        } else {
+          // Only mtime changed; record it without re-extracting or clearing caches.
+          await database.updateLocalBookFileMtime(
+            instanceId: instanceId,
+            bookId: existing.bookId,
+            fileSize: scanned.fileSize,
+            fileMtime: scanned.fileMtime
+          )
+        }
+      } catch {
+        hadReadFailure = true
+        logger.error(
+          "❌ Failed to read modified local book \(scanned.relativePath): \(error.diagnosticDescription)")
+      }
+    }
+
+    // Pass 1b: classify content moves before any in-place refresh. A changed
+    // path whose new bytes match a missing mapping (sequential rename) or
+    // another changed book (swap/rotation) is a move candidate, and its former
+    // book joins missingMappings so Pass 2 can match it at its new path.
+    let oldHashToBookId = Dictionary(
+      existingFiles.map { ($0.fullHash, $0.bookId) },
+      uniquingKeysWith: { first, _ in first }
+    )
+    let changedExistingIds = Set(modifiedCandidates.map(\.existing.bookId))
+    var moveCandidatePaths = Set<String>()
+    for candidate in modifiedCandidates {
+      let matchesMissing = missingMappings.contains { $0.fullHash == candidate.fullHash }
+      let matchesChangedSibling =
+        oldHashToBookId[candidate.fullHash].map {
+          $0 != candidate.existing.bookId && changedExistingIds.contains($0)
+        } ?? false
+      if matchesMissing || matchesChangedSibling {
+        moveCandidatePaths.insert(candidate.scanned.relativePath)
+        filesToMatch.append(candidate.scanned)
+        if !missingMappings.contains(where: { $0.bookId == candidate.existing.bookId }) {
+          missingMappings.append(candidate.existing)
+        }
+      }
+    }
+
+    // Pass 1c: genuine in-place replacements keep their book id and progress.
+    for candidate in modifiedCandidates where !moveCandidatePaths.contains(candidate.scanned.relativePath) {
+      let existing = candidate.existing
+      let scanned = candidate.scanned
+      let fingerprint = scanned.fingerprint
+      do {
+        let metadata = try await LocalMetadataExtractor.extract(
+          from: scanned.url, fallbackTitle: scanned.url.deletingPathExtension().lastPathComponent)
+        try await database.refreshLocalBookContent(
+          instanceId: instanceId,
+          bookId: existing.bookId,
+          fileSize: scanned.fileSize,
+          fileMtime: scanned.fileMtime,
+          partialHash: precomputedHashes[scanned.relativePath]?.partial ?? "",
+          fullHash: candidate.fullHash,
+          metadata: metadata
+        )
+        try? FileManager.default.removeItem(
+          at: BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: existing.bookId))
+        await LocalCoverLoader.evictCachedDocument(path: scanned.url.path)
+        await CacheManager.clearCache(forBookId: existing.bookId)
+        try? await ThumbnailCache.refreshThumbnail(id: existing.bookId, type: .book)
+        attemptedFingerprints.insert(fingerprint)
+        changedBookIds.append(existing.bookId)
+        logger.info("🔄 Refreshed modified local book in place: \(scanned.relativePath)")
+      } catch {
+        attemptedFingerprints.insert(fingerprint)
+        unparseableFingerprints.insert(fingerprint)
+        logger.warning(
+          "⏭️ Skipping unparseable replacement for \(scanned.relativePath): \(error.diagnosticDescription)")
+      }
+    }
+
+    // Pass 2: unmapped and displaced files — re-link moves/renames by hash,
+    // skip duplicates within the same library, or adopt as new books.
+    for scanned in filesToMatch {
+      let fingerprint = scanned.fingerprint
       guard !attemptedFingerprints.contains(fingerprint),
         !unparseableFingerprints.contains(fingerprint)
       else { continue }
 
-      let partialHash: String
-      let fullHash: String
-      do {
-        (partialHash, fullHash) = try await LocalBookImportWorker.hashes(for: fileURL)
-      } catch {
-        hadReadFailure = true
-        logger.error(
-          "⏭️ Could not read local file \(fileURL.lastPathComponent): \(error.diagnosticDescription)")
-        continue
+      let hashes: (partial: String, full: String)
+      if let cached = precomputedHashes[scanned.relativePath] {
+        hashes = cached
+      } else {
+        do {
+          hashes = try await LocalBookImportWorker.hashes(for: scanned.url)
+        } catch {
+          hadReadFailure = true
+          logger.error(
+            "⏭️ Could not read local file \(scanned.relativePath): \(error.diagnosticDescription)")
+          continue
+        }
       }
 
       do {
-        // A rename in Files.app keeps the book's identity, progress, and bookmarks.
-        if let index = missingMappings.firstIndex(where: { $0.fullHash == fullHash }) {
-          let mapping = missingMappings.remove(at: index)
+        if let index = missingMappings.firstIndex(where: { $0.fullHash == hashes.full }) {
+          let mapping = missingMappings[index]
+          let stem = scanned.url.deletingPathExtension().lastPathComponent
+          let filenameNumber = LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent)
+          var resolvedSeries: String?
+          var renameMetadata: ExtractedLocalBookMetadata?
+          var keepsMetadataSeriesNumber = false
+
+          if let folder = scanned.seriesFolder {
+            resolvedSeries = try await resolveFolderSeries(folder, missingMappings, scannedPaths)
+          } else if libraryId != LocalInstance.defaultLibraryId {
+            if let existingSeriesId = await database.fetchBookSeriesId(
+              instanceId: instanceId, bookId: mapping.bookId),
+              await database.fetchLocalSeriesSource(
+                instanceId: instanceId, seriesId: existingSeriesId)?.relativePath.hasPrefix("/series/") == true
+            {
+              resolvedSeries = existingSeriesId
+              keepsMetadataSeriesNumber = true
+            } else {
+              renameMetadata = try? await LocalMetadataExtractor.extract(
+                from: scanned.url, fallbackTitle: stem)
+            }
+          }
+
+          missingMappings.remove(at: index)
+          let metadataSeriesTitle = renameMetadata?.seriesGroupingTitle
+          let targetSeriesId: String?
+          if scanned.seriesFolder != nil {
+            targetSeriesId = resolvedSeries
+          } else if libraryId != LocalInstance.defaultLibraryId {
+            targetSeriesId = metadataSeriesTitle == nil ? mapping.bookId : nil
+          } else {
+            targetSeriesId = nil
+          }
+          let targetNumber: Double?
+          if keepsMetadataSeriesNumber {
+            targetNumber = nil
+          } else if metadataSeriesTitle != nil {
+            targetNumber = renameMetadata?.numberSort ?? filenameNumber
+          } else {
+            targetNumber = filenameNumber
+          }
+
           try await database.updateLocalBookLocation(
             instanceId: instanceId,
             bookId: mapping.bookId,
-            newRelativePath: fileURL.lastPathComponent,
-            fileMtime: fileMtime
+            newRelativePath: scanned.relativePath,
+            newSeriesId: targetSeriesId,
+            newSeriesName: scanned.seriesFolder,
+            metadataSeriesTitle: metadataSeriesTitle,
+            number: targetNumber,
+            fileMtime: scanned.fileMtime
           )
           attemptedFingerprints.insert(fingerprint)
           changedBookIds.append(mapping.bookId)
-          logger.info("♻️ Re-linked renamed local book \(mapping.bookId) → \(fileURL.lastPathComponent)")
+          logger.info("♻️ Re-linked moved local book \(mapping.bookId) → \(scanned.relativePath)")
           continue
         }
 
         if await database.fetchLocalBookFileByFullHash(
-          instanceId: instanceId, fullHash: fullHash) != nil
-        {
+          instanceId: instanceId,
+          libraryId: libraryId,
+          fullHash: hashes.full
+        ) != nil {
           attemptedFingerprints.insert(fingerprint)
           continue
         }
 
-        let stem = (fileURL.lastPathComponent as NSString).deletingPathExtension
-        let bookId = UUID(uuidString: stem)?.uuidString ?? UUID().uuidString
+        let stem = scanned.url.deletingPathExtension().lastPathComponent
         let metadata: ExtractedLocalBookMetadata
         do {
-          metadata = try await LocalMetadataExtractor.extract(
-            from: fileURL,
-            fallbackTitle: stem
-          )
+          metadata = try await LocalMetadataExtractor.extract(from: scanned.url, fallbackTitle: stem)
         } catch {
           attemptedFingerprints.insert(fingerprint)
           unparseableFingerprints.insert(fingerprint)
           logger.warning(
-            "⏭️ Skipping unreadable local file \(fileURL.lastPathComponent): \(error.diagnosticDescription)")
+            "⏭️ Skipping unreadable local file \(scanned.relativePath): \(error.diagnosticDescription)")
           continue
         }
+
+        let resolvedSeries: String?
+        if let folder = scanned.seriesFolder {
+          resolvedSeries = try await resolveFolderSeries(folder, missingMappings, scannedPaths)
+        } else {
+          resolvedSeries = nil
+        }
+        let bookId =
+          libraryId == LocalInstance.defaultLibraryId
+          ? (UUID(uuidString: stem)?.uuidString ?? UUID().uuidString)
+          : UUID().uuidString
         let book = try await LocalCatalogWriter.upsertBook(
           bookId: bookId,
-          fileName: fileURL.lastPathComponent,
-          fileSize: fileSize,
-          fileMtime: fileMtime,
-          relativePath: fileURL.lastPathComponent,
-          partialHash: partialHash,
-          fullHash: fullHash,
+          libraryId: libraryId,
+          seriesId: resolvedSeries,
+          seriesName: scanned.seriesFolder,
+          number: LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent),
+          fileName: scanned.url.lastPathComponent,
+          fileSize: scanned.fileSize,
+          fileMtime: scanned.fileMtime,
+          relativePath: scanned.relativePath,
+          partialHash: hashes.partial,
+          fullHash: hashes.full,
           metadata: metadata,
-          metadataSeriesTitle: metadata.seriesGroupingTitle
+          metadataSeriesTitle: scanned.seriesFolder == nil ? metadata.seriesGroupingTitle : nil
         )
         attemptedFingerprints.insert(fingerprint)
         changedBookIds.append(book.id)
-        logger.info("📚 Adopted unmapped local book: \(fileURL.lastPathComponent)")
+        logger.info("📚 Adopted local book: \(scanned.relativePath)")
       } catch {
+        hadReadFailure = true
         logger.error(
-          "❌ Failed to adopt local file \(fileURL.lastPathComponent): \(error.diagnosticDescription)")
+          "❌ Failed to index local book \(scanned.relativePath): \(error.diagnosticDescription)")
       }
     }
 
+    // Pass 3: prune confirmed-missing originals.
     if hadReadFailure {
-      logger.warning("⏭️ Skipping local prune pass because some files could not be read")
+      logger.warning("⏭️ Skipping local prune pass for \(libraryId) because some files could not be read")
     } else {
       for mapping in missingMappings {
-        let originalURL = root.appendingPathComponent(mapping.relativePath)
-        guard !fileManager.fileExists(atPath: originalURL.path) else { continue }
+        let url = originalURL(mapping.relativePath)
+        guard !originalExists(url) else { continue }
         do {
           guard
             try await database.deleteLocalBook(
@@ -416,13 +668,10 @@ actor LocalLibraryReconciler {
               bookId: mapping.bookId,
               expectedRelativePath: mapping.relativePath
             ) != nil
-          else {
-            continue
-          }
-          let derivedDirectory = BookStorageLayout.bookDirectoryURL(
-            instanceId: instanceId, bookId: mapping.bookId)
-          try? fileManager.removeItem(at: derivedDirectory)
-          await LocalCoverLoader.evictCachedDocument(path: originalURL.path)
+          else { continue }
+          try? FileManager.default.removeItem(
+            at: BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: mapping.bookId))
+          await LocalCoverLoader.evictCachedDocument(path: url.path)
           await CacheManager.clearCache(forBookId: mapping.bookId)
           changedBookIds.append(mapping.bookId)
           logger.info("🧹 Pruned missing local book: \(mapping.relativePath)")
@@ -433,24 +682,7 @@ actor LocalLibraryReconciler {
       }
     }
 
-    if AppConfig.current.isLocal {
-      await reconcileLinkedLibraries(database: database)
-    }
-    await backfillMetadataSeriesIfNeeded(database: database, instanceId: instanceId)
-    try? await database.deleteEmptyMetadataSeriesMappings(instanceId: instanceId)
-
-    if !changedBookIds.isEmpty {
-      await ContentProjectionNotifier.postBooksAndSeriesDidChange(
-        bookIds: changedBookIds,
-        instanceId: instanceId,
-        reason: .content
-      )
-      await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
-      await DashboardSectionRefreshNotifier.postAll(
-        source: .auto, reason: "Local library reconciled")
-    }
-    hasCompletedInitialScan = true
-    return true
+    return (changedBookIds, true)
   }
 
   /// Existing installs may already have ungrouped standalone EPUBs (managed
@@ -496,12 +728,9 @@ actor LocalLibraryReconciler {
           let rootURL = try await LocalFolderAccessManager.shared.retainedRootURL(for: source)
           let files = try await database.fetchLocalBookFiles(
             instanceId: instanceId, libraryId: source.libraryId)
-          let prefix = "\(source.libraryId)/"
           for file in files {
-            let pathInFolder =
-              file.relativePath.hasPrefix(prefix)
-              ? String(file.relativePath.dropFirst(prefix.count))
-              : file.relativePath
+            let pathInFolder = LocalBookLocation.pathInFolder(
+              relativePath: file.relativePath, libraryId: source.libraryId)
             guard !pathInFolder.contains("/"),
               pathInFolder.lowercased().hasSuffix(".epub"),
               await database.fetchBookSeriesId(instanceId: instanceId, bookId: file.bookId) == file.bookId

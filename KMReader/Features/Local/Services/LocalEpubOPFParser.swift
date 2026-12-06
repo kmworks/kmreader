@@ -5,14 +5,6 @@
 
 import Foundation
 
-nonisolated struct LocalEpubManifestItem: Sendable {
-  let id: String
-  let decodedPath: String
-  let encodedHref: String
-  let mediaType: String
-  let properties: String
-}
-
 /// Parses an EPUB OPF package document (metadata, manifest, spine).
 nonisolated enum LocalEpubOPFParser {
   struct Package: Sendable {

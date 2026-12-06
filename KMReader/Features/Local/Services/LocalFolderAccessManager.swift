@@ -23,6 +23,7 @@ actor LocalFolderAccessManager {
   /// Returns a readable root URL for the linked source, keeping its security
   /// scope active until `release(libraryId:)` or `releaseAll()`.
   func retainedRootURL(for source: LocalSource) async throws -> URL {
+    guard AppConfig.current.isLocal else { throw APIError.noServer }
     if let active = activeScopes[source.libraryId] {
       return active.url
     }

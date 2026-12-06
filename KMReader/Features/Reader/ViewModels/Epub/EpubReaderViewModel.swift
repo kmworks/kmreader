@@ -1872,14 +1872,17 @@
       )
 
       let capturedInstanceId = instanceId
-      let synchronize = resumeSyncState.allowsUpload
+      let persistenceMode: ProgressPersistenceMode =
+        capturedInstanceId == LocalInstance.instanceId
+        ? .localOnly
+        : (resumeSyncState.allowsUpload ? .synced : .deferred)
       let previous = progressionPersistenceTask
       progressionPersistenceTask = Task {
         await previous?.value
         await ReaderProgressDispatchService.shared.submitEpubProgression(
           instanceId: capturedInstanceId, bookId: activeBookId,
           globalPageNumber: globalPageNumber, progression: progression,
-          synchronize: synchronize)
+          mode: persistenceMode)
       }
     }
 

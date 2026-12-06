@@ -82,19 +82,7 @@ struct BookContextMenu: View {
         }
       }
 
-      if current.isLocal && !book.isLinkedLocalBook {
-        Button(role: .destructive) {
-          deferMenuActionPresentation {
-            if let onDeleteRequested {
-              onDeleteRequested()
-            } else {
-              onDeleteLocalRequested?()
-            }
-          }
-        } label: {
-          Label("Delete from Device", systemImage: AppIcon.delete)
-        }
-      } else {
+      if current.capabilities.canDownloadOffline {
         Button {
           Task {
             let previousStatus = downloadStatus
@@ -112,6 +100,18 @@ struct BookContextMenu: View {
           }
         } label: {
           Label(downloadStatus.menuLabel, systemImage: downloadStatus.menuIcon)
+        }
+      } else if !book.isLinkedLocalBook {
+        Button(role: .destructive) {
+          deferMenuActionPresentation {
+            if let onDeleteRequested {
+              onDeleteRequested()
+            } else {
+              onDeleteLocalRequested?()
+            }
+          }
+        } label: {
+          Label("Delete from Device", systemImage: AppIcon.delete)
         }
       }
 

@@ -19,6 +19,7 @@ final class LocalExternalImportCoordinator {
   private(set) var promptOwnerId: UUID?
   private var isDatabaseReady = false
   private var isImporting = false
+  private var confirmedImportScheduled = false
   private var accessedURLs: [URL: Bool] = [:]
 
   private init() {}
@@ -76,6 +77,7 @@ final class LocalExternalImportCoordinator {
     guard promptOwnerId == owner else { return }
     promptOwnerId = nil
     showServerImportPrompt = false
+    confirmedImportScheduled = true
     Task {
       await importPending(confirmedOnServer: true)
     }
@@ -87,11 +89,14 @@ final class LocalExternalImportCoordinator {
     showServerImportPrompt = false
     let cancelled = pendingURLs
     pendingURLs = []
+    cleanupTemporaryInboxCopies(for: cancelled)
     releaseAccess(for: cancelled)
   }
 
   private func processWhenReady() {
-    guard isDatabaseReady, !isImporting, !pendingURLs.isEmpty, !showServerImportPrompt else { return }
+    guard isDatabaseReady, !isImporting, !confirmedImportScheduled,
+      !pendingURLs.isEmpty, !showServerImportPrompt
+    else { return }
     if AppConfig.current.isLocal {
       Task {
         await importPending()
@@ -106,6 +111,7 @@ final class LocalExternalImportCoordinator {
     isImporting = true
     defer {
       isImporting = false
+      confirmedImportScheduled = false
       // Files that arrived mid-import are picked up immediately.
       processWhenReady()
     }

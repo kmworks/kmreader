@@ -1723,6 +1723,20 @@ actor OfflineManager {
     #endif
   }
 
+  /// Suspends in-flight downloads for the outgoing instance without changing
+  /// persisted `.pending` statuses, so they resume when switching back.
+  func suspendForInstanceSwitch(from instanceId: String) async {
+    guard instanceId != LocalInstance.instanceId else { return }
+    syncTask?.cancel()
+    syncTask = nil
+    for bookId in Array(activeTasks.keys) {
+      removeActiveTask(bookId)
+    }
+    readingDownloadRequests = readingDownloadRequests.filter { $0.value.instanceId != instanceId }
+    readingDownloadRequestOrder.removeAll { readingDownloadRequests[$0] == nil }
+    failReadingWaitersForOffline()
+  }
+
   private func removeActiveTask(_ bookId: String) {
     activeTasks[bookId]?.cancel()
     activeTasks[bookId] = nil

@@ -70,7 +70,7 @@ struct BrowseActionsMenu: View {
               isImporterPresented = true
             }
           } label: {
-            Label(String(localized: "Add Folder Library"), systemImage: "folder.badge.plus")
+            Label(String(localized: "Add Folder Library"), systemImage: AppIcon.addFolder)
           }
 
           Button {

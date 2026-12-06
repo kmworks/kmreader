@@ -104,17 +104,17 @@ actor ReaderProgressDispatchService {
 
   func submitEpubProgression(
     instanceId: String, bookId: String, globalPageNumber: Int,
-    progression: R2Progression, synchronize: Bool
+    progression: R2Progression, mode: ProgressPersistenceMode
   ) async {
     do {
       let database = try await DatabaseOperator.database()
       guard
         try await database.saveLocalEpubProgression(
           instanceId: instanceId, bookId: bookId, progression: progression,
-          page: globalPageNumber, synchronize: synchronize
+          page: globalPageNumber, mode: mode
         )
       else { return }
-      guard synchronize else { return }
+      guard mode == .synced else { return }
       let version = nextProgressVersion(for: bookId)
       let update = EpubUpdate(
         instanceId: instanceId, bookId: bookId, version: version)

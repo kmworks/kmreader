@@ -21,6 +21,7 @@ actor BookContentStore {
   private let logger = AppLogger(.offline)
   private var pageImageCachesByInstanceId: [String: ImageCache] = [:]
   private var archivePathIndexesByCacheKey: [ArchivePathIndexCacheKey: [String: String]] = [:]
+  private var webPubPreparationTasks: [String: Task<Bool, Error>] = [:]
   private static let archivePathIndexCacheLimit = 8
 
   private init() {}
@@ -35,29 +36,34 @@ actor BookContentStore {
 
       let derivedDirectory = BookStorageLayout.bookDirectoryURL(
         instanceId: instanceId, bookId: bookId)
-      if let sourceLibraryId = localFile.sourceLibraryId,
-        sourceLibraryId != LocalInstance.defaultLibraryId
+      switch LocalBookLocation.from(
+        relativePath: localFile.relativePath, libraryId: localFile.libraryId)
       {
-        let prefix = "\(sourceLibraryId)/"
-        guard localFile.relativePath.hasPrefix(prefix),
-          let sources = try? await database.fetchLocalSources(instanceId: instanceId),
-          let source = sources.first(where: { $0.libraryId == sourceLibraryId }),
-          let root = try? await LocalFolderAccessManager.shared.retainedRootURL(for: source)
+      case .managed:
+        guard
+          let file = LocalBookLocation.from(
+            relativePath: localFile.relativePath, libraryId: localFile.libraryId
+          ).unresolvedFileURL(linkedRoot: nil),
+          FileManager.default.fileExists(atPath: file.path)
         else { return nil }
-        let pathInFolder = String(localFile.relativePath.dropFirst(prefix.count))
-        let file = root.appendingPathComponent(pathInFolder)
-        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return .localManaged(file: file, derivedDirectory: derivedDirectory)
+
+      case .linked(let libraryId, _):
+        guard
+          let source = await database.fetchLocalSource(
+            instanceId: instanceId, libraryId: libraryId),
+          let root = try? await LocalFolderAccessManager.shared.retainedRootURL(for: source),
+          let file = LocalBookLocation.from(
+            relativePath: localFile.relativePath, libraryId: libraryId
+          ).unresolvedFileURL(linkedRoot: root),
+          FileManager.default.fileExists(atPath: file.path)
+        else { return nil }
         return .localLinked(
-          sourceID: sourceLibraryId,
+          sourceID: libraryId,
           file: file,
           derivedDirectory: derivedDirectory
         )
       }
-
-      let file = BookStorageLayout.localLibraryDirectoryURL()
-        .appendingPathComponent(localFile.relativePath)
-      guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-      return .localManaged(file: file, derivedDirectory: derivedDirectory)
     }
 
     guard await OfflineManager.shared.isBookDownloaded(bookId: bookId, instanceId: instanceId)
@@ -338,13 +344,29 @@ actor BookContentStore {
 
   // MARK: - EPUB WebPub Preparation
 
+  /// Coalesces concurrent preparation requests for the same book and runs
+  /// archive extraction off-actor into a staging directory before swapping.
   func prepareWebPubIfNeeded(instanceId: String, info: DownloadInfo) async throws -> Bool {
     guard case .epubWebPub = info.kind else { return false }
+    let key = "\(instanceId)_\(info.bookId)"
+    if let inFlight = webPubPreparationTasks[key] {
+      return try await inFlight.value
+    }
+    let task = Task {
+      try await self.performWebPubPreparation(instanceId: instanceId, info: info)
+    }
+    webPubPreparationTasks[key] = task
+    defer { webPubPreparationTasks[key] = nil }
+    return try await task.value
+  }
+
+  private func performWebPubPreparation(instanceId: String, info: DownloadInfo) async throws -> Bool {
     guard let source = await resolveSource(instanceId: instanceId, bookId: info.bookId) else {
       return false
     }
     let bookDir = source.derivedDirectory
     let stampURL = bookDir.appendingPathComponent(".webpub-source-stamp")
+    let webPubRoot = BookStorageLayout.webPubRootDirectoryURL(bookDir: bookDir)
     let epubFile: URL
     var sourceStamp: String?
     if let localFile = source.localOriginalFileURL {
@@ -356,7 +378,6 @@ actor BookContentStore {
         if let size = values?.fileSize, let mtime = values?.contentModificationDate {
           sourceStamp = "\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
         }
-        let webPubRoot = BookStorageLayout.webPubRootDirectoryURL(bookDir: bookDir)
         if let sourceStamp,
           let existingStamp = try? String(contentsOf: stampURL, encoding: .utf8),
           existingStamp == sourceStamp,
@@ -364,11 +385,6 @@ actor BookContentStore {
         {
           return false
         }
-        // Source changed or stamp missing: clear stale extracted resources and
-        // any stale sidecar manifest so GRDB's fresh manifest is used.
-        try? FileManager.default.removeItem(at: webPubRoot)
-        try? FileManager.default.removeItem(
-          at: bookDir.appendingPathComponent(BookStorageLayout.webPubManifestFileName))
       }
     } else if let existing = BookStorageLayout.existingEpubFileURL(in: bookDir) {
       epubFile = existing
@@ -391,14 +407,16 @@ actor BookContentStore {
     }
 
     try Task.checkCancellation()
+    let stagingRoot = bookDir.appendingPathComponent(
+      "webpub.tmp-\(UUID().uuidString)", isDirectory: true)
     do {
-      try extractEpubToWebPub(
+      try await Self.extractEpubToWebPub(
         epubFile: epubFile,
-        bookId: info.bookId,
         manifest: manifest,
-        bookDir: bookDir
+        stagingRoot: stagingRoot
       )
     } catch {
+      try? FileManager.default.removeItem(at: stagingRoot)
       let fileSize =
         (try? epubFile.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? -1
       var magicHex = "unreadable"
@@ -420,9 +438,19 @@ actor BookContentStore {
       throw error
     }
     try Task.checkCancellation()
+
+    // Swap the freshly extracted tree into place only after full success.
+    try? FileManager.default.removeItem(at: webPubRoot)
+    try FileManager.default.moveItem(at: stagingRoot, to: webPubRoot)
+    if !source.ownsSourceFile {
+      try? FileManager.default.removeItem(
+        at: bookDir.appendingPathComponent(BookStorageLayout.webPubManifestFileName))
+    }
     if let sourceStamp {
       try? sourceStamp.write(to: stampURL, atomically: true, encoding: .utf8)
       BookStorageLayout.excludeFromBackupIfNeeded(at: stampURL)
+    } else {
+      try? FileManager.default.removeItem(at: stampURL)
     }
 
     // Only download artifacts are disposable after extraction; user-owned
@@ -486,15 +514,14 @@ actor BookContentStore {
     return BookStorageLayout.existingArchivedPageSourceURL(in: source.derivedDirectory)
   }
 
-  private func extractEpubToWebPub(
+  @concurrent
+  private static func extractEpubToWebPub(
     epubFile: URL,
-    bookId: String,
     manifest: WebPubPublication,
-    bookDir: URL
-  ) throws {
-    let root = bookDir.appendingPathComponent("webpub", isDirectory: true)
-    BookStorageLayout.ensureDirectoryExists(at: root)
-    BookStorageLayout.excludeFromBackupIfNeeded(at: root)
+    stagingRoot: URL
+  ) async throws {
+    BookStorageLayout.ensureDirectoryExists(at: stagingRoot)
+    BookStorageLayout.excludeFromBackupIfNeeded(at: stagingRoot)
 
     let resourceLinks = collectWebPubResourceLinks(from: manifest)
     let hrefs = Array(Set(resourceLinks))
@@ -507,7 +534,10 @@ actor BookContentStore {
       guard let archivePath = BookStorageLayout.manifestResourcePath(from: href),
         let normalizedArchivePath = BookStorageLayout.normalizeArchivePath(archivePath)
       else { continue }
-      let destination = BookStorageLayout.webPubResourceURL(root: root, href: href)
+      let destination = BookStorageLayout.webPubResourceURL(root: stagingRoot, href: href)
+      guard BookStorageLayout.isContained(destination, in: stagingRoot) else {
+        throw AppErrorType.invalidFileURL(url: href)
+      }
       archivePathToDestination[normalizedArchivePath] = destination
     }
 
@@ -530,6 +560,9 @@ actor BookContentStore {
     }
 
     for file in extracted {
+      guard BookStorageLayout.isContained(file.destination, in: stagingRoot) else {
+        throw AppErrorType.invalidFileURL(url: file.destination.path)
+      }
       BookStorageLayout.excludeFromBackupIfNeeded(at: file.destination.deletingLastPathComponent())
       BookStorageLayout.excludeFromBackupIfNeeded(at: file.destination)
     }
@@ -561,7 +594,7 @@ actor BookContentStore {
     }
   }
 
-  private func collectWebPubResourceLinks(from manifest: WebPubPublication) -> [String] {
+  private static func collectWebPubResourceLinks(from manifest: WebPubPublication) -> [String] {
     let collections = [
       manifest.readingOrder,
       manifest.resources,
