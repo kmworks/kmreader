@@ -243,14 +243,12 @@ nonisolated extension LocalBookFile: FetchableRecord, MutablePersistableRecord {
     case instanceId = "instance_id"
     case bookId = "book_id"
     case libraryId = "library_id"
-    case sourceLibraryId = "source_library_id"
     case relativePath = "relative_path"
     case fileSize = "file_size"
     case fileMtime = "file_mtime"
     case partialHash = "partial_hash"
     case fullHash = "full_hash"
     case fileInode = "file_inode"
-    case seriesOverride = "series_override"
   }
 }
 

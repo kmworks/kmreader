@@ -271,8 +271,8 @@
       if AppConfig.current.isLocal {
         let mapping = await DatabaseOperator.databaseIfConfigured()?.fetchLocalBookFile(
           instanceId: instanceId, bookId: downloadInfo.bookId)
-        if let sourceLibraryId = mapping?.sourceLibraryId,
-          sourceLibraryId != LocalInstance.defaultLibraryId
+        if let libraryId = mapping?.libraryId,
+          libraryId != LocalInstance.defaultLibraryId
         {
           throw AppErrorType.operationFailed(
             message: String(

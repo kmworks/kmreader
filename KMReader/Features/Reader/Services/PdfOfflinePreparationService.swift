@@ -234,13 +234,10 @@ actor PdfOfflinePreparationService {
       renderQuality: PdfOfflineRenderQuality
     ) async -> URL? {
       await Task.detached(priority: .userInitiated) {
-        if let existingURL = try? await BookContentStore.shared.pageImageURL(
-          instanceId: instanceId,
-          bookId: bookId,
-          pageNumber: pageNumber,
-          fileExtension: "png"
-        ) {
-          return existingURL
+        let bookDir = BookStorageLayout.bookDirectory(instanceId: instanceId, bookId: bookId)
+        let outputURL = bookDir.appendingPathComponent("page-\(pageNumber).png")
+        if FileManager.default.fileExists(atPath: outputURL.path) {
+          return outputURL
         }
 
         guard let document = PDFDocument(url: documentURL),
@@ -250,13 +247,7 @@ actor PdfOfflinePreparationService {
           return nil
         }
 
-        return await BookContentStore.shared.storePageImage(
-          instanceId: instanceId,
-          bookId: bookId,
-          pageNumber: pageNumber,
-          fileExtension: "png",
-          data: pageData.data
-        )
+        return storeRenderedPage(data: pageData.data, to: outputURL, replaceExisting: false)
       }.value
     }
 
@@ -285,6 +276,9 @@ actor PdfOfflinePreparationService {
           )
         }
 
+        // Derived pages always live in OfflineBooks/<instance>/<book>/; resolve
+        // the directory once instead of hitting GRDB per page.
+        let bookDir = BookStorageLayout.bookDirectory(instanceId: instanceId, bookId: bookId)
         var pages: [BookPage] = []
         pages.reserveCapacity(totalPages)
         var renderedImageCount = 0
@@ -335,16 +329,12 @@ actor PdfOfflinePreparationService {
           }
 
           let fallbackPixelSize = targetPixelSize(for: pdfPage, renderQuality: renderQuality)
+          let outputURL = bookDir.appendingPathComponent(fileName)
 
           if !forceRerenderImages,
-            let offlineURL = try? await BookContentStore.shared.pageImageURL(
-              instanceId: instanceId,
-              bookId: bookId,
-              pageNumber: pageNumber,
-              fileExtension: "png"
-            )
+            FileManager.default.fileExists(atPath: outputURL.path)
           {
-            let existingPixelSize = imagePixelSize(at: offlineURL) ?? fallbackPixelSize
+            let existingPixelSize = imagePixelSize(at: outputURL) ?? fallbackPixelSize
             let bookPage = BookPage(
               number: pageNumber,
               fileName: fileName,
@@ -390,21 +380,15 @@ actor PdfOfflinePreparationService {
           )
           pages.append(bookPage)
 
-          let storedURL = await BookContentStore.shared.storePageImage(
-            instanceId: instanceId,
-            bookId: bookId,
-            pageNumber: pageNumber,
-            fileExtension: "png",
-            data: pageData.data,
-            replaceExisting: forceRerenderImages
-          )
+          let storedURL = storeRenderedPage(
+            data: pageData.data, to: outputURL, replaceExisting: forceRerenderImages)
           if storedURL != nil {
             if forceRerenderImages {
-              await BookContentStore.shared.clearPageImageDerivatives(
-                instanceId: instanceId,
-                bookId: bookId,
-                pageNumber: pageNumber
-              )
+              for ext in ["png", "jpg", "jpeg"] {
+                let derivative = bookDir.appendingPathComponent(
+                  "page-\(pageNumber)@2x.\(ext)")
+                try? FileManager.default.removeItem(at: derivative)
+              }
             }
             renderedImageCount += 1
           } else {
@@ -424,6 +408,25 @@ actor PdfOfflinePreparationService {
           rerenderedImages: forceRerenderImages && renderedImageCount > 0
         )
       }.value
+    }
+
+    nonisolated private static func storeRenderedPage(
+      data: Data,
+      to fileURL: URL,
+      replaceExisting: Bool
+    ) -> URL? {
+      if FileManager.default.fileExists(atPath: fileURL.path), !replaceExisting {
+        return fileURL
+      }
+      do {
+        try data.write(to: fileURL, options: .atomic)
+        BookStorageLayout.excludeFromBackupIfNeeded(at: fileURL)
+        return fileURL
+      } catch {
+        AppLogger(.reader).error(
+          "❌ Failed to store offline PDF page \(fileURL.lastPathComponent): \(error)")
+        return nil
+      }
     }
 
     nonisolated private static func renderPageData(

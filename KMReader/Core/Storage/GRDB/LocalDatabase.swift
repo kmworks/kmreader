@@ -191,14 +191,12 @@ nonisolated enum LocalDatabase {
         table.column("instance_id", .text).notNull()
         table.column("book_id", .text).notNull()
         table.column("library_id", .text).notNull()
-        table.column("source_library_id", .text)
         table.column("relative_path", .text).notNull()
         table.column("file_size", .integer).notNull()
         table.column("file_mtime", .datetime)
         table.column("partial_hash", .text)
         table.column("full_hash", .text)
         table.column("file_inode", .integer)
-        table.column("series_override", .text)
         table.primaryKey(["instance_id", "book_id"])
       }
       try db.create(

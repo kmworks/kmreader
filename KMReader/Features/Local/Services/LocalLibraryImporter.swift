@@ -100,7 +100,8 @@ final class LocalLibraryImporter {
 
     do {
       try await LocalInstanceService.ensureLocalInstance()
-      await LocalLibraryReconciler.shared.reconcileIfNeeded(force: true)
+      // Joins any in-flight initial scan instead of forcing a second full scan.
+      await LocalLibraryReconciler.shared.reconcileIfNeeded()
       if !AppConfig.current.isLocal {
         // Komga sessions never retain linked-folder security scopes.
         await LocalFolderAccessManager.shared.releaseAll()
@@ -119,11 +120,13 @@ final class LocalLibraryImporter {
     var outcomes: [FileImportOutcome] = []
     var imported: [Book] = []
     var failures: [String] = []
+    var reservedPaths = Set<String>()
 
     for url in urls {
       if Task.isCancelled { break }
       do {
-        let result = try await importSingleFile(url, database: database)
+        let result = try await importSingleFile(
+          url, database: database, reservedPaths: &reservedPaths)
         outcomes.append(FileImportOutcome(url: url, result: result))
         if case .imported(let book) = result {
           imported.append(book)
@@ -169,7 +172,8 @@ final class LocalLibraryImporter {
 
   private func importSingleFile(
     _ url: URL,
-    database: DatabaseOperator
+    database: DatabaseOperator,
+    reservedPaths: inout Set<String>
   ) async throws -> FileImportResult {
     let outcome = try await LocalBookImportWorker.prepareImport(from: url, database: database)
     switch outcome {
@@ -178,7 +182,9 @@ final class LocalLibraryImporter {
       return .duplicate
 
     case .prepared(let prepared):
-      if let book = try await LocalLibraryReconciler.shared.commitImport(prepared) {
+      if let book = try await LocalLibraryReconciler.shared.commitImport(
+        prepared, reservedPaths: &reservedPaths)
+      {
         return .imported(book)
       }
       return .duplicate

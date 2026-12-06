@@ -60,8 +60,34 @@ nonisolated enum LocalCoverLoader {
     }
   }
 
+  /// Remembers EPUBs that have no cover image (keyed by path + size + mtime +
+  /// inode) so scrolling past coverless books never re-parses their OPF/ZIP.
+  private actor EpubCoverMissCache {
+    static let shared = EpubCoverMissCache()
+    private static let limit = 128
+    private var keys = Set<String>()
+    private var order: [String] = []
+
+    func contains(_ key: String) -> Bool { keys.contains(key) }
+
+    func insert(_ key: String) {
+      guard keys.insert(key).inserted else { return }
+      order.append(key)
+      if order.count > Self.limit {
+        keys.remove(order.removeFirst())
+      }
+    }
+
+    func evict(path: String) {
+      let prefix = "\(path)|"
+      keys = keys.filter { !$0.hasPrefix(prefix) }
+      order.removeAll { $0.hasPrefix(prefix) }
+    }
+  }
+
   static func evictCachedDocument(path: String) async {
     await PDFDocumentCache.shared.evict(path: path)
+    await EpubCoverMissCache.shared.evict(path: path)
   }
 
   @concurrent
@@ -212,6 +238,15 @@ nonisolated enum LocalCoverLoader {
   }
 
   private static func extractEpubCover(epubURL: URL, record: KomgaBook) async throws -> Data? {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: epubURL.path)
+    let missKey =
+      "\(epubURL.path)|\((attributes?[.size] as? NSNumber)?.int64Value ?? 0)|"
+      + "\((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)|"
+      + "\((attributes?[.systemFileNumber] as? NSNumber)?.int64Value ?? 0)"
+    if await EpubCoverMissCache.shared.contains(missKey) {
+      return nil
+    }
+
     let manifest = record.webPubManifestRaw.flatMap {
       RawCodableStore.decode(WebPubPublication.self, from: $0)
     }
@@ -228,13 +263,19 @@ nonisolated enum LocalCoverLoader {
 
     guard let href = coverHref,
       let entryPath = BookStorageLayout.manifestResourcePath(from: href)
-    else { return nil }
+    else {
+      await EpubCoverMissCache.shared.insert(missKey)
+      return nil
+    }
 
     let entries = try ArchiveExtractionService.regularArchivePaths(
       in: epubURL,
       normalizePath: BookStorageLayout.normalizeArchivePath
     )
-    guard let original = entries[entryPath] ?? entries[entryPath.lowercased()] else { return nil }
+    guard let original = entries[entryPath] ?? entries[entryPath.lowercased()] else {
+      await EpubCoverMissCache.shared.insert(missKey)
+      return nil
+    }
     let data = try ArchiveExtractionService.fileData(from: epubURL, entryPath: original)
     return try downsampleJPEG(data: data)
   }

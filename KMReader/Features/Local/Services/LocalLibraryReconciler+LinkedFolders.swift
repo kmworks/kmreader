@@ -6,18 +6,17 @@
 import Foundation
 
 extension LocalLibraryReconciler {
-  @discardableResult
   func reconcileLinkedLibraries(
     database: DatabaseOperator,
     onlyLibraryId: String? = nil
-  ) async -> Bool {
+  ) async -> (completed: Bool, changedBookIds: [String]) {
     let instanceId = LocalInstance.instanceId
     let sources: [LocalSource]
     do {
       sources = try await database.fetchLocalSources(instanceId: instanceId)
     } catch {
       logger.error("⏭️ Skipping linked reconcile; sources unreadable: \(error.diagnosticDescription)")
-      return false
+      return (false, [])
     }
 
     var allChangedBookIds: [String] = []
@@ -31,9 +30,7 @@ extension LocalLibraryReconciler {
       allCompleted = allCompleted && result.completed
     }
 
-    await postLibraryChanges(
-      bookIds: allChangedBookIds, source: .auto, reason: "Linked libraries reconciled")
-    return allCompleted && matchedRequestedLibrary
+    return (allCompleted && matchedRequestedLibrary, allChangedBookIds)
   }
 
   /// Reconciles one linked folder. If the folder is disconnected, evicted to
@@ -118,9 +115,14 @@ extension LocalLibraryReconciler {
     )
 
     // Targeted UPDATE so a concurrently refreshed bookmark is never reverted
-    // and a removed library row is never re-inserted.
-    try? await database.updateLocalSourceLastScannedAt(
-      instanceId: instanceId, libraryId: libraryId, date: Date())
+    // and a removed library row is never re-inserted. Skip unchanged scans
+    // within the hour so foreground reconciles stay read-only.
+    if !result.changed.isEmpty
+      || source.lastScannedAt.map({ Date().timeIntervalSince($0) >= 3600 }) ?? true
+    {
+      try? await database.updateLocalSourceLastScannedAt(
+        instanceId: instanceId, libraryId: libraryId, date: Date())
+    }
     return result
   }
 
@@ -141,24 +143,17 @@ extension LocalLibraryReconciler {
     }
 
     let trulyMissing = missingMappings.filter { !scannedPaths.contains($0.relativePath) }
-    let missingFolderNames = Set(
-      trulyMissing.compactMap { mapping -> String? in
-        let parts = LocalBookLocation.pathInFolder(
-          relativePath: mapping.relativePath, libraryId: libraryId
-        ).split(separator: "/")
-        return parts.count >= 2 ? String(parts[0]) : nil
-      }
-    )
-    for missingFolder in missingFolderNames {
-      let folderPrefix = "\(missingFolder)/"
-      let formerSuffixes =
-        trulyMissing
-        .map {
-          LocalBookLocation.pathInFolder(
-            relativePath: $0.relativePath, libraryId: libraryId)
-        }
-        .filter { $0.hasPrefix(folderPrefix) }
-        .map { String($0.dropFirst(folderPrefix.count)) }
+    var missingSuffixesByFolder: [String: [String]] = [:]
+    for mapping in trulyMissing {
+      let parts = LocalBookLocation.pathInFolder(
+        relativePath: mapping.relativePath, libraryId: libraryId
+      ).split(separator: "/")
+      guard parts.count >= 2 else { continue }
+      let folderName = String(parts[0])
+      let suffix = parts.dropFirst().joined(separator: "/")
+      missingSuffixesByFolder[folderName, default: []].append(suffix)
+    }
+    for (missingFolder, formerSuffixes) in missingSuffixesByFolder {
       guard !formerSuffixes.isEmpty else { continue }
       let stillMissing = formerSuffixes.contains { suffix in
         !scannedPaths.contains("\(libraryId)/\(folder)/\(suffix)")

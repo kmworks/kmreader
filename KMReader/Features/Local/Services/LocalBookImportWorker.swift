@@ -294,7 +294,11 @@ nonisolated enum LocalBookImportWorker {
     try handle.seek(toOffset: 0)
     var fullHasher = SHA256()
     while true {
-      let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
+      // Drain FileHandle's autoreleased 1 MiB buffers per chunk so hashing
+      // multi-hundred-MB books does not grow peak memory with file size.
+      let chunk = try autoreleasepool {
+        try handle.read(upToCount: 1024 * 1024) ?? Data()
+      }
       if chunk.isEmpty { break }
       fullHasher.update(data: chunk)
     }

@@ -30,9 +30,11 @@ actor LocalLibraryReconciler {
   let logger = AppLogger(.offline)
   var attemptedFingerprints = Set<String>()
   var unparseableFingerprints = Set<String>()
+  private static let automaticScanInterval: TimeInterval = 30
   private var isExecutingOperation = false
   private var operationWaiters: [CheckedContinuation<Void, Never>] = []
   private var scanGeneration = 0
+  private var lastAutomaticScanAt: Date?
   private var hasCompletedInitialScan = false
   private var lastFullScanGeneration = 0
   private var libraryScanGenerations: [String: Int] = [:]
@@ -89,6 +91,25 @@ actor LocalLibraryReconciler {
     }
   }
 
+  /// Throttles automatic foreground reconciles so rapid app-switcher or
+  /// sheet-dismissal activations do not re-scan every linked folder within
+  /// 30 seconds. Explicit user refreshes and imports bypass this throttle.
+  @discardableResult
+  func reconcileOnForeground() async -> Bool {
+    let now = Date()
+    if let lastAutomaticScanAt,
+      now.timeIntervalSince(lastAutomaticScanAt) < Self.automaticScanInterval
+    {
+      return false
+    }
+    lastAutomaticScanAt = now
+    let didComplete = await reconcileIfNeeded(force: true)
+    if !didComplete {
+      lastAutomaticScanAt = nil
+    }
+    return didComplete
+  }
+
   /// Rescans a single library after queued operations finish, unless an
   /// earlier queued scan already covered this library.
   @discardableResult
@@ -112,19 +133,26 @@ actor LocalLibraryReconciler {
           self.lastFullScanGeneration = myGeneration
         }
       } else if let database = try? await DatabaseOperator.database() {
-        didComplete = await self.reconcileLinkedLibraries(
+        let linked = await self.reconcileLinkedLibraries(
           database: database, onlyLibraryId: libraryId)
+        didComplete = linked.completed
         if didComplete {
           self.libraryScanGenerations[libraryId] = myGeneration
         }
+        await self.postLibraryChanges(
+          bookIds: linked.changedBookIds, source: .auto, reason: "Linked library rescanned")
       }
       return didComplete
     }
   }
 
   /// Atomically moves a staged import into `LocalLibrary/` and writes its GRDB
-  /// rows inside the same `DatabaseOperator` transaction.
-  func commitImport(_ prepared: LocalBookImportWorker.PreparedImport) async throws -> Book? {
+  /// rows inside the same `DatabaseOperator` transaction. `reservedPaths`
+  /// caches the library's taken filenames across a multi-file import batch.
+  func commitImport(
+    _ prepared: LocalBookImportWorker.PreparedImport,
+    reservedPaths: inout Set<String>
+  ) async throws -> Book? {
     try await enqueue {
       let instanceId = LocalInstance.instanceId
       let libraryId = LocalInstance.defaultLibraryId
@@ -151,6 +179,7 @@ actor LocalLibraryReconciler {
 
         let existingPaths = try await database.fetchLocalBookFilePaths(
           instanceId: instanceId, libraryId: libraryId)
+        reservedPaths.formUnion(existingPaths)
         let destination = LocalBookImportWorker.availableDestinationURL(
           in: root,
           originalFileName: prepared.sourceFileName,
@@ -173,6 +202,7 @@ actor LocalLibraryReconciler {
           stagingURL: prepared.stagingURL,
           destination: destination
         )
+        reservedPaths.insert(destination.lastPathComponent)
         return book
       } catch {
         try? FileManager.default.removeItem(at: prepared.stagingURL)
@@ -363,15 +393,16 @@ actor LocalLibraryReconciler {
       database: database
     )
 
+    var allChangedBookIds = result.changed
     if AppConfig.current.isLocal {
-      await reconcileLinkedLibraries(database: database)
+      let linked = await reconcileLinkedLibraries(database: database)
+      allChangedBookIds.append(contentsOf: linked.changedBookIds)
     }
     await backfillMetadataSeriesIfNeeded(database: database, instanceId: instanceId)
     try? await database.deleteEmptyMetadataSeriesMappings(instanceId: instanceId)
 
-    if !result.changed.isEmpty {
-      await postLibraryChanges(bookIds: result.changed, source: .auto, reason: "Local library reconciled")
-    }
+    await postLibraryChanges(
+      bookIds: allChangedBookIds, source: .auto, reason: "Local library reconciled")
     hasCompletedInitialScan = true
     return result.completed
   }

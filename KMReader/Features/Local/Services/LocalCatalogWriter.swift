@@ -169,7 +169,6 @@ nonisolated enum LocalCatalogWriter {
       instanceId: instanceId,
       bookId: bookId,
       libraryId: libraryId,
-      sourceLibraryId: libraryId,
       relativePath: relativePath,
       fileSize: fileSize,
       fileMtime: fileMtime,

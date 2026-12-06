@@ -148,7 +148,7 @@ final class InstanceLifecycleCoordinator {
       }
       if AppConfig.current.isLocal {
         Task {
-          await LocalLibraryReconciler.shared.reconcileIfNeeded(force: true)
+          await LocalLibraryReconciler.shared.reconcileOnForeground()
         }
       }
       if AppConfig.capabilities.canSync, !AppConfig.offlinePaused {
