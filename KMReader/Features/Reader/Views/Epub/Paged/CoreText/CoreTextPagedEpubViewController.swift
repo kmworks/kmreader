@@ -18,6 +18,8 @@
     private var pageViewController: UIPageViewController!
     private var loadingIndicator: UIActivityIndicatorView?
     private var longPressRecognizer: UILongPressGestureRecognizer?
+    private var chapterBoundaryPanRecognizer: UIPanGestureRecognizer?
+    private var activeChapterBoundaryStep: Int?
     private let selectionController = CoreTextTextSelectionController()
 
     private var layoutTask: Task<Void, Never>?
@@ -235,6 +237,21 @@
           scrollView.panGestureRecognizer.require(toFail: handlePan)
         }
       }
+      // UIPageViewController does not reliably report boundary drags when no
+      // sibling page exists, so chapter turns need their own recognizer.
+      let chapterPanRecognizer = UIPanGestureRecognizer(
+        target: self, action: #selector(handleChapterBoundaryPan(_:)))
+      chapterPanRecognizer.delegate = self
+      chapterPanRecognizer.cancelsTouchesInView = false
+      chapterPanRecognizer.maximumNumberOfTouches = 1
+      chapterPanRecognizer.require(toFail: longPressRecognizer)
+      tapRecognizer.require(toFail: chapterPanRecognizer)
+      for handlePan in selectionController.handlePanRecognizers {
+        chapterPanRecognizer.require(toFail: handlePan)
+      }
+      view.addGestureRecognizer(chapterPanRecognizer)
+      self.chapterBoundaryPanRecognizer = chapterPanRecognizer
+
       tapRecognizer.require(toFail: longPressRecognizer)
       view.addGestureRecognizer(longPressRecognizer)
       view.addGestureRecognizer(tapRecognizer)
@@ -597,28 +614,36 @@
       viewModel.setControlsVisible(false)
     }
 
-    func scrollViewWillEndDragging(
-      _ scrollView: UIScrollView,
-      withVelocity velocity: CGPoint,
-      targetContentOffset: UnsafeMutablePointer<CGPoint>
-    ) {
-      guard displayedPageCount > 0 else { return }
-      let isFirst = currentPageIndex == 0
-      let isLast = currentPageIndex == displayedPageCount - 1
-      guard isFirst || isLast else { return }
-      let threshold: CGFloat = 450
-      if paginationLayout.reversesHorizontalGestureDirection {
-        if isFirst && velocity.x < -threshold {
-          navigateStep(offset: -1)
-        } else if isLast && velocity.x > threshold {
-          navigateStep(offset: 1)
-        }
-      } else {
-        if isFirst && velocity.x > threshold {
-          navigateStep(offset: -1)
-        } else if isLast && velocity.x < -threshold {
-          navigateStep(offset: 1)
-        }
+    private func chapterBoundaryStep(for recognizer: UIPanGestureRecognizer) -> Int? {
+      guard isContentReady, displayedPageCount > 0 else { return nil }
+      let velocityX = recognizer.velocity(in: view).x
+      let directionSignal = velocityX != 0 ? velocityX : recognizer.translation(in: view).x
+      guard directionSignal != 0 else { return nil }
+      let isForward = paginationLayout.reversesHorizontalGestureDirection ? directionSignal > 0 : directionSignal < 0
+      if isForward, currentPageIndex == displayedPageCount - 1 { return 1 }
+      if !isForward, currentPageIndex == 0, currentChapterIndex > 0 { return -1 }
+      return nil
+    }
+
+    @objc private func handleChapterBoundaryPan(_ recognizer: UIPanGestureRecognizer) {
+      switch recognizer.state {
+      case .began:
+        activeChapterBoundaryStep = chapterBoundaryStep(for: recognizer)
+      case .ended:
+        guard let step = activeChapterBoundaryStep else { return }
+        activeChapterBoundaryStep = nil
+        let translationX = recognizer.translation(in: view).x
+        let velocityX = recognizer.velocity(in: view).x
+        let logicalTranslation = paginationLayout.reversesHorizontalGestureDirection ? translationX : -translationX
+        let logicalVelocity = paginationLayout.reversesHorizontalGestureDirection ? velocityX : -velocityX
+        let distance = logicalTranslation * CGFloat(step)
+        let velocity = logicalVelocity * CGFloat(step)
+        guard distance >= 80 || velocity >= 450 else { return }
+        navigateStep(offset: step)
+      case .cancelled, .failed:
+        activeChapterBoundaryStep = nil
+      default:
+        break
       }
     }
 
@@ -663,6 +688,11 @@
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       if selectionController.isGestureActive { return false }
+      if let chapterPanRecognizer, gestureRecognizer === chapterPanRecognizer {
+        let velocity = chapterPanRecognizer.velocity(in: view)
+        guard abs(velocity.x) > abs(velocity.y) else { return false }
+        return chapterBoundaryStep(for: chapterPanRecognizer) != nil
+      }
       guard gestureRecognizer === longPressRecognizer else { return true }
       let point = gestureRecognizer.location(in: pageViewController.view)
       if imageTarget(at: point) != nil { return true }
