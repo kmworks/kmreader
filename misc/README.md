@@ -61,7 +61,25 @@ python3 misc/xcode.py upload <artifact_path> <ios|macos|tvos>
 ## Files
 
 - `xcode.py` - Unified build/run/archive/export/release/upload command entry
+- `xcode_mcp.py` - Headless simulator/device interaction client for Xcode 27's official MCP bridge (`xcrun mcpbridge`); no `Simulator.app` required
 - `exportOptions.plist.example` - Export configuration example file
+
+## Headless Simulator Interaction (Xcode 27+)
+
+`xcode_mcp.py` talks to `xcrun mcpbridge` over stdio so agents and scripts can inspect the UI hierarchy and synthesize taps/swipes using exact `hitPoint` coordinates:
+
+```bash
+# First time per machine: open the project to approve MCP access (system prompt)
+python3 misc/xcode_mcp.py open-workspace "$PWD/KMReader.xcodeproj"
+
+UDID=<simulator-udid>
+KEY=$(python3 misc/xcode_mcp.py device-start "$UDID" "KMReader Verify")
+python3 misc/xcode_mcp.py synth "$KEY" "" --activate com.everpcpc.Komga --grep Button
+python3 misc/xcode_mcp.py synth "$KEY" "t 158 822" --activate com.everpcpc.Komga --grep Books
+python3 misc/xcode_mcp.py device-stop "$KEY"
+```
+
+Run `python3 misc/xcode_mcp.py --help` or `schema <ToolName>` for all commands and official Xcode tools (`BuildProject`, `GetBuildLog`, `StringCatalogEdit`, etc.).
 
 ## Configuring Export Options
 

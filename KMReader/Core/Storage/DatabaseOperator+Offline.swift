@@ -331,10 +331,15 @@ extension DatabaseOperator {
           progressPage: book.progressPage
         )
         book.updateReadProgress(nil)
+        book.epubProgressionRaw = nil
         try save(book, db: db)
         try PendingProgress
           .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
           .deleteAll(db)
+        try db.execute(
+          sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
+          arguments: [instanceId, bookId]
+        )
 
         if oldStatus != 0 {
           updateSeriesReadingCounts(
@@ -442,6 +447,7 @@ extension DatabaseOperator {
     limit: Int? = nil,
     syncSeriesStatus: Bool = true
   ) {
+    guard instanceId != LocalInstance.instanceId else { return }
     do {
       try write { db in
         guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else {
@@ -1023,6 +1029,7 @@ extension DatabaseOperator {
   }
 
   func updateSeriesBooksOffline(seriesId: String, instanceId: String, mode: OfflineQueueMode) {
+    guard instanceId != LocalInstance.instanceId else { return }
     do {
       var shouldTriggerSync = false
       try write { db in

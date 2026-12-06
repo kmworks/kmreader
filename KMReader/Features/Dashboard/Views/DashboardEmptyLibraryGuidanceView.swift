@@ -24,8 +24,10 @@ struct DashboardEmptyLibraryGuidanceView: View {
         } description: {
           Text(String(localized: "Import CBZ, CBR, EPUB, or PDF files from Files to start reading."))
         } actions: {
-          LocalLibraryImportButton(showsTitle: true)
-            .adaptiveButtonStyle(.borderedProminent)
+          #if os(iOS) || os(macOS)
+            LocalLibraryImportButton(showsTitle: true)
+              .adaptiveButtonStyle(.borderedProminent)
+          #endif
         }
       }
     } else if scopeStore.hasLoaded && scopeStore.libraries.isEmpty && !isOffline {

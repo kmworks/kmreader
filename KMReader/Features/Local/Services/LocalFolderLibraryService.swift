@@ -22,7 +22,8 @@ enum LocalFolderLibraryService {
     guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
       isDirectory.boolValue
     else {
-      throw AppErrorType.operationFailed(message: "Selected item is not a folder.")
+      throw AppErrorType.operationFailed(
+        message: String(localized: "Selected item is not a folder."))
     }
 
     _ = try await LocalInstanceService.ensureLocalInstance()

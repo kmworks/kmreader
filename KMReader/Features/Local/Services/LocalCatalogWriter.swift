@@ -23,6 +23,7 @@ nonisolated enum LocalCatalogWriter {
     fullHash: String,
     metadata: ExtractedLocalBookMetadata,
     metadataSeriesTitle: String? = nil,
+    fileInode: Int64? = nil,
     stagingURL: URL? = nil,
     destination: URL? = nil
   ) async throws -> Book {
@@ -173,7 +174,8 @@ nonisolated enum LocalCatalogWriter {
       fileSize: fileSize,
       fileMtime: fileMtime,
       partialHash: partialHash,
-      fullHash: fullHash
+      fullHash: fullHash,
+      fileInode: fileInode
     )
 
     let persistedSeriesId = try await database.saveLocalBook(

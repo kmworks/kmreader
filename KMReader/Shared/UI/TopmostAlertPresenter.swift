@@ -17,6 +17,7 @@
     let cancelTitle: String
     let onConfirm: () -> Void
     let onCancel: () -> Void
+    let onExternalDismiss: () -> Void
 
     func makeCoordinator() -> Coordinator {
       Coordinator()
@@ -39,7 +40,8 @@
         confirmTitle: confirmTitle,
         cancelTitle: cancelTitle,
         onConfirm: onConfirm,
-        onCancel: onCancel
+        onCancel: onCancel,
+        onExternalDismiss: onExternalDismiss
       )
       context.coordinator.update(from: uiView)
     }
@@ -58,10 +60,22 @@
       }
     }
 
+    final class AlertController: UIAlertController {
+      var didSelectAction = false
+      var onDismissedWithoutAction: (() -> Void)?
+
+      override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if !didSelectAction {
+          onDismissedWithoutAction?()
+        }
+      }
+    }
+
     @MainActor
     final class Coordinator: NSObject {
       private weak var window: UIWindow?
-      private var presentedAlert: UIAlertController?
+      private var presentedAlert: AlertController?
       private var isPresented = false
       private var title = ""
       private var message = ""
@@ -69,6 +83,7 @@
       private var cancelTitle = ""
       private var onConfirm: () -> Void = {}
       private var onCancel: () -> Void = {}
+      private var onExternalDismiss: () -> Void = {}
 
       func configure(
         isPresented: Bool,
@@ -77,7 +92,8 @@
         confirmTitle: String,
         cancelTitle: String,
         onConfirm: @escaping () -> Void,
-        onCancel: @escaping () -> Void
+        onCancel: @escaping () -> Void,
+        onExternalDismiss: @escaping () -> Void
       ) {
         self.isPresented = isPresented
         self.title = title
@@ -86,6 +102,7 @@
         self.cancelTitle = cancelTitle
         self.onConfirm = onConfirm
         self.onCancel = onCancel
+        self.onExternalDismiss = onExternalDismiss
       }
 
       func windowDidChange(_ newWindow: UIWindow?) {
@@ -124,16 +141,37 @@
         while let presented = topVC.presentedViewController {
           topVC = presented
         }
-        guard !topVC.isBeingDismissed else { return }
+        if topVC.isBeingDismissed {
+          // Retry once the in-flight dismissal finishes instead of dropping the prompt.
+          if let transition = topVC.transitionCoordinator {
+            transition.animate(alongsideTransition: nil) { [weak self] _ in
+              self?.presentIfNeeded()
+            }
+          } else {
+            DispatchQueue.main.async { [weak self] in
+              self?.presentIfNeeded()
+            }
+          }
+          return
+        }
 
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        let alert = AlertController(title: title, message: message, preferredStyle: .alert)
+        alert.onDismissedWithoutAction = { [weak self, weak alert] in
+          guard let self, let alert, self.presentedAlert === alert else { return }
+          self.presentedAlert = nil
+          if self.isPresented {
+            self.onExternalDismiss()
+          }
+        }
         alert.addAction(
-          UIAlertAction(title: confirmTitle, style: .default) { [weak self] _ in
+          UIAlertAction(title: confirmTitle, style: .default) { [weak self, weak alert] _ in
+            alert?.didSelectAction = true
             self?.presentedAlert = nil
             self?.onConfirm()
           })
         alert.addAction(
-          UIAlertAction(title: cancelTitle, style: .cancel) { [weak self] _ in
+          UIAlertAction(title: cancelTitle, style: .cancel) { [weak self, weak alert] _ in
+            alert?.didSelectAction = true
             self?.presentedAlert = nil
             self?.onCancel()
           })

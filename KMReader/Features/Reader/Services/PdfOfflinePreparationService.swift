@@ -118,7 +118,10 @@ actor PdfOfflinePreparationService {
     let taskKey = "\(instanceId)|\(bookId)"
     logger.debug("🚧 Start offline PDF preparation for book \(bookId), instance \(instanceId)")
     let renderQuality = AppConfig.pdfOfflineRenderQuality
-    let completionFlag = BookStorageLayout.pdfPreparationCompletionFlag(renderQuality: renderQuality)
+    let completionFlag = BookStorageLayout.pdfPreparationCompletionFlag(
+      renderQuality: renderQuality,
+      sourceStamp: BookStorageLayout.sourceModificationStamp(for: documentURL)
+    )
 
     let existingStamp = await BookContentStore.shared.readPDFPreparationStamp(
       instanceId: instanceId,

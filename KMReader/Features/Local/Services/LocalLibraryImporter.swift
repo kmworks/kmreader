@@ -111,7 +111,9 @@ final class LocalLibraryImporter {
     }
 
     guard let database = try? await DatabaseOperator.database() else {
-      ErrorManager.shared.alert(error: APIError.noServer)
+      ErrorManager.shared.alert(
+        error: AppErrorType.storageNotConfigured(
+          message: String(localized: "Local library storage is unavailable.")))
       return urls.map { FileImportOutcome(url: $0, result: .failed) }
     }
     var outcomes: [FileImportOutcome] = []

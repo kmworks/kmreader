@@ -17,6 +17,7 @@ nonisolated struct LocalBookFile: Codable, Equatable, Sendable {
   var fileMtime: Date?
   var partialHash: String?
   var fullHash: String?
+  var fileInode: Int64?
   var seriesOverride: String?
 
   init(
@@ -29,6 +30,7 @@ nonisolated struct LocalBookFile: Codable, Equatable, Sendable {
     fileMtime: Date? = nil,
     partialHash: String? = nil,
     fullHash: String? = nil,
+    fileInode: Int64? = nil,
     seriesOverride: String? = nil
   ) {
     self.instanceId = instanceId
@@ -40,6 +42,7 @@ nonisolated struct LocalBookFile: Codable, Equatable, Sendable {
     self.fileMtime = fileMtime
     self.partialHash = partialHash
     self.fullHash = fullHash
+    self.fileInode = fileInode
     self.seriesOverride = seriesOverride
   }
 }

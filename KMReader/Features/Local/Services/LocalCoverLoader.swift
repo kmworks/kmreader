@@ -22,6 +22,7 @@ nonisolated enum LocalCoverLoader {
       let path: String
       let fileSize: Int64
       let modificationTime: TimeInterval
+      let inode: Int64
     }
 
     static let shared = PDFDocumentCache()
@@ -32,7 +33,8 @@ nonisolated enum LocalCoverLoader {
       let key = Key(
         path: url.path,
         fileSize: (attributes?[.size] as? NSNumber)?.int64Value ?? 0,
-        modificationTime: (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        modificationTime: (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0,
+        inode: (attributes?[.systemFileNumber] as? NSNumber)?.int64Value ?? 0
       )
       let document: PDFDocument?
       if let cached = documents[key] {

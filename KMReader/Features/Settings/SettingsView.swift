@@ -159,8 +159,10 @@ struct SettingsView: View {
     .formStyle(.grouped)
     .platformNavigationTitle(String(localized: "title.settings"))
     .toolbar {
-      ToolbarItem(placement: .confirmationAction) {
-        ConnectionStatusButton(authViewModel: authViewModel)
+      if !current.isLocal {
+        ToolbarItem(placement: .confirmationAction) {
+          ConnectionStatusButton(authViewModel: authViewModel)
+        }
       }
     }
   }

@@ -67,13 +67,15 @@ struct SeriesContextMenu: View {
         Divider()
       }
 
-      if !isOffline {
+      if !isOffline && !current.isLocal {
         Button {
           deferMenuActionPresentation { onShowCollectionPicker?() }
         } label: {
           Label("Add to Collection", systemImage: ContentIcon.collection)
         }
+      }
 
+      if !isOffline || current.isLocal {
         if canMarkAsRead {
           Button {
             markSeriesAsRead()
@@ -89,7 +91,9 @@ struct SeriesContextMenu: View {
             Label("Mark as Unread", systemImage: AppIcon.markUnread)
           }
         }
+      }
 
+      if !isOffline {
         #if os(iOS) || os(macOS)
           if TrackerCapabilityStore.shared.isSupported,
             TrackerCapabilityStore.shared.allows(libraryId: libraryId),
@@ -150,38 +154,40 @@ struct SeriesContextMenu: View {
         }
       }
 
-      Menu {
-        Button {
-          updatePolicy(.manual)
+      if current.capabilities.canDownloadOffline {
+        Menu {
+          Button {
+            updatePolicy(.manual)
+          } label: {
+            offlinePolicyLabel(.manual)
+          }
+
+          Menu {
+            ForEach(limitPresets, id: \.self) { value in
+              Button {
+                updatePolicyAndLimit(.unreadOnly, limit: value)
+              } label: {
+                limitOptionLabel(policy: .unreadOnly, limit: value)
+              }
+            }
+          } label: {
+            offlinePolicyLabel(.unreadOnly)
+          }
+
+          Button {
+            updatePolicy(.all)
+          } label: {
+            offlinePolicyLabel(.all)
+          }
         } label: {
-          offlinePolicyLabel(.manual)
+          Label("Offline Policy", systemImage: offlinePolicy.icon)
         }
 
         Menu {
-          ForEach(limitPresets, id: \.self) { value in
-            Button {
-              updatePolicyAndLimit(.unreadOnly, limit: value)
-            } label: {
-              limitOptionLabel(policy: .unreadOnly, limit: value)
-            }
-          }
+          actionsView(actions: SeriesDownloadAction.availableActions(for: status))
         } label: {
-          offlinePolicyLabel(.unreadOnly)
+          Label("Download", systemImage: status.icon ?? AppIcon.download)
         }
-
-        Button {
-          updatePolicy(.all)
-        } label: {
-          offlinePolicyLabel(.all)
-        }
-      } label: {
-        Label("Offline Policy", systemImage: offlinePolicy.icon)
-      }
-
-      Menu {
-        actionsView(actions: SeriesDownloadAction.availableActions(for: status))
-      } label: {
-        Label("Download", systemImage: status.icon ?? AppIcon.download)
       }
 
       if !isOffline {
@@ -247,6 +253,11 @@ struct SeriesContextMenu: View {
   private func markSeriesAsRead() {
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markSeriesAsRead(seriesId: seriesId)
+          onMutationCompleted?()
+          return
+        }
         try await SeriesService.markAsRead(seriesId: seriesId)
         _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
         try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
@@ -269,6 +280,11 @@ struct SeriesContextMenu: View {
   private func markSeriesAsUnread() {
     Task {
       do {
+        if current.isLocal {
+          try await LocalBookOrganizer.markSeriesAsUnread(seriesId: seriesId)
+          onMutationCompleted?()
+          return
+        }
         try await SeriesService.markAsUnread(seriesId: seriesId)
         _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
         try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)

@@ -44,7 +44,8 @@ enum FileNameHelper {
       sanitized = sanitized.replacingOccurrences(of: "--", with: "-")
     }
 
-    if sanitized.isEmpty {
+    // Trimming can turn " .." into a traversal component after archive checks.
+    if sanitized.isEmpty || sanitized == "." || sanitized == ".." {
       return fallback
     }
 

@@ -60,7 +60,7 @@ nonisolated enum LocalBookImportWorker {
     let ext = url.pathExtension.lowercased()
     guard supportedExtensions.contains(ext) else {
       throw AppErrorType.operationFailed(
-        message: "Unsupported file format: \(ext.isEmpty ? url.lastPathComponent : ext)")
+        message: String(localized: "Unsupported file format: \(ext.isEmpty ? url.lastPathComponent : ext)"))
     }
 
     let root = try BookStorageLayout.localLibraryDirectory()
@@ -72,6 +72,7 @@ nonisolated enum LocalBookImportWorker {
     let (sourceSize, sourcePartialHash) = try await partialHash(for: url)
     if let candidate = await database.fetchLocalBookFileByPartialHash(
       instanceId: instanceId,
+      libraryId: LocalInstance.defaultLibraryId,
       partialHash: sourcePartialHash,
       fileSize: sourceSize
     ),
@@ -79,7 +80,9 @@ nonisolated enum LocalBookImportWorker {
     {
       let sourceHashes = try await hashes(for: url)
       if let existing = await database.fetchLocalBookFileByFullHash(
-        instanceId: instanceId, fullHash: sourceHashes.full),
+        instanceId: instanceId,
+        libraryId: LocalInstance.defaultLibraryId,
+        fullHash: sourceHashes.full),
         FileManager.default.fileExists(atPath: root.appendingPathComponent(existing.relativePath).path)
       {
         return .duplicate

@@ -110,6 +110,10 @@
         }
 
         guard let offlineURL else {
+          if instanceId == LocalInstance.instanceId {
+            throw AppErrorType.missingRequiredData(
+              message: String(localized: "This PDF could not be opened from local storage."))
+          }
           throw AppErrorType.missingRequiredData(
             message: "Offline PDF file is missing. Please re-download this book."
           )

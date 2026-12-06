@@ -299,6 +299,7 @@ actor OfflineManager {
   }
 
   func toggleDownload(instanceId: String, info: DownloadInfo) async {
+    guard instanceId != LocalInstance.instanceId else { return }
     // Toggling a book whose removal is still staged cancels the removal instead.
     if isPendingDeletion(bookId: info.bookId) {
       await cancelPendingDeletion(forBookId: info.bookId)
@@ -347,6 +348,7 @@ actor OfflineManager {
   }
 
   func retryDownload(instanceId: String, bookId: String) async {
+    guard instanceId != LocalInstance.instanceId else { return }
     await cancelPendingDeletion(forBookId: bookId)
     await ensureSeriesRow(instanceId: instanceId, bookId: bookId)
     guard
@@ -412,8 +414,20 @@ actor OfflineManager {
       return
     }
     await downloadForReading(instanceId: instanceId, info: info)
-    // A transient DB read failure (`nil`) must not fail an active download.
+    // A transient DB read failure (`nil`) must not fail an active download,
+    // but a missing book record must not leave the reader waiting forever.
     guard let status = await readDownloadStatus(bookId: info.bookId, instanceId: instanceId) else {
+      if let database = await DatabaseOperator.databaseIfConfigured(),
+        (try? await database.fetchBookDisplayItem(bookId: info.bookId, instanceId: instanceId)) == nil
+      {
+        resumeReadingWaiters(
+          instanceId: instanceId, bookId: info.bookId,
+          status: .failed(
+            error: AppErrorType.missingRequiredData(
+              message: String(localized: "Book record is unavailable.")
+            )
+            .localizedDescription))
+      }
       return
     }
     switch status {
@@ -461,6 +475,12 @@ actor OfflineManager {
   }
 
   func downloadForReading(instanceId: String, info: DownloadInfo) async {
+    guard instanceId != LocalInstance.instanceId else {
+      resumeReadingWaiters(
+        instanceId: instanceId, bookId: info.bookId,
+        status: .failed(error: APIError.noServer.localizedDescription))
+      return
+    }
     guard let status = await readDownloadStatus(bookId: info.bookId, instanceId: instanceId) else { return }
 
     switch status {
@@ -910,7 +930,11 @@ actor OfflineManager {
         bookId: bookId, instanceId: resolvedInstanceId, status: .notDownloaded,
         syncSeriesStatus: syncSeriesStatus
       )
-    else { return false }
+    else {
+      resumeReadingWaiters(
+        instanceId: resolvedInstanceId, bookId: bookId, status: .notDownloaded)
+      return false
+    }
     removeBookDirectory(instanceId: resolvedInstanceId, bookId: bookId)
     if commit {
       await postDownloadProjectionDidChange(bookId: bookId, instanceId: resolvedInstanceId)
@@ -1723,6 +1747,20 @@ actor OfflineManager {
     #endif
   }
 
+  /// Suspends in-flight downloads for the outgoing instance without changing
+  /// persisted `.pending` statuses, so they resume when switching back.
+  func suspendForInstanceSwitch(from instanceId: String) async {
+    guard instanceId != LocalInstance.instanceId else { return }
+    syncTask?.cancel()
+    syncTask = nil
+    for bookId in Array(activeTasks.keys) {
+      removeActiveTask(bookId)
+    }
+    readingDownloadRequests = readingDownloadRequests.filter { $0.value.instanceId != instanceId }
+    readingDownloadRequestOrder.removeAll { readingDownloadRequests[$0] == nil }
+    failReadingWaitersForOffline()
+  }
+
   private func removeActiveTask(_ bookId: String) {
     activeTasks[bookId]?.cancel()
     activeTasks[bookId] = nil
@@ -1928,6 +1966,11 @@ actor OfflineManager {
   }
 
   private func shouldKeepPendingAfterNetworkFailure(_ error: Error) async -> Bool {
+    if let apiError = error as? APIError, case .noServer = apiError {
+      // Instance switched or signed out mid-download: keep `.pending` so the
+      // queue resumes when that server becomes active again.
+      return true
+    }
     guard isNetworkRelatedError(error) else { return false }
     if AppConfig.isOffline {
       return true
