@@ -1,53 +1,50 @@
 ---
 name: simulator
-description: Use when observing or driving an iOS simulator for KMReader debugging — screenshots, accessibility tree, tap/swipe/gestures, hardware buttons, orientation, and unified logs via baguette. Build and install go through the Makefile + xcrun simctl.
+description: Use when observing or driving an iOS simulator for KMReader debugging — screenshots, UI hierarchy, tap/swipe/gestures, hardware buttons, orientation, and unified logs. Uses Xcode 27's official MCP bridge (xcode-mcp skill) for touch interaction without Simulator.app.
 ---
 
 # simulator — iOS simulator interaction
 
-`baguette` (brew, Apple Silicon + Xcode 26+) is a CLI for headless iOS simulator control: screen capture, host-HID input injection, accessibility tree, and log streaming.
+On Xcode 27+, drive simulator touches, hierarchy, and screenshots through the **`xcode-mcp` skill** (`~/.agents/skills/xcode-mcp/SKILL.md`, backed by `xcrun mcpbridge`). It works headlessly without `Simulator.app` and uses real `hitPoint` coordinates from the view hierarchy.
 
-## Boundaries
+## Build & Install
 
-- baguette does **not** build or install apps. Keep the existing flow:
-  `make build-ios`, then `xcrun simctl install <UDID> <app>` and `xcrun simctl launch <UDID> com.everpcpc.Komga` (`terminate` to stop).
-- The target simulator UDID is persisted in `devices.json` (`ios_simulator`). Read it from there; `baguette list --json` shows boot state.
-
-## Device Hub gotcha (read first)
-
-A simulator booted by Xcode (e.g. after `make run-ios-sim`) has its input surface shadowed by Device Hub: taps/swipes ack `{"ok":true}` but land nowhere. Fix once per boot:
+Build and install still go through the Makefile and `simctl` (never invoke `xcodebuild` directly):
 
 ```bash
-baguette heal --udid <UDID>   # restarts SpringBoard, ~4s
+make build-ios
+UDID=$(python3 -c 'import json; print(json.load(open("devices.json"))["ios_simulator"])')
+APP="$HOME/Library/Developer/Xcode/DerivedData/KMReader-gvonzsqeozwnazaxkpvviymrgizc/Build/Products/Debug-iphonesimulator/KMReader.app"
+xcrun simctl boot "$UDID" 2>/dev/null || true
+xcrun simctl install "$UDID" "$APP"
+xcrun simctl launch "$UDID" com.everpcpc.Komga
 ```
 
-Booting with `baguette boot --udid <UDID>` (headless) avoids the problem entirely.
+Note: `xcrun simctl install` may rotate the app's data container UUID; always re-query `xcrun simctl get_app_container "$UDID" com.everpcpc.Komga data` after installing.
 
-## Interaction loop
+## Interaction (Official Xcode MCP Bridge)
 
-1. `baguette describe-ui --udid <UDID>` — AX tree as JSON. Every node has a `frame` in **device points**; compute the center and feed it straight into a tap. Add `--x <px> --y <py>` to hit-test one point instead.
-2. Act: `tap` / `double-tap` / `swipe` / `pinch` / `pan` / `press --button home` / `type --text ...` / `paste --text ...` (paste handles unicode; `type` is US-ASCII only). To replace existing field text: double-tap the field to select its content, then `paste` — Cmd+V overwrites the selection.
-3. Verify: `baguette screenshot --udid <UDID> -o /tmp/shot.png` and read the image. Re-capture after each action; on unexpected results retry once, then stop and report.
+Load the `xcode-mcp` skill and use `{baseDir}/scripts/xcode_mcp.py`:
 
 ```bash
-baguette tap   --udid <UDID> --x 122 --y 237 --width 402 --height 874
-baguette swipe --udid <UDID> --start-x 340 --start-y 437 --end-x 60 --end-y 437 --width 402 --height 874
+XCODE_MCP=~/.agents/skills/xcode-mcp/scripts/xcode_mcp.py
+python3 "$XCODE_MCP" open-workspace "$PWD/KMReader.xcodeproj"   # first time only, requests user approval
+KEY=$(python3 "$XCODE_MCP" device-start "$UDID" "KMReader Verify")
+python3 "$XCODE_MCP" synth "$KEY" "" --activate com.everpcpc.Komga --grep Button
+python3 "$XCODE_MCP" synth "$KEY" "t 158 822" --activate com.everpcpc.Komga --grep Books
+python3 "$XCODE_MCP" device-stop "$KEY"
 ```
 
-- Coordinates are device points, not pixels. The screen size in points is the root node's frame in `describe-ui` (e.g. 402×874 for iPhone 18 Pro); `--width`/`--height` must match it.
-- CLI flags are kebab-case (`--start-x`, not the README's `--startX`). When in doubt, `<cmd> --help`.
+- Always tap using `hitPoint: {x, y}` from the latest hierarchy capture; re-capture after every action and `device-stop` when finished.
+- On Xcode 27 Device Hub, `baguette tap`/`swipe` can return `{"ok":true}` without delivering touches; use `xcode-mcp` for any tap, long-press, context menu, or reader navigation check.
 
 ## Logs
 
+The app logs to OSLog subsystem `com.everpcpc.kmreader` (categories `API`, `SSE`, `ReaderViewModel`, `Offline`, etc.); errors and notifications are also persisted in GRDB at `<container>/Library/Application Support/Logs/logs.sqlite`.
+
 ```bash
-baguette logs --udid <UDID> --predicate 'subsystem == "com.everpcpc.kmreader"' --style compact
+baguette logs --udid "$UDID" --predicate 'subsystem == "com.everpcpc.kmreader"' --style compact
 ```
 
-- The app logs to subsystem `com.everpcpc.kmreader` (see `AppLogger.swift`), categories `API`, `SSE`, `ReaderViewModel`, etc. `--bundle-id com.everpcpc.Komga` and `--level` also work.
 - The stream is live-only (no history); start it before reproducing the issue, stop with ^C/`pkill -f "baguette logs"`.
-
-## Extras
-
-- `baguette orientation --udid <UDID> landscape-left` — rotate; `press --button lock` — lock.
-- `baguette record --udid <UDID> --duration 10 -o /tmp/clip.mp4` — H.264 recording.
-- `baguette serve` — web UI at http://localhost:8421/simulators (live stream, farm view, AX inspector). Useful for watching a long session; the CLI is enough for scripted checks.
+- `baguette screenshot --udid "$UDID" -o /tmp/shot.png` remains available for quick screenshots when no interaction session is open.
