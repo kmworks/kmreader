@@ -264,17 +264,13 @@ extension DatabaseOperator {
     }
   }
 
-  func deleteLocalBookAfterNotFound(bookId: String, instanceId: String) {
-    do {
-      try write { db in
-        guard let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
-        let seriesId = book.seriesId
-        try removeBookFromCachedReadLists(db: db, bookId: bookId, instanceId: instanceId)
-        try KomgaBook.deleteOne(db, key: book.id)
-        try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
-      }
-    } catch {
-      logger.error("Failed to delete local book after not found: \(error)")
+  func deleteLocalBookAfterNotFound(bookId: String, instanceId: String) throws {
+    try write { db in
+      guard let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
+      let seriesId = book.seriesId
+      try removeBookFromCachedReadLists(db: db, bookId: bookId, instanceId: instanceId)
+      try KomgaBook.deleteOne(db, key: book.id)
+      try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
     }
   }
 

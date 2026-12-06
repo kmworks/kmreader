@@ -1070,6 +1070,10 @@ actor OfflineManager {
   }
 
   private func syncDownloadQueue(instanceId: String) async {
+    // A queue triggered for an instance that is no longer active must halt
+    // without judging its books against the new instance's roles.
+    guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return }
+
     // Check if offline
     guard !AppConfig.isOffline else {
       failReadingWaitersForOffline()
@@ -1152,6 +1156,7 @@ actor OfflineManager {
   }
 
   private func startNextReadingDownload(instanceId: String) async -> Bool {
+    guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return false }
     guard !AppConfig.isOffline else {
       failReadingWaitersForOffline()
       return false
@@ -1268,6 +1273,7 @@ actor OfflineManager {
   private func startDownload(
     instanceId: String, info: DownloadInfo
   ) async -> DownloadStartOutcome {
+    guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return .stop }
     guard activeTasks[info.bookId] == nil else { return .started }
     guard canStartDownload(instanceId: instanceId, kind: info.kind) else {
       logger.warning("⛔️ Download blocked by account permissions: \(info.bookId)")
@@ -1323,7 +1329,7 @@ actor OfflineManager {
             manifest: webPubManifest
           )
           try BookStorageLayout.writeWebPubManifestSidecar(webPubManifest, to: bookDir)
-          try await scheduleBackgroundEpubDownload(
+          return try await scheduleBackgroundEpubDownload(
             instanceId: instanceId,
             info: info,
             bookDir: bookDir
@@ -1332,21 +1338,21 @@ actor OfflineManager {
           let manifest = try await BookService.getBookManifest(id: info.bookId)
           await saveDivinaManifestTOC(bookId: info.bookId, manifest: manifest)
           try await savePageMetadataFromServer(bookId: info.bookId, bookDir: bookDir)
-          try await scheduleBackgroundEpubDownload(
+          return try await scheduleBackgroundEpubDownload(
             instanceId: instanceId,
             info: info,
             bookDir: bookDir
           )
         case .pdf:
           try await savePageMetadataFromServer(bookId: info.bookId)
-          try await scheduleBackgroundPdfDownload(
+          return try await scheduleBackgroundPdfDownload(
             instanceId: instanceId,
             info: info,
             bookDir: bookDir
           )
         case .archiveImages(let format):
           try await savePageMetadataFromServer(bookId: info.bookId, bookDir: bookDir)
-          try await scheduleBackgroundImageArchiveDownload(
+          return try await scheduleBackgroundImageArchiveDownload(
             instanceId: instanceId,
             info: info,
             format: format,
@@ -1355,14 +1361,13 @@ actor OfflineManager {
         case .pages:
           let pages = try await savePageMetadataFromServer(bookId: info.bookId, bookDir: bookDir)
           await saveDivinaManifestTOCFromServerIfAvailable(bookId: info.bookId)
-          try await scheduleBackgroundPageDownloads(
+          return try await scheduleBackgroundPageDownloads(
             instanceId: instanceId,
             info: info,
             bookDir: bookDir,
             pages: pages
           )
         }
-        return .started
       } catch {
         if isPermanentNotFound(error) {
           logger.info(
@@ -1395,15 +1400,14 @@ actor OfflineManager {
       info: DownloadInfo,
       bookDir: URL,
       pages: [BookPage]
-    ) async throws {
+    ) async throws -> DownloadStartOutcome {
       let totalTaskCount = pages.count
       guard totalTaskCount > 0 else {
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
-        // Advancing after a failed status write would pick this book again.
-        if await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir) {
-          await syncDownloadQueue(instanceId: instanceId)
-        }
-        return
+        // Completed synchronously: the caller's queue loop advances after the
+        // durable status write instead of recursing into a busy queue.
+        return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
+          ? .skipped : .stop
       }
 
       let serverURL = AppConfig.current.serverURL
@@ -1431,11 +1435,8 @@ actor OfflineManager {
       if pagesToDownload.isEmpty {
         logger.info("✅ All pages already downloaded for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
-        // Advancing after a failed status write would pick this book again.
-        if await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir) {
-          await syncDownloadQueue(instanceId: instanceId)
-        }
-        return
+        return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
+          ? .skipped : .stop
       }
 
       registerBackgroundDownloadContext(
@@ -1480,22 +1481,20 @@ actor OfflineManager {
           )
         }
       }
+      return .started
     }
 
     private func scheduleBackgroundPdfDownload(
       instanceId: String,
       info: DownloadInfo,
       bookDir: URL
-    ) async throws {
+    ) async throws -> DownloadStartOutcome {
       let destinationURL = bookDir.appendingPathComponent(BookStorageLayout.pdfFileName)
       if FileManager.default.fileExists(atPath: destinationURL.path) {
         logger.info("✅ Background PDF already exists for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
-        // Advancing after a failed status write would pick this book again.
-        if await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir) {
-          await syncDownloadQueue(instanceId: instanceId)
-        }
-        return
+        return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
+          ? .skipped : .stop
       }
 
       let serverURL = AppConfig.current.serverURL
@@ -1522,6 +1521,7 @@ actor OfflineManager {
           reportByteProgress: true
         )
       }
+      return .started
     }
 
     private func scheduleBackgroundImageArchiveDownload(
@@ -1529,17 +1529,14 @@ actor OfflineManager {
       info: DownloadInfo,
       format: DownloadedImageArchiveFormat,
       bookDir: URL
-    ) async throws {
+    ) async throws -> DownloadStartOutcome {
       let destinationURL = bookDir.appendingPathComponent(format.fileName)
       if FileManager.default.fileExists(atPath: destinationURL.path) {
         logger.info("✅ Background image archive already exists for book: \(info.bookId)")
         try await finalizeExistingImageArchiveFile(info: info, bookDir: bookDir)
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
-        // Advancing after a failed status write would pick this book again.
-        if await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir) {
-          await syncDownloadQueue(instanceId: instanceId)
-        }
-        return
+        return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
+          ? .skipped : .stop
       }
 
       let serverURL = AppConfig.current.serverURL
@@ -1566,13 +1563,14 @@ actor OfflineManager {
           reportByteProgress: true
         )
       }
+      return .started
     }
 
     private func scheduleBackgroundEpubDownload(
       instanceId: String,
       info: DownloadInfo,
       bookDir: URL
-    ) async throws {
+    ) async throws -> DownloadStartOutcome {
       let destinationURL = bookDir.appendingPathComponent(BookStorageLayout.epubFileName)
       if FileManager.default.fileExists(atPath: destinationURL.path) {
         do {
@@ -1587,11 +1585,8 @@ actor OfflineManager {
       if FileManager.default.fileExists(atPath: destinationURL.path) {
         logger.info("✅ Background EPUB already exists for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
-        // Advancing after a failed status write would pick this book again.
-        if await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir) {
-          await syncDownloadQueue(instanceId: instanceId)
-        }
-        return
+        return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
+          ? .skipped : .stop
       }
 
       let serverURL = AppConfig.current.serverURL
@@ -1617,6 +1612,7 @@ actor OfflineManager {
           destinationPath: destinationURL.path
         )
       }
+      return .started
     }
 
     private func registerBackgroundDownloadContext(
