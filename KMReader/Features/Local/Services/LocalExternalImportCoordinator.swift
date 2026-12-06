@@ -15,11 +15,11 @@ final class LocalExternalImportCoordinator {
   private static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "epub", "pdf"]
 
   private(set) var pendingURLs: [URL] = []
-  var showServerImportPrompt = false
+  private(set) var showServerImportPrompt = false
+  private(set) var promptOwnerId: UUID?
   private var isDatabaseReady = false
   private var isImporting = false
-  private var isPromptClaimed = false
-  private var accessedURLs = Set<URL>()
+  private var scopeRefCounts: [URL: Int] = [:]
 
   private init() {}
 
@@ -28,10 +28,10 @@ final class LocalExternalImportCoordinator {
       Self.supportedExtensions.contains(url.pathExtension.lowercased())
     else { return }
 
-    guard !accessedURLs.contains(url) else { return }
-    if url.startAccessingSecurityScopedResource() {
-      accessedURLs.insert(url)
+    if scopeRefCounts[url, default: 0] == 0 {
+      _ = url.startAccessingSecurityScopedResource()
     }
+    scopeRefCounts[url, default: 0] += 1
     if !pendingURLs.contains(url) {
       pendingURLs.append(url)
     }
@@ -45,29 +45,45 @@ final class LocalExternalImportCoordinator {
 
   /// Releases held scopes if database startup failed on a cold launch.
   func cancelPendingAfterStartupFailure() {
+    promptOwnerId = nil
     showServerImportPrompt = false
     pendingURLs = []
-    releaseAccess(for: Array(accessedURLs))
+    for url in scopeRefCounts.keys {
+      url.stopAccessingSecurityScopedResource()
+    }
+    scopeRefCounts.removeAll()
   }
 
-  /// Ensures only one main window presents the confirmation prompt at a time.
-  func claimServerImportPrompt() -> Bool {
-    guard !isPromptClaimed else { return false }
-    isPromptClaimed = true
+  /// Grants the confirmation prompt to one window at a time.
+  func claimServerImportPrompt(owner: UUID) -> Bool {
+    guard showServerImportPrompt else { return false }
+    if let current = promptOwnerId {
+      return current == owner
+    }
+    promptOwnerId = owner
     return true
   }
 
-  func confirmServerImport() {
+  /// Releases an unanswered claim when its window closes so another visible
+  /// window can present the prompt instead of dropping the pending files.
+  func releaseServerImportPrompt(owner: UUID) {
+    guard promptOwnerId == owner else { return }
+    promptOwnerId = nil
+  }
+
+  func confirmServerImport(owner: UUID) {
+    guard promptOwnerId == owner else { return }
+    promptOwnerId = nil
     showServerImportPrompt = false
-    isPromptClaimed = false
     Task {
       await importPending(confirmedOnServer: true)
     }
   }
 
-  func cancelServerImport() {
+  func cancelServerImport(owner: UUID) {
+    guard promptOwnerId == owner else { return }
+    promptOwnerId = nil
     showServerImportPrompt = false
-    isPromptClaimed = false
     let cancelled = pendingURLs
     pendingURLs = []
     releaseAccess(for: cancelled)
@@ -116,9 +132,14 @@ final class LocalExternalImportCoordinator {
   }
 
   private func releaseAccess(for urls: [URL]) {
-    for url in urls where accessedURLs.contains(url) {
-      url.stopAccessingSecurityScopedResource()
-      accessedURLs.remove(url)
+    for url in urls {
+      guard let count = scopeRefCounts[url] else { continue }
+      if count <= 1 {
+        url.stopAccessingSecurityScopedResource()
+        scopeRefCounts.removeValue(forKey: url)
+      } else {
+        scopeRefCounts[url] = count - 1
+      }
     }
   }
 

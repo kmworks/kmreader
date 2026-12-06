@@ -433,13 +433,11 @@ actor LocalLibraryReconciler {
       }
     }
 
-    await backfillMetadataSeriesIfNeeded(database: database, instanceId: instanceId)
-    try? await database.deleteEmptyMetadataSeriesMappings(instanceId: instanceId)
-
     if AppConfig.current.isLocal {
       await reconcileLinkedLibraries(database: database)
-      try? await database.deleteEmptyMetadataSeriesMappings(instanceId: instanceId)
     }
+    await backfillMetadataSeriesIfNeeded(database: database, instanceId: instanceId)
+    try? await database.deleteEmptyMetadataSeriesMappings(instanceId: instanceId)
 
     if !changedBookIds.isEmpty {
       await ContentProjectionNotifier.postBooksAndSeriesDidChange(
@@ -457,9 +455,12 @@ actor LocalLibraryReconciler {
 
   /// Existing installs may already have ungrouped standalone EPUBs (managed
   /// or linked-folder root files) from before metadata series grouping.
-  /// Runs once per install after both passes finish without read errors.
+  /// Runs once per install in Local Mode; missing or unparseable files are
+  /// left to pruning and skipped imports rather than retried on every launch.
   private func backfillMetadataSeriesIfNeeded(database: DatabaseOperator, instanceId: String) async {
-    guard !AppConfig.localMetadataSeriesBackfillCompleted else { return }
+    guard AppConfig.current.isLocal,
+      !AppConfig.localMetadataSeriesBackfillCompleted
+    else { return }
     var changed: [String] = []
     var hadError = false
 
@@ -473,17 +474,13 @@ actor LocalLibraryReconciler {
         let url = root.appendingPathComponent(file.relativePath)
         if await regroupStandaloneEpub(database: database, instanceId: instanceId, bookId: file.bookId, url: url) {
           changed.append(file.bookId)
-        } else if !FileManager.default.fileExists(atPath: url.path) {
-          hadError = true
         }
       }
     } else {
       hadError = true
     }
 
-    if AppConfig.current.isLocal,
-      let sources = try? await database.fetchLocalSources(instanceId: instanceId)
-    {
+    if let sources = try? await database.fetchLocalSources(instanceId: instanceId) {
       for source in sources where source.kind == .folder {
         guard let rootURL = try? await LocalFolderAccessManager.shared.retainedRootURL(for: source),
           let files = try? await database.fetchLocalBookFiles(
@@ -505,8 +502,6 @@ actor LocalLibraryReconciler {
           let url = rootURL.appendingPathComponent(pathInFolder)
           if await regroupStandaloneEpub(database: database, instanceId: instanceId, bookId: file.bookId, url: url) {
             changed.append(file.bookId)
-          } else if !FileManager.default.fileExists(atPath: url.path) {
-            hadError = true
           }
         }
       }

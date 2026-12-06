@@ -94,6 +94,9 @@ final class LocalLibraryImporter {
   private func performImport(_ urls: [URL]) async -> [FileImportOutcome] {
     importedCount = 0
     totalCount = urls.count
+    guard !Task.isCancelled else {
+      return urls.map { FileImportOutcome(url: $0, result: .failed) }
+    }
 
     do {
       try await LocalInstanceService.ensureLocalInstance()
@@ -132,6 +135,8 @@ final class LocalLibraryImporter {
       }
       importedCount += 1
     }
+
+    guard !Task.isCancelled else { return outcomes }
 
     if !imported.isEmpty {
       let instanceId = LocalInstance.instanceId

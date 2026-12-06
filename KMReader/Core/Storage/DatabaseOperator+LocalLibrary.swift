@@ -181,7 +181,7 @@ extension DatabaseOperator {
       series.updateMetadata(
         LocalCatalogWriter.makeSeriesMetadata(
           title: title,
-          summary: metadata.summary,
+          summary: nil,
           readingDirection: metadata.readingDirection,
           publisher: metadata.publisher,
           language: metadata.language,
@@ -758,7 +758,20 @@ extension DatabaseOperator {
         try file.save(db)
         refreshLocalSeriesMetrics(db: db, instanceId: file.instanceId, seriesId: book.seriesId)
         if oldSeriesId != book.seriesId {
-          refreshLocalSeriesMetrics(db: db, instanceId: file.instanceId, seriesId: oldSeriesId)
+          if try KomgaBook
+            .filter(Column("instance_id") == file.instanceId && Column("series_id") == oldSeriesId)
+            .fetchCount(db) == 0
+          {
+            try KomgaSeries.deleteOne(
+              db, key: CompositeID.generate(instanceId: file.instanceId, id: oldSeriesId))
+            try LocalSeriesSource
+              .filter(
+                Column("instance_id") == file.instanceId && Column("series_id") == oldSeriesId
+              )
+              .deleteAll(db)
+          } else {
+            refreshLocalSeriesMetrics(db: db, instanceId: file.instanceId, seriesId: oldSeriesId)
+          }
         }
         _ = try refreshLocalLibraryMetrics(
           db: db, instanceId: file.instanceId, libraryId: file.libraryId)

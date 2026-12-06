@@ -221,8 +221,16 @@ extension LocalLibraryReconciler {
           let targetSeriesId =
             resolvedSeries
             ?? (scanned.seriesFolder != nil || metadataSeriesTitle == nil ? mapping.bookId : nil)
-          let targetNumber =
-            metadataSeriesTitle != nil ? (renameMetadata?.numberSort ?? filenameNumber) : filenameNumber
+          // Keep an existing metadata series' volume number on root renames
+          // rather than overwriting it with digits from the new filename.
+          let targetNumber: Double?
+          if resolvedSeries != nil {
+            targetNumber = nil
+          } else if metadataSeriesTitle != nil {
+            targetNumber = renameMetadata?.numberSort ?? filenameNumber
+          } else {
+            targetNumber = filenameNumber
+          }
           try await database.updateLocalBookLocation(
             instanceId: instanceId,
             bookId: mapping.bookId,

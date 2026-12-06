@@ -66,7 +66,6 @@ struct MainApp: App {
   @State private var authViewModel: AuthViewModel
   @State private var readerPresentation = ReaderPresentationManager()
   @State private var externalImportCoordinator = LocalExternalImportCoordinator.shared
-  @State private var showLocalImportAlert = false
   private let deepLinkRouter = DeepLinkRouter.shared
 
   init() {
@@ -199,34 +198,6 @@ struct MainApp: App {
       if isReady {
         externalImportCoordinator.onDatabaseReady()
       }
-    }
-    .onDisappear {
-      if showLocalImportAlert {
-        showLocalImportAlert = false
-        externalImportCoordinator.cancelServerImport()
-      }
-    }
-    .onChange(of: externalImportCoordinator.showServerImportPrompt) { _, show in
-      if show, externalImportCoordinator.claimServerImportPrompt() {
-        showLocalImportAlert = true
-      }
-    }
-    .alert(
-      String(localized: "Import to On My Device?"),
-      isPresented: $showLocalImportAlert
-    ) {
-      Button(String(localized: "Import")) {
-        externalImportCoordinator.confirmServerImport()
-      }
-      Button(String(localized: "Cancel"), role: .cancel) {
-        externalImportCoordinator.cancelServerImport()
-      }
-    } message: {
-      Text(
-        String(
-          localized:
-            "These files will be added to your local library. You can switch to On My Device anytime from the server list."
-        ))
     }
   }
 
@@ -469,7 +440,9 @@ struct MainApp: App {
   var body: some Scene {
     WindowGroup {
       databaseGate {
-        mainWindowContent()
+        ExternalImportPromptHost {
+          mainWindowContent()
+        }
       }
       .onChange(of: databaseFailureDetails != nil) { _, failed in
         if failed {
