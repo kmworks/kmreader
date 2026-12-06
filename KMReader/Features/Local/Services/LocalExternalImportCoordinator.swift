@@ -19,8 +19,7 @@ final class LocalExternalImportCoordinator {
   private(set) var promptOwnerId: UUID?
   private var isDatabaseReady = false
   private var isImporting = false
-  private var livePromptWindows = Set<UUID>()
-  private var accessedURLs: [URL: (count: Int, didStart: Bool)] = [:]
+  private var accessedURLs: [URL: Bool] = [:]
 
   private init() {}
 
@@ -29,14 +28,9 @@ final class LocalExternalImportCoordinator {
       Self.supportedExtensions.contains(url.pathExtension.lowercased())
     else { return }
 
-    // Duplicate deliveries of an already-pending URL are ignored.
-    guard !pendingURLs.contains(url) else { return }
-    if var entry = accessedURLs[url] {
-      entry.count += 1
-      accessedURLs[url] = entry
-    } else {
-      accessedURLs[url] = (1, url.startAccessingSecurityScopedResource())
-    }
+    // Duplicate deliveries of a pending or in-flight URL are ignored.
+    guard accessedURLs[url] == nil else { return }
+    accessedURLs[url] = url.startAccessingSecurityScopedResource()
     pendingURLs.append(url)
     processWhenReady()
   }
@@ -51,32 +45,15 @@ final class LocalExternalImportCoordinator {
     promptOwnerId = nil
     showServerImportPrompt = false
     pendingURLs = []
-    for (url, entry) in accessedURLs where entry.didStart {
+    for (url, didStart) in accessedURLs where didStart {
       url.stopAccessingSecurityScopedResource()
     }
     accessedURLs.removeAll()
   }
 
-  func registerPromptWindow(_ id: UUID) {
-    livePromptWindows.insert(id)
-    reclaimStalePromptIfNeeded()
-  }
-
-  func unregisterPromptWindow(_ id: UUID) {
-    livePromptWindows.remove(id)
-    releaseServerImportPrompt(owner: id)
-  }
-
-  /// Recovers if the system discarded a scene without delivering `onDisappear`.
-  func reclaimStalePromptIfNeeded() {
-    if let owner = promptOwnerId, !livePromptWindows.contains(owner) {
-      promptOwnerId = nil
-    }
-  }
-
   /// Grants the confirmation prompt to one window at a time.
   func claimServerImportPrompt(owner: UUID) -> Bool {
-    guard showServerImportPrompt, livePromptWindows.contains(owner) else { return false }
+    guard showServerImportPrompt else { return false }
     if let current = promptOwnerId {
       return current == owner
     }
@@ -153,15 +130,9 @@ final class LocalExternalImportCoordinator {
 
   private func releaseAccess(for urls: [URL]) {
     for url in urls {
-      guard var entry = accessedURLs[url] else { continue }
-      if entry.count <= 1 {
-        if entry.didStart {
-          url.stopAccessingSecurityScopedResource()
-        }
-        accessedURLs.removeValue(forKey: url)
-      } else {
-        entry.count -= 1
-        accessedURLs[url] = entry
+      guard let didStart = accessedURLs.removeValue(forKey: url) else { continue }
+      if didStart {
+        url.stopAccessingSecurityScopedResource()
       }
     }
   }

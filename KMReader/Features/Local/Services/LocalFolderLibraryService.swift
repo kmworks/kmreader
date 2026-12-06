@@ -76,6 +76,9 @@ enum LocalFolderLibraryService {
     )
 
     try await database.saveLocalFolderLibrary(library: library, source: source)
+    var backfilledIds = Set(AppConfig.localMetadataSeriesBackfilledLibraryIds)
+    backfilledIds.insert(libraryId)
+    AppConfig.localMetadataSeriesBackfilledLibraryIds = backfilledIds.sorted()
     await LocalLibraryReconciler.shared.reconcileIfNeeded(force: true)
     await postLibraryListChanged(bookIds: [])
     ErrorManager.shared.notify(message: String(localized: "Folder library added."))
@@ -92,6 +95,8 @@ enum LocalFolderLibraryService {
   /// Removes a linked library from KMReader without touching its folder.
   static func removeLibrary(libraryId: String) async throws {
     try await LocalLibraryReconciler.shared.removeLinkedLibrary(libraryId: libraryId)
+    AppConfig.localMetadataSeriesBackfilledLibraryIds =
+      AppConfig.localMetadataSeriesBackfilledLibraryIds.filter { $0 != libraryId }
     ErrorManager.shared.notify(message: String(localized: "Library removed from KMReader."))
   }
 

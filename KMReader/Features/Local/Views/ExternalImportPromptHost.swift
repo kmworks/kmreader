@@ -5,9 +5,9 @@
 
 import SwiftUI
 
-/// Hosts the Open-In confirmation alert per main window. Only the window
-/// holding the coordinator's claim presents the alert; if that window closes
-/// while the prompt is still unanswered, another visible window takes over.
+/// Hosts the Open-In confirmation alert per main window. Only an active
+/// window holding the coordinator's claim presents the alert; backgrounding
+/// or closing that window hands the unanswered prompt to another window.
 struct ExternalImportPromptHost<Content: View>: View {
   @Environment(\.scenePhase) private var scenePhase
   private let content: Content
@@ -21,18 +21,13 @@ struct ExternalImportPromptHost<Content: View>: View {
 
   var body: some View {
     content
-      .onAppear {
-        coordinator.registerPromptWindow(windowId)
-        claimIfNeeded()
-      }
-      .onDisappear {
-        coordinator.unregisterPromptWindow(windowId)
-        isPresented = false
-      }
+      .onAppear { claimIfNeeded() }
+      .onDisappear { releaseClaim() }
       .onChange(of: scenePhase) { _, phase in
         if phase == .active {
-          coordinator.reclaimStalePromptIfNeeded()
           claimIfNeeded()
+        } else if phase == .background {
+          releaseClaim()
         }
       }
       .onChange(of: coordinator.showServerImportPrompt) { _, _ in claimIfNeeded() }
@@ -57,7 +52,14 @@ struct ExternalImportPromptHost<Content: View>: View {
   }
 
   private func claimIfNeeded() {
-    guard !isPresented, coordinator.claimServerImportPrompt(owner: windowId) else { return }
+    guard scenePhase == .active, !isPresented,
+      coordinator.claimServerImportPrompt(owner: windowId)
+    else { return }
     isPresented = true
+  }
+
+  private func releaseClaim() {
+    coordinator.releaseServerImportPrompt(owner: windowId)
+    isPresented = false
   }
 }
