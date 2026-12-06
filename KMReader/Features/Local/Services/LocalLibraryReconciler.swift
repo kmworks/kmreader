@@ -104,7 +104,7 @@ actor LocalLibraryReconciler {
     }
     lastAutomaticScanAt = now
     let didComplete = await reconcileIfNeeded(force: true)
-    if !didComplete {
+    if !didComplete, lastAutomaticScanAt == now {
       lastAutomaticScanAt = nil
     }
     return didComplete
@@ -177,6 +177,8 @@ actor LocalLibraryReconciler {
           return nil
         }
 
+        // availableDestinationURL also checks the filesystem, so a batch-cached
+        // set stays safe even if another queued operation changes rows mid-batch.
         if reservedPaths == nil {
           reservedPaths = try await database.fetchLocalBookFilePaths(
             instanceId: instanceId, libraryId: libraryId)

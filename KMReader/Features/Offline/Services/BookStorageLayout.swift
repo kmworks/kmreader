@@ -44,7 +44,9 @@ nonisolated enum BookStorageLayout {
 
   // MARK: - Directories
 
-  static func baseDirectory() -> URL {
+  /// Prepared once per launch: migrates any legacy Documents/OfflineBooks
+  /// directory, creates the base directory, and excludes it from backups.
+  private static let preparedBaseDirectory: URL = {
     let supportDirectory =
       (try? AppStorageDirectory.supportDirectory()) ?? FileManager.default.temporaryDirectory
     let base = supportDirectory.appendingPathComponent(directoryName, isDirectory: true)
@@ -52,6 +54,10 @@ nonisolated enum BookStorageLayout {
     ensureDirectoryExists(at: base)
     excludeFromBackupIfNeeded(at: base)
     return base
+  }()
+
+  static func baseDirectory() -> URL {
+    preparedBaseDirectory
   }
 
   /// Namespaced directory for a specific instance's offline books (creates it).
@@ -286,7 +292,7 @@ nonisolated enum BookStorageLayout {
     bookDir.appendingPathComponent("page-\(pageNumber).\(fileExtension)")
   }
 
-  static func pageDerivativeFileURLs(bookDir: URL, pageNumber: Int) -> [URL] {
+  private static func pageDerivativeFileURLs(bookDir: URL, pageNumber: Int) -> [URL] {
     ["png", "jpg", "jpeg"].map {
       bookDir.appendingPathComponent("page-\(pageNumber)@2x.\($0)")
     }
@@ -309,6 +315,8 @@ nonisolated enum BookStorageLayout {
       excludeFromBackupIfNeeded(at: file)
       return file
     } catch {
+      AppLogger(.offline).error(
+        "❌ Failed to store rendered page image \(file.lastPathComponent): \(error)")
       return nil
     }
   }
@@ -316,7 +324,12 @@ nonisolated enum BookStorageLayout {
   static func clearPageDerivatives(bookDir: URL, pageNumber: Int) {
     for fileURL in pageDerivativeFileURLs(bookDir: bookDir, pageNumber: pageNumber)
     where FileManager.default.fileExists(atPath: fileURL.path) {
-      try? FileManager.default.removeItem(at: fileURL)
+      do {
+        try FileManager.default.removeItem(at: fileURL)
+      } catch {
+        AppLogger(.offline).error(
+          "❌ Failed to remove page derivative \(fileURL.lastPathComponent): \(error)")
+      }
     }
   }
 

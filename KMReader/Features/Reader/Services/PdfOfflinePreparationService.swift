@@ -248,14 +248,8 @@ actor PdfOfflinePreparationService {
           return nil
         }
 
-        guard
-          let stored = BookStorageLayout.storeRenderedPageImage(
-            data: pageData.data, bookDir: bookDir, pageNumber: pageNumber, replaceExisting: false)
-        else {
-          AppLogger(.reader).error("❌ Failed to store offline PDF page \(outputURL.lastPathComponent)")
-          return nil
-        }
-        return stored
+        return BookStorageLayout.storeRenderedPageImage(
+          data: pageData.data, bookDir: bookDir, pageNumber: pageNumber, replaceExisting: false)
       }.value
     }
 
