@@ -688,7 +688,7 @@
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
       if selectionController.isGestureActive { return false }
-      if let chapterPanRecognizer, gestureRecognizer === chapterPanRecognizer {
+      if let chapterPanRecognizer = chapterBoundaryPanRecognizer, gestureRecognizer === chapterPanRecognizer {
         let velocity = chapterPanRecognizer.velocity(in: view)
         guard abs(velocity.x) > abs(velocity.y) else { return false }
         return chapterBoundaryStep(for: chapterPanRecognizer) != nil
