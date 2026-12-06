@@ -245,6 +245,12 @@ nonisolated enum LocalDatabase {
       )
     }
 
+    migrator.registerMigration("00020_add_local_book_inode") { db in
+      try db.alter(table: "local_book_files") { table in
+        table.add(column: "file_inode", .integer)
+      }
+    }
+
     try migrator.migrate(writer)
   }
 

@@ -143,8 +143,14 @@
         }
         if topVC.isBeingDismissed {
           // Retry once the in-flight dismissal finishes instead of dropping the prompt.
-          topVC.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
-            self?.presentIfNeeded()
+          if let transition = topVC.transitionCoordinator {
+            transition.animate(alongsideTransition: nil) { [weak self] _ in
+              self?.presentIfNeeded()
+            }
+          } else {
+            DispatchQueue.main.async { [weak self] in
+              self?.presentIfNeeded()
+            }
           }
           return
         }

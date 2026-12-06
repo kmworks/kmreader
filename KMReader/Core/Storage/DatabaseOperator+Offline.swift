@@ -331,6 +331,7 @@ extension DatabaseOperator {
           progressPage: book.progressPage
         )
         book.updateReadProgress(nil)
+        book.epubProgressionRaw = nil
         try save(book, db: db)
         try PendingProgress
           .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
@@ -339,8 +340,6 @@ extension DatabaseOperator {
           sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
           arguments: [instanceId, bookId]
         )
-        book.epubProgressionRaw = nil
-        try save(book, db: db)
 
         if oldStatus != 0 {
           updateSeriesReadingCounts(

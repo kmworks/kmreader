@@ -26,6 +26,12 @@ nonisolated enum BookStorageLayout {
     return "\(base)-\(sourceStamp)"
   }
 
+  /// APFS inode for detecting same-volume `mv` swaps where size and mtime stay identical.
+  static func fileInode(for url: URL) -> Int64? {
+    let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+    return (attrs?[.systemFileNumber] as? NSNumber)?.int64Value
+  }
+
   /// Size + millisecond mtime fingerprint of a local source file.
   static func sourceModificationStamp(for url: URL) -> String? {
     guard

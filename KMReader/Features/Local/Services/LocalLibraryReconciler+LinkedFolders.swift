@@ -90,7 +90,8 @@ extension LocalLibraryReconciler {
         relativePath: $0.relativePath,
         seriesFolder: $0.seriesFolder,
         fileSize: $0.fileSize,
-        fileMtime: $0.fileMtime
+        fileMtime: $0.fileMtime,
+        fileInode: BookStorageLayout.fileInode(for: $0.url)
       )
     }
 

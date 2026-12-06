@@ -44,22 +44,9 @@ enum LocalBookOrganizer {
   }
 
   private static func setSeriesReadStatus(seriesId: String, completed: Bool) async throws {
-    let instanceId = LocalInstance.instanceId
     let database = try await DatabaseOperator.database()
-    let books = try await database.fetchBooksForLocalSeries(
-      instanceId: instanceId, seriesId: seriesId)
-    guard !books.isEmpty else { return }
-
-    if completed {
-      for book in books where !book.isCompleted {
-        await database.updateReadingProgress(
-          bookId: book.id, page: book.media.pagesCount, completed: true)
-      }
-    } else {
-      for book in books where book.hasStartedReading {
-        await database.clearReadingProgress(bookId: book.id)
-      }
-    }
+    try await database.setLocalSeriesReadStatus(
+      instanceId: LocalInstance.instanceId, seriesId: seriesId, completed: completed)
 
     await ContentProjectionNotifier.postSeriesBooksDidChange(
       seriesId: seriesId,

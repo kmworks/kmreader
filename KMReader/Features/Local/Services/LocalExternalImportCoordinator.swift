@@ -107,7 +107,10 @@ final class LocalExternalImportCoordinator {
   }
 
   private func importPending(confirmedOnServer: Bool = false) async {
-    guard !isImporting else { return }
+    guard !isImporting else {
+      confirmedImportScheduled = false
+      return
+    }
     isImporting = true
     defer {
       isImporting = false

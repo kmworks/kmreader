@@ -22,6 +22,7 @@ actor BookContentStore {
   private var pageImageCachesByInstanceId: [String: ImageCache] = [:]
   private var archivePathIndexesByCacheKey: [ArchivePathIndexCacheKey: [String: String]] = [:]
   private var webPubPreparationTasks: [String: Task<Bool, Error>] = [:]
+  private var webPubPreparationWaiters: [String: Int] = [:]
   private static let archivePathIndexCacheLimit = 8
 
   private init() {}
@@ -346,18 +347,40 @@ actor BookContentStore {
 
   /// Coalesces concurrent preparation requests for the same book and runs
   /// archive extraction off-actor into a staging directory before swapping.
+  /// The shared task is cancelled once its last waiting reader leaves.
   func prepareWebPubIfNeeded(instanceId: String, info: DownloadInfo) async throws -> Bool {
     guard case .epubWebPub = info.kind else { return false }
     let key = "\(instanceId)_\(info.bookId)"
+    let task: Task<Bool, Error>
     if let inFlight = webPubPreparationTasks[key] {
-      return try await inFlight.value
+      task = inFlight
+    } else {
+      let newTask = Task {
+        try await self.performWebPubPreparation(instanceId: instanceId, info: info)
+      }
+      webPubPreparationTasks[key] = newTask
+      task = newTask
     }
-    let task = Task {
-      try await self.performWebPubPreparation(instanceId: instanceId, info: info)
+    webPubPreparationWaiters[key, default: 0] += 1
+    defer {
+      let remaining = (webPubPreparationWaiters[key] ?? 1) - 1
+      if remaining <= 0 {
+        webPubPreparationWaiters.removeValue(forKey: key)
+        webPubPreparationTasks[key] = nil
+      } else {
+        webPubPreparationWaiters[key] = remaining
+      }
     }
-    webPubPreparationTasks[key] = task
-    defer { webPubPreparationTasks[key] = nil }
-    return try await task.value
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      Task { await self.cancelWebPubPreparationWaiter(key: key) }
+    }
+  }
+
+  private func cancelWebPubPreparationWaiter(key: String) {
+    guard let count = webPubPreparationWaiters[key], count <= 1 else { return }
+    webPubPreparationTasks[key]?.cancel()
   }
 
   private func performWebPubPreparation(instanceId: String, info: DownloadInfo) async throws -> Bool {
@@ -407,6 +430,13 @@ actor BookContentStore {
     }
 
     try Task.checkCancellation()
+    if let siblings = try? FileManager.default.contentsOfDirectory(
+      at: bookDir, includingPropertiesForKeys: nil, options: [])
+    {
+      for sibling in siblings where sibling.lastPathComponent.hasPrefix("webpub.tmp-") {
+        try? FileManager.default.removeItem(at: sibling)
+      }
+    }
     let stagingRoot = bookDir.appendingPathComponent(
       "webpub.tmp-\(UUID().uuidString)", isDirectory: true)
     do {
@@ -439,9 +469,12 @@ actor BookContentStore {
     }
     try Task.checkCancellation()
 
-    // Swap the freshly extracted tree into place only after full success.
-    try? FileManager.default.removeItem(at: webPubRoot)
-    try FileManager.default.moveItem(at: stagingRoot, to: webPubRoot)
+    // Atomically swap the freshly extracted tree into place after full success.
+    if FileManager.default.fileExists(atPath: webPubRoot.path) {
+      _ = try FileManager.default.replaceItemAt(webPubRoot, withItemAt: stagingRoot)
+    } else {
+      try FileManager.default.moveItem(at: stagingRoot, to: webPubRoot)
+    }
     if !source.ownsSourceFile {
       try? FileManager.default.removeItem(
         at: bookDir.appendingPathComponent(BookStorageLayout.webPubManifestFileName))
