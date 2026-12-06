@@ -453,15 +453,25 @@ actor BookContentStore {
     }
 
     try Task.checkCancellation()
+    // Only sweep stale staging folders from terminated runs; a concurrent
+    // job for the same book may still own a fresh webpub.tmp-* directory.
+    let staleCutoff = Date().addingTimeInterval(-600)
     if let siblings = try? FileManager.default.contentsOfDirectory(
-      at: bookDir, includingPropertiesForKeys: nil, options: [])
+      at: bookDir, includingPropertiesForKeys: [.contentModificationDateKey], options: [])
     {
       for sibling in siblings where sibling.lastPathComponent.hasPrefix("webpub.tmp-") {
-        try? FileManager.default.removeItem(at: sibling)
+        let modified = try? sibling.resourceValues(forKeys: [.contentModificationDateKey])
+          .contentModificationDate
+        if let modified, modified < staleCutoff {
+          try? FileManager.default.removeItem(at: sibling)
+        }
       }
     }
     let stagingRoot = bookDir.appendingPathComponent(
       "webpub.tmp-\(UUID().uuidString)", isDirectory: true)
+    defer {
+      try? FileManager.default.removeItem(at: stagingRoot)
+    }
     do {
       try await Self.extractEpubToWebPub(
         epubFile: epubFile,

@@ -140,8 +140,9 @@ extension LocalLibraryReconciler {
       return existing.seriesId
     }
 
+    let trulyMissing = missingMappings.filter { !scannedPaths.contains($0.relativePath) }
     let missingFolderNames = Set(
-      missingMappings.compactMap { mapping -> String? in
+      trulyMissing.compactMap { mapping -> String? in
         let parts = LocalBookLocation.pathInFolder(
           relativePath: mapping.relativePath, libraryId: libraryId
         ).split(separator: "/")
@@ -151,7 +152,7 @@ extension LocalLibraryReconciler {
     for missingFolder in missingFolderNames {
       let folderPrefix = "\(missingFolder)/"
       let formerSuffixes =
-        missingMappings
+        trulyMissing
         .map {
           LocalBookLocation.pathInFolder(
             relativePath: $0.relativePath, libraryId: libraryId)

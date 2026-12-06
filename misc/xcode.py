@@ -955,6 +955,16 @@ class BuildRunner:
             print(f"{Color.RED}Build failed: {e}{Color.NC}")
             return False
 
+    def _parse_built_app_path(self, build_settings_output: str) -> Optional[str]:
+        """Extract the built .app path from xcodebuild -showBuildSettings output."""
+        for line in build_settings_output.splitlines():
+            if "BUILT_PRODUCTS_DIR" in line and "=" in line:
+                products_dir = line.split("=", 1)[1].strip()
+                app_path = os.path.join(products_dir, f"{self.scheme}.app")
+                if os.path.exists(app_path):
+                    return app_path
+        return None
+
     def get_app_path(self, platform: str) -> Optional[str]:
         """Resolve the built .app path via -showBuildSettings (no hardcoded DerivedData)."""
         normalized = platform.lower()
@@ -976,15 +986,9 @@ class BuildRunner:
         ]
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, check=True)
-            for line in result.stdout.splitlines():
-                if "BUILT_PRODUCTS_DIR" in line and "=" in line:
-                    products_dir = line.split("=", 1)[1].strip()
-                    app_path = os.path.join(products_dir, f"{self.scheme}.app")
-                    if os.path.exists(app_path):
-                        return app_path
+            return self._parse_built_app_path(result.stdout)
         except subprocess.CalledProcessError:
             return None
-        return None
 
     def run(
         self,
@@ -1039,14 +1043,9 @@ class BuildRunner:
                 check=True,
             )
 
-            app_path = None
-            for line in result.stdout.split("\n"):
-                if "BUILT_PRODUCTS_DIR" in line:
-                    built_products_dir = line.split("=")[1].strip()
-                    app_path = os.path.join(built_products_dir, f"{self.scheme}.app")
-                    break
+            app_path = self._parse_built_app_path(result.stdout)
 
-            if app_path and os.path.exists(app_path):
+            if app_path:
                 print(f"{Color.GREEN}Launching {self.scheme}...{Color.NC}")
                 subprocess.run(["open", app_path])
                 return True
@@ -1092,14 +1091,9 @@ class BuildRunner:
                 check=True,
             )
 
-            app_path = None
-            for line in result.stdout.split("\n"):
-                if "BUILT_PRODUCTS_DIR" in line:
-                    built_products_dir = line.split("=")[1].strip()
-                    app_path = os.path.join(built_products_dir, f"{self.scheme}.app")
-                    break
+            app_path = self._parse_built_app_path(result.stdout)
 
-            if not app_path or not os.path.exists(app_path):
+            if not app_path:
                 print(f"{Color.RED}Could not find built app{Color.NC}")
                 return False
 
@@ -1170,14 +1164,9 @@ class BuildRunner:
                 check=True,
             )
 
-            app_path = None
-            for line in result.stdout.split("\n"):
-                if "BUILT_PRODUCTS_DIR" in line:
-                    built_products_dir = line.split("=")[1].strip()
-                    app_path = os.path.join(built_products_dir, f"{self.scheme}.app")
-                    break
+            app_path = self._parse_built_app_path(result.stdout)
 
-            if not app_path or not os.path.exists(app_path):
+            if not app_path:
                 print(f"{Color.RED}Could not find built app{Color.NC}")
                 return False
 

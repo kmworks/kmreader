@@ -23,7 +23,7 @@ actor LocalLibraryReconciler {
     let fileInode: Int64?
 
     var fingerprint: String {
-      "\(relativePath):\(fileSize):\(fileMtime?.timeIntervalSince1970 ?? 0)"
+      "\(relativePath):\(fileSize):\(fileMtime?.timeIntervalSince1970 ?? 0):\(fileInode ?? 0)"
     }
   }
 
@@ -519,6 +519,7 @@ actor LocalLibraryReconciler {
           if !missingMappings.contains(where: { $0.bookId == siblingMatch.bookId }) {
             missingMappings.append(siblingMatch)
           }
+          displacedBookIds.insert(siblingMatch.bookId)
         }
         if !missingMappings.contains(where: { $0.bookId == candidate.existing.bookId }) {
           missingMappings.append(candidate.existing)
@@ -575,9 +576,14 @@ actor LocalLibraryReconciler {
       )] = []
     for scanned in filesToMatch {
       let fingerprint = scanned.fingerprint
-      guard !attemptedFingerprints.contains(fingerprint),
-        !unparseableFingerprints.contains(fingerprint)
-      else { continue }
+      let isMoveCandidate = moveCandidatePaths.contains(scanned.relativePath)
+      if !isMoveCandidate, attemptedFingerprints.contains(fingerprint) {
+        continue
+      }
+      if unparseableFingerprints.contains(fingerprint) {
+        if isMoveCandidate { hadReadFailure = true }
+        continue
+      }
 
       let hashes: (partial: String, full: String)
       if let cached = precomputedHashes[scanned.relativePath] {
@@ -680,7 +686,6 @@ actor LocalLibraryReconciler {
           resolvedSeries = nil
         }
         adoptedHashes.insert(hashes.full)
-        attemptedFingerprints.insert(fingerprint)
         pendingAdoptions.append((scanned, hashes, metadata, resolvedSeries))
       } catch {
         hadReadFailure = true
@@ -701,7 +706,7 @@ actor LocalLibraryReconciler {
         pendingRelocations,
         deletingBookIds: hadReadFailure ? [] : unmatchedDisplacedIds,
         parkingBookIds: hadReadFailure ? unmatchedDisplacedIds : [],
-        allowSeriesPruning: !hadReadFailure,
+        retainingSeriesIds: Set(pendingAdoptions.compactMap(\.seriesId)),
         instanceId: instanceId
       )
       for relocation in pendingRelocations {
@@ -723,13 +728,20 @@ actor LocalLibraryReconciler {
           logger.info("🧹 Pruned displaced local book whose path was overwritten: \(bookId)")
         }
       }
-      for adoption in pendingAdoptions {
-        let scanned = adoption.scanned
-        let stem = scanned.url.deletingPathExtension().lastPathComponent
-        let bookId =
-          libraryId == LocalInstance.defaultLibraryId
-          ? (UUID(uuidString: stem)?.uuidString ?? UUID().uuidString)
-          : UUID().uuidString
+    } catch {
+      hadReadFailure = true
+      logger.error(
+        "❌ Failed to apply local book relocations for \(libraryId): \(error.diagnosticDescription)")
+    }
+
+    for adoption in pendingAdoptions {
+      let scanned = adoption.scanned
+      let stem = scanned.url.deletingPathExtension().lastPathComponent
+      let bookId =
+        libraryId == LocalInstance.defaultLibraryId
+        ? (UUID(uuidString: stem)?.uuidString ?? UUID().uuidString)
+        : UUID().uuidString
+      do {
         let book = try await LocalCatalogWriter.upsertBook(
           bookId: bookId,
           libraryId: libraryId,
@@ -746,13 +758,14 @@ actor LocalLibraryReconciler {
           metadataSeriesTitle: scanned.seriesFolder == nil ? adoption.metadata.seriesGroupingTitle : nil,
           fileInode: scanned.fileInode
         )
+        attemptedFingerprints.insert(scanned.fingerprint)
         changedBookIds.append(book.id)
         logger.info("📚 Adopted local book: \(scanned.relativePath)")
+      } catch {
+        hadReadFailure = true
+        logger.error(
+          "❌ Failed to adopt local book \(scanned.relativePath): \(error.diagnosticDescription)")
       }
-    } catch {
-      hadReadFailure = true
-      logger.error(
-        "❌ Failed to apply local book relocations for \(libraryId): \(error.diagnosticDescription)")
     }
 
     // Pass 3: prune confirmed-missing originals.

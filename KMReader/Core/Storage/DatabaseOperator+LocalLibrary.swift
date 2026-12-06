@@ -648,17 +648,18 @@ extension DatabaseOperator {
 
   /// Applies a batch of moves/renames atomically. Unmatched displaced books
   /// (whose former paths were taken over by another book) are deleted when
-  /// `allowSeriesPruning` is true, or parked at `\u{1}displaced/<bookId>` when
-  /// a scan had read failures so a later clean scan can re-match or prune them.
-  /// Every affected row is parked at a unique `\u{1}relink/<bookId>` sentinel
-  /// before final paths are written so swaps and overwrite-moves never violate
-  /// UNIQUE(instance_id, relative_path), and empty series are only removed
-  /// after the whole batch has settled.
+  /// clean, or parked at `\u{1}displaced/<bookId>` when a scan had read
+  /// failures so a later clean scan can re-match or prune them. Every
+  /// relocated row is parked at a unique `\u{1}relink/<bookId>` sentinel
+  /// before final paths are written so swaps and overwrite-moves never
+  /// violate UNIQUE(instance_id, relative_path). Empty series are swept only
+  /// after the whole batch settles, keeping series claimed by deferred
+  /// adoptions (`retainingSeriesIds`) alive.
   func applyLocalBookRelocations(
     _ moves: [LocalBookRelocation],
     deletingBookIds: [String],
     parkingBookIds: [String] = [],
-    allowSeriesPruning: Bool = true,
+    retainingSeriesIds: Set<String> = [],
     instanceId: String
   ) throws {
     guard !moves.isEmpty || !deletingBookIds.isEmpty || !parkingBookIds.isEmpty else { return }
@@ -686,11 +687,16 @@ extension DatabaseOperator {
           var file = try LocalBookFile.fetchOne(
             db, key: ["instance_id": instanceId, "book_id": move.bookId])
         else { continue }
-        if let book = try KomgaBook.fetchOne(
-          db, key: CompositeID.generate(instanceId: instanceId, id: move.bookId))
-        {
-          affectedOldSeriesIds.insert(book.seriesId)
+        guard
+          let book = try KomgaBook.fetchOne(
+            db, key: CompositeID.generate(instanceId: instanceId, id: move.bookId))
+        else {
+          // Self-heal an orphaned file mapping rather than aborting every scan.
+          try LocalBookFile.deleteOne(
+            db, key: ["instance_id": instanceId, "book_id": move.bookId])
+          continue
         }
+        affectedOldSeriesIds.insert(book.seriesId)
         file.relativePath = "\u{1}relink/\(move.bookId)"
         try file.save(db)
       }
@@ -710,18 +716,18 @@ extension DatabaseOperator {
         )
       }
       for seriesId in affectedOldSeriesIds {
-        if allowSeriesPruning,
+        let remainingBooks =
           try KomgaBook
-            .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
-            .fetchCount(db) == 0
-        {
+          .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
+          .fetchCount(db)
+        if retainingSeriesIds.contains(seriesId) || remainingBooks > 0 {
+          try refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: seriesId)
+        } else {
           try KomgaSeries.deleteOne(
             db, key: CompositeID.generate(instanceId: instanceId, id: seriesId))
           try LocalSeriesSource
             .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
             .deleteAll(db)
-        } else {
-          try refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: seriesId)
         }
       }
     }
