@@ -114,7 +114,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 ### Manga Translation & Panel Mode (Reader)
 
 - Manga translation is session-scoped opt-in on iOS/macOS (the session toggle never lives in Settings; Manga Tools holds model/provider/language config), defaults off per book, is mutually exclusive with Live Text, and is unsupported in Webtoon (Webtoon hides the toggle and command entries and cancels the session on switch).
-- Every displayed page image hosts its own `MangaTranslationButton` in `NativePageItem` on iOS/macOS (appearing only once the image is displayed) and owns translation, retry, and original/translated switching for that page; tapping an untranslated sibling page runs its own manual queue without dropping or force-retrying the focused page. The button is disabled when source and target primary languages match, and shows a failure icon only for real errors (empty recognition keeps the normal icon).
+- Every displayed page image hosts its own `MangaTranslationButton` in `NativePageItem` on iOS/macOS (appearing only once the image is displayed) and owns translation, retry, and original/translated switching for that page.
+- Tapping an untranslated sibling page runs its own manual queue without dropping or force-retrying the focused page. The button is disabled when source and target primary languages match, and shows a failure icon only for real errors (empty recognition keeps the normal icon).
 - The translation toggle is a capsule on the bottom bar's trailing edge plus the macOS Reader menu; settings open from the controls menu, with no long-press or shake gesture.
 - Manga translation processes the committed view item first through one serial queue plus next-item prefetch; prefetch failures never notify and are never cached. Turning the feature off cancels the queue and clears overlays.
 - Translation progress shows as phase icons on the focused page only, never an overlay or toast. Config, network, and provider errors notify even on automatic attempts; recognition/no-text errors notify only on manual retry.
@@ -170,7 +171,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Download-queue bookkeeping reads counts or the single next book, never the whole pending set.
 - `OfflineManager.cleanupOrphanedFiles` skips in-flight downloads, aborts before deleting anything if download statuses are unreadable, skips unreadable book directories rather than treating them as empty, and never keeps a directory enumerator open between books.
 - Clearing caches or server data goes through `CacheManager` and the GRDB stores only.
-- `ThumbnailCache` is the multi-level cover cache (memory → disk → network) and seeds synchronously from memory so recreated cells never flash placeholders. Cover loads join one in-flight task per key, and a cancelled cell load still lands its result in the memory tier. Refresh covers via `ThumbnailCache.refreshThumbnail` (which posts `.thumbnailDidRefresh`); force refreshes drop in-flight registrations; file-level consumers use `ensureThumbnail`; page thumbnails stay out of the cover memory tier.
+- `ThumbnailCache` is the multi-level cover cache (memory → disk → network) and seeds synchronously from memory so recreated cells never flash placeholders. Cover loads join one in-flight task per key, and a cancelled cell load still lands its result in the memory tier.
+- Refresh covers via `ThumbnailCache.refreshThumbnail` (which posts `.thumbnailDidRefresh`); force refreshes drop in-flight registrations; file-level consumers use `ensureThumbnail`; page thumbnails stay out of the cover memory tier.
 - User-initiated download deletions on every UI entry path are staged behind an undo toast (`PendingDownloadDeletion`); the commit deletes exactly the staged set, explicit re-download cancels staging, and background cleanup flows never stage.
 
 ### Local Library (Server-less Mode)
@@ -189,7 +191,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Local EPUBs are parsed locally (DRM fail-closed) and grouped by EPUB series metadata (`seriesGroupingTitle`, keyed by normalized `/series/<title>` inside the write transaction); ComicInfo `<Series>` is display-only.
 - Local reading state uses `.localOnly` persistence. Marking a local book or series unread clears `readProgress`, `PendingProgress`, EPUB device positions, and `epubProgressionRaw`.
 - Local instances do not expose Add to Collection or server offline policies.
-- External Open-In imports route through `LocalExternalImportCoordinator` and per-window `ExternalImportPromptHost` (importing directly in Local Mode, prompting first on Komga instances; claimed only by the active scene and presented above covers/sheets via `TopmostAlertPresenter` on iOS), releasing security scopes and temporary Inbox/tmp copies on every outcome. Only the primary scene handles external events, and `BrowseActionsMenu` hosts local Import / Add Folder / Rescan.
+- External Open-In imports route through `LocalExternalImportCoordinator` and per-window `ExternalImportPromptHost` (importing directly in Local Mode, prompting first on Komga instances; claimed only by the active scene and presented above covers/sheets via `TopmostAlertPresenter` on iOS), releasing security scopes and temporary Inbox/tmp copies on every outcome.
+- Only the primary scene handles external events, and `BrowseActionsMenu` hosts local Import / Add Folder / Rescan.
 
 ### Local Database & GRDB
 
@@ -290,7 +293,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Detail pages follow the fixed section hierarchy (hero → action card → timestamps → summary → chips → headline/membership sections) inside an eager `VStack` `ScrollView`, never a `LazyVStack`.
 - Book heroes navigate to the series through the series title link (no View Series button); state color appears only as text; headline titles are plain.
 - All chip rows use `DetailChipFlow` (no per-field chip containers) and share one neutral fill constant; never use `scrollClipDisabled()` on wide-layout rails, and keep rail and main column as independent `ScrollView`s.
-- komf is an admin-only kmrs integration gated by `KomfIntegrationStore.isAvailable` (a 409 re-reads the profile). Series and oneshot detail ellipsis menus carry a `Komf` submenu with Identify / Match / Reset Metadata (iOS/macOS), while `SeriesContextMenu` carries Identify / Match only. Track only jobs submitted by this instance, stop tracking on server switch, and run the standard post-edit refresh chain on completion.
+- komf is an admin-only kmrs integration gated by `KomfIntegrationStore.isAvailable` (a 409 re-reads the profile). Series and oneshot detail ellipsis menus carry a `Komf` submenu with Identify / Match / Reset Metadata (iOS/macOS), while `SeriesContextMenu` carries Identify / Match only.
+- Track only komf jobs submitted by this instance, stop tracking on server switch, and run the standard post-edit refresh chain on completion.
 
 ### Tabs, Navigation & Scope Menus
 
