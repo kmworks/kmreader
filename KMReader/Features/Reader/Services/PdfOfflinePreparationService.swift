@@ -77,13 +77,12 @@ actor PdfOfflinePreparationService {
   ) async -> URL? {
     guard pageNumber > 0 else { return nil }
 
-    if let existingURL = try? await BookContentStore.shared.pageImageURL(
-      instanceId: instanceId,
-      bookId: bookId,
-      pageNumber: pageNumber,
-      fileExtension: "png"
-    ) {
-      return existingURL
+    let existingFile = BookStorageLayout.renderedPageFileURL(
+      bookDir: BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: bookId),
+      pageNumber: pageNumber
+    )
+    if FileManager.default.fileExists(atPath: existingFile.path) {
+      return existingFile
     }
 
     let taskKey = "\(instanceId)|\(bookId)|\(pageNumber)"
@@ -234,14 +233,13 @@ actor PdfOfflinePreparationService {
       renderQuality: PdfOfflineRenderQuality
     ) async -> URL? {
       await Task.detached(priority: .userInitiated) {
-        if let existingURL = try? await BookContentStore.shared.pageImageURL(
-          instanceId: instanceId,
-          bookId: bookId,
-          pageNumber: pageNumber,
-          fileExtension: "png"
-        ) {
-          return existingURL
+        let bookDir = BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
+        let outputURL = BookStorageLayout.renderedPageFileURL(bookDir: bookDir, pageNumber: pageNumber)
+        if FileManager.default.fileExists(atPath: outputURL.path) {
+          return outputURL
         }
+        guard await BookContentStore.shared.isLocallyReadable(instanceId: instanceId, bookId: bookId)
+        else { return nil }
 
         guard let document = PDFDocument(url: documentURL),
           let page = document.page(at: pageNumber - 1),
@@ -250,13 +248,8 @@ actor PdfOfflinePreparationService {
           return nil
         }
 
-        return await BookContentStore.shared.storePageImage(
-          instanceId: instanceId,
-          bookId: bookId,
-          pageNumber: pageNumber,
-          fileExtension: "png",
-          data: pageData.data
-        )
+        return BookStorageLayout.storeRenderedPageImage(
+          data: pageData.data, bookDir: bookDir, pageNumber: pageNumber, replaceExisting: false)
       }.value
     }
 
@@ -285,6 +278,9 @@ actor PdfOfflinePreparationService {
           )
         }
 
+        // Derived pages always live in OfflineBooks/<instance>/<book>/; resolve
+        // the directory once instead of hitting GRDB per page.
+        let bookDir = BookStorageLayout.bookDirectory(instanceId: instanceId, bookId: bookId)
         var pages: [BookPage] = []
         pages.reserveCapacity(totalPages)
         var renderedImageCount = 0
@@ -335,16 +331,13 @@ actor PdfOfflinePreparationService {
           }
 
           let fallbackPixelSize = targetPixelSize(for: pdfPage, renderQuality: renderQuality)
+          let outputURL = BookStorageLayout.renderedPageFileURL(
+            bookDir: bookDir, pageNumber: pageNumber)
 
           if !forceRerenderImages,
-            let offlineURL = try? await BookContentStore.shared.pageImageURL(
-              instanceId: instanceId,
-              bookId: bookId,
-              pageNumber: pageNumber,
-              fileExtension: "png"
-            )
+            FileManager.default.fileExists(atPath: outputURL.path)
           {
-            let existingPixelSize = imagePixelSize(at: offlineURL) ?? fallbackPixelSize
+            let existingPixelSize = imagePixelSize(at: outputURL) ?? fallbackPixelSize
             let bookPage = BookPage(
               number: pageNumber,
               fileName: fileName,
@@ -390,21 +383,15 @@ actor PdfOfflinePreparationService {
           )
           pages.append(bookPage)
 
-          let storedURL = await BookContentStore.shared.storePageImage(
-            instanceId: instanceId,
-            bookId: bookId,
-            pageNumber: pageNumber,
-            fileExtension: "png",
+          let storedURL = BookStorageLayout.storeRenderedPageImage(
             data: pageData.data,
+            bookDir: bookDir,
+            pageNumber: pageNumber,
             replaceExisting: forceRerenderImages
           )
           if storedURL != nil {
             if forceRerenderImages {
-              await BookContentStore.shared.clearPageImageDerivatives(
-                instanceId: instanceId,
-                bookId: bookId,
-                pageNumber: pageNumber
-              )
+              BookStorageLayout.clearPageDerivatives(bookDir: bookDir, pageNumber: pageNumber)
             }
             renderedImageCount += 1
           } else {

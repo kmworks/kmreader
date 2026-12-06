@@ -44,7 +44,9 @@ nonisolated enum BookStorageLayout {
 
   // MARK: - Directories
 
-  static func baseDirectory() -> URL {
+  /// Prepared once per launch: migrates any legacy Documents/OfflineBooks
+  /// directory, creates the base directory, and excludes it from backups.
+  private static let preparedBaseDirectory: URL = {
     let supportDirectory =
       (try? AppStorageDirectory.supportDirectory()) ?? FileManager.default.temporaryDirectory
     let base = supportDirectory.appendingPathComponent(directoryName, isDirectory: true)
@@ -52,6 +54,10 @@ nonisolated enum BookStorageLayout {
     ensureDirectoryExists(at: base)
     excludeFromBackupIfNeeded(at: base)
     return base
+  }()
+
+  static func baseDirectory() -> URL {
+    preparedBaseDirectory
   }
 
   /// Namespaced directory for a specific instance's offline books (creates it).
@@ -276,7 +282,54 @@ nonisolated enum BookStorageLayout {
       }
 
     return extensions.map { fileExtension in
-      bookDir.appendingPathComponent("page-\(page.number).\(fileExtension)")
+      renderedPageFileURL(bookDir: bookDir, pageNumber: page.number, fileExtension: fileExtension)
+    }
+  }
+
+  static func renderedPageFileURL(
+    bookDir: URL, pageNumber: Int, fileExtension: String = "png"
+  ) -> URL {
+    bookDir.appendingPathComponent("page-\(pageNumber).\(fileExtension)")
+  }
+
+  private static func pageDerivativeFileURLs(bookDir: URL, pageNumber: Int) -> [URL] {
+    ["png", "jpg", "jpeg"].map {
+      bookDir.appendingPathComponent("page-\(pageNumber)@2x.\($0)")
+    }
+  }
+
+  @discardableResult
+  static func storeRenderedPageImage(
+    data: Data,
+    bookDir: URL,
+    pageNumber: Int,
+    replaceExisting: Bool
+  ) -> URL? {
+    ensureDirectoryExists(at: bookDir)
+    let file = renderedPageFileURL(bookDir: bookDir, pageNumber: pageNumber)
+    if FileManager.default.fileExists(atPath: file.path), !replaceExisting {
+      return file
+    }
+    do {
+      try data.write(to: file, options: .atomic)
+      excludeFromBackupIfNeeded(at: file)
+      return file
+    } catch {
+      AppLogger(.offline).error(
+        "❌ Failed to store rendered page image \(file.lastPathComponent): \(error)")
+      return nil
+    }
+  }
+
+  static func clearPageDerivatives(bookDir: URL, pageNumber: Int) {
+    for fileURL in pageDerivativeFileURLs(bookDir: bookDir, pageNumber: pageNumber)
+    where FileManager.default.fileExists(atPath: fileURL.path) {
+      do {
+        try FileManager.default.removeItem(at: fileURL)
+      } catch {
+        AppLogger(.offline).error(
+          "❌ Failed to remove page derivative \(fileURL.lastPathComponent): \(error)")
+      }
     }
   }
 
