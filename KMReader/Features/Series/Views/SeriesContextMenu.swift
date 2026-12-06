@@ -36,6 +36,14 @@ struct SeriesContextMenu: View {
     booksUnreadCount + booksInProgressCount > 0
   }
 
+  private var canDownload: Bool {
+    current.capabilities.canReadOnline
+  }
+
+  private var downloadActions: [SeriesDownloadAction] {
+    SeriesDownloadAction.availableActions(for: status, canDownload: canDownload)
+  }
+
   private var readLabel: String {
     if booksReadCount > 0 {
       return String(localized: "Resume Reading")
@@ -154,7 +162,7 @@ struct SeriesContextMenu: View {
         }
       }
 
-      if current.capabilities.canDownloadOffline {
+      if canDownload {
         Menu {
           Button {
             updatePolicy(.manual)
@@ -182,9 +190,11 @@ struct SeriesContextMenu: View {
         } label: {
           Label("Offline Policy", systemImage: offlinePolicy.icon)
         }
+      }
 
+      if !downloadActions.isEmpty {
         Menu {
-          actionsView(actions: SeriesDownloadAction.availableActions(for: status))
+          actionsView(actions: downloadActions)
         } label: {
           Label("Download", systemImage: status.icon ?? AppIcon.download)
         }

@@ -264,17 +264,13 @@ extension DatabaseOperator {
     }
   }
 
-  func deleteLocalBookAfterNotFound(bookId: String, instanceId: String) {
-    do {
-      try write { db in
-        guard let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
-        let seriesId = book.seriesId
-        try removeBookFromCachedReadLists(db: db, bookId: bookId, instanceId: instanceId)
-        try KomgaBook.deleteOne(db, key: book.id)
-        try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
-      }
-    } catch {
-      logger.error("Failed to delete local book after not found: \(error)")
+  func deleteLocalBookAfterNotFound(bookId: String, instanceId: String) throws {
+    try write { db in
+      guard let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
+      let seriesId = book.seriesId
+      try removeBookFromCachedReadLists(db: db, bookId: bookId, instanceId: instanceId)
+      try KomgaBook.deleteOne(db, key: book.id)
+      try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
     }
   }
 
@@ -448,6 +444,7 @@ extension DatabaseOperator {
     syncSeriesStatus: Bool = true
   ) {
     guard instanceId != LocalInstance.instanceId else { return }
+    guard policy == .manual || AppConfig.capabilities.canReadOnline else { return }
     do {
       try write { db in
         guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else {
@@ -531,6 +528,8 @@ extension DatabaseOperator {
     limit: Int? = nil,
     syncReadListStatus: Bool = true
   ) {
+    guard instanceId != LocalInstance.instanceId else { return }
+    guard policy == .manual || AppConfig.capabilities.canReadOnline else { return }
     do {
       try write { db in
         guard var readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
@@ -669,7 +668,8 @@ extension DatabaseOperator {
 
   func handlePolicyActions(db: Database, series: KomgaSeries, books: [KomgaBook]) throws {
     let policy = series.offlinePolicy
-    guard policy != .manual else { return }
+    let capabilities = AppConfig.capabilities
+    guard policy != .manual, capabilities.canReadOnline else { return }
 
     var books = books
     var needsSyncQueue = false
@@ -715,7 +715,9 @@ extension DatabaseOperator {
       }
 
       if shouldBeOffline {
-        if !isDownloaded && !isPending && !isFailed {
+        if !isDownloaded && !isPending && !isFailed,
+          capabilities.canDownload(books[index].downloadContentKind)
+        {
           books[index].downloadStatusRaw = "pending"
           books[index].downloadAt = now.addingTimeInterval(Double(sortedIndex) * 0.001)
           try save(books[index], db: db)
@@ -734,7 +736,8 @@ extension DatabaseOperator {
   @discardableResult
   func handlePolicyActions(db: Database, readList: KomgaReadList, books: [KomgaBook]) throws -> Bool {
     let policy = readList.offlinePolicy
-    guard policy != .manual else { return false }
+    let capabilities = AppConfig.capabilities
+    guard policy != .manual, capabilities.canReadOnline else { return false }
 
     var books = books
     var needsSyncQueue = false
@@ -778,7 +781,9 @@ extension DatabaseOperator {
       }
 
       if shouldBeOffline {
-        if !isDownloaded && !isPending && !isFailed {
+        if !isDownloaded && !isPending && !isFailed,
+          capabilities.canDownload(books[index].downloadContentKind)
+        {
           books[index].downloadStatusRaw = "pending"
           books[index].downloadAt = now.addingTimeInterval(Double(sortedIndex) * 0.001)
           try save(books[index], db: db)
@@ -1029,7 +1034,10 @@ extension DatabaseOperator {
   }
 
   func updateSeriesBooksOffline(seriesId: String, instanceId: String, mode: OfflineQueueMode) {
-    guard instanceId != LocalInstance.instanceId else { return }
+    let capabilities = AppConfig.capabilities
+    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
+      return
+    }
     do {
       var shouldTriggerSync = false
       try write { db in
@@ -1049,6 +1057,7 @@ extension DatabaseOperator {
 
         let now = Date.now
         for index in books.indices {
+          guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
           if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true {
             continue
           }
@@ -1175,6 +1184,10 @@ extension DatabaseOperator {
   }
 
   func updateReadListBooksOffline(readListId: String, instanceId: String, mode: OfflineQueueMode) {
+    let capabilities = AppConfig.capabilities
+    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
+      return
+    }
     do {
       var shouldTriggerSync = false
       try write { db in
@@ -1193,6 +1206,7 @@ extension DatabaseOperator {
         }
         let now = Date.now
         for index in books.indices {
+          guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
           if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true {
             continue
           }

@@ -128,6 +128,10 @@ import OSLog
         onDownloadFailed?(bookId, pageNumber, APIError.noServer)
         return
       }
+      guard AppConfig.capabilities.canReadOnline else {
+        onDownloadFailed?(bookId, pageNumber, AppErrorType.downloadPermissionRequired)
+        return
+      }
       var request = URLRequest(url: url)
       addAuthHeaders(to: &request)
 

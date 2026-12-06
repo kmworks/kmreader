@@ -130,6 +130,21 @@ enum AppErrorType: Error, CustomStringConvertible, LocalizedError {
     description
   }
 
+  static var downloadPermissionRequired: AppErrorType {
+    .operationNotAllowed(
+      message: String(localized: "error.downloadPermissionRequired"))
+  }
+
+  static var pageStreamingPermissionRequired: AppErrorType {
+    .operationNotAllowed(
+      message: String(localized: "error.pageStreamingPermissionRequired"))
+  }
+
+  static var readingPermissionRequired: AppErrorType {
+    .operationNotAllowed(
+      message: String(localized: "error.readingPermissionRequired"))
+  }
+
   var failureReason: String? {
     switch self {
     case .underlying(let error):

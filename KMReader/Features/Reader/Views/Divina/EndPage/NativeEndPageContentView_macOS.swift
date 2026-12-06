@@ -489,7 +489,7 @@
         caughtUpUnreadLabel.stringValue = presentation.next.showsCaughtUp ? unreadText ?? "" : ""
         caughtUpUnreadLabel.isHidden = !presentation.next.showsCaughtUp || unreadText == nil
         nextCoverView.configure(bookID: presentation.next.bookID)
-        applyNextDownload(presentation.next.nextBookOfflineState)
+        applyNextDownload(presentation.next.nextBookOfflineState, nextBook: nextBook)
       } else {
         nextContainer.isHidden = true
         nextBadgeLabel.isHidden = true
@@ -504,7 +504,7 @@
         caughtUpUnreadLabel.stringValue = ""
         caughtUpUnreadLabel.isHidden = true
         nextCoverView.configure(bookID: nil)
-        applyNextDownload(nil)
+        applyNextDownload(nil, nextBook: nil)
       }
 
       EndPageCloseButtonStyle.apply(to: closeButton, textColor: textColor)
@@ -649,11 +649,16 @@
       onDismiss?()
     }
 
-    private func applyNextDownload(_ state: NextBookOfflineState?) {
+    private func applyNextDownload(_ state: NextBookOfflineState?, nextBook: Book?) {
       // Streaming readers never download ahead: collapse the slot entirely
       // instead of leaving a permanent empty band under the next book.
-      nextDownloadStack.isHidden = !AppConfig.offlineFirstReading
-      guard AppConfig.offlineFirstReading else {
+      let downloadsAhead =
+        nextBook.map {
+          AppConfig.capabilities.shouldDownloadBeforeReading(
+            preferOfflineFirst: AppConfig.offlineFirstReading, kind: $0.downloadInfo.kind)
+        } ?? false
+      nextDownloadStack.isHidden = !downloadsAhead
+      guard downloadsAhead else {
         nextDownloadStack.alphaValue = 0
         return
       }

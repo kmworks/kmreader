@@ -122,11 +122,18 @@ class ReaderViewModel {
     case nextPreload
     case previousPreload
 
-    var shouldEnsureOfflineReady: Bool {
+    func shouldEnsureOfflineReady(
+      for book: Book,
+      capabilities: InstanceCapabilities,
+      preferOfflineFirst: Bool
+    ) -> Bool {
       switch self {
       case .nextPreload:
-        return true
+        return capabilities.shouldDownloadBeforeReading(
+          preferOfflineFirst: preferOfflineFirst, kind: book.downloadInfo.kind)
       case .previousPreload:
+        // Never download the previous book in the background; read it from
+        // local storage when downloaded, or stream it when permitted.
         return false
       }
     }
@@ -720,10 +727,15 @@ class ReaderViewModel {
   }
 
   private func fetchSegmentPages(for book: Book, purpose: SegmentFetchPurpose) async -> [BookPage]? {
+    let shouldEnsureOfflineReady = purpose.shouldEnsureOfflineReady(
+      for: book,
+      capabilities: AppConfig.capabilities,
+      preferOfflineFirst: AppConfig.offlineFirstReading
+    )
     guard
       let fetchedPages = await contentService.fetchSegmentPages(
         for: book,
-        shouldEnsureOfflineReady: purpose.shouldEnsureOfflineReady,
+        shouldEnsureOfflineReady: shouldEnsureOfflineReady,
         ensureOfflineReady: {
           try await self.ensureOfflineReady(book: book, updatesLoadingState: false)
         }
@@ -878,7 +890,10 @@ class ReaderViewModel {
     resetStateForBookLoad()
 
     do {
-      if AppConfig.offlineFirstReading {
+      if AppConfig.capabilities.shouldDownloadBeforeReading(
+        preferOfflineFirst: AppConfig.offlineFirstReading,
+        kind: book.downloadInfo.kind)
+      {
         try await ensureOfflineReady(book: book, updatesLoadingState: true)
       }
       await ensureOfflinePDFMetadataForDivina(book: book)
@@ -942,6 +957,9 @@ class ReaderViewModel {
     }
     if AppConfig.isOffline {
       throw AppErrorType.networkUnavailable
+    }
+    guard AppConfig.capabilities.canDownload(downloadInfo.kind) else {
+      throw AppErrorType.downloadPermissionRequired
     }
 
     if updatesLoadingState {

@@ -406,7 +406,11 @@ struct DivinaReaderView: View {
   }
 
   private var showPageDimensionWarning: Bool {
-    guard !isOffline, !offlineFirstReading else { return false }
+    guard !isOffline,
+      let activeBook = currentSegmentBook ?? currentBook,
+      !current.capabilities.shouldDownloadBeforeReading(
+        preferOfflineFirst: offlineFirstReading, kind: activeBook.downloadInfo.kind)
+    else { return false }
     guard pageLayout.supportsDualPageOptions || splitWidePageMode.isEnabled else { return false }
     return viewModel.hasMissingPageDimensions(forBookId: currentSegmentBookId)
   }

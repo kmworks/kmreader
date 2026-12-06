@@ -12,6 +12,7 @@ enum ReaderPageLoadFailure: Equatable, Sendable {
   case serverError(Int)
   case networkError(String)
   case offlineUnavailable
+  case permissionDenied
   case unknown
 
   var title: String {
@@ -28,6 +29,8 @@ enum ReaderPageLoadFailure: Equatable, Sendable {
       return message
     case .offlineUnavailable:
       return String(localized: "Page not available offline")
+    case .permissionDenied:
+      return String(localized: "error.pageStreamingPermissionRequired")
     case .unknown:
       return nil
     }

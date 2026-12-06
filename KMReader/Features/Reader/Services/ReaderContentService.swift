@@ -67,7 +67,10 @@ struct ReaderContentService {
     let shouldRefreshCachedPages: Bool
     if let localPages = await database?.fetchPages(id: book.id) {
       storedPages = localPages
-      shouldRefreshCachedPages = !AppConfig.offlineFirstReading && !isLocalOnlyContent
+      shouldRefreshCachedPages =
+        !AppConfig.capabilities.shouldDownloadBeforeReading(
+          preferOfflineFirst: AppConfig.offlineFirstReading, kind: book.downloadInfo.kind)
+        && !isLocalOnlyContent
     } else if !isLocalOnlyContent {
       storedPages = try await BookService.getBookPages(id: book.id)
       await database?.updateBookPages(bookId: book.id, pages: storedPages)
@@ -91,7 +94,7 @@ struct ReaderContentService {
     let fetchedPages: [BookPage]
     let shouldRefreshCachedPages: Bool
 
-    if AppConfig.offlineFirstReading, shouldEnsureOfflineReady {
+    if shouldEnsureOfflineReady {
       do {
         try await ensureOfflineReady()
       } catch {
@@ -106,7 +109,7 @@ struct ReaderContentService {
       shouldRefreshCachedPages = false
     } else if let cachedPages = await database?.fetchPages(id: book.id) {
       fetchedPages = cachedPages
-      shouldRefreshCachedPages = !AppConfig.offlineFirstReading && !isLocalOnlyContent
+      shouldRefreshCachedPages = !isLocalOnlyContent
     } else {
       guard !isLocalOnlyContent else {
         return nil

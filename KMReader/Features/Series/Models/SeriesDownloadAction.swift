@@ -44,6 +44,15 @@ enum SeriesDownloadAction: String, Identifiable, CaseIterable {
     }
   }
 
+  var requiresDownloadPermission: Bool {
+    switch self {
+    case .download, .downloadUnread:
+      return true
+    case .removeRead, .remove, .cancel:
+      return false
+    }
+  }
+
   var isDestructive: Bool {
     switch self {
     case .remove, .removeRead, .cancel:
@@ -97,5 +106,17 @@ enum SeriesDownloadAction: String, Identifiable, CaseIterable {
     default:
       return availableActions(for: status)
     }
+  }
+
+  static func availableActions(
+    for status: SeriesDownloadStatus, canDownload: Bool
+  ) -> [SeriesDownloadAction] {
+    availableActions(for: status).filter { canDownload || !$0.requiresDownloadPermission }
+  }
+
+  static func availableReadListActions(
+    for status: SeriesDownloadStatus, canDownload: Bool
+  ) -> [SeriesDownloadAction] {
+    availableReadListActions(for: status).filter { canDownload || !$0.requiresDownloadPermission }
   }
 }

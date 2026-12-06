@@ -47,4 +47,18 @@ extension Book {
     guard let mediaProfile = media.mediaProfileValue else { return true }
     return mediaProfile != .epub
   }
+
+  var downloadInfo: DownloadInfo {
+    DownloadInfo(
+      bookId: id,
+      seriesTitle: oneshot ? nil : seriesTitle,
+      bookInfo: oneshot ? "\(metadata.title)" : "#\(metadata.number) - \(metadata.title)",
+      kind: DownloadContentKind.resolve(
+        url: url,
+        mediaType: media.mediaType,
+        mediaProfile: media.mediaProfileValue,
+        epubDivinaCompatible: media.epubDivinaCompatible ?? false
+      )
+    )
+  }
 }

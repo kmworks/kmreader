@@ -283,6 +283,9 @@
       if AppConfig.isOffline {
         throw AppErrorType.networkUnavailable
       }
+      guard AppConfig.capabilities.canDownload(downloadInfo.kind) else {
+        throw AppErrorType.downloadPermissionRequired
+      }
 
       loadingStage = .downloading
       updateDownloadProgress(0.0, receivedBytes: 0, expectedBytes: nil)

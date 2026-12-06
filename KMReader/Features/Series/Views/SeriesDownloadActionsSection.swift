@@ -20,7 +20,8 @@ struct SeriesDownloadActionsSection: View {
   }
 
   private var actions: [SeriesDownloadAction] {
-    SeriesDownloadAction.availableActions(for: status)
+    SeriesDownloadAction.availableActions(
+      for: status, canDownload: current.capabilities.canReadOnline)
   }
 
   @State private var pendingAction: SeriesDownloadAction?
@@ -40,57 +41,61 @@ struct SeriesDownloadActionsSection: View {
 
   var body: some View {
     HStack(spacing: 12) {
-      Menu {
-        actionsView(actions: actions)
-      } label: {
-        HStack(spacing: 4) {
-          Image(systemName: AppIcon.download)
-            .font(.caption2)
-          Text(String(localized: "Download"))
-            .font(.caption)
-            .fontWeight(.medium)
-            .lineLimit(1)
-        }
-      }
-      .adaptiveButtonStyle(.bordered)
-      .optimizedControlSize()
-
-      Menu {
-        Button {
-          updatePolicy(.manual)
-        } label: {
-          offlinePolicyLabel(.manual)
-        }
-
+      if !actions.isEmpty {
         Menu {
-          ForEach(limitPresets, id: \.self) { value in
-            Button {
-              updatePolicyAndLimit(.unreadOnly, limit: value)
-            } label: {
-              limitOptionLabel(policy: .unreadOnly, limit: value)
+          actionsView(actions: actions)
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: AppIcon.download)
+              .font(.caption2)
+            Text(String(localized: "Download"))
+              .font(.caption)
+              .fontWeight(.medium)
+              .lineLimit(1)
+          }
+        }
+        .adaptiveButtonStyle(.bordered)
+        .optimizedControlSize()
+      }
+
+      if current.capabilities.canReadOnline {
+        Menu {
+          Button {
+            updatePolicy(.manual)
+          } label: {
+            offlinePolicyLabel(.manual)
+          }
+
+          Menu {
+            ForEach(limitPresets, id: \.self) { value in
+              Button {
+                updatePolicyAndLimit(.unreadOnly, limit: value)
+              } label: {
+                limitOptionLabel(policy: .unreadOnly, limit: value)
+              }
             }
+          } label: {
+            offlinePolicyLabel(.unreadOnly)
+          }
+
+          Button {
+            updatePolicy(.all)
+          } label: {
+            offlinePolicyLabel(.all)
           }
         } label: {
-          offlinePolicyLabel(.unreadOnly)
+          HStack(spacing: 4) {
+            Image(systemName: policy.icon)
+              .font(.caption2)
+            Text(String(localized: "Offline Policy"))
+              .font(.caption)
+              .fontWeight(.medium)
+              .lineLimit(1)
+          }
         }
-
-        Button {
-          updatePolicy(.all)
-        } label: {
-          offlinePolicyLabel(.all)
-        }
-      } label: {
-        HStack(spacing: 4) {
-          Image(systemName: policy.icon)
-            .font(.caption2)
-          Text(String(localized: "Offline Policy"))
-            .font(.caption)
-            .fontWeight(.medium)
-            .lineLimit(1)
-        }
+        .adaptiveButtonStyle(.bordered)
+        .optimizedControlSize()
       }
-      .adaptiveButtonStyle(.bordered)
-      .optimizedControlSize()
 
       if !heroCentered {
         Spacer()

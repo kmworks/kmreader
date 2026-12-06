@@ -292,7 +292,7 @@
         nextDetailLabel.stringValue = nextBook.readerChapterDetail
         nextUnreadLabel.stringValue = unreadText ?? ""
         nextUnreadLabel.isHidden = unreadText == nil
-        applyNextDownload(nextBookOfflineState)
+        applyNextDownload(nextBookOfflineState, nextBook: nextBook)
       } else {
         closeButton.isHidden = false
         nextBadgeLabel.isHidden = true
@@ -313,11 +313,16 @@
       EndPageCloseButtonStyle.apply(to: closeButton, textColor: NSColor(readerBackground.contentColor))
     }
 
-    private func applyNextDownload(_ state: NextBookOfflineState?) {
+    private func applyNextDownload(_ state: NextBookOfflineState?, nextBook: Book?) {
       // Streaming readers never download ahead: collapse the slot entirely
       // instead of leaving a permanent empty band under the next book.
-      nextDownloadStack.isHidden = !AppConfig.offlineFirstReading
-      guard AppConfig.offlineFirstReading else {
+      let downloadsAhead =
+        nextBook.map {
+          AppConfig.capabilities.shouldDownloadBeforeReading(
+            preferOfflineFirst: AppConfig.offlineFirstReading, kind: $0.downloadInfo.kind)
+        } ?? false
+      nextDownloadStack.isHidden = !downloadsAhead
+      guard downloadsAhead else {
         nextDownloadStack.alphaValue = 0
         return
       }

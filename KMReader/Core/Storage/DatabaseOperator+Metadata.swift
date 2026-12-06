@@ -143,12 +143,17 @@ extension DatabaseOperator {
   }
 
   func retryFailedBooks(instanceId: String) {
+    let capabilities = AppConfig.capabilities
+    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
+      return
+    }
     try? write { db in
       var books =
         try KomgaBook
         .filter(KomgaBook.Columns.instanceId == instanceId && KomgaBook.Columns.downloadStatusRaw == "failed")
         .fetchAll(db)
       for index in books.indices {
+        guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
         books[index].downloadStatusRaw = "pending"
         books[index].downloadError = nil
         books[index].downloadAt = Date.now
@@ -598,7 +603,10 @@ extension DatabaseOperator {
 
   @discardableResult
   func queueBooksOffline(bookIds: [String], instanceId: String) -> Int {
-    guard !bookIds.isEmpty else { return 0 }
+    let capabilities = AppConfig.capabilities
+    guard !bookIds.isEmpty, instanceId != LocalInstance.instanceId,
+      capabilities.canReadOnline
+    else { return 0 }
     var queuedCount = 0
     var affectedSeriesIds = Set<String>()
     var affectedBookIds: [String] = []
@@ -607,6 +615,7 @@ extension DatabaseOperator {
         var books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
         let now = Date.now
         for index in books.indices {
+          guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
           if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true {
             continue
           }
