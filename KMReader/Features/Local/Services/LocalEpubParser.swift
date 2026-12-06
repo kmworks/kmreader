@@ -122,7 +122,7 @@ nonisolated enum LocalEpubParser {
 
     let seriesIndex = package.seriesIndex
     let seriesNumber: String?
-    if let seriesIndex {
+    if let seriesIndex, seriesIndex.isFinite {
       if let intValue = Int(exactly: seriesIndex) {
         seriesNumber = String(intValue)
       } else {
@@ -131,12 +131,13 @@ nonisolated enum LocalEpubParser {
     } else {
       seriesNumber = nil
     }
+    let finiteSeriesIndex = seriesIndex.flatMap { $0.isFinite ? $0 : nil }
 
     let metadata = ExtractedLocalBookMetadata(
       title: title,
       seriesTitle: LocalEpubXMLSupport.nonEmpty(package.seriesTitle),
       number: seriesNumber,
-      numberSort: seriesIndex,
+      numberSort: finiteSeriesIndex,
       summary: LocalEpubXMLSupport.nonEmpty(package.summary),
       authors: authors,
       publisher: LocalEpubXMLSupport.nonEmpty(package.publisher),
@@ -149,7 +150,8 @@ nonisolated enum LocalEpubParser {
       pages: [],
       tableOfContents: [],
       webPubManifest: publication,
-      coverArchiveEntry: coverPath
+      coverArchiveEntry: coverPath,
+      seriesGroupingTitle: LocalEpubXMLSupport.nonEmpty(package.seriesTitle)
     )
     return ParsedEpub(metadata: metadata, webPubManifest: publication)
   }

@@ -18,7 +18,8 @@ final class LocalExternalImportCoordinator {
   var showServerImportPrompt = false
   private var isDatabaseReady = false
   private var isImporting = false
-  private var accessedURLs: [URL] = []
+  private var isPromptClaimed = false
+  private var accessedURLs = Set<URL>()
 
   private init() {}
 
@@ -28,7 +29,7 @@ final class LocalExternalImportCoordinator {
     else { return }
 
     if url.startAccessingSecurityScopedResource() {
-      accessedURLs.append(url)
+      accessedURLs.insert(url)
     }
     if !pendingURLs.contains(url) {
       pendingURLs.append(url)
@@ -41,21 +42,38 @@ final class LocalExternalImportCoordinator {
     processWhenReady()
   }
 
+  /// Releases held scopes if database startup failed on a cold launch.
+  func cancelPendingAfterStartupFailure() {
+    showServerImportPrompt = false
+    pendingURLs = []
+    releaseAccess(for: Array(accessedURLs))
+  }
+
+  /// Ensures only one main window presents the confirmation prompt at a time.
+  func claimServerImportPrompt() -> Bool {
+    guard !isPromptClaimed else { return false }
+    isPromptClaimed = true
+    return true
+  }
+
   func confirmServerImport() {
     showServerImportPrompt = false
+    isPromptClaimed = false
     Task {
-      await importPending()
+      await importPending(confirmedOnServer: true)
     }
   }
 
   func cancelServerImport() {
     showServerImportPrompt = false
+    isPromptClaimed = false
+    let cancelled = pendingURLs
     pendingURLs = []
-    releaseAccessedURLs()
+    releaseAccess(for: cancelled)
   }
 
   private func processWhenReady() {
-    guard isDatabaseReady, !isImporting, !pendingURLs.isEmpty else { return }
+    guard isDatabaseReady, !isImporting, !pendingURLs.isEmpty, !showServerImportPrompt else { return }
     if AppConfig.current.isLocal {
       Task {
         await importPending()
@@ -65,27 +83,54 @@ final class LocalExternalImportCoordinator {
     }
   }
 
-  private func importPending() async {
+  private func importPending(confirmedOnServer: Bool = false) async {
     guard !isImporting else { return }
-    let urls = pendingURLs
-    pendingURLs = []
-    guard !urls.isEmpty else {
-      releaseAccessedURLs()
-      return
-    }
-
     isImporting = true
     defer {
       isImporting = false
-      releaseAccessedURLs()
+      // Files that arrived mid-import are picked up immediately.
+      processWhenReady()
     }
-    _ = await LocalLibraryImporter.shared.importFiles(from: urls)
+
+    while !pendingURLs.isEmpty {
+      if !AppConfig.current.isLocal, !confirmedOnServer {
+        // Wait for user confirmation on Komga instances.
+        return
+      }
+      let batch = pendingURLs
+      pendingURLs.removeAll()
+      let imported = await LocalLibraryImporter.shared.importFiles(from: batch)
+      cleanupTemporaryInboxCopies(for: batch, importedCount: imported.count)
+      releaseAccess(for: batch)
+    }
   }
 
-  private func releaseAccessedURLs() {
-    for url in accessedURLs {
+  private func releaseAccess(for urls: [URL]) {
+    for url in urls where accessedURLs.contains(url) {
       url.stopAccessingSecurityScopedResource()
+      accessedURLs.remove(url)
     }
-    accessedURLs = []
+  }
+
+  /// iOS may hand Open-In files as copies inside `Documents/Inbox` or `tmp/`.
+  /// Remove those temporary copies once imported so they don't duplicate
+  /// storage or linger in the Files app; never touch files outside our container.
+  private func cleanupTemporaryInboxCopies(for urls: [URL], importedCount: Int) {
+    guard importedCount > 0 else { return }
+    let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
+      .first?.resolvingSymlinksInPath().path
+    let tempPath = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+    let managedPath = BookStorageLayout.localLibraryDirectoryURL()
+      .resolvingSymlinksInPath().path
+
+    for url in urls {
+      let path = url.resolvingSymlinksInPath().path
+      guard !path.hasPrefix(managedPath + "/") else { continue }
+      let isInbox = documentsPath.map { path.hasPrefix($0 + "/Inbox/") } ?? false
+      let isTemp = path.hasPrefix(tempPath + "/")
+      if isInbox || isTemp {
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
   }
 }

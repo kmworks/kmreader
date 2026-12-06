@@ -24,9 +24,22 @@ struct BrowseActionsMenu: View {
   var localRescanLibraryId: String? = nil
 
   @AppStorage("currentAccount") private var current: Current = .init()
-  @State private var showBookImporter = false
-  @State private var showFolderImporter = false
+  @State private var localImporter = LocalLibraryImporter.shared
+  @State private var pendingImport: PendingImport?
   @State private var isRescanning = false
+
+  private enum PendingImport: Identifiable {
+    case books
+    case folder
+    var id: Self { self }
+  }
+
+  private var importerPresented: Binding<Bool> {
+    Binding(
+      get: { pendingImport != nil },
+      set: { if !$0 { pendingImport = nil } }
+    )
+  }
 
   /// Same treatment as LayoutModeMenu: layout switches animate everywhere.
   private var animatedLayoutMode: Binding<BrowseLayoutMode> {
@@ -40,59 +53,58 @@ struct BrowseActionsMenu: View {
     )
   }
 
-  private var bookImportTypes: [UTType] {
-    var types: [UTType] = [.pdf, .epub, .archive]
-    for identifier in ["com.kmworks.kmreader.cbz", "com.kmworks.kmreader.cbr", "com.rarlab.rar-archive"] {
-      if let type = UTType(identifier) {
-        types.append(type)
-      }
-    }
-    return types
+  private var activeImportTypes: [UTType] {
+    pendingImport == .folder ? [.folder] : LocalLibraryImporter.allowedImportContentTypes
   }
 
   var body: some View {
     Menu {
-      if showsLocalLibraryActions && current.isLocal {
-        Button {
-          deferMenuActionPresentation {
-            showBookImporter = true
-          }
-        } label: {
-          Label(String(localized: "Import Books"), systemImage: AppIcon.add)
-        }
-
-        #if os(iOS) || os(macOS)
+      #if os(iOS) || os(macOS)
+        if showsLocalLibraryActions && current.isLocal {
           Button {
             deferMenuActionPresentation {
-              showFolderImporter = true
+              pendingImport = .books
+            }
+          } label: {
+            Label(String(localized: "Import Books"), systemImage: AppIcon.add)
+          }
+          .disabled(localImporter.isImporting)
+
+          Button {
+            deferMenuActionPresentation {
+              pendingImport = .folder
             }
           } label: {
             Label(String(localized: "Add Folder Library"), systemImage: "folder.badge.plus")
           }
-        #endif
 
-        Button {
-          isRescanning = true
-          Task {
-            defer { isRescanning = false }
-            if let localRescanLibraryId {
-              await LocalFolderLibraryService.rescan(libraryId: localRescanLibraryId)
-            } else {
-              await LocalLibraryReconciler.shared.reconcileIfNeeded(force: true)
+          Button {
+            isRescanning = true
+            Task {
+              defer { isRescanning = false }
+              let didRun: Bool
+              if let localRescanLibraryId {
+                didRun = await LocalLibraryReconciler.shared.rescanLibrary(
+                  libraryId: localRescanLibraryId)
+              } else {
+                didRun = await LocalLibraryReconciler.shared.reconcileIfNeeded(force: true)
+              }
+              if didRun {
+                ErrorManager.shared.notify(message: String(localized: "Library scan completed."))
+              }
             }
-            ErrorManager.shared.notify(message: String(localized: "Library scan completed."))
+          } label: {
+            if isRescanning {
+              Label(String(localized: "Scanning…"), systemImage: AppIcon.refresh)
+            } else {
+              Label(String(localized: "Rescan Library"), systemImage: AppIcon.refresh)
+            }
           }
-        } label: {
-          if isRescanning {
-            Label(String(localized: "Scanning…"), systemImage: AppIcon.refresh)
-          } else {
-            Label(String(localized: "Rescan Library"), systemImage: AppIcon.refresh)
-          }
-        }
-        .disabled(isRescanning)
+          .disabled(isRescanning)
 
-        Divider()
-      }
+          Divider()
+        }
+      #endif
 
       Picker(selection: animatedLayoutMode) {
         ForEach(BrowseLayoutMode.allCases) { mode in
@@ -124,32 +136,26 @@ struct BrowseActionsMenu: View {
     }
     #if os(iOS) || os(macOS)
       .fileImporter(
-        isPresented: $showBookImporter,
-        allowedContentTypes: bookImportTypes,
-        allowsMultipleSelection: true
+        isPresented: importerPresented,
+        allowedContentTypes: activeImportTypes,
+        allowsMultipleSelection: pendingImport != .folder
       ) { result in
+        let importedFolder = pendingImport == .folder
+        pendingImport = nil
         switch result {
         case .success(let urls):
-          Task {
-            await LocalLibraryImporter.shared.importFiles(from: urls)
-          }
-        case .failure(let error):
-          ErrorManager.shared.alert(error: error)
-        }
-      }
-      .fileImporter(
-        isPresented: $showFolderImporter,
-        allowedContentTypes: [.folder],
-        allowsMultipleSelection: false
-      ) { result in
-        switch result {
-        case .success(let urls):
-          guard let url = urls.first else { return }
-          Task {
-            do {
-              _ = try await LocalFolderLibraryService.addFolder(from: url)
-            } catch {
-              ErrorManager.shared.alert(error: error)
+          if importedFolder {
+            guard let url = urls.first else { return }
+            Task {
+              do {
+                _ = try await LocalFolderLibraryService.addFolder(from: url)
+              } catch {
+                ErrorManager.shared.alert(error: error)
+              }
+            }
+          } else {
+            Task {
+              await LocalLibraryImporter.shared.importFiles(from: urls)
             }
           }
         case .failure(let error):

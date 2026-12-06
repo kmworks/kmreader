@@ -4,33 +4,80 @@
 //
 
 import Foundation
+import UniformTypeIdentifiers
 
 @MainActor
 @Observable
 final class LocalLibraryImporter {
   static let shared = LocalLibraryImporter()
 
+  /// Shared content types for local book imports (CBZ, CBR, ZIP, RAR, EPUB, PDF).
+  static var allowedImportContentTypes: [UTType] {
+    let candidates: [UTType?] = [
+      .pdf,
+      .epub,
+      .zip,
+      UTType("com.kmworks.kmreader.cbz"),
+      UTType("com.kmworks.kmreader.cbr"),
+      UTType("com.rarlab.rar-archive"),
+      UTType(filenameExtension: "cbz"),
+      UTType(filenameExtension: "cbr"),
+    ]
+    var seen = Set<String>()
+    return candidates.compactMap { $0 }.filter { seen.insert($0.identifier).inserted }
+  }
+
   private(set) var isImporting = false
   private(set) var importedCount = 0
   private(set) var totalCount = 0
 
+  private var activeImportTask: Task<[Book], Never>?
+  private var queuedBatchCount = 0
   private let logger = AppLogger(.offline)
+
   private init() {}
 
-  /// Copies user-picked files into `Documents/LocalLibrary/`, extracts metadata,
-  /// and writes them into the local GRDB catalog. Returns the imported books.
+  /// Serializes import batches: a batch requested while another import is
+  /// running waits for it instead of being dropped.
   @discardableResult
   func importFiles(from urls: [URL]) async -> [Book] {
-    guard !urls.isEmpty, !isImporting else { return [] }
-
+    guard !urls.isEmpty else { return [] }
+    let previous = activeImportTask
+    queuedBatchCount += 1
     isImporting = true
+
+    let task = Task { @MainActor [weak self] () -> [Book] in
+      if let previous {
+        _ = await previous.value
+      }
+      guard let self else { return [] }
+      defer {
+        self.queuedBatchCount -= 1
+        if self.queuedBatchCount == 0 {
+          self.isImporting = false
+        }
+      }
+      return await self.performImport(urls)
+    }
+    activeImportTask = task
+    let result = await task.value
+    if activeImportTask == task {
+      activeImportTask = nil
+    }
+    return result
+  }
+
+  private func performImport(_ urls: [URL]) async -> [Book] {
     importedCount = 0
     totalCount = urls.count
-    defer { isImporting = false }
 
     do {
       try await LocalInstanceService.ensureLocalInstance()
       await LocalLibraryReconciler.shared.reconcileIfNeeded(force: true)
+      if !AppConfig.current.isLocal {
+        // Komga sessions never retain linked-folder security scopes.
+        await LocalFolderAccessManager.shared.releaseAll()
+      }
     } catch {
       ErrorManager.shared.alert(error: error)
       return []

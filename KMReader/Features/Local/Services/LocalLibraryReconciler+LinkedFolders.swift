@@ -182,29 +182,48 @@ extension LocalLibraryReconciler {
       }
 
       let stem = (scanned.url.lastPathComponent as NSString).deletingPathExtension
-      let number = LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent)
+      let filenameNumber = LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent)
 
       do {
         if let index = missingMappings.firstIndex(where: { $0.fullHash == fullHash }) {
           let mapping = missingMappings[index]
-          // Resolve the series *before* removing the mapping so single-book
-          // folder renames still match their former member paths.
-          let resolvedSeries = try await ensureSeries(
-            for: scanned.seriesFolder,
-            libraryId: libraryId,
-            seriesSources: &seriesSources,
-            scan: scan,
-            missingMappings: missingMappings,
-            database: database
-          )
+          var resolvedSeries: String?
+          var renameMetadataSeriesTitle: String?
+          if let folder = scanned.seriesFolder {
+            // Resolve the series *before* removing the mapping so single-book
+            // folder renames still match their former member paths.
+            resolvedSeries = try await ensureSeries(
+              for: folder,
+              libraryId: libraryId,
+              seriesSources: &seriesSources,
+              scan: scan,
+              missingMappings: missingMappings,
+              database: database
+            )
+          } else {
+            // Root-level rename: keep an existing metadata series grouping,
+            // or regroup from the renamed file's EPUB series metadata.
+            if let existingSeriesId = await database.fetchBookSeriesId(
+              instanceId: instanceId, bookId: mapping.bookId),
+              await database.fetchLocalSeriesSource(
+                instanceId: instanceId, seriesId: existingSeriesId)?.relativePath.hasPrefix("/series/") == true
+            {
+              resolvedSeries = existingSeriesId
+            } else {
+              renameMetadataSeriesTitle =
+                (try? await LocalMetadataExtractor.extract(
+                  from: scanned.url, fallbackTitle: stem))?.seriesGroupingTitle
+            }
+          }
           missingMappings.remove(at: index)
           try await database.updateLocalBookLocation(
             instanceId: instanceId,
             bookId: mapping.bookId,
             newRelativePath: scanned.relativePath,
-            newSeriesId: resolvedSeries ?? mapping.bookId,
+            newSeriesId: resolvedSeries ?? (scanned.seriesFolder == nil ? nil : mapping.bookId),
             newSeriesName: scanned.seriesFolder,
-            number: number,
+            metadataSeriesTitle: renameMetadataSeriesTitle,
+            number: filenameNumber,
             fileMtime: scanned.fileMtime
           )
           attemptedFingerprints.insert(fingerprint)
@@ -236,9 +255,6 @@ extension LocalLibraryReconciler {
             missingMappings: missingMappings,
             database: database
           )
-        } else if let seriesTitle = metadata.seriesTitle {
-          resolvedSeries = try await database.ensureLocalMetadataSeries(
-            instanceId: instanceId, libraryId: libraryId, title: seriesTitle)
         } else {
           resolvedSeries = nil
         }
@@ -247,14 +263,15 @@ extension LocalLibraryReconciler {
           libraryId: libraryId,
           seriesId: resolvedSeries,
           seriesName: scanned.seriesFolder,
-          number: number,
+          number: filenameNumber,
           fileName: scanned.url.lastPathComponent,
           fileSize: scanned.fileSize,
           fileMtime: scanned.fileMtime,
           relativePath: scanned.relativePath,
           partialHash: partialHash,
           fullHash: fullHash,
-          metadata: metadata
+          metadata: metadata,
+          metadataSeriesTitle: scanned.seriesFolder == nil ? metadata.seriesGroupingTitle : nil
         )
         attemptedFingerprints.insert(fingerprint)
         changedBookIds.append(book.id)

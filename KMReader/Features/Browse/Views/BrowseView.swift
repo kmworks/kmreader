@@ -104,7 +104,7 @@ struct BrowseView: View {
   }
 
   private var localRescanLibraryId: String? {
-    if case .library(let libraryId) = menuScopeBinding.wrappedValue {
+    if case .library(let libraryId) = effectiveScope {
       return libraryId
     }
     return nil

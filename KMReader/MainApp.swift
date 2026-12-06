@@ -66,6 +66,7 @@ struct MainApp: App {
   @State private var authViewModel: AuthViewModel
   @State private var readerPresentation = ReaderPresentationManager()
   @State private var externalImportCoordinator = LocalExternalImportCoordinator.shared
+  @State private var showLocalImportAlert = false
   private let deepLinkRouter = DeepLinkRouter.shared
 
   init() {
@@ -199,9 +200,19 @@ struct MainApp: App {
         externalImportCoordinator.onDatabaseReady()
       }
     }
+    .onChange(of: databaseFailureDetails != nil) { _, failed in
+      if failed {
+        externalImportCoordinator.cancelPendingAfterStartupFailure()
+      }
+    }
+    .onChange(of: externalImportCoordinator.showServerImportPrompt) { _, show in
+      if show, externalImportCoordinator.claimServerImportPrompt() {
+        showLocalImportAlert = true
+      }
+    }
     .alert(
       String(localized: "Import to On My Device?"),
-      isPresented: $externalImportCoordinator.showServerImportPrompt
+      isPresented: $showLocalImportAlert
     ) {
       Button(String(localized: "Import")) {
         externalImportCoordinator.confirmServerImport()
@@ -473,6 +484,9 @@ struct MainApp: App {
       #endif
       .preferredColorScheme(appColorScheme.colorScheme)
     }
+    #if os(iOS) || os(macOS)
+      .handlesExternalEvents(matching: ["*"])
+    #endif
     #if os(macOS)
       .commands {
         readerCommands
@@ -485,6 +499,7 @@ struct MainApp: App {
         }
         .preferredColorScheme(appColorScheme.colorScheme)
       }
+      .handlesExternalEvents(matching: [])
       .windowToolbarStyle(.unifiedCompact)
       .defaultSize(width: 1200, height: 800)
 
@@ -494,6 +509,7 @@ struct MainApp: App {
         }
         .preferredColorScheme(appColorScheme.colorScheme)
       }
+      .handlesExternalEvents(matching: [])
       .windowToolbarStyle(.unifiedCompact)
       .defaultSize(width: 800, height: 600)
 
@@ -505,6 +521,7 @@ struct MainApp: App {
         }
         .preferredColorScheme(appColorScheme.colorScheme)
       }
+      .handlesExternalEvents(matching: [])
       .defaultSize(width: 720, height: 600)
     #endif
   }

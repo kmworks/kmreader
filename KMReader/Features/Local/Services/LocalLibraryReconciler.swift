@@ -19,6 +19,7 @@ actor LocalLibraryReconciler {
   private var inFlightTask: Task<Void, Never>?
   private var scanGeneration = 0
   private var hasCompletedInitialScan = false
+  private var hasBackfilledMetadataSeries = false
   private var lastFullScanGeneration = 0
   private var libraryScanGenerations: [String: Int] = [:]
 
@@ -27,7 +28,8 @@ actor LocalLibraryReconciler {
   /// Joins an in-flight reconcile if one is running. A `force` caller that
   /// joined a run started before its request schedules (or joins) one fresh
   /// follow-up scan and waits for it to finish.
-  func reconcileIfNeeded(force: Bool = false) async {
+  @discardableResult
+  func reconcileIfNeeded(force: Bool = false) async -> Bool {
     let requestedGeneration = scanGeneration
     while true {
       if let task = inFlightTask {
@@ -42,16 +44,18 @@ actor LocalLibraryReconciler {
         continue
       }
       if !force, hasCompletedInitialScan {
-        return
+        return false
       }
       if force, lastFullScanGeneration > requestedGeneration {
-        return
+        return true
       }
 
       scanGeneration += 1
       let myGeneration = scanGeneration
+      var didComplete = false
       let task = Task {
-        if await performReconcile() {
+        didComplete = await performReconcile()
+        if didComplete {
           lastFullScanGeneration = myGeneration
         }
       }
@@ -60,7 +64,7 @@ actor LocalLibraryReconciler {
       if inFlightTask == task {
         inFlightTask = nil
       }
-      return
+      return didComplete
     }
   }
 
@@ -105,6 +109,7 @@ actor LocalLibraryReconciler {
         partialHash: prepared.partialHash,
         fullHash: prepared.fullHash,
         metadata: prepared.metadata,
+        metadataSeriesTitle: prepared.metadata.seriesGroupingTitle,
         stagingURL: prepared.stagingURL,
         destination: destination
       )
@@ -116,7 +121,8 @@ actor LocalLibraryReconciler {
 
   /// Rescans a single library after any in-flight scan finishes, unless a
   /// newer completed scan already covered this library.
-  func rescanLibrary(libraryId: String) async {
+  @discardableResult
+  func rescanLibrary(libraryId: String) async -> Bool {
     let isFullScan = libraryId == LocalInstance.defaultLibraryId
     let requestedGeneration = scanGeneration
     while true {
@@ -132,18 +138,21 @@ actor LocalLibraryReconciler {
         ? lastFullScanGeneration
         : max(lastFullScanGeneration, libraryScanGenerations[libraryId] ?? 0)
       if coveredGeneration > requestedGeneration {
-        return
+        return true
       }
 
       scanGeneration += 1
       let myGeneration = scanGeneration
+      var didComplete = false
       let task = Task {
         if isFullScan {
-          if await performReconcile() {
+          didComplete = await performReconcile()
+          if didComplete {
             lastFullScanGeneration = myGeneration
           }
         } else if let database = try? await DatabaseOperator.database() {
-          if await reconcileLinkedLibraries(database: database, onlyLibraryId: libraryId) {
+          didComplete = await reconcileLinkedLibraries(database: database, onlyLibraryId: libraryId)
+          if didComplete {
             libraryScanGenerations[libraryId] = myGeneration
           }
         }
@@ -153,7 +162,7 @@ actor LocalLibraryReconciler {
       if inFlightTask == task {
         inFlightTask = nil
       }
-      return
+      return didComplete
     }
   }
 
@@ -375,24 +384,16 @@ actor LocalLibraryReconciler {
             "⏭️ Skipping unreadable local file \(fileURL.lastPathComponent): \(error.diagnosticDescription)")
           continue
         }
-        let metadataSeriesId: String?
-        if let seriesTitle = metadata.seriesTitle {
-          metadataSeriesId = try await database.ensureLocalMetadataSeries(
-            instanceId: instanceId, libraryId: libraryId, title: seriesTitle)
-        } else {
-          metadataSeriesId = nil
-        }
         let book = try await LocalCatalogWriter.upsertBook(
           bookId: bookId,
-          seriesId: metadataSeriesId,
-          seriesName: metadata.seriesTitle,
           fileName: fileURL.lastPathComponent,
           fileSize: fileSize,
           fileMtime: fileMtime,
           relativePath: fileURL.lastPathComponent,
           partialHash: partialHash,
           fullHash: fullHash,
-          metadata: metadata
+          metadata: metadata,
+          metadataSeriesTitle: metadata.seriesGroupingTitle
         )
         attemptedFingerprints.insert(fingerprint)
         changedBookIds.append(book.id)
@@ -433,7 +434,16 @@ actor LocalLibraryReconciler {
       }
     }
 
-    await reconcileLinkedLibraries(database: database)
+    if !hasBackfilledMetadataSeries {
+      hasBackfilledMetadataSeries = true
+      await backfillManagedMetadataSeries(database: database, instanceId: instanceId)
+    }
+    try? await database.deleteEmptyMetadataSeriesMappings(instanceId: instanceId)
+
+    if AppConfig.current.isLocal {
+      await reconcileLinkedLibraries(database: database)
+      try? await database.deleteEmptyMetadataSeriesMappings(instanceId: instanceId)
+    }
 
     if !changedBookIds.isEmpty {
       await ContentProjectionNotifier.postBooksAndSeriesDidChange(
@@ -447,5 +457,37 @@ actor LocalLibraryReconciler {
     }
     hasCompletedInitialScan = true
     return true
+  }
+
+  /// Existing installs may already have ungrouped standalone EPUBs from
+  /// before metadata series grouping. Check them once per process launch.
+  private func backfillManagedMetadataSeries(database: DatabaseOperator, instanceId: String) async {
+    guard
+      let files = try? await database.fetchLocalBookFiles(
+        instanceId: instanceId, libraryId: LocalInstance.defaultLibraryId)
+    else { return }
+    let root = BookStorageLayout.localLibraryDirectoryURL()
+    var changed: [String] = []
+    for file in files where file.relativePath.lowercased().hasSuffix(".epub") {
+      guard await database.fetchBookSeriesId(instanceId: instanceId, bookId: file.bookId) == file.bookId
+      else { continue }
+      let url = root.appendingPathComponent(file.relativePath)
+      guard
+        let metadata = try? await LocalMetadataExtractor.extract(
+          from: url, fallbackTitle: url.deletingPathExtension().lastPathComponent),
+        let seriesTitle = metadata.seriesGroupingTitle,
+        let didRegroup = try? await database.regroupBookIntoMetadataSeries(
+          instanceId: instanceId, bookId: file.bookId, metadataSeriesTitle: seriesTitle),
+        didRegroup
+      else { continue }
+      changed.append(file.bookId)
+    }
+    if !changed.isEmpty {
+      await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+        bookIds: changed,
+        instanceId: instanceId,
+        reason: .content
+      )
+    }
   }
 }

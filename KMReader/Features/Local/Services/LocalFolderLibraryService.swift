@@ -82,9 +82,11 @@ enum LocalFolderLibraryService {
     return library
   }
 
-  static func rescan(libraryId: String) async {
-    await LocalLibraryReconciler.shared.rescanLibrary(libraryId: libraryId)
+  @discardableResult
+  static func rescan(libraryId: String) async -> Bool {
+    let didRun = await LocalLibraryReconciler.shared.rescanLibrary(libraryId: libraryId)
     await postLibraryListChanged(bookIds: [])
+    return didRun
   }
 
   /// Removes a linked library from KMReader without touching its folder.
