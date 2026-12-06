@@ -78,13 +78,14 @@ nonisolated enum LocalEpubOPFParser {
         if attributeDict["name"] == "cover" {
           package.coverMetaId = attributeDict["content"]
         } else if attributeDict["name"] == "calibre:series" {
-          package.seriesTitle = attributeDict["content"]
+          package.seriesTitle = LocalEpubXMLSupport.nonEmpty(attributeDict["content"] ?? "")
         } else if attributeDict["name"] == "calibre:series_index",
           let raw = attributeDict["content"].flatMap(Double.init), raw.isFinite
         {
           package.seriesIndex = raw
         } else if let property = attributeDict["property"] {
-          if property == "belongs-to-collection", let id = attributeDict["id"] {
+          if property == "belongs-to-collection" {
+            let id = attributeDict["id"] ?? "__collection_\(collectionOrder.count)"
             activeCollectionId = id
             if collections[id] == nil {
               collections[id] = CollectionInfo()

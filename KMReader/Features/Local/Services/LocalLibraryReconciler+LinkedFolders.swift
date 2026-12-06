@@ -188,7 +188,7 @@ extension LocalLibraryReconciler {
         if let index = missingMappings.firstIndex(where: { $0.fullHash == fullHash }) {
           let mapping = missingMappings[index]
           var resolvedSeries: String?
-          var renameMetadataSeriesTitle: String?
+          var renameMetadata: ExtractedLocalBookMetadata?
           if let folder = scanned.seriesFolder {
             // Resolve the series *before* removing the mapping so single-book
             // folder renames still match their former member paths.
@@ -203,6 +203,8 @@ extension LocalLibraryReconciler {
           } else {
             // Root-level rename: keep an existing metadata series grouping,
             // or regroup from the renamed file's EPUB series metadata.
+            // Moving out of a subfolder without EPUB series metadata becomes
+            // a root oneshot rather than staying in the old folder series.
             if let existingSeriesId = await database.fetchBookSeriesId(
               instanceId: instanceId, bookId: mapping.bookId),
               await database.fetchLocalSeriesSource(
@@ -210,20 +212,25 @@ extension LocalLibraryReconciler {
             {
               resolvedSeries = existingSeriesId
             } else {
-              renameMetadataSeriesTitle =
-                (try? await LocalMetadataExtractor.extract(
-                  from: scanned.url, fallbackTitle: stem))?.seriesGroupingTitle
+              renameMetadata = try? await LocalMetadataExtractor.extract(
+                from: scanned.url, fallbackTitle: stem)
             }
           }
           missingMappings.remove(at: index)
+          let metadataSeriesTitle = renameMetadata?.seriesGroupingTitle
+          let targetSeriesId =
+            resolvedSeries
+            ?? (scanned.seriesFolder != nil || metadataSeriesTitle == nil ? mapping.bookId : nil)
+          let targetNumber =
+            metadataSeriesTitle != nil ? (renameMetadata?.numberSort ?? filenameNumber) : filenameNumber
           try await database.updateLocalBookLocation(
             instanceId: instanceId,
             bookId: mapping.bookId,
             newRelativePath: scanned.relativePath,
-            newSeriesId: resolvedSeries ?? (scanned.seriesFolder == nil ? nil : mapping.bookId),
+            newSeriesId: targetSeriesId,
             newSeriesName: scanned.seriesFolder,
-            metadataSeriesTitle: renameMetadataSeriesTitle,
-            number: filenameNumber,
+            metadataSeriesTitle: metadataSeriesTitle,
+            number: targetNumber,
             fileMtime: scanned.fileMtime
           )
           attemptedFingerprints.insert(fingerprint)

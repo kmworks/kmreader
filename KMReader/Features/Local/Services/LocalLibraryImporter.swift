@@ -11,6 +11,17 @@ import UniformTypeIdentifiers
 final class LocalLibraryImporter {
   static let shared = LocalLibraryImporter()
 
+  enum FileImportResult {
+    case imported(Book)
+    case duplicate
+    case failed
+  }
+
+  struct FileImportOutcome {
+    let url: URL
+    let result: FileImportResult
+  }
+
   /// Shared content types for local book imports (CBZ, CBR, ZIP, RAR, EPUB, PDF).
   static var allowedImportContentTypes: [UTType] {
     let candidates: [UTType?] = [
@@ -31,7 +42,7 @@ final class LocalLibraryImporter {
   private(set) var importedCount = 0
   private(set) var totalCount = 0
 
-  private var activeImportTask: Task<[Book], Never>?
+  private var activeImportTask: Task<[FileImportOutcome], Never>?
   private var queuedBatchCount = 0
   private let logger = AppLogger(.offline)
 
@@ -41,12 +52,21 @@ final class LocalLibraryImporter {
   /// running waits for it instead of being dropped.
   @discardableResult
   func importFiles(from urls: [URL]) async -> [Book] {
+    let outcomes = await importFilesWithResults(from: urls)
+    return outcomes.compactMap { outcome in
+      if case .imported(let book) = outcome.result { return book }
+      return nil
+    }
+  }
+
+  @discardableResult
+  func importFilesWithResults(from urls: [URL]) async -> [FileImportOutcome] {
     guard !urls.isEmpty else { return [] }
     let previous = activeImportTask
     queuedBatchCount += 1
     isImporting = true
 
-    let task = Task { @MainActor [weak self] () -> [Book] in
+    let task = Task { @MainActor [weak self] () -> [FileImportOutcome] in
       if let previous {
         _ = await previous.value
       }
@@ -60,14 +80,18 @@ final class LocalLibraryImporter {
       return await self.performImport(urls)
     }
     activeImportTask = task
-    let result = await task.value
+    let outcomes = await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
     if activeImportTask == task {
       activeImportTask = nil
     }
-    return result
+    return outcomes
   }
 
-  private func performImport(_ urls: [URL]) async -> [Book] {
+  private func performImport(_ urls: [URL]) async -> [FileImportOutcome] {
     importedCount = 0
     totalCount = urls.count
 
@@ -80,26 +104,30 @@ final class LocalLibraryImporter {
       }
     } catch {
       ErrorManager.shared.alert(error: error)
-      return []
+      return urls.map { FileImportOutcome(url: $0, result: .failed) }
     }
 
     guard let database = try? await DatabaseOperator.database() else {
       ErrorManager.shared.alert(error: APIError.noServer)
-      return []
+      return urls.map { FileImportOutcome(url: $0, result: .failed) }
     }
+    var outcomes: [FileImportOutcome] = []
     var imported: [Book] = []
     var failures: [String] = []
 
     for url in urls {
       if Task.isCancelled { break }
       do {
-        if let book = try await importSingleFile(url, database: database) {
+        let result = try await importSingleFile(url, database: database)
+        outcomes.append(FileImportOutcome(url: url, result: result))
+        if case .imported(let book) = result {
           imported.append(book)
         }
       } catch is CancellationError {
         break
       } catch {
         logger.error("❌ Failed to import \(url.lastPathComponent): \(error.diagnosticDescription)")
+        outcomes.append(FileImportOutcome(url: url, result: .failed))
         failures.append(url.lastPathComponent)
       }
       importedCount += 1
@@ -129,21 +157,24 @@ final class LocalLibraryImporter {
       )
     }
 
-    return imported
+    return outcomes
   }
 
   private func importSingleFile(
     _ url: URL,
     database: DatabaseOperator
-  ) async throws -> Book? {
+  ) async throws -> FileImportResult {
     let outcome = try await LocalBookImportWorker.prepareImport(from: url, database: database)
     switch outcome {
     case .duplicate:
       logger.info("⏭️ Skipping duplicate local book: \(url.lastPathComponent)")
-      return nil
+      return .duplicate
 
     case .prepared(let prepared):
-      return try await LocalLibraryReconciler.shared.commitImport(prepared)
+      if let book = try await LocalLibraryReconciler.shared.commitImport(prepared) {
+        return .imported(book)
+      }
+      return .duplicate
     }
   }
 }

@@ -25,20 +25,13 @@ struct BrowseActionsMenu: View {
 
   @AppStorage("currentAccount") private var current: Current = .init()
   @State private var localImporter = LocalLibraryImporter.shared
-  @State private var pendingImport: PendingImport?
+  @State private var isImporterPresented = false
+  @State private var pendingImport: PendingImport = .books
   @State private var isRescanning = false
 
-  private enum PendingImport: Identifiable {
+  private enum PendingImport {
     case books
     case folder
-    var id: Self { self }
-  }
-
-  private var importerPresented: Binding<Bool> {
-    Binding(
-      get: { pendingImport != nil },
-      set: { if !$0 { pendingImport = nil } }
-    )
   }
 
   /// Same treatment as LayoutModeMenu: layout switches animate everywhere.
@@ -64,6 +57,7 @@ struct BrowseActionsMenu: View {
           Button {
             deferMenuActionPresentation {
               pendingImport = .books
+              isImporterPresented = true
             }
           } label: {
             Label(String(localized: "Import Books"), systemImage: AppIcon.add)
@@ -73,6 +67,7 @@ struct BrowseActionsMenu: View {
           Button {
             deferMenuActionPresentation {
               pendingImport = .folder
+              isImporterPresented = true
             }
           } label: {
             Label(String(localized: "Add Folder Library"), systemImage: "folder.badge.plus")
@@ -136,12 +131,11 @@ struct BrowseActionsMenu: View {
     }
     #if os(iOS) || os(macOS)
       .fileImporter(
-        isPresented: importerPresented,
+        isPresented: $isImporterPresented,
         allowedContentTypes: activeImportTypes,
         allowsMultipleSelection: pendingImport != .folder
       ) { result in
         let importedFolder = pendingImport == .folder
-        pendingImport = nil
         switch result {
         case .success(let urls):
           if importedFolder {

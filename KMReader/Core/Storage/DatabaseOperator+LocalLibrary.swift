@@ -86,76 +86,121 @@ extension DatabaseOperator {
   func regroupBookIntoMetadataSeries(
     instanceId: String,
     bookId: String,
-    metadataSeriesTitle: String
+    metadata: ExtractedLocalBookMetadata
   ) throws -> Bool {
     try write { db in
-      let key = CompositeID.generate(instanceId: instanceId, id: bookId)
-      guard var book = try KomgaBook.fetchOne(db, key: key),
-        book.seriesId == bookId
-      else { return false }
-      let seriesId = try resolveMetadataSeriesId(
-        db: db,
-        instanceId: instanceId,
-        libraryId: book.libraryId,
-        title: metadataSeriesTitle
-      )
-      guard seriesId != bookId else { return false }
-      let title = metadataSeriesTitle.precomposedStringWithCanonicalMapping
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-      book.seriesId = seriesId
-      book.oneshot = false
-      book.seriesTitle = title
-      try book.update(db)
-
-      let seriesKey = CompositeID.generate(instanceId: instanceId, id: seriesId)
-      if var series = try KomgaSeries.fetchOne(db, key: seriesKey) {
-        series.lastModified = Date()
-        try series.save(db)
-      } else {
-        let now = Date()
-        var series = KomgaSeries(
-          seriesId: seriesId,
-          libraryId: book.libraryId,
-          instanceId: instanceId,
-          name: title,
-          url: "local-folder://\(book.libraryId)/series:\(title)",
-          created: now,
-          lastModified: now,
-          booksCount: 0,
-          booksReadCount: 0,
-          booksUnreadCount: 0,
-          booksInProgressCount: 0,
-          metadata: .empty,
-          booksMetadata: .empty,
-          isUnavailable: false,
-          oneshot: false
-        )
-        series.metaTitle = title
-        series.metaTitleSort = title
-        series.updateMetadata(
-          LocalCatalogWriter.makeSeriesMetadata(
-            title: title,
-            summary: book.metadata?.summary,
-            readingDirection: nil,
-            publisher: nil,
-            language: nil,
-            genres: [],
-            tags: book.metadata?.tags ?? [],
-            totalBookCount: nil
-          ),
-          raw: nil
-        )
-        try series.save(db)
-      }
-
-      // Remove the now-empty oneshot series shell.
-      try KomgaSeries.deleteOne(
-        db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
-      refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: seriesId)
-      _ = try refreshLocalLibraryMetrics(
-        db: db, instanceId: instanceId, libraryId: book.libraryId)
-      return true
+      try regroupBookIntoMetadataSeries(db: db, instanceId: instanceId, bookId: bookId, metadata: metadata)
     }
+  }
+
+  @discardableResult
+  private func regroupBookIntoMetadataSeries(
+    db: Database,
+    instanceId: String,
+    bookId: String,
+    metadata: ExtractedLocalBookMetadata
+  ) throws -> Bool {
+    guard let rawTitle = metadata.seriesGroupingTitle,
+      var book = try KomgaBook.fetchOne(
+        db, key: CompositeID.generate(instanceId: instanceId, id: bookId)),
+      book.seriesId == bookId
+    else { return false }
+    let seriesId = try resolveMetadataSeriesId(
+      db: db,
+      instanceId: instanceId,
+      libraryId: book.libraryId,
+      title: rawTitle
+    )
+    guard seriesId != bookId else { return false }
+    let title = rawTitle.precomposedStringWithCanonicalMapping
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    book.seriesId = seriesId
+    book.oneshot = false
+    book.seriesTitle = title
+
+    let existingMetadata = book.metadata
+    let numberSort = metadata.numberSort ?? existingMetadata?.numberSort ?? 1
+    book.number = numberSort
+    let numberString =
+      metadata.number
+      ?? (Int(exactly: numberSort).map(String.init) ?? String(numberSort))
+    book.updateMetadata(
+      BookMetadata(
+        created: existingMetadata?.created ?? Date().ISO8601Format(),
+        lastModified: Date().ISO8601Format(),
+        title: existingMetadata?.title ?? book.name,
+        titleLock: existingMetadata?.titleLock,
+        summary: metadata.summary ?? existingMetadata?.summary,
+        summaryLock: existingMetadata?.summaryLock,
+        number: numberString,
+        numberLock: existingMetadata?.numberLock,
+        numberSort: numberSort,
+        numberSortLock: existingMetadata?.numberSortLock,
+        releaseDate: existingMetadata?.releaseDate,
+        releaseDateLock: existingMetadata?.releaseDateLock,
+        authors: metadata.authors.isEmpty ? existingMetadata?.authors : metadata.authors,
+        authorsLock: existingMetadata?.authorsLock,
+        notableEntities: existingMetadata?.notableEntities,
+        notableEntitiesLock: existingMetadata?.notableEntitiesLock,
+        tags: metadata.tags.isEmpty ? existingMetadata?.tags : metadata.tags,
+        tagsLock: existingMetadata?.tagsLock,
+        isbn: existingMetadata?.isbn,
+        isbnLock: existingMetadata?.isbnLock,
+        links: existingMetadata?.links,
+        linksLock: existingMetadata?.linksLock
+      ),
+      raw: nil
+    )
+    try book.update(db)
+
+    let seriesKey = CompositeID.generate(instanceId: instanceId, id: seriesId)
+    if var series = try KomgaSeries.fetchOne(db, key: seriesKey) {
+      series.lastModified = Date()
+      try series.save(db)
+    } else {
+      let now = Date()
+      var series = KomgaSeries(
+        seriesId: seriesId,
+        libraryId: book.libraryId,
+        instanceId: instanceId,
+        name: title,
+        url: "local-folder://\(book.libraryId)/series:\(title)",
+        created: now,
+        lastModified: now,
+        booksCount: 0,
+        booksReadCount: 0,
+        booksUnreadCount: 0,
+        booksInProgressCount: 0,
+        metadata: .empty,
+        booksMetadata: .empty,
+        isUnavailable: false,
+        oneshot: false
+      )
+      series.metaTitle = title
+      series.metaTitleSort = title
+      series.updateMetadata(
+        LocalCatalogWriter.makeSeriesMetadata(
+          title: title,
+          summary: metadata.summary,
+          readingDirection: metadata.readingDirection,
+          publisher: metadata.publisher,
+          language: metadata.language,
+          genres: metadata.genres,
+          tags: metadata.tags,
+          totalBookCount: nil
+        ),
+        raw: nil
+      )
+      try series.save(db)
+    }
+
+    // Remove the now-empty oneshot series shell.
+    try KomgaSeries.deleteOne(
+      db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+    refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: seriesId)
+    _ = try refreshLocalLibraryMetrics(
+      db: db, instanceId: instanceId, libraryId: book.libraryId)
+    return true
   }
 
   /// Removes metadata-series mappings that no longer have any member books.
@@ -476,6 +521,9 @@ extension DatabaseOperator {
         file.fullHash = fullHash
         try file.save(db)
       }
+      // A standalone EPUB edited in place to add series metadata regroups.
+      try regroupBookIntoMetadataSeries(
+        db: db, instanceId: instanceId, bookId: bookId, metadata: metadata)
       _ = try refreshLocalLibraryMetrics(
         db: db, instanceId: instanceId, libraryId: book.libraryId)
     }
@@ -582,7 +630,9 @@ extension DatabaseOperator {
           libraryId: existingBook.libraryId,
           instanceId: instanceId,
           name: resolvedSeriesName,
-          url: isOneshot ? localURL : "local-folder://\(existingBook.libraryId)/\(newSeriesName ?? resolvedSeriesName)",
+          url: isOneshot
+            ? localURL
+            : "local-folder://\(existingBook.libraryId)/\(resolvedMetadataSeriesId != nil ? "series:\(resolvedSeriesName)" : (newSeriesName ?? resolvedSeriesName))",
           created: now,
           lastModified: now,
           booksCount: 0,
@@ -634,14 +684,16 @@ extension DatabaseOperator {
   /// `destination` are provided, the staged file is moved into place inside
   /// the same write transaction so a committed mapping never points at a
   /// missing file (and a failed write rolls the move back).
+  @discardableResult
   func saveLocalBook(
     book: KomgaBook,
     series: KomgaSeries,
     file: LocalBookFile,
     metadataSeriesTitle: String? = nil,
+    extractedMetadata: ExtractedLocalBookMetadata? = nil,
     stagingURL: URL? = nil,
     destination: URL? = nil
-  ) throws {
+  ) throws -> String {
     try write { db in
       if let stagingURL, let destination {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
@@ -661,7 +713,10 @@ extension DatabaseOperator {
         var series = series
         var book = book
         var file = file
-        let oldSeriesId = book.seriesId
+        let oldSeriesId =
+          try KomgaBook.fetchOne(
+            db, key: CompositeID.generate(instanceId: file.instanceId, id: book.bookId))?.seriesId
+          ?? book.seriesId
 
         if let metadataSeriesTitle, !metadataSeriesTitle.isEmpty {
           let resolvedId = try resolveMetadataSeriesId(
@@ -678,12 +733,12 @@ extension DatabaseOperator {
             series.updateMetadata(
               LocalCatalogWriter.makeSeriesMetadata(
                 title: metadataSeriesTitle,
-                summary: book.metadata?.summary,
-                readingDirection: nil,
-                publisher: nil,
-                language: nil,
-                genres: [],
-                tags: book.metadata?.tags ?? [],
+                summary: nil,
+                readingDirection: extractedMetadata?.readingDirection,
+                publisher: extractedMetadata?.publisher,
+                language: extractedMetadata?.language,
+                genres: extractedMetadata?.genres ?? [],
+                tags: extractedMetadata?.tags ?? [],
                 totalBookCount: nil
               ),
               raw: nil
@@ -707,6 +762,7 @@ extension DatabaseOperator {
         }
         _ = try refreshLocalLibraryMetrics(
           db: db, instanceId: file.instanceId, libraryId: file.libraryId)
+        return book.seriesId
       } catch {
         if let stagingURL, let destination {
           try? FileManager.default.moveItem(at: destination, to: stagingURL)

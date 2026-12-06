@@ -200,9 +200,10 @@ struct MainApp: App {
         externalImportCoordinator.onDatabaseReady()
       }
     }
-    .onChange(of: databaseFailureDetails != nil) { _, failed in
-      if failed {
-        externalImportCoordinator.cancelPendingAfterStartupFailure()
+    .onDisappear {
+      if showLocalImportAlert {
+        showLocalImportAlert = false
+        externalImportCoordinator.cancelServerImport()
       }
     }
     .onChange(of: externalImportCoordinator.showServerImportPrompt) { _, show in
@@ -469,6 +470,11 @@ struct MainApp: App {
     WindowGroup {
       databaseGate {
         mainWindowContent()
+      }
+      .onChange(of: databaseFailureDetails != nil) { _, failed in
+        if failed {
+          externalImportCoordinator.cancelPendingAfterStartupFailure()
+        }
       }
       .onOpenURL { url in
         deepLinkRouter.handle(url: url)

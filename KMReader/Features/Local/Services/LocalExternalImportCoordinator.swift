@@ -28,6 +28,7 @@ final class LocalExternalImportCoordinator {
       Self.supportedExtensions.contains(url.pathExtension.lowercased())
     else { return }
 
+    guard !accessedURLs.contains(url) else { return }
     if url.startAccessingSecurityScopedResource() {
       accessedURLs.insert(url)
     }
@@ -94,13 +95,22 @@ final class LocalExternalImportCoordinator {
 
     while !pendingURLs.isEmpty {
       if !AppConfig.current.isLocal, !confirmedOnServer {
-        // Wait for user confirmation on Komga instances.
+        // Wait for user confirmation on Komga instances. Files arriving
+        // during a confirmed batch join that confirmed import.
         return
       }
       let batch = pendingURLs
       pendingURLs.removeAll()
-      let imported = await LocalLibraryImporter.shared.importFiles(from: batch)
-      cleanupTemporaryInboxCopies(for: batch, importedCount: imported.count)
+      let outcomes = await LocalLibraryImporter.shared.importFilesWithResults(from: batch)
+      let removableCopies = outcomes.compactMap { outcome -> URL? in
+        switch outcome.result {
+        case .imported, .duplicate:
+          return outcome.url
+        case .failed:
+          return nil
+        }
+      }
+      cleanupTemporaryInboxCopies(for: removableCopies)
       releaseAccess(for: batch)
     }
   }
@@ -113,10 +123,9 @@ final class LocalExternalImportCoordinator {
   }
 
   /// iOS may hand Open-In files as copies inside `Documents/Inbox` or `tmp/`.
-  /// Remove those temporary copies once imported so they don't duplicate
-  /// storage or linger in the Files app; never touch files outside our container.
-  private func cleanupTemporaryInboxCopies(for urls: [URL], importedCount: Int) {
-    guard importedCount > 0 else { return }
+  /// Remove copies that were imported or already in the library so they don't
+  /// duplicate storage or linger in Files; keep failed copies untouched.
+  private func cleanupTemporaryInboxCopies(for urls: [URL]) {
     let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
       .first?.resolvingSymlinksInPath().path
     let tempPath = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path

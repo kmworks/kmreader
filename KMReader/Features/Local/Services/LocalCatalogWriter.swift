@@ -176,14 +176,16 @@ nonisolated enum LocalCatalogWriter {
       fullHash: fullHash
     )
 
-    try await database.saveLocalBook(
+    let persistedSeriesId = try await database.saveLocalBook(
       book: book,
       series: series,
       file: localFile,
       metadataSeriesTitle: metadataSeriesTitle,
+      extractedMetadata: metadata,
       stagingURL: stagingURL,
       destination: destination
     )
+    book.seriesId = persistedSeriesId
     return book.toBook()
   }
 
