@@ -197,6 +197,8 @@ struct MainApp: App {
     .onChange(of: databaseQueue != nil, initial: true) { _, isReady in
       if isReady {
         externalImportCoordinator.onDatabaseReady()
+      } else {
+        externalImportCoordinator.onDatabaseUnavailable()
       }
     }
   }

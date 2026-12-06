@@ -524,8 +524,11 @@ actor LocalLibraryReconciler {
         reason: .content
       )
     }
-    if completed != initialCompleted {
-      AppConfig.localMetadataSeriesBackfilledLibraryIds = completed.sorted()
+    let added = completed.subtracting(initialCompleted)
+    if !added.isEmpty {
+      var merged = Set(AppConfig.localMetadataSeriesBackfilledLibraryIds)
+      merged.formUnion(added)
+      AppConfig.localMetadataSeriesBackfilledLibraryIds = merged.sorted()
     }
   }
 

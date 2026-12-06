@@ -40,6 +40,10 @@ final class LocalExternalImportCoordinator {
     processWhenReady()
   }
 
+  func onDatabaseUnavailable() {
+    isDatabaseReady = false
+  }
+
   /// Releases held scopes if database startup failed on a cold launch.
   func cancelPendingAfterStartupFailure() {
     promptOwnerId = nil
