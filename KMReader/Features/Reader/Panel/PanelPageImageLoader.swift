@@ -33,8 +33,8 @@ actor PanelPageImageLoader {
       return imageCache.imageFileURL(bookId: bookId, page: page)
     }
 
-    // 3. Network fetch – skipped when offline
-    guard !AppConfig.isOffline else { return nil }
+    // 3. Network fetch – skipped when offline or page streaming is not granted
+    guard !AppConfig.isOffline, AppConfig.capabilities.canStreamPages else { return nil }
     guard let remoteURL = await resolvedDownloadURL(for: page, bookId: bookId) else { return nil }
 
     do {

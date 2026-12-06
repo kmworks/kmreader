@@ -82,7 +82,7 @@ struct BookContextMenu: View {
         }
       }
 
-      if current.capabilities.canDownloadOffline {
+      if current.capabilities.canDownloadOffline || downloadStatus != .notDownloaded {
         Button {
           Task {
             let previousStatus = downloadStatus
@@ -101,7 +101,7 @@ struct BookContextMenu: View {
         } label: {
           Label(downloadStatus.menuLabel, systemImage: downloadStatus.menuIcon)
         }
-      } else if !book.isLinkedLocalBook {
+      } else if current.isLocal && !book.isLinkedLocalBook {
         Button(role: .destructive) {
           deferMenuActionPresentation {
             if let onDeleteRequested {

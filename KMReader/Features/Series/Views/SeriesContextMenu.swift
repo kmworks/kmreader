@@ -154,7 +154,11 @@ struct SeriesContextMenu: View {
         }
       }
 
-      if current.capabilities.canDownloadOffline {
+      let canDownload = current.capabilities.canDownloadOffline
+      let downloadActions = SeriesDownloadAction.availableActions(for: status).filter {
+        canDownload || !$0.requiresDownloadPermission
+      }
+      if canDownload {
         Menu {
           Button {
             updatePolicy(.manual)
@@ -182,9 +186,11 @@ struct SeriesContextMenu: View {
         } label: {
           Label("Offline Policy", systemImage: offlinePolicy.icon)
         }
+      }
 
+      if !downloadActions.isEmpty {
         Menu {
-          actionsView(actions: SeriesDownloadAction.availableActions(for: status))
+          actionsView(actions: downloadActions)
         } label: {
           Label("Download", systemImage: status.icon ?? AppIcon.download)
         }

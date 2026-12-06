@@ -44,6 +44,15 @@ enum SeriesDownloadAction: String, Identifiable, CaseIterable {
     }
   }
 
+  var requiresDownloadPermission: Bool {
+    switch self {
+    case .download, .downloadUnread:
+      return true
+    case .removeRead, .remove, .cancel:
+      return false
+    }
+  }
+
   var isDestructive: Bool {
     switch self {
     case .remove, .removeRead, .cancel:

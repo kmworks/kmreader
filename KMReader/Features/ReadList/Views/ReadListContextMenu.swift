@@ -42,21 +42,26 @@ struct ReadListContextMenu: View {
       ReadListStopReadingButton(readListId: readListId, instanceId: current.instanceId)
 
       if !isOffline {
-        Divider()
-        Menu {
-          ReadListOfflinePolicyMenuItems(
-            policy: offlinePolicy,
-            offlinePolicyLimit: offlinePolicyLimit,
-            actions: offlineActions
-          )
-        } label: {
-          Label("Offline Policy", systemImage: offlinePolicy.icon)
-        }
+        let canDownload = current.capabilities.canDownloadOffline
+        if canDownload || downloadStatus != .notDownloaded {
+          Divider()
+          if canDownload {
+            Menu {
+              ReadListOfflinePolicyMenuItems(
+                policy: offlinePolicy,
+                offlinePolicyLimit: offlinePolicyLimit,
+                actions: offlineActions
+              )
+            } label: {
+              Label("Offline Policy", systemImage: offlinePolicy.icon)
+            }
+          }
 
-        Menu {
-          ReadListDownloadActionMenuItems(status: downloadStatus, actions: offlineActions)
-        } label: {
-          Label("Offline", systemImage: downloadStatus.icon ?? AppIcon.download)
+          Menu {
+            ReadListDownloadActionMenuItems(status: downloadStatus, actions: offlineActions)
+          } label: {
+            Label("Offline", systemImage: downloadStatus.icon ?? AppIcon.download)
+          }
         }
 
         Divider()

@@ -143,6 +143,9 @@ extension DatabaseOperator {
   }
 
   func retryFailedBooks(instanceId: String) {
+    guard instanceId != LocalInstance.instanceId, AppConfig.capabilities.canReadOnline else {
+      return
+    }
     try? write { db in
       var books =
         try KomgaBook
@@ -598,7 +601,9 @@ extension DatabaseOperator {
 
   @discardableResult
   func queueBooksOffline(bookIds: [String], instanceId: String) -> Int {
-    guard !bookIds.isEmpty else { return 0 }
+    guard !bookIds.isEmpty, instanceId != LocalInstance.instanceId,
+      AppConfig.capabilities.canDownloadOffline
+    else { return 0 }
     var queuedCount = 0
     var affectedSeriesIds = Set<String>()
     var affectedBookIds: [String] = []

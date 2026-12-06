@@ -53,7 +53,7 @@ struct ReadListDetailView: View {
     if let readList, readList.ordered, !readList.bookIds.isEmpty, !readListContinuationEnabled {
       ReadListContinuationHintView()
     }
-    if let item {
+    if let item, current.capabilities.canDownloadOffline || item.downloadStatus != .notDownloaded {
       ReadListDownloadActionsSection(
         readListId: item.readListId,
         status: item.downloadStatus,

@@ -55,7 +55,7 @@ struct Current: Equatable, Sendable {
     instanceId == LocalInstance.instanceId
   }
 
-  var userRoles: [UserRole] {
+  nonisolated var userRoles: [UserRole] {
     roles.map { UserRole(rawValue: $0) }
   }
 

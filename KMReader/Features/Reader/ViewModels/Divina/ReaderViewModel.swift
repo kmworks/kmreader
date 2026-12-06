@@ -878,7 +878,9 @@ class ReaderViewModel {
     resetStateForBookLoad()
 
     do {
-      if AppConfig.offlineFirstReading {
+      if AppConfig.capabilities.shouldDownloadBeforeReading(
+        preferOfflineFirst: AppConfig.offlineFirstReading)
+      {
         try await ensureOfflineReady(book: book, updatesLoadingState: true)
       }
       await ensureOfflinePDFMetadataForDivina(book: book)
@@ -942,6 +944,9 @@ class ReaderViewModel {
     }
     if AppConfig.isOffline {
       throw AppErrorType.networkUnavailable
+    }
+    guard AppConfig.capabilities.canDownload(downloadInfo.kind) else {
+      throw AppErrorType.downloadPermissionRequired
     }
 
     if updatesLoadingState {

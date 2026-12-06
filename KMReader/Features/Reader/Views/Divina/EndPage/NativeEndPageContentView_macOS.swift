@@ -652,8 +652,10 @@
     private func applyNextDownload(_ state: NextBookOfflineState?) {
       // Streaming readers never download ahead: collapse the slot entirely
       // instead of leaving a permanent empty band under the next book.
-      nextDownloadStack.isHidden = !AppConfig.offlineFirstReading
-      guard AppConfig.offlineFirstReading else {
+      let downloadsAhead = AppConfig.capabilities.shouldDownloadBeforeReading(
+        preferOfflineFirst: AppConfig.offlineFirstReading)
+      nextDownloadStack.isHidden = !downloadsAhead
+      guard downloadsAhead else {
         nextDownloadStack.alphaValue = 0
         return
       }

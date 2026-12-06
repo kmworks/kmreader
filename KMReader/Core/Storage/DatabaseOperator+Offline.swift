@@ -448,6 +448,7 @@ extension DatabaseOperator {
     syncSeriesStatus: Bool = true
   ) {
     guard instanceId != LocalInstance.instanceId else { return }
+    guard policy == .manual || AppConfig.capabilities.canDownloadOffline else { return }
     do {
       try write { db in
         guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else {
@@ -531,6 +532,8 @@ extension DatabaseOperator {
     limit: Int? = nil,
     syncReadListStatus: Bool = true
   ) {
+    guard instanceId != LocalInstance.instanceId else { return }
+    guard policy == .manual || AppConfig.capabilities.canDownloadOffline else { return }
     do {
       try write { db in
         guard var readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
@@ -669,7 +672,7 @@ extension DatabaseOperator {
 
   func handlePolicyActions(db: Database, series: KomgaSeries, books: [KomgaBook]) throws {
     let policy = series.offlinePolicy
-    guard policy != .manual else { return }
+    guard policy != .manual, AppConfig.capabilities.canDownloadOffline else { return }
 
     var books = books
     var needsSyncQueue = false
@@ -734,7 +737,7 @@ extension DatabaseOperator {
   @discardableResult
   func handlePolicyActions(db: Database, readList: KomgaReadList, books: [KomgaBook]) throws -> Bool {
     let policy = readList.offlinePolicy
-    guard policy != .manual else { return false }
+    guard policy != .manual, AppConfig.capabilities.canDownloadOffline else { return false }
 
     var books = books
     var needsSyncQueue = false
@@ -1029,7 +1032,9 @@ extension DatabaseOperator {
   }
 
   func updateSeriesBooksOffline(seriesId: String, instanceId: String, mode: OfflineQueueMode) {
-    guard instanceId != LocalInstance.instanceId else { return }
+    guard instanceId != LocalInstance.instanceId, AppConfig.capabilities.canDownloadOffline else {
+      return
+    }
     do {
       var shouldTriggerSync = false
       try write { db in
@@ -1175,6 +1180,9 @@ extension DatabaseOperator {
   }
 
   func updateReadListBooksOffline(readListId: String, instanceId: String, mode: OfflineQueueMode) {
+    guard instanceId != LocalInstance.instanceId, AppConfig.capabilities.canDownloadOffline else {
+      return
+    }
     do {
       var shouldTriggerSync = false
       try write { db in

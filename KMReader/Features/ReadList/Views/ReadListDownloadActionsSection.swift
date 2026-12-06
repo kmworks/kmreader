@@ -23,41 +23,50 @@ struct ReadListDownloadActionsSection: View {
     )
   }
 
+  private var hasDownloadActions: Bool {
+    current.capabilities.canDownloadOffline
+      || SeriesDownloadAction.availableReadListActions(for: status).isEmpty == false
+  }
+
   var body: some View {
     HStack(spacing: 12) {
-      Menu {
-        ReadListDownloadActionMenuItems(status: status, actions: offlineActions)
-      } label: {
-        HStack(spacing: 4) {
-          Image(systemName: AppIcon.download)
-            .font(.caption2)
-          Text(String(localized: "Download"))
-            .font(.caption)
-            .fontWeight(.medium)
-            .lineLimit(1)
+      if hasDownloadActions {
+        Menu {
+          ReadListDownloadActionMenuItems(status: status, actions: offlineActions)
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: AppIcon.download)
+              .font(.caption2)
+            Text(String(localized: "Download"))
+              .font(.caption)
+              .fontWeight(.medium)
+              .lineLimit(1)
+          }
         }
+        .adaptiveButtonStyle(.bordered)
+        .optimizedControlSize()
       }
-      .adaptiveButtonStyle(.bordered)
-      .optimizedControlSize()
 
-      Menu {
-        ReadListOfflinePolicyMenuItems(
-          policy: policy,
-          offlinePolicyLimit: offlinePolicyLimit,
-          actions: offlineActions
-        )
-      } label: {
-        HStack(spacing: 4) {
-          Image(systemName: policy.icon)
-            .font(.caption2)
-          Text(String(localized: "Offline Policy"))
-            .font(.caption)
-            .fontWeight(.medium)
-            .lineLimit(1)
+      if current.capabilities.canDownloadOffline {
+        Menu {
+          ReadListOfflinePolicyMenuItems(
+            policy: policy,
+            offlinePolicyLimit: offlinePolicyLimit,
+            actions: offlineActions
+          )
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: policy.icon)
+              .font(.caption2)
+            Text(String(localized: "Offline Policy"))
+              .font(.caption)
+              .fontWeight(.medium)
+              .lineLimit(1)
+          }
         }
+        .adaptiveButtonStyle(.bordered)
+        .optimizedControlSize()
       }
-      .adaptiveButtonStyle(.bordered)
-      .optimizedControlSize()
 
       if !heroCentered {
         Spacer()

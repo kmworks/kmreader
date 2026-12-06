@@ -513,6 +513,11 @@ final class ReaderPageLoadScheduler {
         return (nil, failure ?? .offlineUnavailable)
       }
 
+      guard AppConfig.capabilities.canStreamPages else {
+        self.logger.warning("⛔️ Page streaming not permitted for book \(currentBookId)")
+        return (nil, .permissionDenied)
+      }
+
       self.logger.info("📥 Downloading page \(page.number) for book \(currentBookId)")
 
       do {
@@ -567,6 +572,8 @@ final class ReaderPageLoadScheduler {
         return .networkError(appError.description)
       }
       return .networkError(underlying.localizedDescription)
+    case .forbidden:
+      return .permissionDenied
     default:
       return nil
     }

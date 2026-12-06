@@ -60,7 +60,9 @@ struct BookActionsSection: View {
         }
         .adaptiveButtonStyle(.bordered)
 
-        if let downloadStatus, current.capabilities.canDownloadOffline {
+        if let downloadStatus,
+          current.capabilities.canDownloadOffline || downloadStatus != .notDownloaded
+        {
           Button {
             Task {
               await OfflineManager.shared.toggleDownload(

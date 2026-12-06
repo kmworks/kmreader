@@ -201,6 +201,24 @@ actor OfflineManager {
 
   // MARK: - Public API
 
+  private nonisolated func canStartDownload(
+    instanceId: String, kind: DownloadContentKind? = nil
+  ) -> Bool {
+    guard instanceId != LocalInstance.instanceId, !AppConfig.current.isLocal else { return false }
+    let capabilities = AppConfig.capabilities
+    if let kind {
+      return capabilities.canDownload(kind)
+    }
+    return capabilities.canReadOnline
+  }
+
+  private nonisolated func permissionError(for kind: DownloadContentKind? = nil) -> AppErrorType {
+    if kind == .pages {
+      return .pageStreamingPermissionRequired
+    }
+    return .downloadPermissionRequired
+  }
+
   /// Get the download status of a book from the local database.
   func getDownloadStatus(bookId: String) async -> DownloadStatus {
     await getDownloadStatus(bookId: bookId, instanceId: AppConfig.current.instanceId)
@@ -316,6 +334,12 @@ actor OfflineManager {
         instanceId: instanceId, bookId: info.bookId,
         message: String(localized: "notification.book.downloadCancelled"))
     case .notDownloaded, .failed:
+      guard canStartDownload(instanceId: instanceId, kind: info.kind) else {
+        await MainActor.run {
+          ErrorManager.shared.alert(error: permissionError(for: info.kind))
+        }
+        return
+      }
       await cancelPendingDeletion(forBookId: info.bookId)
       await ensureSeriesRow(instanceId: instanceId, bookId: info.bookId)
       guard
@@ -348,7 +372,12 @@ actor OfflineManager {
   }
 
   func retryDownload(instanceId: String, bookId: String) async {
-    guard instanceId != LocalInstance.instanceId else { return }
+    guard canStartDownload(instanceId: instanceId) else {
+      await MainActor.run {
+        ErrorManager.shared.alert(error: permissionError())
+      }
+      return
+    }
     await cancelPendingDeletion(forBookId: bookId)
     await ensureSeriesRow(instanceId: instanceId, bookId: bookId)
     guard
@@ -378,6 +407,9 @@ actor OfflineManager {
       return
     }
     guard !AppConfig.isOffline else { throw AppErrorType.networkUnavailable }
+    guard canStartDownload(instanceId: instanceId, kind: info.kind) else {
+      throw permissionError(for: info.kind)
+    }
 
     let key = readingWaiterKey(instanceId: instanceId, bookId: info.bookId)
     let waiterID = UUID()
@@ -479,6 +511,12 @@ actor OfflineManager {
       resumeReadingWaiters(
         instanceId: instanceId, bookId: info.bookId,
         status: .failed(error: APIError.noServer.localizedDescription))
+      return
+    }
+    guard canStartDownload(instanceId: instanceId, kind: info.kind) else {
+      resumeReadingWaiters(
+        instanceId: instanceId, bookId: info.bookId,
+        status: .failed(error: permissionError(for: info.kind).localizedDescription))
       return
     }
     guard let status = await readDownloadStatus(bookId: info.bookId, instanceId: instanceId) else { return }
@@ -996,6 +1034,7 @@ actor OfflineManager {
   }
 
   func retryFailedDownloads(instanceId: String) async {
+    guard canStartDownload(instanceId: instanceId) else { return }
     let failedBookIds =
       ((try? await DatabaseOperator.database().fetchOfflineTaskItems(instanceId: instanceId)) ?? [])
       .filter { $0.isFailed }
@@ -1073,6 +1112,10 @@ actor OfflineManager {
       return
     }
 
+    // Keep queued books pending rather than failing the whole queue when the
+    // account has neither download nor streaming permission.
+    guard canStartDownload(instanceId: instanceId) else { return }
+
     if await startNextReadingDownload(instanceId: instanceId) {
       return
     }
@@ -1148,6 +1191,12 @@ actor OfflineManager {
       switch status {
       case .pending:
         removeReadingDownloadRequest(bookId: bookId)
+        guard canStartDownload(instanceId: request.instanceId, kind: request.info.kind) else {
+          resumeReadingWaiters(
+            instanceId: request.instanceId, bookId: bookId,
+            status: .failed(error: permissionError(for: request.info.kind).localizedDescription))
+          continue
+        }
         await startDownload(instanceId: request.instanceId, info: request.info)
         return true
       case .downloaded, .notDownloaded, .failed:
@@ -1218,6 +1267,17 @@ actor OfflineManager {
 
   private func startDownload(instanceId: String, info: DownloadInfo) async {
     guard activeTasks[info.bookId] == nil else { return }
+    guard canStartDownload(instanceId: instanceId, kind: info.kind) else {
+      logger.warning("⛔️ Download blocked by account permissions: \(info.bookId)")
+      await persistDownloadStatus(
+        bookId: info.bookId,
+        instanceId: instanceId,
+        status: .failed(error: permissionError(for: info.kind).localizedDescription)
+      )
+      await postDownloadProjectionDidChange(bookId: info.bookId, instanceId: instanceId)
+      await refreshQueueStatus(instanceId: instanceId)
+      return
+    }
 
     await ensureSeriesRow(instanceId: instanceId, bookId: info.bookId)
 

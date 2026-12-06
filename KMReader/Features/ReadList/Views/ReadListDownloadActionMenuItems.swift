@@ -11,8 +11,17 @@ struct ReadListDownloadActionMenuItems: View {
   let status: SeriesDownloadStatus
   let actions: ReadListOfflineActions
 
+  @AppStorage("currentAccount") private var current: Current = .init()
+
+  private var availableActions: [SeriesDownloadAction] {
+    let canDownload = current.capabilities.canDownloadOffline
+    return SeriesDownloadAction.availableReadListActions(for: status).filter {
+      canDownload || !$0.requiresDownloadPermission
+    }
+  }
+
   var body: some View {
-    ForEach(SeriesDownloadAction.availableReadListActions(for: status)) { action in
+    ForEach(availableActions) { action in
       actionMenuItem(action: action)
     }
   }

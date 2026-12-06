@@ -575,7 +575,7 @@ extension SeriesDetailView {
         continueReading()
       }
     }
-    if let item, current.capabilities.canDownloadOffline {
+    if let item, current.capabilities.canDownloadOffline || item.downloadStatus != .notDownloaded {
       SeriesDownloadActionsSection(
         seriesId: item.seriesId,
         status: item.downloadStatus,
