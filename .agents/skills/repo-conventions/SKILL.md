@@ -72,7 +72,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Chapter identity uses canonical `EpubResourceScheme` URLs, never raw file URLs or basename suffixes; split spine items without their own TOC entry inherit the nearest preceding chapter title.
 - `positionBackStack` is the single back stack: seeks, TOC picks, bookmark picks, and link jumps push the committed origin; ordinary page turns and same-page releases never push, and popping never re-pushes.
 - All WebView and CoreText link taps funnel through `navigateToURL`; footnote detection probes the link *target* (`EpubFootnoteExtractor`) so cross-references and TOC anchors still jump.
-- Footnote previews are native (never page-JS), dismiss on Escape before closing the reader, and dismiss on any committed landing. A target inside a note collection previews only its own item, not the whole collection; failed image inlining marks the preview truncated while keeping Open Full Note reachable. New navigation, a committed position change, dismissal, or a newer fragment tap cancels an in-flight probe; duplicate same-position landings do not.
+- Footnote previews are native (never page-JS), dismiss on Escape before closing the reader, and dismiss on any committed landing. A target inside a note collection previews only its own item, not the whole collection; failed image inlining marks the preview truncated while keeping Open Full Note reachable.
+- New navigation, a committed position change, dismissal, or a newer fragment tap cancels an in-flight footnote probe; duplicate same-position landings do not.
 - Theme changes restore publisher inline styles before applying overrides, and each injection replaces its own event listeners.
 - Real single-page content and reused CoreText layouts still report measured landings even when the page index is unchanged. Cross-chapter fragment navigation applies both when pagination becomes ready and when an already-paginated host becomes current; link commands stay in the view model until their landing commits, and missing link anchors fall back to chapter start.
 - EPUB end-page continuation resolves through `ReaderContentService.resolveAdjacentBooks` with the same skip-read rules as other readers, discarding stale or cancelled results.
@@ -205,7 +206,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - `SQLiteErrorLog.install()` is the first statement of `MainApp.init` (SQLite accepts the hook only before any connection opens).
 - Adding a persisted field requires updating the record's `CodingKeys` plus a migration with a safe default; verify both upgrade and fresh-install paths.
 - Partial `BookMetadata` copies use `BookMetadata.updating(...)` instead of repeating full initializers.
-- EPUB bookmarks are local user state accessed only through `DatabaseOperator+EpubBookmarks`, storing a page-centre chapter fraction matched against the last accepted measured layout snapshot; initial loading, pending-navigation, and error pages cannot toggle bookmarks, incognito sessions skip them (the bookmark sheet stays available when empty outside incognito), async loads validate book and instance, and `clearInstanceData` purges them.
+- EPUB bookmarks are local user state accessed only through `DatabaseOperator+EpubBookmarks`, storing a page-centre chapter fraction matched against the last accepted measured layout snapshot.
+- Initial loading, pending-navigation, and error pages cannot toggle bookmarks; incognito sessions skip them (the bookmark sheet stays available when empty outside incognito); async loads validate book and instance; and `clearInstanceData` purges them.
 
 ### Manga Translation Persistence & Inference
 
@@ -308,7 +310,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 ### Tabs, Navigation & Scope Menus
 
 - iPhone has four content tabs plus system Search (Dashboard, Library, Lists, Offline) — no Server tab — with Settings pushed from the iPhone-only Dashboard gear.
-- iPadOS 18+ uses `PadTabView` (`sidebarAdaptable`, no search tab — search lives on the Dashboard via `.searchable` submitted at the same modifier level, and no `.id(nav)` root recreation); iPad users on iOS 18+ can opt into the classic split shell via `useClassicPadNavigation`; macOS and iOS 17 iPad use `MainSplitView` + `SidebarView`, and iOS 17 iPhone uses `OldTabView`; tvOS keeps its own tabs including Settings.
+- iPadOS 18+ uses `PadTabView` (`sidebarAdaptable`, no search tab — search lives on the Dashboard via `.searchable` submitted at the same modifier level, and no `.id(nav)` root recreation); iPad users on iOS 18+ can opt into the classic split shell via `useClassicPadNavigation`.
+- macOS and iOS 17 iPad use `MainSplitView` + `SidebarView`, iOS 17 iPhone uses `OldTabView`, and tvOS keeps its own tabs including Settings.
 - Browsing a single library is navigation on every platform; the Pinned aggregate leads in the sidebar, tab section, and scope menu, and removing the last pin redirects it to All. iPhone pushed single-library pages carry no scope menu.
 - In Local Mode, hide the Offline tab/link on every shell but keep the Server tab/link on iPad/macOS as the route back to Komga servers. Library admin actions live in Settings → Libraries, not on tab/sidebar rows.
 - Split-view sidebars use a single Lists row, never per-item expandable sections.
