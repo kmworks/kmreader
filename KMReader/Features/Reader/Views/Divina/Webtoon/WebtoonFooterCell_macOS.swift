@@ -318,7 +318,7 @@
       // instead of leaving a permanent empty band under the next book.
       let downloadsAhead =
         nextBook.map {
-          AppConfig.capabilities.shouldPreloadNextBookOffline(
+          AppConfig.capabilities.shouldDownloadBeforeReading(
             preferOfflineFirst: AppConfig.offlineFirstReading, kind: $0.downloadInfo.kind)
         } ?? false
       nextDownloadStack.isHidden = !downloadsAhead

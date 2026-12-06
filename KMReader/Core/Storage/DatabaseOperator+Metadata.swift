@@ -143,7 +143,8 @@ extension DatabaseOperator {
   }
 
   func retryFailedBooks(instanceId: String) {
-    guard instanceId != LocalInstance.instanceId, AppConfig.capabilities.canReadOnline else {
+    let capabilities = AppConfig.capabilities
+    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
       return
     }
     try? write { db in
@@ -152,6 +153,7 @@ extension DatabaseOperator {
         .filter(KomgaBook.Columns.instanceId == instanceId && KomgaBook.Columns.downloadStatusRaw == "failed")
         .fetchAll(db)
       for index in books.indices {
+        guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
         books[index].downloadStatusRaw = "pending"
         books[index].downloadError = nil
         books[index].downloadAt = Date.now

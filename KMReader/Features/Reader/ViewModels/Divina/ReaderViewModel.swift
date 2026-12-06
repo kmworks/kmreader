@@ -129,11 +129,12 @@ class ReaderViewModel {
     ) -> Bool {
       switch self {
       case .nextPreload:
-        return capabilities.shouldPreloadNextBookOffline(
-          preferOfflineFirst: preferOfflineFirst, kind: book.downloadInfo.kind)
-      case .previousPreload:
         return capabilities.shouldDownloadBeforeReading(
           preferOfflineFirst: preferOfflineFirst, kind: book.downloadInfo.kind)
+      case .previousPreload:
+        // Never download the previous book in the background; read it from
+        // local storage when downloaded, or stream it when permitted.
+        return false
       }
     }
   }
