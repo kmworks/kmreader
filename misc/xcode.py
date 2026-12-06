@@ -955,6 +955,37 @@ class BuildRunner:
             print(f"{Color.RED}Build failed: {e}{Color.NC}")
             return False
 
+    def get_app_path(self, platform: str) -> Optional[str]:
+        """Resolve the built .app path via -showBuildSettings (no hardcoded DerivedData)."""
+        normalized = platform.lower()
+        if normalized in ("ios", "tvos"):
+            destination = self._generic_simulator_destination(normalized)
+        elif normalized == "macos":
+            destination = "platform=macOS"
+        else:
+            return None
+        cmd = [
+            "xcodebuild",
+            "-project",
+            self.project,
+            "-scheme",
+            self.scheme,
+            "-destination",
+            destination,
+            "-showBuildSettings",
+        ]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            for line in result.stdout.splitlines():
+                if "BUILT_PRODUCTS_DIR" in line and "=" in line:
+                    products_dir = line.split("=", 1)[1].strip()
+                    app_path = os.path.join(products_dir, f"{self.scheme}.app")
+                    if os.path.exists(app_path):
+                        return app_path
+        except subprocess.CalledProcessError:
+            return None
+        return None
+
     def run(
         self,
         platform: str,
@@ -1227,6 +1258,14 @@ def main():
         "--ci", action="store_true", help="CI mode (no code signing)"
     )
 
+    # App path command
+    app_path_parser = subparsers.add_parser(
+        "app-path", help="Print the built .app path for a platform"
+    )
+    app_path_parser.add_argument(
+        "platform", choices=["ios", "macos", "tvos"], help="Target platform"
+    )
+
     # Archive command
     archive_parser = subparsers.add_parser("archive", help="Archive for a platform")
     archive_parser.add_argument(
@@ -1349,6 +1388,14 @@ def main():
     if args.command == "build":
         success = runner.build(args.platform, args.ci)
         return 0 if success else 1
+
+    elif args.command == "app-path":
+        app_path = runner.get_app_path(args.platform)
+        if not app_path:
+            print(f"{Color.RED}Could not find built app{Color.NC}", file=sys.stderr)
+            return 1
+        print(app_path)
+        return 0
 
     elif args.command == "archive":
         success = runner.archive(

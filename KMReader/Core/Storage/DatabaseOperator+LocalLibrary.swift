@@ -74,13 +74,6 @@ extension DatabaseOperator {
     }
   }
 
-  func fetchBooksForLocalSeries(instanceId: String, seriesId: String) async throws -> [Book] {
-    let rows = try read { db in
-      try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
-    }
-    return rows.map { $0.toBook() }
-  }
-
   /// Sets every book in a local series read or unread inside one transaction.
   func setLocalSeriesReadStatus(
     instanceId: String,
@@ -94,13 +87,13 @@ extension DatabaseOperator {
           progressCompleted: book.progressCompleted, progressPage: book.progressPage)
         let newStatus: Int
         if completed {
-          guard oldStatus != 1 else { continue }
+          guard oldStatus != 2 else { continue }
           let page = max(1, book.mediaPagesCount)
           book.updateReadProgress(
             ReadProgress(
               page: page, completed: true, readDate: Date(),
               created: book.readProgress?.created ?? Date(), lastModified: Date()))
-          newStatus = 1
+          newStatus = 2
         } else {
           guard oldStatus != 0 || book.epubProgressionRaw != nil else { continue }
           book.updateReadProgress(nil)
@@ -468,24 +461,23 @@ extension DatabaseOperator {
     }
   }
 
-  func updateLocalBookFileMtime(
-    instanceId: String,
-    bookId: String,
-    fileSize: Int64,
-    fileMtime: Date?,
-    fileInode: Int64? = nil
+  func updateLocalBookFileMtimes(
+    _ updates: [(bookId: String, fileSize: Int64, fileMtime: Date?, fileInode: Int64?)]
   ) async {
+    guard !updates.isEmpty else { return }
     try? write { db in
-      guard
-        var file = try LocalBookFile.fetchOne(
-          db, key: ["instance_id": instanceId, "book_id": bookId])
-      else { return }
-      file.fileSize = fileSize
-      file.fileMtime = fileMtime
-      if let fileInode {
-        file.fileInode = fileInode
+      for update in updates {
+        guard
+          var file = try LocalBookFile.fetchOne(
+            db, key: ["instance_id": LocalInstance.instanceId, "book_id": update.bookId])
+        else { continue }
+        file.fileSize = update.fileSize
+        file.fileMtime = update.fileMtime
+        if let fileInode = update.fileInode {
+          file.fileInode = fileInode
+        }
+        try file.save(db)
       }
-      try file.save(db)
     }
   }
 
@@ -654,53 +646,51 @@ extension DatabaseOperator {
     }
   }
 
-  /// Repoints a local book at a renamed or moved file while preserving its
-  /// book id, reading progress, bookmarks, and derived artifacts.
-  func updateLocalBookLocation(
-    instanceId: String,
-    bookId: String,
-    newRelativePath: String,
-    newSeriesId: String? = nil,
-    newSeriesName: String? = nil,
-    metadataSeriesTitle: String? = nil,
-    number: Double? = nil,
-    fileMtime: Date?
-  ) throws {
-    try write { db in
-      try updateLocalBookLocation(
-        db: db,
-        instanceId: instanceId,
-        bookId: bookId,
-        newRelativePath: newRelativePath,
-        newSeriesId: newSeriesId,
-        newSeriesName: newSeriesName,
-        metadataSeriesTitle: metadataSeriesTitle,
-        number: number,
-        fileMtime: fileMtime,
-        fileInode: nil
-      )
-    }
-  }
-
   /// Applies a batch of moves/renames atomically. Unmatched displaced books
-  /// (whose former paths were taken over by another book) are deleted first,
-  /// then every relocated row is parked at a unique sentinel path so swaps and
-  /// overwrite-moves never violate UNIQUE(instance_id, relative_path).
+  /// (whose former paths were taken over by another book) are deleted when
+  /// `allowSeriesPruning` is true, or parked at `\u{1}displaced/<bookId>` when
+  /// a scan had read failures so a later clean scan can re-match or prune them.
+  /// Every affected row is parked at a unique `\u{1}relink/<bookId>` sentinel
+  /// before final paths are written so swaps and overwrite-moves never violate
+  /// UNIQUE(instance_id, relative_path), and empty series are only removed
+  /// after the whole batch has settled.
   func applyLocalBookRelocations(
     _ moves: [LocalBookRelocation],
     deletingBookIds: [String],
+    parkingBookIds: [String] = [],
+    allowSeriesPruning: Bool = true,
     instanceId: String
   ) throws {
-    guard !moves.isEmpty || !deletingBookIds.isEmpty else { return }
+    guard !moves.isEmpty || !deletingBookIds.isEmpty || !parkingBookIds.isEmpty else { return }
     try write { db in
+      var affectedOldSeriesIds = Set<String>()
       for bookId in deletingBookIds {
-        _ = try deleteLocalBook(db: db, instanceId: instanceId, bookId: bookId)
+        if let book = try KomgaBook.fetchOne(
+          db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+        {
+          affectedOldSeriesIds.insert(book.seriesId)
+        }
+        _ = try deleteLocalBook(
+          db: db, instanceId: instanceId, bookId: bookId, pruneEmptySeries: false)
+      }
+      for bookId in parkingBookIds {
+        guard
+          var file = try LocalBookFile.fetchOne(
+            db, key: ["instance_id": instanceId, "book_id": bookId])
+        else { continue }
+        file.relativePath = "\u{1}displaced/\(bookId)"
+        try file.save(db)
       }
       for move in moves {
         guard
           var file = try LocalBookFile.fetchOne(
             db, key: ["instance_id": instanceId, "book_id": move.bookId])
         else { continue }
+        if let book = try KomgaBook.fetchOne(
+          db, key: CompositeID.generate(instanceId: instanceId, id: move.bookId))
+        {
+          affectedOldSeriesIds.insert(book.seriesId)
+        }
         file.relativePath = "\u{1}relink/\(move.bookId)"
         try file.save(db)
       }
@@ -715,8 +705,24 @@ extension DatabaseOperator {
           metadataSeriesTitle: move.metadataSeriesTitle,
           number: move.number,
           fileMtime: move.fileMtime,
-          fileInode: move.fileInode
+          fileInode: move.fileInode,
+          pruneEmptySeries: false
         )
+      }
+      for seriesId in affectedOldSeriesIds {
+        if allowSeriesPruning,
+          try KomgaBook
+            .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
+            .fetchCount(db) == 0
+        {
+          try KomgaSeries.deleteOne(
+            db, key: CompositeID.generate(instanceId: instanceId, id: seriesId))
+          try LocalSeriesSource
+            .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
+            .deleteAll(db)
+        } else {
+          try refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: seriesId)
+        }
       }
     }
   }
@@ -731,15 +737,19 @@ extension DatabaseOperator {
     metadataSeriesTitle: String?,
     number: Double?,
     fileMtime: Date?,
-    fileInode: Int64?
+    fileInode: Int64?,
+    pruneEmptySeries: Bool = true
   ) throws {
     guard
       var file = try LocalBookFile.fetchOne(
         db, key: ["instance_id": instanceId, "book_id": bookId])
     else { return }
-    let existingBook = try KomgaBook.fetchOne(
-      db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
-    guard let existingBook else { return }
+    guard
+      let existingBook = try KomgaBook.fetchOne(
+        db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+    else {
+      throw AppErrorType.missingRequiredData(message: "Local book record is missing.")
+    }
     guard
       try KomgaLibrary
         .filter(Column("instance_id") == instanceId && Column("library_id") == existingBook.libraryId)
@@ -857,9 +867,10 @@ extension DatabaseOperator {
     }
 
     if oldSeriesId != targetSeriesId {
-      if try KomgaBook
-        .filter(Column("instance_id") == instanceId && Column("series_id") == oldSeriesId)
-        .fetchCount(db) == 0
+      if pruneEmptySeries,
+        try KomgaBook
+          .filter(Column("instance_id") == instanceId && Column("series_id") == oldSeriesId)
+          .fetchCount(db) == 0
       {
         try KomgaSeries.deleteOne(
           db, key: CompositeID.generate(instanceId: instanceId, id: oldSeriesId))
@@ -1000,7 +1011,8 @@ extension DatabaseOperator {
     db: Database,
     instanceId: String,
     bookId: String,
-    expectedRelativePath: String? = nil
+    expectedRelativePath: String? = nil,
+    pruneEmptySeries: Bool = true
   ) throws -> LocalBookFile? {
     guard
       let file = try LocalBookFile.fetchOne(
@@ -1031,7 +1043,7 @@ extension DatabaseOperator {
         try KomgaBook
         .filter(Column("instance_id") == instanceId && Column("series_id") == book.seriesId)
         .fetchCount(db)
-      if remaining == 0 {
+      if pruneEmptySeries, remaining == 0 {
         let seriesCompositeId = CompositeID.generate(
           instanceId: instanceId, id: book.seriesId)
         try KomgaSeries.deleteOne(db, key: seriesCompositeId)

@@ -14,7 +14,7 @@ Build and install still go through the Makefile and `simctl` (never invoke `xcod
 ```bash
 make build-ios
 UDID=$(python3 -c 'import json; print(json.load(open("devices.json"))["ios_simulator"])')
-APP="$HOME/Library/Developer/Xcode/DerivedData/KMReader-gvonzsqeozwnazaxkpvviymrgizc/Build/Products/Debug-iphonesimulator/KMReader.app"
+APP=$(python3 misc/xcode.py app-path ios)   # resolves BUILT_PRODUCTS_DIR dynamically
 xcrun simctl boot "$UDID" 2>/dev/null || true
 xcrun simctl install "$UDID" "$APP"
 xcrun simctl launch "$UDID" com.everpcpc.Komga

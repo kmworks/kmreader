@@ -423,8 +423,10 @@ actor OfflineManager {
         resumeReadingWaiters(
           instanceId: instanceId, bookId: info.bookId,
           status: .failed(
-            error: AppErrorType.missingRequiredData(message: "Book record is unavailable.")
-              .localizedDescription))
+            error: AppErrorType.missingRequiredData(
+              message: String(localized: "Book record is unavailable.")
+            )
+            .localizedDescription))
       }
       return
     }

@@ -196,6 +196,8 @@ nonisolated enum LocalDatabase {
         table.column("file_size", .integer).notNull()
         table.column("file_mtime", .datetime)
         table.column("partial_hash", .text)
+        table.column("full_hash", .text)
+        table.column("file_inode", .integer)
         table.column("series_override", .text)
         table.primaryKey(["instance_id", "book_id"])
       }
@@ -209,12 +211,6 @@ nonisolated enum LocalDatabase {
         on: "local_book_files",
         columns: ["instance_id", "partial_hash"]
       )
-    }
-
-    migrator.registerMigration("00018_add_local_book_full_hash") { db in
-      try db.alter(table: "local_book_files") { table in
-        table.add(column: "full_hash", .text)
-      }
       try db.create(
         index: "idx_local_book_files_full_hash",
         on: "local_book_files",
@@ -226,9 +222,7 @@ nonisolated enum LocalDatabase {
         columns: ["instance_id", "relative_path"],
         unique: true
       )
-    }
 
-    migrator.registerMigration("00019_add_local_series_sources") { db in
       try db.create(table: "local_series_sources") { table in
         table.column("instance_id", .text).notNull()
         table.column("series_id", .text).notNull()
@@ -243,12 +237,6 @@ nonisolated enum LocalDatabase {
         columns: ["instance_id", "library_id", "relative_path"],
         unique: true
       )
-    }
-
-    migrator.registerMigration("00020_add_local_book_inode") { db in
-      try db.alter(table: "local_book_files") { table in
-        table.add(column: "file_inode", .integer)
-      }
     }
 
     try migrator.migrate(writer)

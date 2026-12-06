@@ -16,13 +16,20 @@ actor BookContentStore {
     let path: String
     let fileSize: Int64
     let modificationTime: TimeInterval
+    let inode: Int64
+  }
+
+  private struct WebPubPreparation {
+    let id: UUID
+    let task: Task<Bool, Error>
+    var waiters: Int
+    var cancelledWaiters: Int
   }
 
   private let logger = AppLogger(.offline)
   private var pageImageCachesByInstanceId: [String: ImageCache] = [:]
   private var archivePathIndexesByCacheKey: [ArchivePathIndexCacheKey: [String: String]] = [:]
-  private var webPubPreparationTasks: [String: Task<Bool, Error>] = [:]
-  private var webPubPreparationWaiters: [String: Int] = [:]
+  private var webPubPreparations: [String: WebPubPreparation] = [:]
   private static let archivePathIndexCacheLimit = 8
 
   private init() {}
@@ -351,36 +358,52 @@ actor BookContentStore {
   func prepareWebPubIfNeeded(instanceId: String, info: DownloadInfo) async throws -> Bool {
     guard case .epubWebPub = info.kind else { return false }
     let key = "\(instanceId)_\(info.bookId)"
+    let id: UUID
     let task: Task<Bool, Error>
-    if let inFlight = webPubPreparationTasks[key] {
-      task = inFlight
+    if var entry = webPubPreparations[key] {
+      id = entry.id
+      task = entry.task
+      entry.waiters += 1
+      webPubPreparations[key] = entry
     } else {
+      let newId = UUID()
       let newTask = Task {
         try await self.performWebPubPreparation(instanceId: instanceId, info: info)
       }
-      webPubPreparationTasks[key] = newTask
+      id = newId
       task = newTask
+      webPubPreparations[key] = WebPubPreparation(
+        id: newId, task: newTask, waiters: 1, cancelledWaiters: 0)
     }
-    webPubPreparationWaiters[key, default: 0] += 1
     defer {
-      let remaining = (webPubPreparationWaiters[key] ?? 1) - 1
-      if remaining <= 0 {
-        webPubPreparationWaiters.removeValue(forKey: key)
-        webPubPreparationTasks[key] = nil
-      } else {
-        webPubPreparationWaiters[key] = remaining
-      }
+      finishWebPubPreparationWaiter(key: key, id: id)
     }
     return try await withTaskCancellationHandler {
       try await task.value
     } onCancel: {
-      Task { await self.cancelWebPubPreparationWaiter(key: key) }
+      Task { await self.cancelWebPubPreparationWaiter(key: key, id: id) }
     }
   }
 
-  private func cancelWebPubPreparationWaiter(key: String) {
-    guard let count = webPubPreparationWaiters[key], count <= 1 else { return }
-    webPubPreparationTasks[key]?.cancel()
+  private func finishWebPubPreparationWaiter(key: String, id: UUID) {
+    guard var entry = webPubPreparations[key], entry.id == id else { return }
+    entry.waiters -= 1
+    if entry.waiters <= 0 {
+      webPubPreparations.removeValue(forKey: key)
+    } else {
+      webPubPreparations[key] = entry
+    }
+  }
+
+  private func cancelWebPubPreparationWaiter(key: String, id: UUID) {
+    guard var entry = webPubPreparations[key], entry.id == id else { return }
+    entry.cancelledWaiters += 1
+    if entry.cancelledWaiters >= entry.waiters {
+      webPubPreparations.removeValue(forKey: key)
+      entry.task.cancel()
+    } else {
+      webPubPreparations[key] = entry
+    }
   }
 
   private func performWebPubPreparation(instanceId: String, info: DownloadInfo) async throws -> Bool {
@@ -742,7 +765,8 @@ actor BookContentStore {
     return ArchivePathIndexCacheKey(
       path: fileURL.standardizedFileURL.path,
       fileSize: Int64(values?.fileSize ?? -1),
-      modificationTime: values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? -1
+      modificationTime: values?.contentModificationDate?.timeIntervalSinceReferenceDate ?? -1,
+      inode: BookStorageLayout.fileInode(for: fileURL) ?? -1
     )
   }
 }

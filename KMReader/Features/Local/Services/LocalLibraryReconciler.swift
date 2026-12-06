@@ -434,27 +434,32 @@ actor LocalLibraryReconciler {
     // Pass 1a: hash every mapped file whose size, mtime, or inode changed.
     // Same-volume `mv` preserves mtime and can keep size identical, so an
     // inode change is the only cheap signal for swaps and overwrite-moves.
+    // Metadata-only updates (including first-scan inode adoption and NAS
+    // remounts where size and mtime still match) are flushed in one write.
+    var inodeToBookId: [Int64: String] = [:]
+    for file in existingFiles {
+      if let inode = file.fileInode { inodeToBookId[inode] = file.bookId }
+    }
+    var pendingMtimeUpdates: [(bookId: String, fileSize: Int64, fileMtime: Date?, fileInode: Int64?)] = []
     var modifiedCandidates: [(existing: LocalBookFile, scanned: ScannedLocalFile, fullHash: String)] = []
     for existing in existingFiles {
       guard let scanned = scannedByPath[existing.relativePath] else { continue }
       let sizeOrMtimeChanged =
         existing.fileSize != scanned.fileSize
         || !LocalBookImportWorker.mtimesMatch(existing.fileMtime, scanned.fileMtime)
-      if existing.fileInode == nil, let inode = scanned.fileInode, !sizeOrMtimeChanged {
-        // Pre-00020 rows adopt their current inode without a full-library re-hash.
-        await database.updateLocalBookFileMtime(
-          instanceId: instanceId,
-          bookId: existing.bookId,
-          fileSize: scanned.fileSize,
-          fileMtime: scanned.fileMtime,
-          fileInode: inode
-        )
-        continue
+      if !sizeOrMtimeChanged, let scannedInode = scanned.fileInode {
+        if existing.fileInode == nil || inodeToBookId[scannedInode] == nil {
+          if existing.fileInode != scannedInode || existing.fileSize != scanned.fileSize {
+            pendingMtimeUpdates.append(
+              (existing.bookId, scanned.fileSize, scanned.fileMtime, scannedInode))
+          }
+          continue
+        }
       }
-      let inodeChanged =
-        scanned.fileInode != nil && existing.fileInode != nil
-        && scanned.fileInode != existing.fileInode
-      guard sizeOrMtimeChanged || inodeChanged else { continue }
+      guard
+        sizeOrMtimeChanged
+          || scanned.fileInode != nil && existing.fileInode != nil && scanned.fileInode != existing.fileInode
+      else { continue }
       guard !unparseableFingerprints.contains(scanned.fingerprint) else { continue }
 
       do {
@@ -464,13 +469,8 @@ actor LocalLibraryReconciler {
           modifiedCandidates.append((existing, scanned, hashes.full))
         } else {
           // Only mtime/inode changed; record it without re-extracting or clearing caches.
-          await database.updateLocalBookFileMtime(
-            instanceId: instanceId,
-            bookId: existing.bookId,
-            fileSize: scanned.fileSize,
-            fileMtime: scanned.fileMtime,
-            fileInode: scanned.fileInode
-          )
+          pendingMtimeUpdates.append(
+            (existing.bookId, scanned.fileSize, scanned.fileMtime, scanned.fileInode))
         }
       } catch {
         hadReadFailure = true
@@ -478,6 +478,7 @@ actor LocalLibraryReconciler {
           "❌ Failed to read modified local book \(scanned.relativePath): \(error.diagnosticDescription)")
       }
     }
+    await database.updateLocalBookFileMtimes(pendingMtimeUpdates)
 
     // Pass 1b: classify content moves before any in-place refresh. A changed
     // path whose new bytes match a missing mapping (sequential rename) or
@@ -492,14 +493,33 @@ actor LocalLibraryReconciler {
     var displacedBookIds = Set<String>()
     for candidate in modifiedCandidates {
       let matchesMissing = missingMappings.contains { $0.fullHash == candidate.fullHash }
-      let matchesChangedSibling =
-        oldHashToBookId[candidate.fullHash].map {
-          $0 != candidate.existing.bookId && changedExistingIds.contains($0)
-        } ?? false
-      if matchesMissing || matchesChangedSibling {
+      let siblingMatch: LocalBookFile? = {
+        guard let siblingId = oldHashToBookId[candidate.fullHash],
+          siblingId != candidate.existing.bookId,
+          changedExistingIds.contains(siblingId)
+        else { return nil }
+        return existingFiles.first { $0.bookId == siblingId }
+      }()
+      if matchesMissing || siblingMatch != nil {
         moveCandidatePaths.insert(candidate.scanned.relativePath)
-        filesToMatch.append(candidate.scanned)
+        if !filesToMatch.contains(where: { $0.relativePath == candidate.scanned.relativePath }) {
+          filesToMatch.append(candidate.scanned)
+        }
         displacedBookIds.insert(candidate.existing.bookId)
+        if let siblingMatch {
+          // The sibling's former path is vacated by this move, so its new
+          // bytes must go through Pass 2 rather than an in-place refresh or
+          // an early adoption that would collide on UNIQUE(instance_id, path).
+          moveCandidatePaths.insert(siblingMatch.relativePath)
+          if let siblingScanned = scannedByPath[siblingMatch.relativePath],
+            !filesToMatch.contains(where: { $0.relativePath == siblingScanned.relativePath })
+          {
+            filesToMatch.append(siblingScanned)
+          }
+          if !missingMappings.contains(where: { $0.bookId == siblingMatch.bookId }) {
+            missingMappings.append(siblingMatch)
+          }
+        }
         if !missingMappings.contains(where: { $0.bookId == candidate.existing.bookId }) {
           missingMappings.append(candidate.existing)
         }
@@ -541,8 +561,18 @@ actor LocalLibraryReconciler {
     }
 
     // Pass 2: unmapped and displaced files — collect moves/renames by hash,
-    // skip duplicates within the same library, or adopt as new books.
+    // skip duplicates within the same library, or stage new adoptions.
+    // Adoptions are written only after applyLocalBookRelocations vacates
+    // displaced rows, so a new file at a vacated path cannot hit UNIQUE.
     var pendingRelocations: [LocalBookRelocation] = []
+    var adoptedHashes = Set<String>()
+    var pendingAdoptions:
+      [(
+        scanned: ScannedLocalFile,
+        hashes: (partial: String, full: String),
+        metadata: ExtractedLocalBookMetadata,
+        seriesId: String?
+      )] = []
     for scanned in filesToMatch {
       let fingerprint = scanned.fingerprint
       guard !attemptedFingerprints.contains(fingerprint),
@@ -621,11 +651,12 @@ actor LocalLibraryReconciler {
           continue
         }
 
-        if await database.fetchLocalBookFileByFullHash(
+        let existingDuplicate = await database.fetchLocalBookFileByFullHash(
           instanceId: instanceId,
           libraryId: libraryId,
           fullHash: hashes.full
-        ) != nil {
+        )
+        if adoptedHashes.contains(hashes.full) || existingDuplicate != nil {
           attemptedFingerprints.insert(fingerprint)
           continue
         }
@@ -648,29 +679,9 @@ actor LocalLibraryReconciler {
         } else {
           resolvedSeries = nil
         }
-        let bookId =
-          libraryId == LocalInstance.defaultLibraryId
-          ? (UUID(uuidString: stem)?.uuidString ?? UUID().uuidString)
-          : UUID().uuidString
-        let book = try await LocalCatalogWriter.upsertBook(
-          bookId: bookId,
-          libraryId: libraryId,
-          seriesId: resolvedSeries,
-          seriesName: scanned.seriesFolder,
-          number: LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent),
-          fileName: scanned.url.lastPathComponent,
-          fileSize: scanned.fileSize,
-          fileMtime: scanned.fileMtime,
-          relativePath: scanned.relativePath,
-          partialHash: hashes.partial,
-          fullHash: hashes.full,
-          metadata: metadata,
-          metadataSeriesTitle: scanned.seriesFolder == nil ? metadata.seriesGroupingTitle : nil,
-          fileInode: scanned.fileInode
-        )
+        adoptedHashes.insert(hashes.full)
         attemptedFingerprints.insert(fingerprint)
-        changedBookIds.append(book.id)
-        logger.info("📚 Adopted local book: \(scanned.relativePath)")
+        pendingAdoptions.append((scanned, hashes, metadata, resolvedSeries))
       } catch {
         hadReadFailure = true
         logger.error(
@@ -688,7 +699,9 @@ actor LocalLibraryReconciler {
     do {
       try await database.applyLocalBookRelocations(
         pendingRelocations,
-        deletingBookIds: unmatchedDisplacedIds,
+        deletingBookIds: hadReadFailure ? [] : unmatchedDisplacedIds,
+        parkingBookIds: hadReadFailure ? unmatchedDisplacedIds : [],
+        allowSeriesPruning: !hadReadFailure,
         instanceId: instanceId
       )
       for relocation in pendingRelocations {
@@ -700,11 +713,41 @@ actor LocalLibraryReconciler {
           "♻️ Re-linked moved local book \(relocation.bookId) → \(relocation.newRelativePath)")
       }
       for bookId in unmatchedDisplacedIds {
-        try? FileManager.default.removeItem(
-          at: BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: bookId))
-        await CacheManager.clearCache(forBookId: bookId)
         changedBookIds.append(bookId)
-        logger.info("🧹 Pruned displaced local book whose path was overwritten: \(bookId)")
+        if hadReadFailure {
+          logger.warning("⏸️ Parked displaced local book until a clean scan: \(bookId)")
+        } else {
+          try? FileManager.default.removeItem(
+            at: BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: bookId))
+          await CacheManager.clearCache(forBookId: bookId)
+          logger.info("🧹 Pruned displaced local book whose path was overwritten: \(bookId)")
+        }
+      }
+      for adoption in pendingAdoptions {
+        let scanned = adoption.scanned
+        let stem = scanned.url.deletingPathExtension().lastPathComponent
+        let bookId =
+          libraryId == LocalInstance.defaultLibraryId
+          ? (UUID(uuidString: stem)?.uuidString ?? UUID().uuidString)
+          : UUID().uuidString
+        let book = try await LocalCatalogWriter.upsertBook(
+          bookId: bookId,
+          libraryId: libraryId,
+          seriesId: adoption.seriesId,
+          seriesName: scanned.seriesFolder,
+          number: LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent),
+          fileName: scanned.url.lastPathComponent,
+          fileSize: scanned.fileSize,
+          fileMtime: scanned.fileMtime,
+          relativePath: scanned.relativePath,
+          partialHash: adoption.hashes.partial,
+          fullHash: adoption.hashes.full,
+          metadata: adoption.metadata,
+          metadataSeriesTitle: scanned.seriesFolder == nil ? adoption.metadata.seriesGroupingTitle : nil,
+          fileInode: scanned.fileInode
+        )
+        changedBookIds.append(book.id)
+        logger.info("📚 Adopted local book: \(scanned.relativePath)")
       }
     } catch {
       hadReadFailure = true
