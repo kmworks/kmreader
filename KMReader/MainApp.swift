@@ -65,6 +65,7 @@ struct MainApp: App {
   @State private var databaseFailureDetails: String?
   @State private var authViewModel: AuthViewModel
   @State private var readerPresentation = ReaderPresentationManager()
+  @State private var externalImportCoordinator = LocalExternalImportCoordinator.shared
   private let deepLinkRouter = DeepLinkRouter.shared
 
   init() {
@@ -434,7 +435,21 @@ struct MainApp: App {
   var body: some Scene {
     WindowGroup {
       databaseGate {
-        mainWindowContent()
+        ExternalImportPromptHost {
+          mainWindowContent()
+        }
+      }
+      .onChange(of: databaseFailureDetails != nil) { _, failed in
+        if failed {
+          externalImportCoordinator.cancelPendingAfterStartupFailure()
+        }
+      }
+      .onChange(of: databaseQueue != nil, initial: true) { _, isReady in
+        if isReady {
+          externalImportCoordinator.onDatabaseReady()
+        } else {
+          externalImportCoordinator.onDatabaseUnavailable()
+        }
       }
       .onOpenURL { url in
         deepLinkRouter.handle(url: url)
@@ -450,6 +465,9 @@ struct MainApp: App {
       #endif
       .preferredColorScheme(appColorScheme.colorScheme)
     }
+    #if os(iOS) || os(macOS)
+      .handlesExternalEvents(matching: ["*"])
+    #endif
     #if os(macOS)
       .commands {
         readerCommands
@@ -462,6 +480,7 @@ struct MainApp: App {
         }
         .preferredColorScheme(appColorScheme.colorScheme)
       }
+      .handlesExternalEvents(matching: [])
       .windowToolbarStyle(.unifiedCompact)
       .defaultSize(width: 1200, height: 800)
 
@@ -471,6 +490,7 @@ struct MainApp: App {
         }
         .preferredColorScheme(appColorScheme.colorScheme)
       }
+      .handlesExternalEvents(matching: [])
       .windowToolbarStyle(.unifiedCompact)
       .defaultSize(width: 800, height: 600)
 
@@ -482,6 +502,7 @@ struct MainApp: App {
         }
         .preferredColorScheme(appColorScheme.colorScheme)
       }
+      .handlesExternalEvents(matching: [])
       .defaultSize(width: 720, height: 600)
     #endif
   }

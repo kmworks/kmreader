@@ -182,29 +182,65 @@ extension LocalLibraryReconciler {
       }
 
       let stem = (scanned.url.lastPathComponent as NSString).deletingPathExtension
-      let number = LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent)
+      let filenameNumber = LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent)
 
       do {
         if let index = missingMappings.firstIndex(where: { $0.fullHash == fullHash }) {
           let mapping = missingMappings[index]
-          // Resolve the series *before* removing the mapping so single-book
-          // folder renames still match their former member paths.
-          let resolvedSeries = try await ensureSeries(
-            for: scanned.seriesFolder,
-            libraryId: libraryId,
-            seriesSources: &seriesSources,
-            scan: scan,
-            missingMappings: missingMappings,
-            database: database
-          )
+          var resolvedSeries: String?
+          var renameMetadata: ExtractedLocalBookMetadata?
+          var keepsMetadataSeriesNumber = false
+          if let folder = scanned.seriesFolder {
+            // Resolve the series *before* removing the mapping so single-book
+            // folder renames still match their former member paths.
+            resolvedSeries = try await ensureSeries(
+              for: folder,
+              libraryId: libraryId,
+              seriesSources: &seriesSources,
+              scan: scan,
+              missingMappings: missingMappings,
+              database: database
+            )
+          } else {
+            // Root-level rename: keep an existing metadata series grouping,
+            // or regroup from the renamed file's EPUB series metadata.
+            // Moving out of a subfolder without EPUB series metadata becomes
+            // a root oneshot rather than staying in the old folder series.
+            if let existingSeriesId = await database.fetchBookSeriesId(
+              instanceId: instanceId, bookId: mapping.bookId),
+              await database.fetchLocalSeriesSource(
+                instanceId: instanceId, seriesId: existingSeriesId)?.relativePath.hasPrefix("/series/") == true
+            {
+              resolvedSeries = existingSeriesId
+              keepsMetadataSeriesNumber = true
+            } else {
+              renameMetadata = try? await LocalMetadataExtractor.extract(
+                from: scanned.url, fallbackTitle: stem)
+            }
+          }
           missingMappings.remove(at: index)
+          let metadataSeriesTitle = renameMetadata?.seriesGroupingTitle
+          let targetSeriesId =
+            resolvedSeries
+            ?? (scanned.seriesFolder != nil || metadataSeriesTitle == nil ? mapping.bookId : nil)
+          // Keep an existing metadata series' volume number on root renames
+          // rather than overwriting it with digits from the new filename.
+          let targetNumber: Double?
+          if keepsMetadataSeriesNumber {
+            targetNumber = nil
+          } else if metadataSeriesTitle != nil {
+            targetNumber = renameMetadata?.numberSort ?? filenameNumber
+          } else {
+            targetNumber = filenameNumber
+          }
           try await database.updateLocalBookLocation(
             instanceId: instanceId,
             bookId: mapping.bookId,
             newRelativePath: scanned.relativePath,
-            newSeriesId: resolvedSeries ?? mapping.bookId,
+            newSeriesId: targetSeriesId,
             newSeriesName: scanned.seriesFolder,
-            number: number,
+            metadataSeriesTitle: metadataSeriesTitle,
+            number: targetNumber,
             fileMtime: scanned.fileMtime
           )
           attemptedFingerprints.insert(fingerprint)
@@ -226,27 +262,33 @@ extension LocalLibraryReconciler {
             "⏭️ Skipping unreadable linked book \(scanned.relativePath): \(error.diagnosticDescription)")
           continue
         }
-        let resolvedSeries = try await ensureSeries(
-          for: scanned.seriesFolder,
-          libraryId: libraryId,
-          seriesSources: &seriesSources,
-          scan: scan,
-          missingMappings: missingMappings,
-          database: database
-        )
+        let resolvedSeries: String?
+        if let folder = scanned.seriesFolder {
+          resolvedSeries = try await ensureSeries(
+            for: folder,
+            libraryId: libraryId,
+            seriesSources: &seriesSources,
+            scan: scan,
+            missingMappings: missingMappings,
+            database: database
+          )
+        } else {
+          resolvedSeries = nil
+        }
         let book = try await LocalCatalogWriter.upsertBook(
           bookId: UUID().uuidString,
           libraryId: libraryId,
           seriesId: resolvedSeries,
           seriesName: scanned.seriesFolder,
-          number: number,
+          number: filenameNumber,
           fileName: scanned.url.lastPathComponent,
           fileSize: scanned.fileSize,
           fileMtime: scanned.fileMtime,
           relativePath: scanned.relativePath,
           partialHash: partialHash,
           fullHash: fullHash,
-          metadata: metadata
+          metadata: metadata,
+          metadataSeriesTitle: scanned.seriesFolder == nil ? metadata.seriesGroupingTitle : nil
         )
         attemptedFingerprints.insert(fingerprint)
         changedBookIds.append(book.id)

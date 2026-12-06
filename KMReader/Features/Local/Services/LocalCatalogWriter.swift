@@ -22,6 +22,7 @@ nonisolated enum LocalCatalogWriter {
     partialHash: String,
     fullHash: String,
     metadata: ExtractedLocalBookMetadata,
+    metadataSeriesTitle: String? = nil,
     stagingURL: URL? = nil,
     destination: URL? = nil
   ) async throws -> Book {
@@ -52,8 +53,11 @@ nonisolated enum LocalCatalogWriter {
         numberString = String(resolvedNumber)
       }
     }
-    let numberSort = number ?? metadata.numberSort ?? 1
-    let resolvedSeriesTitle = seriesName ?? metadata.seriesTitle ?? metadata.title
+    let numberSort =
+      metadataSeriesTitle != nil
+      ? (metadata.numberSort ?? number ?? 1)
+      : (number ?? metadata.numberSort ?? 1)
+    let resolvedSeriesTitle = metadataSeriesTitle ?? seriesName ?? metadata.seriesTitle ?? metadata.title
     let formattedSize = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
     let pagesCount =
       metadata.pages.isEmpty
@@ -172,13 +176,16 @@ nonisolated enum LocalCatalogWriter {
       fullHash: fullHash
     )
 
-    try await database.saveLocalBook(
+    let persistedSeriesId = try await database.saveLocalBook(
       book: book,
       series: series,
       file: localFile,
+      metadataSeriesTitle: metadataSeriesTitle,
+      extractedMetadata: metadata,
       stagingURL: stagingURL,
       destination: destination
     )
+    book.seriesId = persistedSeriesId
     return book.toBook()
   }
 

@@ -235,7 +235,10 @@ extension DatabaseOperator {
     ids: [String],
     id: (T) -> String
   ) -> [T] {
-    let idToIndex = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+    let idToIndex = Dictionary(
+      ids.enumerated().map { ($0.element, $0.offset) },
+      uniquingKeysWith: { first, _ in first }
+    )
     return values.sorted {
       (idToIndex[id($0)] ?? Int.max) < (idToIndex[id($1)] ?? Int.max)
     }

@@ -27,7 +27,8 @@ actor LocalLibraryReconciler {
   /// Joins an in-flight reconcile if one is running. A `force` caller that
   /// joined a run started before its request schedules (or joins) one fresh
   /// follow-up scan and waits for it to finish.
-  func reconcileIfNeeded(force: Bool = false) async {
+  @discardableResult
+  func reconcileIfNeeded(force: Bool = false) async -> Bool {
     let requestedGeneration = scanGeneration
     while true {
       if let task = inFlightTask {
@@ -42,16 +43,18 @@ actor LocalLibraryReconciler {
         continue
       }
       if !force, hasCompletedInitialScan {
-        return
+        return false
       }
       if force, lastFullScanGeneration > requestedGeneration {
-        return
+        return true
       }
 
       scanGeneration += 1
       let myGeneration = scanGeneration
+      var didComplete = false
       let task = Task {
-        if await performReconcile() {
+        didComplete = await performReconcile()
+        if didComplete {
           lastFullScanGeneration = myGeneration
         }
       }
@@ -60,7 +63,7 @@ actor LocalLibraryReconciler {
       if inFlightTask == task {
         inFlightTask = nil
       }
-      return
+      return didComplete
     }
   }
 
@@ -105,6 +108,7 @@ actor LocalLibraryReconciler {
         partialHash: prepared.partialHash,
         fullHash: prepared.fullHash,
         metadata: prepared.metadata,
+        metadataSeriesTitle: prepared.metadata.seriesGroupingTitle,
         stagingURL: prepared.stagingURL,
         destination: destination
       )
@@ -116,7 +120,8 @@ actor LocalLibraryReconciler {
 
   /// Rescans a single library after any in-flight scan finishes, unless a
   /// newer completed scan already covered this library.
-  func rescanLibrary(libraryId: String) async {
+  @discardableResult
+  func rescanLibrary(libraryId: String) async -> Bool {
     let isFullScan = libraryId == LocalInstance.defaultLibraryId
     let requestedGeneration = scanGeneration
     while true {
@@ -132,18 +137,21 @@ actor LocalLibraryReconciler {
         ? lastFullScanGeneration
         : max(lastFullScanGeneration, libraryScanGenerations[libraryId] ?? 0)
       if coveredGeneration > requestedGeneration {
-        return
+        return true
       }
 
       scanGeneration += 1
       let myGeneration = scanGeneration
+      var didComplete = false
       let task = Task {
         if isFullScan {
-          if await performReconcile() {
+          didComplete = await performReconcile()
+          if didComplete {
             lastFullScanGeneration = myGeneration
           }
         } else if let database = try? await DatabaseOperator.database() {
-          if await reconcileLinkedLibraries(database: database, onlyLibraryId: libraryId) {
+          didComplete = await reconcileLinkedLibraries(database: database, onlyLibraryId: libraryId)
+          if didComplete {
             libraryScanGenerations[libraryId] = myGeneration
           }
         }
@@ -153,7 +161,7 @@ actor LocalLibraryReconciler {
       if inFlightTask == task {
         inFlightTask = nil
       }
-      return
+      return didComplete
     }
   }
 
@@ -383,7 +391,8 @@ actor LocalLibraryReconciler {
           relativePath: fileURL.lastPathComponent,
           partialHash: partialHash,
           fullHash: fullHash,
-          metadata: metadata
+          metadata: metadata,
+          metadataSeriesTitle: metadata.seriesGroupingTitle
         )
         attemptedFingerprints.insert(fingerprint)
         changedBookIds.append(book.id)
@@ -424,7 +433,11 @@ actor LocalLibraryReconciler {
       }
     }
 
-    await reconcileLinkedLibraries(database: database)
+    if AppConfig.current.isLocal {
+      await reconcileLinkedLibraries(database: database)
+    }
+    await backfillMetadataSeriesIfNeeded(database: database, instanceId: instanceId)
+    try? await database.deleteEmptyMetadataSeriesMappings(instanceId: instanceId)
 
     if !changedBookIds.isEmpty {
       await ContentProjectionNotifier.postBooksAndSeriesDidChange(
@@ -438,5 +451,111 @@ actor LocalLibraryReconciler {
     }
     hasCompletedInitialScan = true
     return true
+  }
+
+  /// Existing installs may already have ungrouped standalone EPUBs (managed
+  /// or linked-folder root files) from before metadata series grouping.
+  /// Tracks completion per library so an unavailable linked folder never
+  /// forces re-parsing the managed library on every reconcile.
+  private func backfillMetadataSeriesIfNeeded(database: DatabaseOperator, instanceId: String) async {
+    guard AppConfig.current.isLocal else { return }
+    var completed = Set(AppConfig.localMetadataSeriesBackfilledLibraryIds)
+    let initialCompleted = completed
+    var changed: [String] = []
+
+    if !completed.contains(LocalInstance.defaultLibraryId) {
+      do {
+        let files = try await database.fetchLocalBookFiles(
+          instanceId: instanceId, libraryId: LocalInstance.defaultLibraryId)
+        let root = BookStorageLayout.localLibraryDirectoryURL()
+        for file in files where file.relativePath.lowercased().hasSuffix(".epub") {
+          guard await database.fetchBookSeriesId(instanceId: instanceId, bookId: file.bookId) == file.bookId
+          else { continue }
+          let url = root.appendingPathComponent(file.relativePath)
+          if try await regroupStandaloneEpub(database: database, instanceId: instanceId, bookId: file.bookId, url: url)
+          {
+            changed.append(file.bookId)
+          }
+        }
+        completed.insert(LocalInstance.defaultLibraryId)
+      } catch {
+        logger.warning("⏭️ Managed metadata-series backfill deferred: \(error.diagnosticDescription)")
+      }
+    }
+
+    do {
+      let sources = try await database.fetchLocalSources(instanceId: instanceId)
+      let validIds = Set(sources.map(\.libraryId) + [LocalInstance.defaultLibraryId])
+      if !completed.isSubset(of: validIds) {
+        completed.formIntersection(validIds)
+        AppConfig.localMetadataSeriesBackfilledLibraryIds =
+          AppConfig.localMetadataSeriesBackfilledLibraryIds.filter { validIds.contains($0) }
+      }
+      for source in sources where source.kind == .folder && !completed.contains(source.libraryId) {
+        do {
+          let rootURL = try await LocalFolderAccessManager.shared.retainedRootURL(for: source)
+          let files = try await database.fetchLocalBookFiles(
+            instanceId: instanceId, libraryId: source.libraryId)
+          let prefix = "\(source.libraryId)/"
+          for file in files {
+            let pathInFolder =
+              file.relativePath.hasPrefix(prefix)
+              ? String(file.relativePath.dropFirst(prefix.count))
+              : file.relativePath
+            guard !pathInFolder.contains("/"),
+              pathInFolder.lowercased().hasSuffix(".epub"),
+              await database.fetchBookSeriesId(instanceId: instanceId, bookId: file.bookId) == file.bookId
+            else { continue }
+            let url = rootURL.appendingPathComponent(pathInFolder)
+            if try await regroupStandaloneEpub(
+              database: database, instanceId: instanceId, bookId: file.bookId, url: url)
+            {
+              changed.append(file.bookId)
+            }
+          }
+          completed.insert(source.libraryId)
+        } catch {
+          logger.warning(
+            "⏭️ Linked metadata-series backfill deferred for \(source.libraryId): \(error.diagnosticDescription)")
+        }
+      }
+    } catch {
+      logger.warning("⏭️ Linked sources unavailable for backfill: \(error.diagnosticDescription)")
+    }
+
+    if !changed.isEmpty {
+      await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+        bookIds: changed,
+        instanceId: instanceId,
+        reason: .content
+      )
+    }
+    let added = completed.subtracting(initialCompleted)
+    if !added.isEmpty {
+      var merged = Set(AppConfig.localMetadataSeriesBackfilledLibraryIds)
+      merged.formUnion(added)
+      AppConfig.localMetadataSeriesBackfilledLibraryIds = merged.sorted()
+    }
+  }
+
+  /// Parse failures on individual EPUBs are skipped; database write failures
+  /// propagate so the library's backfill is retried on a later reconcile.
+  private func regroupStandaloneEpub(
+    database: DatabaseOperator,
+    instanceId: String,
+    bookId: String,
+    url: URL
+  ) async throws -> Bool {
+    let metadata: ExtractedLocalBookMetadata
+    do {
+      metadata = try await LocalMetadataExtractor.extract(
+        from: url, fallbackTitle: url.deletingPathExtension().lastPathComponent)
+    } catch {
+      logger.warning("⏭️ Skipping backfill for \(url.lastPathComponent): \(error.diagnosticDescription)")
+      return false
+    }
+    guard metadata.seriesGroupingTitle != nil else { return false }
+    return try await database.regroupBookIntoMetadataSeries(
+      instanceId: instanceId, bookId: bookId, metadata: metadata)
   }
 }
