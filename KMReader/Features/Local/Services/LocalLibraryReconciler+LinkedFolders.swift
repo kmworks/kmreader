@@ -189,6 +189,7 @@ extension LocalLibraryReconciler {
           let mapping = missingMappings[index]
           var resolvedSeries: String?
           var renameMetadata: ExtractedLocalBookMetadata?
+          var keepsMetadataSeriesNumber = false
           if let folder = scanned.seriesFolder {
             // Resolve the series *before* removing the mapping so single-book
             // folder renames still match their former member paths.
@@ -211,6 +212,7 @@ extension LocalLibraryReconciler {
                 instanceId: instanceId, seriesId: existingSeriesId)?.relativePath.hasPrefix("/series/") == true
             {
               resolvedSeries = existingSeriesId
+              keepsMetadataSeriesNumber = true
             } else {
               renameMetadata = try? await LocalMetadataExtractor.extract(
                 from: scanned.url, fallbackTitle: stem)
@@ -224,7 +226,7 @@ extension LocalLibraryReconciler {
           // Keep an existing metadata series' volume number on root renames
           // rather than overwriting it with digits from the new filename.
           let targetNumber: Double?
-          if resolvedSeries != nil {
+          if keepsMetadataSeriesNumber {
             targetNumber = nil
           } else if metadataSeriesTitle != nil {
             targetNumber = renameMetadata?.numberSort ?? filenameNumber

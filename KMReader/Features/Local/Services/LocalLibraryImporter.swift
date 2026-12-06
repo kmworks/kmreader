@@ -136,8 +136,6 @@ final class LocalLibraryImporter {
       importedCount += 1
     }
 
-    guard !Task.isCancelled else { return outcomes }
-
     if !imported.isEmpty {
       let instanceId = LocalInstance.instanceId
       await ContentProjectionNotifier.postBooksAndSeriesDidChange(
@@ -149,6 +147,8 @@ final class LocalLibraryImporter {
       await DashboardSectionRefreshNotifier.postAll(
         source: .manual, reason: "Local books imported")
     }
+
+    guard !Task.isCancelled else { return outcomes }
 
     if !failures.isEmpty {
       ErrorManager.shared.notify(

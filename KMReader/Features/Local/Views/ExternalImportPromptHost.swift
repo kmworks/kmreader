@@ -9,6 +9,7 @@ import SwiftUI
 /// holding the coordinator's claim presents the alert; if that window closes
 /// while the prompt is still unanswered, another visible window takes over.
 struct ExternalImportPromptHost<Content: View>: View {
+  @Environment(\.scenePhase) private var scenePhase
   private let content: Content
   @State private var coordinator = LocalExternalImportCoordinator.shared
   @State private var windowId = UUID()
@@ -20,17 +21,22 @@ struct ExternalImportPromptHost<Content: View>: View {
 
   var body: some View {
     content
-      .onAppear { claimIfNeeded() }
-      .onChange(of: coordinator.showServerImportPrompt) { _, _ in claimIfNeeded() }
-      .onChange(of: coordinator.promptOwnerId) { _, _ in claimIfNeeded() }
-      .onChange(of: isPresented) { _, presented in
-        if !presented {
-          coordinator.cancelServerImport(owner: windowId)
-        }
+      .onAppear {
+        coordinator.registerPromptWindow(windowId)
+        claimIfNeeded()
       }
       .onDisappear {
-        coordinator.releaseServerImportPrompt(owner: windowId)
+        coordinator.unregisterPromptWindow(windowId)
+        isPresented = false
       }
+      .onChange(of: scenePhase) { _, phase in
+        if phase == .active {
+          coordinator.reclaimStalePromptIfNeeded()
+          claimIfNeeded()
+        }
+      }
+      .onChange(of: coordinator.showServerImportPrompt) { _, _ in claimIfNeeded() }
+      .onChange(of: coordinator.promptOwnerId) { _, _ in claimIfNeeded() }
       .alert(
         String(localized: "Import to On My Device?"),
         isPresented: $isPresented

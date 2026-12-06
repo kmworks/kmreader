@@ -264,10 +264,10 @@ enum AppConfig {
     UserDefaults.standard.bool(forKey: "offlineWasAutomatic")
   }
 
-  /// One-time backfill of pre-grouping standalone EPUBs into metadata series.
-  static nonisolated var localMetadataSeriesBackfillCompleted: Bool {
-    get { UserDefaults.standard.bool(forKey: "localMetadataSeriesBackfillCompleted_v1") }
-    set { UserDefaults.standard.set(newValue, forKey: "localMetadataSeriesBackfillCompleted_v1") }
+  /// Per-library completion of the pre-grouping standalone EPUB backfill.
+  static nonisolated var localMetadataSeriesBackfilledLibraryIds: [String] {
+    get { UserDefaults.standard.stringArray(forKey: "localMetadataSeriesBackfilledLibraries_v1") ?? [] }
+    set { UserDefaults.standard.set(newValue, forKey: "localMetadataSeriesBackfilledLibraries_v1") }
   }
 
   /// Transition to offline mode because a connection failure or bootstrap step

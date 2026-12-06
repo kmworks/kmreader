@@ -455,56 +455,66 @@ actor LocalLibraryReconciler {
 
   /// Existing installs may already have ungrouped standalone EPUBs (managed
   /// or linked-folder root files) from before metadata series grouping.
-  /// Runs once per install in Local Mode; missing or unparseable files are
-  /// left to pruning and skipped imports rather than retried on every launch.
+  /// Tracks completion per library so an unavailable linked folder never
+  /// forces re-parsing the managed library on every reconcile.
   private func backfillMetadataSeriesIfNeeded(database: DatabaseOperator, instanceId: String) async {
-    guard AppConfig.current.isLocal,
-      !AppConfig.localMetadataSeriesBackfillCompleted
-    else { return }
+    guard AppConfig.current.isLocal else { return }
+    var completed = Set(AppConfig.localMetadataSeriesBackfilledLibraryIds)
+    let initialCompleted = completed
     var changed: [String] = []
-    var hadError = false
 
-    if let files = try? await database.fetchLocalBookFiles(
-      instanceId: instanceId, libraryId: LocalInstance.defaultLibraryId)
-    {
-      let root = BookStorageLayout.localLibraryDirectoryURL()
-      for file in files where file.relativePath.lowercased().hasSuffix(".epub") {
-        guard await database.fetchBookSeriesId(instanceId: instanceId, bookId: file.bookId) == file.bookId
-        else { continue }
-        let url = root.appendingPathComponent(file.relativePath)
-        if await regroupStandaloneEpub(database: database, instanceId: instanceId, bookId: file.bookId, url: url) {
-          changed.append(file.bookId)
-        }
-      }
-    } else {
-      hadError = true
-    }
-
-    if let sources = try? await database.fetchLocalSources(instanceId: instanceId) {
-      for source in sources where source.kind == .folder {
-        guard let rootURL = try? await LocalFolderAccessManager.shared.retainedRootURL(for: source),
-          let files = try? await database.fetchLocalBookFiles(
-            instanceId: instanceId, libraryId: source.libraryId)
-        else {
-          hadError = true
-          continue
-        }
-        let prefix = "\(source.libraryId)/"
-        for file in files {
-          let pathInFolder =
-            file.relativePath.hasPrefix(prefix)
-            ? String(file.relativePath.dropFirst(prefix.count))
-            : file.relativePath
-          guard !pathInFolder.contains("/"),
-            pathInFolder.lowercased().hasSuffix(".epub"),
-            await database.fetchBookSeriesId(instanceId: instanceId, bookId: file.bookId) == file.bookId
+    if !completed.contains(LocalInstance.defaultLibraryId) {
+      do {
+        let files = try await database.fetchLocalBookFiles(
+          instanceId: instanceId, libraryId: LocalInstance.defaultLibraryId)
+        let root = BookStorageLayout.localLibraryDirectoryURL()
+        for file in files where file.relativePath.lowercased().hasSuffix(".epub") {
+          guard await database.fetchBookSeriesId(instanceId: instanceId, bookId: file.bookId) == file.bookId
           else { continue }
-          let url = rootURL.appendingPathComponent(pathInFolder)
-          if await regroupStandaloneEpub(database: database, instanceId: instanceId, bookId: file.bookId, url: url) {
+          let url = root.appendingPathComponent(file.relativePath)
+          if try await regroupStandaloneEpub(database: database, instanceId: instanceId, bookId: file.bookId, url: url)
+          {
             changed.append(file.bookId)
           }
         }
+        completed.insert(LocalInstance.defaultLibraryId)
+      } catch {
+        logger.warning("⏭️ Managed metadata-series backfill deferred: \(error.diagnosticDescription)")
       }
+    }
+
+    do {
+      let sources = try await database.fetchLocalSources(instanceId: instanceId)
+      for source in sources where source.kind == .folder && !completed.contains(source.libraryId) {
+        do {
+          let rootURL = try await LocalFolderAccessManager.shared.retainedRootURL(for: source)
+          let files = try await database.fetchLocalBookFiles(
+            instanceId: instanceId, libraryId: source.libraryId)
+          let prefix = "\(source.libraryId)/"
+          for file in files {
+            let pathInFolder =
+              file.relativePath.hasPrefix(prefix)
+              ? String(file.relativePath.dropFirst(prefix.count))
+              : file.relativePath
+            guard !pathInFolder.contains("/"),
+              pathInFolder.lowercased().hasSuffix(".epub"),
+              await database.fetchBookSeriesId(instanceId: instanceId, bookId: file.bookId) == file.bookId
+            else { continue }
+            let url = rootURL.appendingPathComponent(pathInFolder)
+            if try await regroupStandaloneEpub(
+              database: database, instanceId: instanceId, bookId: file.bookId, url: url)
+            {
+              changed.append(file.bookId)
+            }
+          }
+          completed.insert(source.libraryId)
+        } catch {
+          logger.warning(
+            "⏭️ Linked metadata-series backfill deferred for \(source.libraryId): \(error.diagnosticDescription)")
+        }
+      }
+    } catch {
+      logger.warning("⏭️ Linked sources unavailable for backfill: \(error.diagnosticDescription)")
     }
 
     if !changed.isEmpty {
@@ -514,26 +524,29 @@ actor LocalLibraryReconciler {
         reason: .content
       )
     }
-    if !hadError {
-      AppConfig.localMetadataSeriesBackfillCompleted = true
+    if completed != initialCompleted {
+      AppConfig.localMetadataSeriesBackfilledLibraryIds = completed.sorted()
     }
   }
 
+  /// Parse failures on individual EPUBs are skipped; database write failures
+  /// propagate so the library's backfill is retried on a later reconcile.
   private func regroupStandaloneEpub(
     database: DatabaseOperator,
     instanceId: String,
     bookId: String,
     url: URL
-  ) async -> Bool {
+  ) async throws -> Bool {
+    let metadata: ExtractedLocalBookMetadata
     do {
-      let metadata = try await LocalMetadataExtractor.extract(
+      metadata = try await LocalMetadataExtractor.extract(
         from: url, fallbackTitle: url.deletingPathExtension().lastPathComponent)
-      guard metadata.seriesGroupingTitle != nil else { return false }
-      return try await database.regroupBookIntoMetadataSeries(
-        instanceId: instanceId, bookId: bookId, metadata: metadata)
     } catch {
       logger.warning("⏭️ Skipping backfill for \(url.lastPathComponent): \(error.diagnosticDescription)")
       return false
     }
+    guard metadata.seriesGroupingTitle != nil else { return false }
+    return try await database.regroupBookIntoMetadataSeries(
+      instanceId: instanceId, bookId: bookId, metadata: metadata)
   }
 }
