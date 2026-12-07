@@ -237,6 +237,12 @@ nonisolated enum LocalDatabase {
       )
     }
 
+    migrator.registerMigration("00018_add_instance_browse_scope") { db in
+      try db.alter(table: "komga_instances") { table in
+        table.add(column: "browse_scope_raw", .text)
+      }
+    }
+
     try migrator.migrate(writer)
   }
 

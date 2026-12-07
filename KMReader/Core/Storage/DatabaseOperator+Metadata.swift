@@ -449,6 +449,23 @@ extension DatabaseOperator {
     }
   }
 
+  func fetchBrowseScope(instanceId: String) throws -> String? {
+    guard let uuid = UUID(uuidString: instanceId) else { return nil }
+    return try read { db in
+      try KomgaInstance.fetchOne(db, key: uuid)?.browseScopeRaw
+    }
+  }
+
+  func updateBrowseScope(_ scopeRaw: String, instanceId: String) throws {
+    guard let uuid = UUID(uuidString: instanceId) else { return }
+    try write { db in
+      guard var instance = try KomgaInstance.fetchOne(db, key: uuid) else { return }
+      guard instance.browseScopeRaw != scopeRaw else { return }
+      instance.browseScopeRaw = scopeRaw
+      try save(instance, db: db)
+    }
+  }
+
   func fetchServerDisplayItem(instanceId: String) throws -> ServerDisplayItem? {
     guard let uuid = UUID(uuidString: instanceId) else { return nil }
     return try read { db in

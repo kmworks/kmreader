@@ -34,7 +34,7 @@ enum DashboardLibrarySelectionStore {
 
     guard !instanceId.isEmpty else {
       applyCachedSelection([])
-      LibraryScopeSelectionStore.shared.reset(pinnedIds: [])
+      await LibraryScopeSelectionStore.shared.loadSelection(for: "", pinnedIds: [])
       return
     }
 
@@ -52,7 +52,8 @@ enum DashboardLibrarySelectionStore {
       applyCachedSelection([])
     }
     guard isCurrentLoad(generation, instanceId: instanceId) else { return }
-    LibraryScopeSelectionStore.shared.reset(pinnedIds: AppConfig.dashboard.libraryIds)
+    await LibraryScopeSelectionStore.shared.loadSelection(
+      for: instanceId, pinnedIds: AppConfig.dashboard.libraryIds)
   }
 
   @MainActor

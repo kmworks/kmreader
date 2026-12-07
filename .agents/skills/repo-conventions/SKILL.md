@@ -247,7 +247,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 
 ### Library Scope & Metrics
 
-- Keep the persisted per-instance pinned set (`dashboard.libraryIds`, empty = all) distinct from the session-only root `LibraryBrowseScope` (`.pinned` / `.all` / `.library(id)`). The root scope resets on app start and server switch; selection loads validate generation and instance.
+- Persist the pinned set (`dashboard.libraryIds`, empty = all) and root `LibraryBrowseScope` (`.pinned` / `.all` / `.library(id)` in `komga_instances.browse_scope_raw`) per instance. Launch and server switch restore it, falling back to `.pinned` (`.all` if no pins) when unset or invalid; same-instance re-activation keeps it, and logout unloads without writing storage. Loads check generation and instance.
 - Root surfaces share `LibraryScopeSelectionStore` (which owns fallback when a scoped library vanishes); pushed pages keep page-local scope state and never rewrite the root scope. Widgets always follow the pinned set. iPad/macOS browse roots receive scope via `\.libraryScopeBinding` (a value-type binding, never closures in the environment), which pushed pages clear to `nil`.
 - Library/server metrics are admin-only and come from kmrs `/api/v1/stats/*` when listed in the server profile, falling back to Komga actuator metrics for library size/series/books only on servers whose profile lacks stats; server metrics come only from `/api/v1/stats/server` with no fallback. Failed loads keep stored metrics.
 - Never sum overlapping library roots client-side for all-libraries file size, never let the account page call admin-only session fallbacks, never let the UI revoke the current session, and never probe server shutdown via POST.
