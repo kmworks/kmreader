@@ -96,6 +96,7 @@ final class InstanceLifecycleCoordinator {
     OfflineRecoveryService.shared.stop()
     OfflineRecoveryService.shared.probe = nil
     NetworkPathMonitorService.shared.onPathBecameSatisfied = nil
+    LibraryScopeSelectionStore.shared.unload()
     Task {
       await SSEService.shared.disconnect(notify: false, resettingCursor: true)
       await LocalFolderAccessManager.shared.releaseAll()

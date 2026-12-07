@@ -15,6 +15,7 @@ nonisolated struct KomgaInstance: Codable, Equatable, Sendable {
   var apiKeyId: String?
   var protected: Bool
   var selectedLibraryIdsRaw: String?
+  var browseScopeRaw: String?
   var endpointsRaw: String?
   var createdAt: Date
   var lastUsedAt: Date
@@ -32,6 +33,7 @@ nonisolated struct KomgaInstance: Codable, Equatable, Sendable {
     apiKeyId: String? = nil,
     protected: Bool = false,
     selectedLibraryIdsRaw: String? = nil,
+    browseScopeRaw: String? = nil,
     endpointsRaw: String? = nil,
     createdAt: Date = Date(),
     lastUsedAt: Date = Date(),
@@ -48,6 +50,7 @@ nonisolated struct KomgaInstance: Codable, Equatable, Sendable {
     self.apiKeyId = apiKeyId
     self.protected = protected
     self.selectedLibraryIdsRaw = selectedLibraryIdsRaw
+    self.browseScopeRaw = browseScopeRaw
     self.endpointsRaw = endpointsRaw
     self.createdAt = createdAt
     self.lastUsedAt = lastUsedAt
