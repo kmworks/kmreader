@@ -337,6 +337,7 @@
             chapterURL: chapterURL,
             preferences: self.preferences,
             theme: self.theme,
+            flowStyle: .scrolled,
             viewportSize: viewportSize,
             publicationLanguage: self.viewModel.publicationLanguage,
             publicationReadingProgression: self.viewModel.publicationReadingProgression,

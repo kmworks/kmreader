@@ -12,10 +12,12 @@
     var configuration: BrowserLayoutConfig
     let userStylesheet: String
     let baseStylesheet: String
+    let spreadBuilder: CoreTextEpubSpreadBuilder
 
     init(
       preferences: EpubThemePreferences,
       theme: ReaderTheme,
+      flowStyle: EpubFlowStyle,
       viewportSize: CGSize,
       publicationLanguage: String?,
       publicationReadingProgression: WebPubReadingProgression?
@@ -29,10 +31,22 @@
         || publicationReadingProgression == .ttb
         || publicationReadingProgression == .btt
 
+      let isTwoColumn =
+        flowStyle == .paged && !isVertical
+        && preferences.resolvedColumnCount(flowStyle: flowStyle, for: viewportSize) == 2
       let horizontalMargin = isVertical ? 0 : pageMargin
       let verticalMargin = isVertical ? pageMargin : 0
+      let columnWidth = viewportSize.width / (isTwoColumn ? 2 : 1)
+      spreadBuilder = CoreTextEpubSpreadBuilder(
+        isTwoColumn: isTwoColumn,
+        columnWidth: columnWidth,
+        isRightToLeft: WebPubPaginationLayout.resolve(
+          language: publicationLanguage,
+          readingProgression: publicationReadingProgression
+        ).usesReverseScrollLeft
+      )
       configuration = BrowserLayoutConfig(
-        renderWidth: max(1, viewportSize.width - horizontalMargin * 2),
+        renderWidth: max(1, columnWidth - horizontalMargin * 2),
         renderHeight: max(1, viewportSize.height - verticalMargin * 2),
         rootFontSize: Self.rootFontSize,
         fontFamilies: preferences.fontFamily.fontName.map { [$0] } ?? Self.publisherFontFamilies,
