@@ -23,6 +23,9 @@ nonisolated struct ExtractedLocalBookMetadata: Sendable {
   var tableOfContents: [ReaderTOCEntry]
   var webPubManifest: WebPubPublication?
   var coverArchiveEntry: String?
+  /// Non-nil for EPUBs once analyzed with Komga's image-only page heuristic;
+  /// also serves as the marker for re-analyzing EPUBs imported by older builds.
+  var epubDivinaCompatible: Bool?
   /// EPUB-only series grouping title (Calibre / EPUB 3 collections).
   /// ComicInfo `<Series>` is display metadata and does not group root files.
   var seriesGroupingTitle: String?
@@ -45,6 +48,7 @@ nonisolated struct ExtractedLocalBookMetadata: Sendable {
     tableOfContents: [ReaderTOCEntry],
     webPubManifest: WebPubPublication? = nil,
     coverArchiveEntry: String? = nil,
+    epubDivinaCompatible: Bool? = nil,
     seriesGroupingTitle: String? = nil
   ) {
     self.title = title
@@ -64,6 +68,7 @@ nonisolated struct ExtractedLocalBookMetadata: Sendable {
     self.tableOfContents = tableOfContents
     self.webPubManifest = webPubManifest
     self.coverArchiveEntry = coverArchiveEntry
+    self.epubDivinaCompatible = epubDivinaCompatible
     self.seriesGroupingTitle = seriesGroupingTitle
   }
 }

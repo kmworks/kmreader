@@ -198,9 +198,29 @@ extension DatabaseOperator {
     }
   }
 
+  /// Local EPUBs imported before Divina page detection (`epubDivinaCompatible`
+  /// is still nil in `media_raw`). Self-terminating once re-analyzed.
+  func fetchLocalEpubsNeedingDivinaAnalysis(
+    instanceId: String,
+    libraryId: String
+  ) throws -> [KomgaBook] {
+    try read { db in
+      try KomgaBook
+        .filter(
+          Column("instance_id") == instanceId
+            && Column("library_id") == libraryId
+            && Column("media_profile") == MediaProfile.epub.rawValue
+        )
+        .filter(sql: "json_extract(media_raw, '$.epubDivinaCompatible') IS NULL")
+        .fetchAll(db)
+    }
+  }
+
   /// Updates only file-derived fields on an existing local book when its
   /// linked original was modified or replaced in place, preserving reading
-  /// progress, creation date, and download state.
+  /// progress, creation date, and download state. Returns true when the
+  /// reader engine or page count changed.
+  @discardableResult
   func refreshLocalBookContent(
     instanceId: String,
     bookId: String,
@@ -210,16 +230,18 @@ extension DatabaseOperator {
     fullHash: String,
     fileInode: Int64? = nil,
     metadata: ExtractedLocalBookMetadata
-  ) throws {
+  ) throws -> Bool {
     try write { db in
       let key = CompositeID.generate(instanceId: instanceId, id: bookId)
-      guard var book = try KomgaBook.fetchOne(db, key: key) else { return }
+      guard var book = try KomgaBook.fetchOne(db, key: key) else { return false }
       let now = Date()
       let formattedSize = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
       let pagesCount =
         metadata.pages.isEmpty
         ? (metadata.webPubManifest?.readingOrder.count ?? 0)
         : metadata.pages.count
+      let oldPagesCount = book.mediaPagesCount
+      let divinaCompatibilityChanged = book.media?.epubDivinaCompatible != metadata.epubDivinaCompatible
 
       book.sizeBytes = fileSize
       book.size = formattedSize
@@ -229,7 +251,8 @@ extension DatabaseOperator {
           status: .ready,
           mediaType: metadata.mediaType,
           pagesCount: pagesCount,
-          mediaProfile: metadata.mediaProfile
+          mediaProfile: metadata.mediaProfile,
+          epubDivinaCompatible: metadata.epubDivinaCompatible
         ),
         raw: nil
       )
@@ -259,7 +282,9 @@ extension DatabaseOperator {
             lastModified: progress.lastModified
           ))
       }
-      if metadata.webPubManifest != nil, oldManifestRaw != book.webPubManifestRaw {
+      if metadata.webPubManifest != nil,
+        divinaCompatibilityChanged || oldManifestRaw != book.webPubManifestRaw
+      {
         try db.execute(
           sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
           arguments: [instanceId, bookId]
@@ -287,6 +312,7 @@ extension DatabaseOperator {
         series.updateMetadata(renamed, raw: nil)
         try series.save(db)
       }
+      try refreshLocalSeriesReadingDirection(db: db, instanceId: instanceId, seriesId: book.seriesId)
 
       if var file = try LocalBookFile.fetchOne(
         db, key: ["instance_id": instanceId, "book_id": bookId])
@@ -305,6 +331,7 @@ extension DatabaseOperator {
         db: db, instanceId: instanceId, bookId: bookId, metadata: metadata)
       _ = try refreshLocalLibraryMetrics(
         db: db, instanceId: instanceId, libraryId: book.libraryId)
+      return divinaCompatibilityChanged || oldPagesCount != pagesCount
     }
   }
 

@@ -465,7 +465,10 @@
         currentSeries = series
       }
 
-      await viewModel.load(book: activeBook)
+      await viewModel.load(
+        book: activeBook,
+        seriesReadingDirection: series?.metadata.readingDirection
+      )
     }
 
     @ViewBuilder

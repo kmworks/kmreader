@@ -116,7 +116,8 @@ nonisolated enum LocalCatalogWriter {
       status: .ready,
       mediaType: metadata.mediaType,
       pagesCount: pagesCount,
-      mediaProfile: metadata.mediaProfile
+      mediaProfile: metadata.mediaProfile,
+      epubDivinaCompatible: metadata.epubDivinaCompatible
     )
 
     var book = KomgaBook(

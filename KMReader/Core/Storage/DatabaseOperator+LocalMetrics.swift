@@ -36,6 +36,69 @@ extension DatabaseOperator {
     series.booksUnreadCount = max(0, total - read - inProgress)
     series.lastModified = Date()
     try series.save(db)
+    try refreshLocalSeriesReadingDirection(db: db, instanceId: instanceId, seriesId: seriesId)
+  }
+
+  /// Applies Komga's `SeriesMetadataLifecycle` rule for local EPUB series:
+  /// the most frequent non-null `page-progression-direction` across member
+  /// EPUBs wins (ties broken by book order). A locked direction is preserved,
+  /// and an existing direction is kept when no EPUB declares one.
+  func refreshLocalSeriesReadingDirection(db: Database, instanceId: String, seriesId: String) throws {
+    guard
+      var series = try KomgaSeries.fetchOne(
+        db, key: CompositeID.generate(instanceId: instanceId, id: seriesId))
+    else { return }
+    let existing = series.metadata ?? .empty
+    guard existing.readingDirectionLock != true else { return }
+
+    let rows = try Row.fetchAll(
+      db,
+      sql: """
+        SELECT json_extract(web_pub_manifest_raw, '$.metadata.readingProgression') AS progression
+        FROM komga_books
+        WHERE instance_id = ? AND series_id = ? AND media_profile = ?
+        ORDER BY meta_number_sort ASC, book_id ASC
+        """,
+      arguments: [instanceId, seriesId, MediaProfile.epub.rawValue]
+    )
+
+    var counts: [String: Int] = [:]
+    var orderedDirections: [String] = []
+    for row in rows {
+      let progression: String? = row["progression"]
+      let direction: String?
+      switch progression?.lowercased() {
+      case "rtl": direction = ReadingDirection.rtl.rawValue
+      case "ltr": direction = ReadingDirection.ltr.rawValue
+      default: direction = nil
+      }
+      guard let direction else { continue }
+      if counts[direction] == nil {
+        orderedDirections.append(direction)
+      }
+      counts[direction, default: 0] += 1
+    }
+
+    let resolved = orderedDirections.max { counts[$0, default: 0] < counts[$1, default: 0] }
+    guard let resolved, existing.readingDirection != resolved else { return }
+
+    series.updateMetadata(
+      LocalCatalogWriter.makeSeriesMetadata(
+        title: existing.title.isEmpty ? series.name : existing.title,
+        summary: existing.summary,
+        readingDirection: resolved,
+        publisher: existing.publisher,
+        language: existing.language,
+        genres: existing.genres ?? [],
+        tags: existing.tags ?? [],
+        totalBookCount: existing.totalBookCount,
+        created: existing.created,
+        status: existing.status ?? SeriesStatus.ongoing.rawValue
+      ),
+      raw: nil
+    )
+    series.lastModified = Date()
+    try series.save(db)
   }
 
   @discardableResult

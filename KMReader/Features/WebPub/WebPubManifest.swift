@@ -107,6 +107,22 @@ nonisolated enum WebPubReadingProgression: String, Codable, Sendable {
   case ttb
   case btt
   case auto
+
+  /// Matches Komga's `WebPubGenerator.withSeriesMetadata` mapping from the
+  /// series-level reading direction.
+  init?(seriesReadingDirection: String?) {
+    guard
+      let raw = seriesReadingDirection?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .uppercased(),
+      let direction = ReadingDirection(rawValue: raw)
+    else { return nil }
+    switch direction {
+    case .rtl: self = .rtl
+    case .ltr: self = .ltr
+    case .vertical, .webtoon: self = .ttb
+    }
+  }
 }
 
 nonisolated private struct DynamicCodingKey: CodingKey {

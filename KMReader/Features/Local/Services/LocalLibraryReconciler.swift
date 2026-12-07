@@ -401,6 +401,7 @@ actor LocalLibraryReconciler {
       let linked = await reconcileLinkedLibraries(database: database)
       allChangedBookIds.append(contentsOf: linked.changedBookIds)
     }
+    await backfillEpubDivinaAnalysisIfNeeded(database: database, instanceId: instanceId)
     await backfillMetadataSeriesIfNeeded(database: database, instanceId: instanceId)
     try? await database.deleteEmptyMetadataSeriesMappings(instanceId: instanceId)
 
@@ -846,6 +847,118 @@ actor LocalLibraryReconciler {
     }
 
     return (changedBookIds, true)
+  }
+
+  /// Re-analyzes local EPUBs imported before Komga's image-only Divina page
+  /// heuristic existed. `epubDivinaCompatible == nil` makes this
+  /// self-terminating once every EPUB in a library has been re-parsed.
+  private func backfillEpubDivinaAnalysisIfNeeded(
+    database: DatabaseOperator,
+    instanceId: String
+  ) async {
+    guard AppConfig.current.isLocal else { return }
+    let managedRoot = BookStorageLayout.localLibraryDirectoryURL()
+    var changedBookIds = await reanalyzeEpubsNeedingDivinaAnalysis(
+      libraryId: LocalInstance.defaultLibraryId,
+      database: database,
+      urlForFile: { managedRoot.appendingPathComponent($0.relativePath) }
+    )
+
+    do {
+      let sources = try await database.fetchLocalSources(instanceId: instanceId)
+      for source in sources where source.kind == .folder {
+        guard let rootURL = try? await LocalFolderAccessManager.shared.retainedRootURL(for: source)
+        else { continue }
+        let linkedChanged = await reanalyzeEpubsNeedingDivinaAnalysis(
+          libraryId: source.libraryId,
+          database: database,
+          urlForFile: {
+            rootURL.appendingPathComponent(
+              LocalBookLocation.pathInFolder(
+                relativePath: $0.relativePath, libraryId: source.libraryId))
+          }
+        )
+        changedBookIds.append(contentsOf: linkedChanged)
+      }
+    } catch {
+      logger.warning("⏭️ Linked sources unavailable for EPUB Divina backfill: \(error.diagnosticDescription)")
+    }
+
+    if !changedBookIds.isEmpty {
+      await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+        bookIds: changedBookIds,
+        instanceId: instanceId,
+        reason: .content
+      )
+    }
+  }
+
+  private func reanalyzeEpubsNeedingDivinaAnalysis(
+    libraryId: String,
+    database: DatabaseOperator,
+    urlForFile: (LocalBookFile) -> URL
+  ) async -> [String] {
+    let instanceId = LocalInstance.instanceId
+    let candidates: [KomgaBook]
+    do {
+      candidates = try await database.fetchLocalEpubsNeedingDivinaAnalysis(
+        instanceId: instanceId, libraryId: libraryId)
+    } catch {
+      logger.warning("⏭️ EPUB Divina backfill query failed for \(libraryId): \(error.diagnosticDescription)")
+      return []
+    }
+    guard !candidates.isEmpty,
+      let files = try? await database.fetchLocalBookFiles(
+        instanceId: instanceId, libraryId: libraryId)
+    else { return [] }
+    let filesByBookId = Dictionary(
+      files.map { ($0.bookId, $0) }, uniquingKeysWith: { first, _ in first })
+
+    var changedBookIds: [String] = []
+    for book in candidates {
+      guard let file = filesByBookId[book.bookId] else { continue }
+      let url = urlForFile(file)
+      let fingerprint =
+        "\(file.relativePath):\(file.fileSize):\(file.fileMtime?.timeIntervalSince1970 ?? 0):\(file.fileInode ?? 0)"
+      guard !unparseableFingerprints.contains(fingerprint),
+        FileManager.default.fileExists(atPath: url.path)
+      else { continue }
+
+      let metadata: ExtractedLocalBookMetadata
+      do {
+        metadata = try await LocalMetadataExtractor.extract(
+          from: url, fallbackTitle: url.deletingPathExtension().lastPathComponent)
+      } catch {
+        unparseableFingerprints.insert(fingerprint)
+        logger.warning("⏭️ Skipping EPUB Divina re-analysis for \(file.relativePath): \(error.diagnosticDescription)")
+        continue
+      }
+
+      do {
+        let layoutChanged = try await database.refreshLocalBookContent(
+          instanceId: instanceId,
+          bookId: book.bookId,
+          fileSize: file.fileSize,
+          fileMtime: file.fileMtime,
+          partialHash: file.partialHash ?? "",
+          fullHash: file.fullHash ?? "",
+          fileInode: file.fileInode,
+          metadata: metadata
+        )
+        changedBookIds.append(book.bookId)
+        if layoutChanged {
+          try? FileManager.default.removeItem(
+            at: BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: book.bookId))
+          await CacheManager.clearCache(forBookId: book.bookId)
+          try? await ThumbnailCache.refreshThumbnail(id: book.bookId, type: .book)
+        }
+        logger.info("🔍 Re-analyzed local EPUB for Divina compatibility: \(file.relativePath)")
+      } catch {
+        logger.warning(
+          "⏭️ Failed to persist EPUB Divina re-analysis for \(file.relativePath): \(error.diagnosticDescription)")
+      }
+    }
+    return changedBookIds
   }
 
   /// Existing installs may already have ungrouped standalone EPUBs (managed
