@@ -54,6 +54,7 @@
     var remoteProgressionOffer: R2Progression? { resumeSyncState.offeredProgression }
     var remoteProgressionCheckFailed: Bool { resumeSyncState.isUnavailable }
     private var downloadInfo: DownloadInfo? = nil
+    private var seriesReadingDirection: String? = nil
     private var readingOrder: [WebPubLink] = []
     private var chapterIndexByHref: [String: Int] = [:]
     private var pageCountCache: [String: Int] = [:]
@@ -176,9 +177,10 @@
       bookTitle = title
     }
 
-    func load(book: Book) async {
+    func load(book: Book, seriesReadingDirection: String? = nil) async {
       bookTitle = book.metadata.title
       downloadInfo = book.downloadInfo
+      self.seriesReadingDirection = seriesReadingDirection
       progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: book.isInProgress)
       let shouldResumeFromProgression = !book.isCompleted
       fallbackPageNumber = shouldResumeFromProgression ? book.readProgress?.page : nil
@@ -271,7 +273,9 @@
         }
         logger.debug("WebPub manifest loaded from offline storage")
         publicationLanguage = manifest.metadata?.language
-        publicationReadingProgression = manifest.metadata?.readingProgression
+        publicationReadingProgression =
+          WebPubReadingProgression(seriesReadingDirection: seriesReadingDirection)
+          ?? manifest.metadata?.readingProgression
 
         guard
           let offlineRoot = await BookContentStore.shared.webPubRootURL(

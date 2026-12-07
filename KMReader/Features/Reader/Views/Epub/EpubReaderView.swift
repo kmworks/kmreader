@@ -465,7 +465,12 @@
         currentSeries = series
       }
 
-      await viewModel.load(book: activeBook)
+      await viewModel.load(
+        book: activeBook,
+        // Online manifests already carry the server's series reading direction;
+        // only local manifests need the local series projection applied.
+        seriesReadingDirection: AppConfig.current.isLocal ? series?.metadata.readingDirection : nil
+      )
     }
 
     @ViewBuilder

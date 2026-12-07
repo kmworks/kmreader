@@ -120,6 +120,13 @@ nonisolated enum LocalEpubParser {
     default: readingDirection = nil
     }
 
+    let divinaPages = LocalEpubDivinaAnalyzer.detectPages(
+      fileURL: fileURL,
+      entries: entries,
+      package: package,
+      manifestById: manifestById
+    )
+
     let seriesIndex = package.seriesIndex
     let seriesNumber: String?
     if let seriesIndex, seriesIndex.isFinite {
@@ -147,10 +154,11 @@ nonisolated enum LocalEpubParser {
       readingDirection: readingDirection,
       mediaType: "application/epub+zip",
       mediaProfile: .epub,
-      pages: [],
+      pages: divinaPages,
       tableOfContents: [],
       webPubManifest: publication,
       coverArchiveEntry: coverPath,
+      epubDivinaCompatible: !divinaPages.isEmpty,
       seriesGroupingTitle: LocalEpubXMLSupport.nonEmpty(package.seriesTitle)
     )
     return ParsedEpub(metadata: metadata, webPubManifest: publication)
@@ -270,6 +278,9 @@ nonisolated enum LocalEpubParser {
     }
     if let coverId = package.coverMetaId, let item = manifestById[coverId] {
       return item.decodedPath
+    }
+    if let coverItem = package.manifestItems.first(where: { $0.id == "cover-image" }) {
+      return coverItem.decodedPath
     }
     return package.manifestItems.first {
       $0.mediaType.lowercased().hasPrefix("image/")

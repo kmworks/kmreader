@@ -17,6 +17,9 @@ nonisolated enum LocalEpubOPFParser {
     var coverMetaId: String?
     var manifestItems: [LocalEpubManifestItem] = []
     var spineIdrefs: [String] = []
+    /// Every spine `itemref` in document order, including `linear="no"` pages.
+    /// Komga's Divina EPUB detection evaluates all spine itemrefs.
+    var allSpineIdrefs: [String] = []
     var spineTocId: String?
     var pageProgressionDirection: String?
     var seriesTitle: String?
@@ -106,8 +109,11 @@ nonisolated enum LocalEpubOPFParser {
         package.spineTocId = attributeDict["toc"]
         package.pageProgressionDirection = attributeDict["page-progression-direction"]
       case "itemref":
-        if let idref = attributeDict["idref"], attributeDict["linear"] != "no" {
-          package.spineIdrefs.append(idref)
+        if let idref = attributeDict["idref"] {
+          package.allSpineIdrefs.append(idref)
+          if attributeDict["linear"] != "no" {
+            package.spineIdrefs.append(idref)
+          }
         }
       default:
         break

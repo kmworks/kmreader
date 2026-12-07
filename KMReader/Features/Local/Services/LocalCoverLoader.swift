@@ -252,7 +252,10 @@ nonisolated enum LocalCoverLoader {
       RawCodableStore.decode(WebPubPublication.self, from: $0)
     }
     let images = manifest?.images ?? []
-    let coverLink = images.first(where: { $0.rel == "cover" }) ?? images.first
+    // Comic EPUBs without a declared cover fall back to spine page 1 below,
+    // matching Komga's poster fallback rather than an arbitrary manifest image.
+    let fallbackImage = (record.media?.epubDivinaCompatible ?? false) ? nil : images.first
+    let coverLink = images.first(where: { $0.rel == "cover" }) ?? fallbackImage
     var coverHref = coverLink?.href
 
     if coverHref == nil {
