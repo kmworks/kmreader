@@ -271,15 +271,27 @@ nonisolated struct EpubThemePreferences: RawRepresentable, Equatable, Sendable {
     )
   }
 
+  private static let autoTwoColumnMinimumWidth: CGFloat = 900
+
+  func resolvedColumnCount(flowStyle: EpubFlowStyle, for viewportSize: CGSize?) -> Int {
+    switch columnCount {
+    case .one:
+      return 1
+    case .two:
+      return 2
+    case .auto:
+      guard flowStyle == .paged, let viewportSize else { return 1 }
+      return viewportSize.width >= Self.autoTwoColumnMinimumWidth ? 2 : 1
+    }
+  }
+
   private func resolvedReadiumColumnCount(flowStyle: EpubFlowStyle, for viewportSize: CGSize?) -> String? {
     switch columnCount {
     case .one, .two:
       return columnCount.readiumValue
     case .auto:
-      guard flowStyle == .paged else { return nil }
-      guard let viewportSize else { return nil }
-      let width = viewportSize.width
-      return width >= 900 ? EpubColumnCount.two.readiumValue : EpubColumnCount.one.readiumValue
+      guard flowStyle == .paged, viewportSize != nil else { return nil }
+      return String(resolvedColumnCount(flowStyle: flowStyle, for: viewportSize))
     }
   }
 

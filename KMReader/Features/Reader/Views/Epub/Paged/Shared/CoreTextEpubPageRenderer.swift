@@ -111,6 +111,7 @@
             chapterURL: chapterURL,
             preferences: configuration.preferences,
             theme: configuration.theme,
+            flowStyle: .paged,
             viewportSize: viewportSize,
             publicationLanguage: configuration.publicationLanguage,
             publicationReadingProgression: configuration.publicationReadingProgression,
@@ -120,19 +121,13 @@
           let session = try operation.makePageSession()
           try await session.finish()
           guard generation == self.layoutGeneration else { return }
-          let sourceText = session.sourceText
-          self.sourceText = sourceText
-          self.anchorOffsets = session.anchorOffsets
-          let anchors = session.pipelineLinkAnchors
-          let pages = session.completedPages.map { page in
-            DisplayListBuilder.build(for: page, sourceText: sourceText)
-          }
+          let (pages, regions) = operation.makePagedPages(
+            from: session, spineIndex: configuration.chapterIndex)
           guard !pages.isEmpty else {
             throw AppErrorType.noRenderablePages
           }
-          let regions = pages.map {
-            LinkInteractionRegionSet.build(from: $0, spineIndex: configuration.chapterIndex, anchors: anchors)
-          }
+          self.sourceText = session.sourceText
+          self.anchorOffsets = session.anchorOffsets
           self.layoutTask = nil
           self.layoutOperation = nil
           self.installPages(pages, linkRegions: regions)

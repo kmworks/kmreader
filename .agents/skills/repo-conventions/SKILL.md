@@ -53,6 +53,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Reader startup trusts that preparation boundary: it never scans files or queries download state per chapter.
 - WebView EPUB adapters handle both provisional and committed load failures, accept only their current `WKNavigation`, and route failures through the view model to the recovery screen.
 - `epubRenderingEngine` defaults to `.webView`; macOS uses WebView only, and unsupported CoreText EPUB features surface an error rather than silently falling back.
+- CoreText paged two-column spreads are composed host-side (`CoreTextEpubSpreadBuilder`) by pairing half-width single-column `BrowserLayoutSession` pages using the same auto-column width threshold as WebView; YueduCoreText stays single-column, and vertical-writing and scrolled CoreText modes never pair columns.
 - Both EPUB engines share `EpubReaderViewModel`'s committed chapter/page. Renderers report through `EpubPageViewController` and never write the view model or commit transitions directly. Shared chapter hosts lay out their inset container before sampling the renderer viewport so Curl pages never mount at zero size.
 - Converting a saved EPUB position to Float never moves it onto the previous page. Legacy WebPub path lookup is retained only as compatibility debt (`AGENTS.md` rule 17) for books extracted by older app versions.
 - Engine, theme, or viewport changes restore the saved position, and only the latest layout generation may commit.
