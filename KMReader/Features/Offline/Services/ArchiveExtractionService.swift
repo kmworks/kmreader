@@ -83,6 +83,60 @@ nonisolated enum ArchiveExtractionService {
     return imagePixelSize(from: source)
   }
 
+  /// Reads the requested regular entries in a single archive pass. Returning
+  /// `false` from `visit` stops reading further entries.
+  static func readEntries(
+    from archiveFile: URL,
+    entryPaths: Set<String>,
+    normalizePath: @Sendable (String) -> String?,
+    visit: (String, Data) throws -> Bool
+  ) throws {
+    var pendingPathsByNormalizedPath: [String: [String]] = [:]
+    for entryPath in entryPaths {
+      guard let normalizedPath = normalizePath(entryPath) else { continue }
+      pendingPathsByNormalizedPath[normalizedPath, default: []].append(entryPath)
+    }
+    guard !pendingPathsByNormalizedPath.isEmpty else { return }
+
+    var shouldStop = false
+    var currentNormalizedPath: String?
+    var currentData = Data()
+
+    try ArchiveReader().readDataBlocks(
+      in: archiveFile,
+      selecting: { entry in
+        guard !shouldStop, !pendingPathsByNormalizedPath.isEmpty else { return .stop }
+        guard entry.fileType == .regular,
+          let normalizedPath = normalizePath(entry.path),
+          pendingPathsByNormalizedPath[normalizedPath] != nil
+        else {
+          return .skip
+        }
+
+        currentNormalizedPath = normalizedPath
+        currentData.removeAll(keepingCapacity: true)
+        return .read
+      },
+      didFinishEntry: { _, consumedToEOF in
+        defer {
+          currentNormalizedPath = nil
+          currentData.removeAll(keepingCapacity: true)
+        }
+        guard consumedToEOF, let normalizedPath = currentNormalizedPath else { return }
+        pendingPathsByNormalizedPath.removeValue(forKey: normalizedPath)
+        if try !visit(normalizedPath, currentData) {
+          shouldStop = true
+        }
+      },
+      { _, block in
+        guard merge(block: block, into: &currentData) else {
+          return .finishEntry
+        }
+        return .continueReading
+      }
+    )
+  }
+
   static func imagePixelSizes(
     from archiveFile: URL,
     entryPaths: Set<String>,

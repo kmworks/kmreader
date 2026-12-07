@@ -48,8 +48,7 @@ extension DatabaseOperator {
       var series = try KomgaSeries.fetchOne(
         db, key: CompositeID.generate(instanceId: instanceId, id: seriesId))
     else { return }
-    let existing = series.metadata ?? .empty
-    guard existing.readingDirectionLock != true else { return }
+    guard let existing = series.metadata, existing.readingDirectionLock != true else { return }
 
     let rows = try Row.fetchAll(
       db,
@@ -83,17 +82,9 @@ extension DatabaseOperator {
     guard let resolved, existing.readingDirection != resolved else { return }
 
     series.updateMetadata(
-      LocalCatalogWriter.makeSeriesMetadata(
-        title: existing.title.isEmpty ? series.name : existing.title,
-        summary: existing.summary,
+      existing.updating(
         readingDirection: resolved,
-        publisher: existing.publisher,
-        language: existing.language,
-        genres: existing.genres ?? [],
-        tags: existing.tags ?? [],
-        totalBookCount: existing.totalBookCount,
-        created: existing.created,
-        status: existing.status ?? SeriesStatus.ongoing.rawValue
+        lastModified: Date().ISO8601Format()
       ),
       raw: nil
     )

@@ -69,4 +69,42 @@ nonisolated struct SeriesMetadata: Codable, Equatable, Hashable, Sendable {
   let linksLock: Bool?
   let alternateTitles: [AlternateTitle]?
   let alternateTitlesLock: Bool?
+
+  func updating(
+    readingDirection: String?? = nil,
+    lastModified: String? = nil
+  ) -> SeriesMetadata {
+    SeriesMetadata(
+      status: status,
+      statusLock: statusLock,
+      created: created,
+      lastModified: lastModified ?? self.lastModified,
+      title: title,
+      titleLock: titleLock,
+      titleSort: titleSort,
+      titleSortLock: titleSortLock,
+      summary: summary,
+      summaryLock: summaryLock,
+      readingDirection: readingDirection ?? self.readingDirection,
+      readingDirectionLock: readingDirectionLock,
+      publisher: publisher,
+      publisherLock: publisherLock,
+      ageRating: ageRating,
+      ageRatingLock: ageRatingLock,
+      language: language,
+      languageLock: languageLock,
+      genres: genres,
+      genresLock: genresLock,
+      tags: tags,
+      tagsLock: tagsLock,
+      totalBookCount: totalBookCount,
+      totalBookCountLock: totalBookCountLock,
+      sharingLabels: sharingLabels,
+      sharingLabelsLock: sharingLabelsLock,
+      links: links,
+      linksLock: linksLock,
+      alternateTitles: alternateTitles,
+      alternateTitlesLock: alternateTitlesLock
+    )
+  }
 }

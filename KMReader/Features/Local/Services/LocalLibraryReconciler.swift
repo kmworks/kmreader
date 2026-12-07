@@ -907,10 +907,15 @@ actor LocalLibraryReconciler {
       logger.warning("⏭️ EPUB Divina backfill query failed for \(libraryId): \(error.diagnosticDescription)")
       return []
     }
-    guard !candidates.isEmpty,
-      let files = try? await database.fetchLocalBookFiles(
+    guard !candidates.isEmpty else { return [] }
+    let files: [LocalBookFile]
+    do {
+      files = try await database.fetchLocalBookFiles(
         instanceId: instanceId, libraryId: libraryId)
-    else { return [] }
+    } catch {
+      logger.warning("⏭️ EPUB Divina backfill files unreadable for \(libraryId): \(error.diagnosticDescription)")
+      return []
+    }
     let filesByBookId = Dictionary(
       files.map { ($0.bookId, $0) }, uniquingKeysWith: { first, _ in first })
 

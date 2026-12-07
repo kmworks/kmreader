@@ -279,6 +279,9 @@ nonisolated enum LocalEpubParser {
     if let coverId = package.coverMetaId, let item = manifestById[coverId] {
       return item.decodedPath
     }
+    if let coverItem = package.manifestItems.first(where: { $0.id == "cover-image" }) {
+      return coverItem.decodedPath
+    }
     return package.manifestItems.first {
       $0.mediaType.lowercased().hasPrefix("image/")
         && $0.decodedPath.lowercased().contains("cover")

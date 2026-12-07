@@ -241,7 +241,8 @@ extension DatabaseOperator {
         ? (metadata.webPubManifest?.readingOrder.count ?? 0)
         : metadata.pages.count
       let oldPagesCount = book.mediaPagesCount
-      let divinaCompatibilityChanged = book.media?.epubDivinaCompatible != metadata.epubDivinaCompatible
+      let divinaCompatibilityChanged =
+        (book.media?.epubDivinaCompatible ?? false) != (metadata.epubDivinaCompatible ?? false)
 
       book.sizeBytes = fileSize
       book.size = formattedSize
