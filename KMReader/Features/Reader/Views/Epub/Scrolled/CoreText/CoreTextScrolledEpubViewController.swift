@@ -560,9 +560,11 @@
     ) {
       guard isContentReady else { return }
       let currentOffset = scrollView.contentOffset.y
-      if currentOffset <= 0, velocity.y > 0.8 {
+      let topOverscroll = max(0, -currentOffset)
+      let bottomOverscroll = max(0, currentOffset - maximumOffset)
+      if topOverscroll >= 48 || (currentOffset <= 0 && velocity.y > 0.8) {
         navigateChapter(offset: -1)
-      } else if currentOffset >= maximumOffset - 1, velocity.y < -0.8 {
+      } else if bottomOverscroll >= 48 || (currentOffset >= maximumOffset - 1 && velocity.y < -0.8) {
         navigateChapter(offset: 1)
       }
     }
