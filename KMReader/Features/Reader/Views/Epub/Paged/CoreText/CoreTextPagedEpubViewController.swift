@@ -319,6 +319,7 @@
 
     private func reloadChapter(preservePosition: Bool = false) {
       selectionController.clearSelection()
+      activeChapterBoundaryStep = nil
       layoutGeneration += 1
       let generation = layoutGeneration
       layoutTask?.cancel()
@@ -615,7 +616,7 @@
     }
 
     private func chapterBoundaryStep(for recognizer: UIPanGestureRecognizer) -> Int? {
-      guard isContentReady, displayedPageCount > 0 else { return nil }
+      guard isContentReady, displayedPageCount > 0, pendingPageCommitIndex == nil else { return nil }
       let velocityX = recognizer.velocity(in: view).x
       let directionSignal = velocityX != 0 ? velocityX : recognizer.translation(in: view).x
       guard directionSignal != 0 else { return nil }
@@ -628,10 +629,15 @@
     @objc private func handleChapterBoundaryPan(_ recognizer: UIPanGestureRecognizer) {
       switch recognizer.state {
       case .began:
-        activeChapterBoundaryStep = chapterBoundaryStep(for: recognizer)
+        let step = chapterBoundaryStep(for: recognizer)
+        activeChapterBoundaryStep = step
+        guard step != nil else { return }
+        selectionController.clearSelection()
+        viewModel.setControlsVisible(false)
       case .ended:
-        guard let step = activeChapterBoundaryStep else { return }
+        let step = activeChapterBoundaryStep
         activeChapterBoundaryStep = nil
+        guard isContentReady, pendingPageCommitIndex == nil, let step else { return }
         let translationX = recognizer.translation(in: view).x
         let velocityX = recognizer.velocity(in: view).x
         let logicalTranslation = paginationLayout.reversesHorizontalGestureDirection ? translationX : -translationX
