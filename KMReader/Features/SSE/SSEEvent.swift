@@ -39,6 +39,10 @@ enum SSEEventType: String, Codable, Sendable {
   case readProgressSeriesChanged = "ReadProgressSeriesChanged"
   case readProgressSeriesDeleted = "ReadProgressSeriesDeleted"
 
+  case epubBookmarkAdded = "EpubBookmarkAdded"
+  case epubBookmarkChanged = "EpubBookmarkChanged"
+  case epubBookmarkDeleted = "EpubBookmarkDeleted"
+
   case thumbnailBookAdded = "ThumbnailBookAdded"
   case thumbnailBookDeleted = "ThumbnailBookDeleted"
   case thumbnailSeriesAdded = "ThumbnailSeriesAdded"
@@ -91,6 +95,28 @@ struct ReadProgressSSEDto: Codable, Sendable {
 struct ReadProgressSeriesSSEDto: Codable, Sendable {
   let seriesId: String
   let userId: String
+}
+
+/// A kmrs bookmark change carries identity and the server-side timestamp only:
+/// the reader treats it as an invalidation signal and reconciles through the
+/// REST list, so a dropped event can never leave a stale bookmark behind.
+struct EpubBookmarkSSEDto: Codable, Sendable {
+  let bookId: String
+  let bookmarkId: String
+  let userId: String?
+  let modifiedAt: String?
+}
+
+nonisolated extension SSEEventType {
+  /// Bookmark events are reader-scoped data, not a dashboard section refresh.
+  var isEpubBookmarkChange: Bool {
+    switch self {
+    case .epubBookmarkAdded, .epubBookmarkChanged, .epubBookmarkDeleted:
+      return true
+    default:
+      return false
+    }
+  }
 }
 
 struct ThumbnailBookSSEDto: Codable, Sendable {

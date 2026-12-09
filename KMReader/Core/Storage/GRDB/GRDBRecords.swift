@@ -329,5 +329,6 @@ nonisolated extension EpubBookmark: FetchableRecord, MutablePersistableRecord {
     case totalProgression = "total_progression"
     case chapterTitle = "chapter_title"
     case createdAt = "created_at"
+    case modifiedAt = "modified_at"
   }
 }

@@ -15,4 +15,7 @@ nonisolated enum ServerFeature: String, Codable, CaseIterable, Sendable {
   case komf
   case trackers
   case updateCheck
+  /// Server-owned EPUB bookmarks (kmrs v0.27.6+): the reader list, queued
+  /// writes and reload-on-change all depend on this single capability.
+  case epubBookmarks
 }

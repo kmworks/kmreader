@@ -25,6 +25,9 @@ nonisolated struct EpubBookmark: Identifiable, Codable, Equatable, Sendable {
   var totalProgression: Double
   var chapterTitle: String?
   var createdAt: Date
+  /// Server-side last write, owned by kmrs once the server stores the bookmark.
+  /// A local-only bookmark carries its creation time until its first upload.
+  var modifiedAt: Date
 
   init(
     id: UUID = UUID(),
@@ -35,7 +38,8 @@ nonisolated struct EpubBookmark: Identifiable, Codable, Equatable, Sendable {
     chapterFraction: Double,
     totalProgression: Double,
     chapterTitle: String? = nil,
-    createdAt: Date = Date()
+    createdAt: Date = Date(),
+    modifiedAt: Date? = nil
   ) {
     self.id = id
     self.instanceId = instanceId
@@ -46,6 +50,7 @@ nonisolated struct EpubBookmark: Identifiable, Codable, Equatable, Sendable {
     self.totalProgression = totalProgression
     self.chapterTitle = chapterTitle
     self.createdAt = createdAt
+    self.modifiedAt = modifiedAt ?? createdAt
   }
 }
 

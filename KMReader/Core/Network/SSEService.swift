@@ -216,6 +216,11 @@ actor SSEService {
       handleTaskQueueStatus(data: data)
     case .sessionExpired:
       broadcastNotification(type: eventType, data: data)
+    case .epubBookmarkAdded, .epubBookmarkChanged, .epubBookmarkDeleted:
+      // Reader-scoped data with no dashboard section to refresh: the open
+      // reader reconciles through the REST list. Not gated on auto refresh —
+      // bookmark sync is data, not a list reload.
+      broadcastNotification(type: eventType, data: data)
     default:
       guard AppConfig.enableSSEAutoRefresh else { return }
       await handleSSEAutoRefreshEvent(eventType, data: data)
