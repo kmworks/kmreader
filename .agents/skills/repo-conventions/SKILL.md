@@ -164,6 +164,13 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - `ReaderProgressDispatchService` owns checkpoints/drains and delegates EPUB uploads to `ProgressSyncService` through one persistent queue; queue acknowledgments compare the sent snapshot before deleting, and automatic uploads suppress routine sync toasts.
 - Online progress pulls must first `await ProgressSyncService.syncPendingProgress` so they never overwrite newer queued local progress.
 
+### EPUB Bookmark Sync
+
+- On instances whose server profile advertises `epubBookmarks` (kmrs v0.27.6+), kmrs owns the EPUB bookmark list and `epub_bookmarks` is the local cache the reader renders; Komga, older kmrs, Local Mode, and incognito stay local-only.
+- Bookmark writes persist the row and its `epub_bookmark_pending` outbox entry in one GRDB transaction. `EpubBookmarkSyncService` runs at most one coalesced loop per `(instanceId, bookId)`: it seeds pre-sync local rows once (`epub_bookmark_sync_state`, matched by UUID), drains the outbox oldest-first, and only replaces the cache from the server list when the book is seeded and the outbox is still empty in the replace transaction.
+- Outbox acknowledgments (`clearPendingEpubBookmark(matching:)`) compare `operation` and `updatedAt` before deleting so an in-flight reply never clears a newer local mutation; failed or rejected replays skip the authoritative replace. Outgoing titles are capped by UTF-8 byte count to match kmrs validation.
+- `EpubBookmarkAdded/Changed/Deleted` SSE events only invalidate the open book (debounced 400 ms, skipping events already reflected by the cached `modifiedAt`); cache replaces post `.epubBookmarksDidChange`. Reconnect and foreground transitions replay pending books, and `clearInstanceData` purges bookmarks, outbox, and seed flags.
+
 ### Downloads & Content Resolution
 
 - `BookStorageLayout` is the sole owner of `OfflineBooks` paths, archive path normalization, WebPub resource mapping, backup exclusion, and legacy migration. Read-only lookups use non-creating `*URL` accessors; only write paths create directories.
@@ -210,7 +217,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - `SQLiteErrorLog.install()` is the first statement of `MainApp.init` (SQLite accepts the hook only before any connection opens).
 - Adding a persisted field requires updating the record's `CodingKeys` plus a migration with a safe default; verify both upgrade and fresh-install paths.
 - Partial `BookMetadata` copies use `BookMetadata.updating(...)` instead of repeating full initializers.
-- EPUB bookmarks are local user state accessed only through `DatabaseOperator+EpubBookmarks`, storing a page-centre chapter fraction matched against the last accepted measured layout snapshot.
+- EPUB bookmarks are accessed only through `DatabaseOperator+EpubBookmarks`, storing a page-centre chapter fraction matched against the last accepted measured layout snapshot plus the server-owned `modifiedAt`; on `epubBookmarks` instances the table is the sync cache described under EPUB Bookmark Sync, otherwise purely local user state.
 - Initial loading, pending-navigation, and error pages cannot toggle bookmarks; incognito sessions skip them (the bookmark sheet stays available when empty outside incognito); async loads validate book and instance; and `clearInstanceData` purges them.
 
 ### Manga Translation Persistence & Inference

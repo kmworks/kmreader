@@ -25,6 +25,14 @@ extension DatabaseOperator {
           sql: "DELETE FROM \(PendingProgress.databaseTableName) WHERE instance_id = ?", arguments: [instanceId])
         try db.execute(
           sql: "DELETE FROM \(EpubBookmark.databaseTableName) WHERE instance_id = ?", arguments: [instanceId])
+        // Queued writes and seed flags belong to the removed account; replaying
+        // them against a future instance would push stale bookmarks.
+        try db.execute(
+          sql: "DELETE FROM \(PendingEpubBookmark.databaseTableName) WHERE instance_id = ?",
+          arguments: [instanceId])
+        try db.execute(
+          sql: "DELETE FROM \(EpubBookmarkSyncState.databaseTableName) WHERE instance_id = ?",
+          arguments: [instanceId])
         try db.execute(sql: "DELETE FROM epub_local_positions WHERE instance_id = ?", arguments: [instanceId])
         try db.execute(sql: "DELETE FROM local_book_files WHERE instance_id = ?", arguments: [instanceId])
         try db.execute(sql: "DELETE FROM local_sources WHERE instance_id = ?", arguments: [instanceId])

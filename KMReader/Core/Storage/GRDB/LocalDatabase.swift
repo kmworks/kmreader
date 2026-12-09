@@ -243,6 +243,35 @@ nonisolated enum LocalDatabase {
       }
     }
 
+    migrator.registerMigration("00019_add_epub_bookmark_remote_sync") { db in
+      // Existing rows predate the server API, so their write time is the only
+      // timestamp they have; the column is NOT NULL to keep the record type
+      // non-optional, and the backfill replaces the placeholder immediately.
+      try db.alter(table: "epub_bookmarks") { table in
+        table.add(column: "modified_at", .datetime).notNull()
+          .defaults(to: Date(timeIntervalSince1970: 0))
+      }
+      try db.execute(sql: "UPDATE epub_bookmarks SET modified_at = created_at")
+
+      try db.create(table: "epub_bookmark_pending") { table in
+        table.column("instance_id", .text).notNull()
+        table.column("book_id", .text).notNull()
+        table.column("bookmark_id", .text).notNull()
+        table.column("operation", .text).notNull()
+        table.column("updated_at", .datetime).notNull()
+        table.primaryKey(
+          ["instance_id", "book_id", "bookmark_id"], onConflict: .replace)
+      }
+
+      try db.create(table: "epub_bookmark_sync_state") { table in
+        table.column("instance_id", .text).notNull()
+        table.column("book_id", .text).notNull()
+        table.column("seeded", .boolean).notNull()
+        table.column("updated_at", .datetime).notNull()
+        table.primaryKey(["instance_id", "book_id"], onConflict: .replace)
+      }
+    }
+
     try migrator.migrate(writer)
   }
 

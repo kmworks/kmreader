@@ -116,6 +116,11 @@ final class InstanceLifecycleCoordinator {
     await ProgressSyncService.shared.syncPendingProgress(
       instanceId: AppConfig.current.instanceId
     )
+    // Bookmarks saved while offline go out on the same transition; the service
+    // no-ops when the queue is empty.
+    await EpubBookmarkSyncService.shared.replayAllPending(
+      instanceId: AppConfig.current.instanceId
+    )
     // Pull the converged post-push state: replayed non-completed progress is
     // not re-fetched by the push itself.
     await SyncViewModel.shared.syncReadingProgressOnly(
@@ -159,6 +164,9 @@ final class InstanceLifecycleCoordinator {
       // Push any offline-queued progress first so the pull below observes the
       // converged server state.
       await ProgressSyncService.shared.syncPendingProgress(
+        instanceId: AppConfig.current.instanceId
+      )
+      await EpubBookmarkSyncService.shared.replayAllPending(
         instanceId: AppConfig.current.instanceId
       )
       await SyncViewModel.shared.syncReadingProgressOnForeground()
