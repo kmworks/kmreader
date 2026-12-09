@@ -103,28 +103,27 @@ extension DatabaseOperator {
 
   // MARK: - Authoritative replace
 
-  /// Replaces the book's cache with the server list, but only while nothing is
-  /// queued: a write that landed during the fetch must not be erased by a list
-  /// that predates it. `changed` is false when the cache already matches.
+  /// Replaces the book's cache with the server list, but only after the book
+  /// has been seeded and while nothing is queued: pre-sync local rows must be
+  /// offered first, and a write that landed during the fetch must not be erased
+  /// by a list that predates it. Returns whether the cache was replaced.
+  @discardableResult
   func replaceEpubBookmarksIfIdle(
     instanceId: String,
     bookId: String,
     bookmarks: [EpubBookmark]
-  ) throws -> (replaced: Bool, changed: Bool) {
+  ) throws -> Bool {
     try write { db in
+      let syncState = try EpubBookmarkSyncState.fetchOne(
+        db, key: ["instance_id": instanceId, "book_id": bookId])
+      guard syncState?.seeded == true else { return false }
+
       let pending =
         try PendingEpubBookmark
         .filter(Column("instance_id") == instanceId)
         .filter(Column("book_id") == bookId)
         .fetchCount(db)
-      guard pending == 0 else { return (false, false) }
-
-      let existing =
-        try EpubBookmark
-        .filter(Column("instance_id") == instanceId)
-        .filter(Column("book_id") == bookId)
-        .fetchAll(db)
-      guard Set(existing) != Set(bookmarks) else { return (true, false) }
+      guard pending == 0 else { return false }
 
       _ =
         try EpubBookmark
@@ -134,7 +133,7 @@ extension DatabaseOperator {
       for bookmark in bookmarks {
         try save(bookmark, db: db)
       }
-      return (true, true)
+      return true
     }
   }
 

@@ -91,12 +91,13 @@ actor EpubBookmarkSyncService {
       let database = await DatabaseOperator.databaseIfConfigured()
     else { return }
 
-    let seedSnapshot = await seedIfNeeded(database: database, instanceId: instanceId, bookId: bookId)
+    let seed = await seedIfNeeded(database: database, instanceId: instanceId, bookId: bookId)
+    guard seed.ready else { return }
     let replay = await replayPending(database: database, instanceId: instanceId, bookId: bookId)
     guard replay.drained, !Task.isCancelled, supportsRemote(instanceId: instanceId) else { return }
 
     let remote: [EpubBookmarkDto]
-    if let seedSnapshot, !replay.sentAny {
+    if let seedSnapshot = seed.snapshot, !replay.sentAny {
       remote = seedSnapshot
     } else {
       do {
@@ -112,15 +113,15 @@ actor EpubBookmarkSyncService {
 
     let bookmarks = remote.compactMap { $0.toBookmark(instanceId: instanceId, bookId: bookId) }
     do {
-      let result = try await database.replaceEpubBookmarksIfIdle(
+      let replaced = try await database.replaceEpubBookmarksIfIdle(
         instanceId: instanceId,
         bookId: bookId,
         bookmarks: bookmarks
       )
-      if result.changed {
+      if replaced {
         await notifyBookmarksDidChange(instanceId: instanceId, bookId: bookId)
-      } else if !result.replaced {
-        logger.debug("Deferred EPUB bookmark replace for book \(bookId): queued writes remain")
+      } else {
+        logger.debug("Deferred EPUB bookmark replace for book \(bookId): unseeded or queued writes remain")
       }
     } catch {
       logger.error("Failed to replace EPUB bookmarks for book \(bookId): \(error)")
@@ -129,19 +130,20 @@ actor EpubBookmarkSyncService {
 
   /// The first successful reconcile offers local-only rows to the server instead
   /// of letting the authoritative replace delete them, then records the book as
-  /// seeded so a deliberately emptied server list is never re-seeded. Returns
-  /// the fetched list when nothing needed uploading, saving a second fetch.
+  /// seeded so a deliberately emptied server list is never re-seeded. `ready` is
+  /// false when the book is still unseeded, so the caller stops before touching
+  /// the cache; `snapshot` carries the fetched list when nothing needed uploading.
   private func seedIfNeeded(
     database: DatabaseOperator,
     instanceId: String,
     bookId: String
-  ) async -> [EpubBookmarkDto]? {
+  ) async -> (ready: Bool, snapshot: [EpubBookmarkDto]?) {
     do {
       guard try await database.epubBookmarksAreSeeded(instanceId: instanceId, bookId: bookId) == false
-      else { return nil }
+      else { return (true, nil) }
       let local = try await database.fetchEpubBookmarks(instanceId: instanceId, bookId: bookId)
       let remote = try await EpubBookmarkService.fetchBookmarks(bookId: bookId)
-      guard supportsRemote(instanceId: instanceId) else { return nil }
+      guard supportsRemote(instanceId: instanceId) else { return (false, nil) }
 
       let remoteIds = Set(remote.compactMap { UUID(uuidString: $0.id) })
       let uploads = local.filter { candidate in
@@ -150,16 +152,16 @@ actor EpubBookmarkSyncService {
       try await database.seedEpubBookmarks(instanceId: instanceId, bookId: bookId, uploads: uploads)
       if !uploads.isEmpty {
         logger.info("Seeded \(uploads.count) local EPUB bookmark(s) for book \(bookId)")
-        return nil
+        return (true, nil)
       }
-      return remote
+      return (true, remote)
     } catch let error as APIError {
       // Leave the book unseeded so the next reconcile retries the comparison.
       logger.warning("⚠️ EPUB bookmark seed fetch failed for book \(bookId): \(error.localizedDescription)")
-      return nil
+      return (false, nil)
     } catch {
       logger.error("Failed to seed EPUB bookmarks for book \(bookId): \(error)")
-      return nil
+      return (false, nil)
     }
   }
 

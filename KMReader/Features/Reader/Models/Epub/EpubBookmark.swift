@@ -13,7 +13,7 @@ import Foundation
 /// rather than at its leading edge: restoring goes through
 /// `EpubNavigationDestination.fraction`, which rounds down to a page index, and
 /// a page-centre value cannot round down into the previous page.
-nonisolated struct EpubBookmark: Identifiable, Codable, Equatable, Hashable, Sendable {
+nonisolated struct EpubBookmark: Identifiable, Codable, Equatable, Sendable {
   var id: UUID
   var instanceId: String
   var bookId: String
