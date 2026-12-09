@@ -91,23 +91,19 @@ actor EpubBookmarkSyncService {
       let database = await DatabaseOperator.databaseIfConfigured()
     else { return }
 
-    let seed = await seedIfNeeded(database: database, instanceId: instanceId, bookId: bookId)
-    guard seed.ready else { return }
-    let replay = await replayPending(database: database, instanceId: instanceId, bookId: bookId)
-    guard replay.drained, !Task.isCancelled, supportsRemote(instanceId: instanceId) else { return }
+    guard await seedIfNeeded(database: database, instanceId: instanceId, bookId: bookId),
+      await replayPending(database: database, instanceId: instanceId, bookId: bookId),
+      !Task.isCancelled, supportsRemote(instanceId: instanceId)
+    else { return }
 
     let remote: [EpubBookmarkDto]
-    if let seedSnapshot = seed.snapshot, !replay.sentAny {
-      remote = seedSnapshot
-    } else {
-      do {
-        remote = try await EpubBookmarkService.fetchBookmarks(bookId: bookId)
-      } catch {
-        // A failed fetch must not look like "the server has no bookmarks".
-        logger.warning(
-          "⚠️ EPUB bookmark list failed for book \(bookId): \(error.localizedDescription)")
-        return
-      }
+    do {
+      remote = try await EpubBookmarkService.fetchBookmarks(bookId: bookId)
+    } catch {
+      // A failed fetch must not look like "the server has no bookmarks".
+      logger.warning(
+        "⚠️ EPUB bookmark list failed for book \(bookId): \(error.localizedDescription)")
+      return
     }
     guard !Task.isCancelled, supportsRemote(instanceId: instanceId) else { return }
 
@@ -130,20 +126,19 @@ actor EpubBookmarkSyncService {
 
   /// The first successful reconcile offers local-only rows to the server instead
   /// of letting the authoritative replace delete them, then records the book as
-  /// seeded so a deliberately emptied server list is never re-seeded. `ready` is
-  /// false when the book is still unseeded, so the caller stops before touching
-  /// the cache; `snapshot` carries the fetched list when nothing needed uploading.
+  /// seeded so a deliberately emptied server list is never re-seeded. Returns
+  /// false while the book is still unseeded, so the caller leaves the cache alone.
   private func seedIfNeeded(
     database: DatabaseOperator,
     instanceId: String,
     bookId: String
-  ) async -> (ready: Bool, snapshot: [EpubBookmarkDto]?) {
+  ) async -> Bool {
     do {
       guard try await database.epubBookmarksAreSeeded(instanceId: instanceId, bookId: bookId) == false
-      else { return (true, nil) }
+      else { return true }
       let local = try await database.fetchEpubBookmarks(instanceId: instanceId, bookId: bookId)
       let remote = try await EpubBookmarkService.fetchBookmarks(bookId: bookId)
-      guard supportsRemote(instanceId: instanceId) else { return (false, nil) }
+      guard supportsRemote(instanceId: instanceId) else { return false }
 
       let remoteIds = Set(remote.compactMap { UUID(uuidString: $0.id) })
       let uploads = local.filter { candidate in
@@ -152,42 +147,40 @@ actor EpubBookmarkSyncService {
       try await database.seedEpubBookmarks(instanceId: instanceId, bookId: bookId, uploads: uploads)
       if !uploads.isEmpty {
         logger.info("Seeded \(uploads.count) local EPUB bookmark(s) for book \(bookId)")
-        return (true, nil)
       }
-      return (true, remote)
+      return true
     } catch let error as APIError {
       // Leave the book unseeded so the next reconcile retries the comparison.
       logger.warning("⚠️ EPUB bookmark seed fetch failed for book \(bookId): \(error.localizedDescription)")
-      return (false, nil)
+      return false
     } catch {
       logger.error("Failed to seed EPUB bookmarks for book \(bookId): \(error)")
-      return (false, nil)
+      return false
     }
   }
 
-  /// Drains the book's outbox oldest-first. Returns `drained == false` whenever
-  /// the queue could not be emptied, so the caller keeps the local cache
-  /// untouched instead of replacing it from a server that has not accepted our
-  /// writes yet.
+  /// Replays the book's outbox oldest-first. Returns false whenever a queued
+  /// write could not be sent, so the caller keeps the local cache untouched
+  /// instead of replacing it from a server that has not accepted our writes yet.
+  /// Writes that arrive mid-replay survive the snapshot-matched acknowledgments
+  /// and are picked up by the loop's follow-up pass.
   private func replayPending(
     database: DatabaseOperator,
     instanceId: String,
     bookId: String
-  ) async -> (drained: Bool, sentAny: Bool) {
-    var sentAny = false
-    while !Task.isCancelled, supportsRemote(instanceId: instanceId) {
-      let item: PendingEpubBookmark?
-      do {
-        item = try await database.nextPendingEpubBookmark(instanceId: instanceId, bookId: bookId)
-      } catch {
-        logger.error("Failed to read queued EPUB bookmarks for book \(bookId): \(error)")
-        return (false, sentAny)
-      }
-      guard let item else { return (true, sentAny) }
+  ) async -> Bool {
+    let pending: [PendingEpubBookmark]
+    do {
+      pending = try await database.pendingEpubBookmarks(instanceId: instanceId, bookId: bookId)
+    } catch {
+      logger.error("Failed to read queued EPUB bookmarks for book \(bookId): \(error)")
+      return false
+    }
 
+    for item in pending {
+      guard !Task.isCancelled, supportsRemote(instanceId: instanceId) else { return false }
       do {
-        let sent = try await replay(item, database: database, instanceId: instanceId, bookId: bookId)
-        sentAny = sentAny || sent
+        try await replay(item, database: database, instanceId: instanceId, bookId: bookId)
         try await database.clearPendingEpubBookmark(matching: item)
       } catch {
         if EpubBookmarkService.isPermanentRejection(error) {
@@ -195,15 +188,15 @@ actor EpubBookmarkSyncService {
             "⏭️ Dropped rejected EPUB bookmark \(item.operation.rawValue) \(item.bookmarkId): \(error)"
           )
           try? await database.clearPendingEpubBookmark(matching: item)
-          return (false, sentAny)
+          return false
         }
         logger.warning(
           "⚠️ Keeping queued EPUB bookmark \(item.operation.rawValue) \(item.bookmarkId): \(error)"
         )
-        return (false, sentAny)
+        return false
       }
     }
-    return (false, sentAny)
+    return true
   }
 
   private func replay(
@@ -211,27 +204,25 @@ actor EpubBookmarkSyncService {
     database: DatabaseOperator,
     instanceId: String,
     bookId: String
-  ) async throws -> Bool {
+  ) async throws {
     switch item.operation {
     case .delete:
       try await EpubBookmarkService.deleteBookmark(bookId: bookId, bookmarkId: item.bookmarkId)
-      return true
 
     case .upsert:
-      guard let bookmarkId = UUID(uuidString: item.bookmarkId) else { return false }
+      guard let bookmarkId = UUID(uuidString: item.bookmarkId) else { return }
       // The row itself is the payload. A missing row means the bookmark was
       // removed without queueing a remote delete, so the upsert is obsolete.
       guard
         let bookmark = try await database.epubBookmark(
           instanceId: instanceId, bookId: bookId, bookmarkId: bookmarkId)
-      else { return false }
+      else { return }
       guard let body = EpubBookmarkLocationBody(bookmark: bookmark) else {
         logger.warning("⏭️ Skipped EPUB bookmark with an unusable chapter href: \(item.bookmarkId)")
-        return false
+        return
       }
       _ = try await EpubBookmarkService.saveBookmark(
         bookId: bookId, bookmarkId: item.bookmarkId, location: body)
-      return true
     }
   }
 

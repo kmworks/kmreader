@@ -58,15 +58,13 @@ extension DatabaseOperator {
 
   // MARK: - Pending queue
 
-  /// Oldest queued write for the book, or nil when the outbox is drained.
-  func nextPendingEpubBookmark(instanceId: String, bookId: String) throws -> PendingEpubBookmark? {
+  func pendingEpubBookmarks(instanceId: String, bookId: String) throws -> [PendingEpubBookmark] {
     try read { db in
       try PendingEpubBookmark
         .filter(Column("instance_id") == instanceId)
         .filter(Column("book_id") == bookId)
         .order(Column("updated_at"))
-        .limit(1)
-        .fetchOne(db)
+        .fetchAll(db)
     }
   }
 
