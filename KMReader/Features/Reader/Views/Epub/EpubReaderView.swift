@@ -359,6 +359,9 @@
           guard let info = notification.userInfo?["info"] as? SSEEventInfo else { return }
           viewModel.handleSSEEvent(info)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .epubBookmarksDidChange)) { notification in
+          viewModel.handleBookmarksDidChange(notification)
+        }
         .onDisappear {
           logger.debug(
             "👋 EPUB reader disappeared for book \(handoffBookId), chapter=\(viewModel.currentChapterIndex), page=\(viewModel.currentPageIndex), hasLocation=\(viewModel.currentLocation != nil)"

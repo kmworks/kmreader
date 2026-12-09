@@ -5,34 +5,6 @@
 
 import Foundation
 
-/// One EPUB bookmark as kmrs returns it (API v1, capability `epubBookmarks`).
-///
-/// The location fields are flattened on the wire; `modifiedAt` is server-owned
-/// and is never sent back in a PUT body. Timestamps decode as strings because
-/// the server's RFC 3339 output decides on its own whether to include fractional
-/// seconds, which `JSONDecoder.iso8601` cannot both accept.
-nonisolated struct EpubBookmarkDto: Decodable, Sendable {
-  let id: String
-  let bookId: String
-  let chapterIndex: Int
-  let chapterHref: String
-  let chapterFraction: Double
-  let totalProgression: Double
-  let chapterTitle: String?
-  let createdAt: String
-  let modifiedAt: String?
-}
-
-/// PUT body for one bookmark: everything except the server-owned metadata.
-nonisolated struct EpubBookmarkLocationBody: Encodable, Sendable {
-  let chapterIndex: Int
-  let chapterHref: String
-  let chapterFraction: Double
-  let totalProgression: Double
-  let chapterTitle: String?
-  let createdAt: String
-}
-
 /// The three kmrs bookmark endpoints. Everything here throws `APIError`, so the
 /// sync layer can tell a permanent rejection (the request can never succeed)
 /// from a transient one (retry when the server is reachable again).
@@ -50,7 +22,9 @@ nonisolated enum EpubBookmarkService {
     bookmarkId: String,
     location: EpubBookmarkLocationBody
   ) async throws -> EpubBookmarkDto {
-    let body = try JSONEncoder().encode(location)
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    let body = try encoder.encode(location)
     return try await apiClient.request(
       path: itemPath(bookId: bookId, bookmarkId: bookmarkId),
       method: "PUT",
@@ -62,7 +36,7 @@ nonisolated enum EpubBookmarkService {
   /// state the queued delete wanted.
   static func deleteBookmark(bookId: String, bookmarkId: String) async throws {
     do {
-      _ = try await apiClient.requestData(
+      let _: EmptyResponse = try await apiClient.request(
         path: itemPath(bookId: bookId, bookmarkId: bookmarkId),
         method: "DELETE"
       )

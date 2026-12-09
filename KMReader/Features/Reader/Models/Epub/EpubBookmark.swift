@@ -13,7 +13,7 @@ import Foundation
 /// rather than at its leading edge: restoring goes through
 /// `EpubNavigationDestination.fraction`, which rounds down to a page index, and
 /// a page-centre value cannot round down into the previous page.
-nonisolated struct EpubBookmark: Identifiable, Codable, Equatable, Sendable {
+nonisolated struct EpubBookmark: Identifiable, Codable, Equatable, Hashable, Sendable {
   var id: UUID
   var instanceId: String
   var bookId: String
@@ -25,8 +25,9 @@ nonisolated struct EpubBookmark: Identifiable, Codable, Equatable, Sendable {
   var totalProgression: Double
   var chapterTitle: String?
   var createdAt: Date
-  /// Server-side last write, owned by kmrs once the server stores the bookmark.
-  /// A local-only bookmark carries its creation time until its first upload.
+  /// Server-side last write, owned by kmrs once the server stores the bookmark
+  /// and used to ignore SSE events already reflected in the cache. A local-only
+  /// bookmark carries its creation time until its first upload.
   var modifiedAt: Date
 
   init(

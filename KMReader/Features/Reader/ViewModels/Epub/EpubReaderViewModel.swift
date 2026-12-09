@@ -42,9 +42,9 @@
     var currentLocation: WebPubLocation?
     private(set) var bookmarks: [EpubBookmark] = []
     private var bookmarkReconcileTask: Task<Void, Never>?
-    // A reconcile result may not replace the list while a local write has not
-    // finished persisting and queueing: that write owns the array until then.
-    private var bookmarkWritesInFlight = 0
+    // Only the latest requested reload may assign `bookmarks`, so a read that
+    // started before a local write can never overwrite a newer one.
+    private var bookmarkReloadID = 0
     private var committedContentLocation: WebPubPageLocation?
     var resourceRootURL: URL?
     var mediaTypesByRelativePath: [String: String] = [:]
@@ -242,7 +242,7 @@
       progressionRetryTask = nil
       bookmarkReconcileTask?.cancel()
       bookmarkReconcileTask = nil
-      bookmarkWritesInFlight = 0
+      bookmarkReloadID += 1
       positionBackStack = []
       bookmarks = []
       committedContentLocation = nil
@@ -312,14 +312,13 @@
         cacheChapterURLs()
 
         if !incognito {
-          let stored = (try? await database.fetchEpubBookmarks(instanceId: instanceId, bookId: bookId)) ?? []
+          await reloadBookmarks(database: database, instanceId: instanceId, bookId: bookId)
           guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else {
             return
           }
-          bookmarks = stored
-          // Local rows are already on screen; the server list replaces them in
+          // Local rows are already on screen; the server list reconciles in
           // the background, so a slow server never delays the first page.
-          scheduleBookmarkReconcile(instanceId: instanceId, bookId: bookId)
+          requestBookmarkReconcile(instanceId: instanceId, bookId: bookId)
         }
 
         var savedProgression: R2Progression?
@@ -766,17 +765,14 @@
         createdAt: now,
         modifiedAt: now
       )
-      bookmarkWritesInFlight += 1
-      defer { bookmarkWritesInFlight -= 1 }
-      insertBookmark(bookmark)
       do {
         try await database.saveEpubBookmark(
           bookmark, enqueueRemote: usesRemoteBookmarks(instanceId: instanceId))
         logger.debug("Saved EPUB bookmark for chapter \(bookmark.chapterIndex)")
-        scheduleBookmarkReconcile(instanceId: instanceId, bookId: bookId)
+        await reloadBookmarks(database: database, instanceId: instanceId, bookId: bookId)
+        requestBookmarkReconcile(instanceId: instanceId, bookId: bookId)
       } catch {
         logger.error("Failed to save EPUB bookmark: \(error)")
-        bookmarks.removeAll { $0.id == bookmark.id }
       }
     }
 
@@ -798,41 +794,36 @@
       requestNavigation(chapterIndex: chapterIndex, destination: destination)
     }
 
-    private func insertBookmark(_ bookmark: EpubBookmark) {
-      bookmarks.append(bookmark)
-      bookmarks.sort {
-        if $0.chapterIndex != $1.chapterIndex { return $0.chapterIndex < $1.chapterIndex }
-        return $0.chapterFraction < $1.chapterFraction
-      }
-    }
-
     private func removeBookmark(
       _ bookmark: EpubBookmark,
       database: DatabaseOperator,
       instanceId: String
     ) async {
-      bookmarkWritesInFlight += 1
-      defer { bookmarkWritesInFlight -= 1 }
-      bookmarks.removeAll { $0.id == bookmark.id }
       do {
         try await database.deleteEpubBookmark(
           bookmark, enqueueRemote: usesRemoteBookmarks(instanceId: instanceId))
-        scheduleBookmarkReconcile(instanceId: instanceId, bookId: bookmark.bookId)
+        await reloadBookmarks(database: database, instanceId: instanceId, bookId: bookmark.bookId)
+        requestBookmarkReconcile(instanceId: instanceId, bookId: bookmark.bookId)
       } catch {
         logger.error("Failed to delete EPUB bookmark: \(error)")
-        await reloadBookmarks(database: database, instanceId: instanceId, bookId: bookmark.bookId)
       }
     }
 
-    /// Resynchronises the in-memory list after a failed write.
+    /// Reloads the in-memory list from the local cache after a write or a
+    /// remote reconcile; only the newest request may land.
     private func reloadBookmarks(database: DatabaseOperator, instanceId: String, bookId: String) async {
-      guard !incognito,
+      guard !incognito else { return }
+      bookmarkReloadID += 1
+      let reloadID = bookmarkReloadID
+      guard
         let stored = try? await database.fetchEpubBookmarks(
           instanceId: instanceId,
           bookId: bookId
         )
       else { return }
-      guard self.bookId == bookId, AppConfig.current.instanceId == instanceId else { return }
+      guard reloadID == bookmarkReloadID, !incognito,
+        self.bookId == bookId, AppConfig.current.instanceId == instanceId
+      else { return }
       bookmarks = stored
     }
 
@@ -845,49 +836,57 @@
         && AppConfig.capabilities.supports(.epubBookmarks)
     }
 
-    /// Reconciles one book against the server, then refreshes the list from the
-    /// cache the reconcile just wrote. Opening a book and receiving an SSE event
-    /// share this path, so a burst of changes costs one reconcile plus at most
-    /// one rerun rather than one request per event.
-    private func scheduleBookmarkReconcile(
-      instanceId: String,
-      bookId: String,
-      after delay: Duration = .zero
-    ) {
+    private func requestBookmarkReconcile(instanceId: String, bookId: String) {
       guard !incognito, usesRemoteBookmarks(instanceId: instanceId) else { return }
-      bookmarkReconcileTask?.cancel()
-      bookmarkReconcileTask = Task { [weak self] in
-        if delay > .zero {
-          try? await Task.sleep(for: delay)
-        }
-        guard !Task.isCancelled else { return }
+      Task {
         await EpubBookmarkSyncService.shared.reconcile(instanceId: instanceId, bookId: bookId)
-        guard !Task.isCancelled, let self else { return }
-        guard self.bookId == bookId, AppConfig.current.instanceId == instanceId else { return }
-        await self.applyReconciledBookmarks(instanceId: instanceId, bookId: bookId)
       }
     }
 
-    /// A reconcile result never replaces the list while a local write is still
-    /// being persisted and queued: that write owns the array until it lands.
-    private func applyReconciledBookmarks(instanceId: String, bookId: String) async {
-      guard bookmarkWritesInFlight == 0 else { return }
-      guard let database = await DatabaseOperator.databaseIfConfigured() else { return }
-      await reloadBookmarks(database: database, instanceId: instanceId, bookId: bookId)
-    }
-
-    /// kmrs reports bookmark changes as ids and a timestamp only. The event is an
-    /// invalidation signal, never a patch, and only the book on screen reacts.
-    func handleSSEEvent(_ info: SSEEventInfo) {
-      guard !incognito, info.type.isEpubBookmarkChange else { return }
-      guard let payload = info.data.data(using: .utf8),
-        let change = try? JSONDecoder().decode(EpubBookmarkSSEDto.self, from: payload)
+    func handleBookmarksDidChange(_ notification: Notification) {
+      let instanceId = self.instanceId
+      guard !incognito,
+        let changedInstance = notification.userInfo?["instanceId"] as? String,
+        let changedBook = notification.userInfo?["bookId"] as? String,
+        changedBook == bookId, changedInstance == instanceId,
+        AppConfig.current.instanceId == instanceId
       else { return }
-      guard change.bookId == bookId, AppConfig.current.instanceId == instanceId else {
-        return
+      Task {
+        guard let database = await DatabaseOperator.databaseIfConfigured() else { return }
+        await reloadBookmarks(database: database, instanceId: instanceId, bookId: changedBook)
       }
-      scheduleBookmarkReconcile(
-        instanceId: instanceId, bookId: change.bookId, after: .milliseconds(400))
+    }
+
+    /// kmrs reports bookmark changes as ids and a timestamp only. Events already
+    /// reflected in the cache (including echoes of this device's own writes) are
+    /// ignored; anything else debounces into one reconcile for the open book.
+    func handleSSEEvent(_ info: SSEEventInfo) {
+      guard !incognito, info.type.isEpubBookmarkChange, usesRemoteBookmarks(instanceId: instanceId)
+      else { return }
+      guard let payload = info.data.data(using: .utf8),
+        let change = try? JSONDecoder().decode(EpubBookmarkSSEDto.self, from: payload),
+        change.bookId == bookId, AppConfig.current.instanceId == instanceId,
+        !isBookmarkEventAlreadyApplied(change, type: info.type)
+      else { return }
+
+      let instanceId = self.instanceId
+      bookmarkReconcileTask?.cancel()
+      bookmarkReconcileTask = Task {
+        try? await Task.sleep(for: .milliseconds(400))
+        guard !Task.isCancelled else { return }
+        await EpubBookmarkSyncService.shared.reconcile(instanceId: instanceId, bookId: change.bookId)
+      }
+    }
+
+    private func isBookmarkEventAlreadyApplied(_ change: EpubBookmarkSSEDto, type: SSEEventType) -> Bool {
+      guard let bookmarkId = UUID(uuidString: change.bookmarkId) else { return false }
+      if type == .epubBookmarkDeleted {
+        return !bookmarks.contains { $0.id == bookmarkId }
+      }
+      guard let modifiedAt = change.modifiedAt,
+        let cached = bookmarks.first(where: { $0.id == bookmarkId })
+      else { return false }
+      return cached.modifiedAt >= modifiedAt
     }
 
     /// Chapters are matched by href when the stored index no longer points at

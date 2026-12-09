@@ -58,13 +58,15 @@ extension DatabaseOperator {
 
   // MARK: - Pending queue
 
-  func pendingEpubBookmarks(instanceId: String, bookId: String) throws -> [PendingEpubBookmark] {
+  /// Oldest queued write for the book, or nil when the outbox is drained.
+  func nextPendingEpubBookmark(instanceId: String, bookId: String) throws -> PendingEpubBookmark? {
     try read { db in
       try PendingEpubBookmark
         .filter(Column("instance_id") == instanceId)
         .filter(Column("book_id") == bookId)
         .order(Column("updated_at"))
-        .fetchAll(db)
+        .limit(1)
+        .fetchOne(db)
     }
   }
 
@@ -84,16 +86,17 @@ extension DatabaseOperator {
     }
   }
 
-  func clearPendingEpubBookmark(
-    instanceId: String,
-    bookId: String,
-    bookmarkId: String
-  ) throws {
+  /// Acknowledges a replayed write only if no newer local mutation has replaced
+  /// it in the meantime.
+  func clearPendingEpubBookmark(matching item: PendingEpubBookmark) throws {
     try write { db in
-      _ = try PendingEpubBookmark
-        .filter(Column("instance_id") == instanceId)
-        .filter(Column("book_id") == bookId)
-        .filter(Column("bookmark_id") == bookmarkId)
+      _ =
+        try PendingEpubBookmark
+        .filter(Column("instance_id") == item.instanceId)
+        .filter(Column("book_id") == item.bookId)
+        .filter(Column("bookmark_id") == item.bookmarkId)
+        .filter(Column("operation") == item.operation.rawValue)
+        .filter(Column("updated_at") == item.updatedAt)
         .deleteAll(db)
     }
   }
@@ -102,27 +105,36 @@ extension DatabaseOperator {
 
   /// Replaces the book's cache with the server list, but only while nothing is
   /// queued: a write that landed during the fetch must not be erased by a list
-  /// that predates it. Returns whether the cache was replaced.
+  /// that predates it. `changed` is false when the cache already matches.
   func replaceEpubBookmarksIfIdle(
     instanceId: String,
     bookId: String,
     bookmarks: [EpubBookmark]
-  ) throws -> Bool {
+  ) throws -> (replaced: Bool, changed: Bool) {
     try write { db in
-      let pending = try PendingEpubBookmark
+      let pending =
+        try PendingEpubBookmark
         .filter(Column("instance_id") == instanceId)
         .filter(Column("book_id") == bookId)
         .fetchCount(db)
-      guard pending == 0 else { return false }
+      guard pending == 0 else { return (false, false) }
 
-      _ = try EpubBookmark
+      let existing =
+        try EpubBookmark
+        .filter(Column("instance_id") == instanceId)
+        .filter(Column("book_id") == bookId)
+        .fetchAll(db)
+      guard Set(existing) != Set(bookmarks) else { return (true, false) }
+
+      _ =
+        try EpubBookmark
         .filter(Column("instance_id") == instanceId)
         .filter(Column("book_id") == bookId)
         .deleteAll(db)
       for bookmark in bookmarks {
         try save(bookmark, db: db)
       }
-      return true
+      return (true, true)
     }
   }
 

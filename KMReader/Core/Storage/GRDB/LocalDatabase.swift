@@ -253,7 +253,7 @@ nonisolated enum LocalDatabase {
       }
       try db.execute(sql: "UPDATE epub_bookmarks SET modified_at = created_at")
 
-      try db.create(table: PendingEpubBookmark.databaseTableName) { table in
+      try db.create(table: "epub_bookmark_pending") { table in
         table.column("instance_id", .text).notNull()
         table.column("book_id", .text).notNull()
         table.column("bookmark_id", .text).notNull()
@@ -263,7 +263,7 @@ nonisolated enum LocalDatabase {
           ["instance_id", "book_id", "bookmark_id"], onConflict: .replace)
       }
 
-      try db.create(table: EpubBookmarkSyncState.databaseTableName) { table in
+      try db.create(table: "epub_bookmark_sync_state") { table in
         table.column("instance_id", .text).notNull()
         table.column("book_id", .text).notNull()
         table.column("seeded", .boolean).notNull()

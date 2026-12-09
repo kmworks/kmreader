@@ -104,7 +104,26 @@ struct EpubBookmarkSSEDto: Codable, Sendable {
   let bookId: String
   let bookmarkId: String
   let userId: String?
-  let modifiedAt: String?
+  let modifiedAt: Date?
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    bookId = try container.decode(String.self, forKey: .bookId)
+    bookmarkId = try container.decode(String.self, forKey: .bookmarkId)
+    userId = try container.decodeIfPresent(String.self, forKey: .userId)
+    if let raw = try container.decodeIfPresent(String.self, forKey: .modifiedAt) {
+      let formatter = ISO8601DateFormatter()
+      formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      if let parsed = formatter.date(from: raw) {
+        modifiedAt = parsed
+      } else {
+        formatter.formatOptions = [.withInternetDateTime]
+        modifiedAt = formatter.date(from: raw)
+      }
+    } else {
+      modifiedAt = nil
+    }
+  }
 }
 
 nonisolated extension SSEEventType {

@@ -332,3 +332,26 @@ nonisolated extension EpubBookmark: FetchableRecord, MutablePersistableRecord {
     case modifiedAt = "modified_at"
   }
 }
+
+nonisolated extension PendingEpubBookmark: FetchableRecord, MutablePersistableRecord {
+  nonisolated static let databaseTableName = "epub_bookmark_pending"
+
+  enum CodingKeys: String, CodingKey {
+    case instanceId = "instance_id"
+    case bookId = "book_id"
+    case bookmarkId = "bookmark_id"
+    case operation
+    case updatedAt = "updated_at"
+  }
+}
+
+nonisolated extension EpubBookmarkSyncState: FetchableRecord, MutablePersistableRecord {
+  nonisolated static let databaseTableName = "epub_bookmark_sync_state"
+
+  enum CodingKeys: String, CodingKey {
+    case instanceId = "instance_id"
+    case bookId = "book_id"
+    case seeded
+    case updatedAt = "updated_at"
+  }
+}
