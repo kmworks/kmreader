@@ -18,6 +18,7 @@ struct SeriesDetailWideLayoutView<Actions: View>: View {
   @Bindable var bookViewModel: BookViewModel
   @Binding var showFilterSheet: Bool
   @Binding var showSavedFilters: Bool
+  @Bindable var selection: BatchSelectionModel
   @ViewBuilder let actions: Actions
 
   @AppStorage("thumbnailBlurUnreadCovers") private var thumbnailBlurUnreadCovers: Bool = false
@@ -37,6 +38,7 @@ struct SeriesDetailWideLayoutView<Actions: View>: View {
     bookViewModel: BookViewModel,
     showFilterSheet: Binding<Bool>,
     showSavedFilters: Binding<Bool>,
+    selection: BatchSelectionModel,
     @ViewBuilder actions: () -> Actions
   ) {
     self.series = series
@@ -47,6 +49,7 @@ struct SeriesDetailWideLayoutView<Actions: View>: View {
     self.bookViewModel = bookViewModel
     self._showFilterSheet = showFilterSheet
     self._showSavedFilters = showSavedFilters
+    self.selection = selection
     self.actions = actions()
   }
 
@@ -103,7 +106,8 @@ struct SeriesDetailWideLayoutView<Actions: View>: View {
             seriesId: seriesId,
             bookViewModel: bookViewModel,
             showFilterSheet: $showFilterSheet,
-            showSavedFilters: $showSavedFilters
+            showSavedFilters: $showSavedFilters,
+            selection: selection
           )
         }
       }

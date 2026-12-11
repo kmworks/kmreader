@@ -53,6 +53,5 @@ struct SelectionToolbar: View {
       }
       .adaptiveButtonStyle(.bordered)
     }
-    .transition(.opacity.combined(with: .move(edge: .top)))
   }
 }

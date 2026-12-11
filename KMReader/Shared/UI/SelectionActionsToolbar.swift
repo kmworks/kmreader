@@ -114,6 +114,5 @@ struct SelectionActionsToolbar: View {
         .accessibilityLabel(String(localized: "Cancel"))
       }
     }
-    .transition(.opacity.combined(with: .move(edge: .top)))
   }
 }

@@ -17,6 +17,7 @@ struct SmartListDetailView: View {
   @State private var smartList: SmartList?
   @State private var loadedSmartListId: String?
   @State private var hasError = false
+  @State private var selection = BatchSelectionModel()
   @State private var showDeleteConfirmation = false
   @State private var showEditSheet = false
   /// Measured detail-column width driving the single/two-column layout switch.
@@ -59,13 +60,18 @@ struct SmartListDetailView: View {
     pinnedStore.isPinned(smartListId: smartListId, instanceId: current.instanceId)
   }
 
+  private var selectionTarget: BatchSelectionModel.Target {
+    smartList?.target == .series ? .series : .books
+  }
+
   var body: some View {
     Group {
       if usesWideLayout {
         if let smartList {
           SmartListDetailWideLayoutView(
             smartList: smartList,
-            availableWidth: detailContentWidth
+            availableWidth: detailContentWidth,
+            selection: selection
           )
         } else if hasError {
           smartListLoadFailureView
@@ -87,9 +93,9 @@ struct SmartListDetailView: View {
 
               switch smartList.target {
               case .book:
-                SmartListBooksListView(smartListId: smartList.id)
+                SmartListBooksListView(smartListId: smartList.id, selection: selection)
               case .series:
-                SmartListSeriesListView(smartListId: smartList.id)
+                SmartListSeriesListView(smartListId: smartList.id, selection: selection)
               }
             } else if hasError {
               smartListLoadFailureView
@@ -102,6 +108,12 @@ struct SmartListDetailView: View {
         }
       }
     }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if selection.isActive {
+        BatchSelectionBar(selection: selection, target: selectionTarget)
+      }
+    }
+    .batchSelectionSheets(selection, target: selectionTarget)
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) {
       detailContentWidth = $0
     }

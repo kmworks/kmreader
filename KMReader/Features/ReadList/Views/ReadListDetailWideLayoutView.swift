@@ -15,6 +15,7 @@ struct ReadListDetailWideLayoutView<Actions: View>: View {
   let availableWidth: CGFloat
   @Binding var showFilterSheet: Bool
   @Binding var showSavedFilters: Bool
+  @Bindable var selection: BatchSelectionModel
   @ViewBuilder let actions: Actions
 
   /// Cover stays narrower than the rail instead of filling it edge to edge.
@@ -57,7 +58,8 @@ struct ReadListDetailWideLayoutView<Actions: View>: View {
           BooksListViewForReadList(
             readListId: readListId,
             showFilterSheet: $showFilterSheet,
-            showSavedFilters: $showSavedFilters
+            showSavedFilters: $showSavedFilters,
+            selection: selection
           )
         }
       }

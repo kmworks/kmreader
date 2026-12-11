@@ -7,22 +7,16 @@ import SwiftUI
 
 struct SmartListSeriesListView: View {
   let smartListId: String
+  @Bindable var selection: BatchSelectionModel
 
   @AppStorage("smartListSeriesBrowseLayout") private var layoutMode: BrowseLayoutMode = .list
   @AppStorage("smartListSeriesBrowseOptions") private var browseOpts: SeriesBrowseOptions =
     SeriesBrowseOptions()
-  @AppStorage("currentAccount") private var current: Current = .init()
   @AppStorage("isOffline") private var isOffline: Bool = false
 
   @State private var seriesViewModel = SeriesViewModel()
   @State private var showFilterSheet = false
   @State private var loadedSmartListId: String?
-  @State private var selectedSeriesIds: Set<String> = []
-  @State private var isSelectionMode = false
-  @State private var batchController = BatchOperationController()
-  @State private var showCollectionPicker = false
-  @State private var showBatchEditor = false
-  @State private var showDeleteConfirmation = false
 
   private var columns: [GridItem] {
     LayoutConfig.adaptiveColumns(cardWidth: layoutMode.cardWidth)
@@ -44,10 +38,6 @@ struct SmartListSeriesListView: View {
     seriesViewModel.pagination.items.map(\.id)
   }
 
-  private var selectedSeriesIdsInDisplayOrder: [String] {
-    loadedSeriesIds.filter(selectedSeriesIds.contains)
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
@@ -59,47 +49,18 @@ struct SmartListSeriesListView: View {
           layoutMode: $layoutMode
         )
 
-        if supportsSelectionMode && !isSelectionMode && !isOffline {
+        if supportsSelectionMode && !selection.isActive && !isOffline {
           Button {
-            withAnimation { isSelectionMode = true }
+            selection.enter()
           } label: {
             Image(systemName: "checkmark.circle")
           }
           .adaptiveButtonStyle(.bordered)
           .optimizedControlSize()
+          .transition(.opacity.combined(with: .scale))
         }
       }
       .padding(.horizontal)
-
-      if supportsSelectionMode && isSelectionMode {
-        SelectionActionsToolbar(
-          selectedCount: selectedSeriesIds.count,
-          totalCount: loadedSeriesIds.count,
-          isSubmitting: batchController.isRunning,
-          completedCount: batchController.completedCount,
-          runningTotalCount: batchController.totalCount,
-          addLabel: String(localized: "Add to Collection"),
-          editLabel: String(localized: "Edit Metadata"),
-          deleteLabel: current.isAdmin ? String(localized: "Delete Files") : nil,
-          komfMatchLabel: KomfIntegrationStore.shared.isAvailable
-            ? String(localized: "Match with komf") : nil,
-          onSelectAll: toggleSelectAll,
-          onMarkRead: {
-            Task { await markSelected(read: true) }
-          },
-          onMarkUnread: {
-            Task { await markSelected(read: false) }
-          },
-          onAdd: { showCollectionPicker = true },
-          onEdit: { showBatchEditor = true },
-          onDelete: { showDeleteConfirmation = true },
-          onKomfMatch: {
-            Task { await matchSelectedWithKomf() }
-          },
-          onCancel: exitSelectionMode
-        )
-        .padding(.horizontal)
-      }
 
       BrowseStateView(
         isLoading: seriesViewModel.isLoading,
@@ -116,11 +77,11 @@ struct SmartListSeriesListView: View {
           LazyVGrid(columns: columns, spacing: spacing) {
             ForEach(seriesViewModel.pagination.items) { series in
               Group {
-                if isSelectionMode {
+                if selection.isActive {
                   SeriesSelectionItemView(
                     seriesId: series.id,
                     layout: layoutMode,
-                    selectedSeriesIds: $selectedSeriesIds,
+                    selectedSeriesIds: $selection.selectedIds,
                     cardWidth: layoutMode.cardWidth
                   )
                 } else {
@@ -146,11 +107,11 @@ struct SmartListSeriesListView: View {
           LazyVStack {
             ForEach(seriesViewModel.pagination.items) { series in
               Group {
-                if isSelectionMode {
+                if selection.isActive {
                   SeriesSelectionItemView(
                     seriesId: series.id,
                     layout: .list,
-                    selectedSeriesIds: $selectedSeriesIds
+                    selectedSeriesIds: $selection.selectedIds
                   )
                 } else {
                   SeriesQueryItemView(
@@ -196,101 +157,11 @@ struct SmartListSeriesListView: View {
       guard notification.userInfo?["smartListId"] as? String == smartListId else { return }
       Task { await revalidateSeries() }
     }
-    .sheet(isPresented: $showCollectionPicker) {
-      CollectionPickerSheet(
-        seriesIds: selectedSeriesIdsInDisplayOrder,
-        onSelect: addSelectedToCollection,
-        onCreate: { _ in finishBatchSelection([]) }
-      )
+    .onChange(of: loadedSeriesIds, initial: true) { _, ids in
+      selection.candidateIds = ids
     }
-    .sheet(isPresented: $showBatchEditor) {
-      SeriesBatchEditSheet(
-        seriesIds: selectedSeriesIdsInDisplayOrder,
-        onCompleted: finishBatchSelection
-      )
-    }
-    .alert("Delete Series Files", isPresented: $showDeleteConfirmation) {
-      Button("Cancel", role: .cancel) {}
-      Button("Delete", role: .destructive) {
-        Task { await deleteSelectedFiles() }
-      }
-    } message: {
-      Text("batch.series.deleteConfirmation \(selectedSeriesIds.count)")
-    }
-  }
-
-  private func toggleSelectAll() {
-    if selectedSeriesIds.count == loadedSeriesIds.count {
-      selectedSeriesIds.removeAll()
-    } else {
-      selectedSeriesIds = Set(loadedSeriesIds)
-    }
-  }
-
-  private func markSelected(read: Bool) async {
-    guard !selectedSeriesIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await SeriesBatchActions.mark(
-      ids: Array(selectedSeriesIds),
-      read: read,
-      using: batchController
-    )
-    finishBatchSelection(Set(outcome.failed))
-  }
-
-  private func addSelectedToCollection(collectionId: String) {
-    let seriesIds = selectedSeriesIdsInDisplayOrder
-    guard !seriesIds.isEmpty else { return }
-
-    Task {
-      do {
-        try await CollectionService.addSeriesToCollection(
-          collectionId: collectionId,
-          seriesIds: seriesIds
-        )
-        ErrorManager.shared.notify(
-          message: String(localized: "notification.series.addedToCollection"))
-        await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId)
-        finishBatchSelection([])
-      } catch {
-        ErrorManager.shared.alert(error: error)
-      }
-    }
-  }
-
-  private func deleteSelectedFiles() async {
-    guard !selectedSeriesIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await SeriesBatchActions.deleteFiles(
-      ids: Array(selectedSeriesIds),
-      instanceId: current.instanceId,
-      using: batchController
-    )
-    finishBatchSelection(Set(outcome.failed))
-  }
-
-  private func matchSelectedWithKomf() async {
-    guard !selectedSeriesIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await SeriesBatchActions.matchWithKomf(
-      ids: Array(selectedSeriesIds),
-      using: batchController
-    )
-    finishBatchSelection(Set(outcome.failed))
-  }
-
-  private func finishBatchSelection(_ failedIds: Set<String>) {
-    withAnimation {
-      selectedSeriesIds = failedIds
-      isSelectionMode = !failedIds.isEmpty
-    }
-    Task { await revalidateSeries() }
-  }
-
-  private func exitSelectionMode() {
-    withAnimation {
-      selectedSeriesIds.removeAll()
-      isSelectionMode = false
+    .onChange(of: selection.reloadID) { _, _ in
+      Task { await revalidateSeries() }
     }
   }
 

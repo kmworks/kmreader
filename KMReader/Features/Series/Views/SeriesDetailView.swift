@@ -21,6 +21,7 @@ struct SeriesDetailView: View {
   @State private var hasError = false
   @State private var collections: [SidebarCollectionItem] = []
   @State private var bookViewModel = BookViewModel()
+  @State private var bookSelection = BatchSelectionModel()
   @State private var showDeleteConfirmation = false
   @State private var showCollectionPicker = false
   @State private var showEditSheet = false
@@ -149,7 +150,8 @@ struct SeriesDetailView: View {
             availableWidth: detailContentWidth,
             bookViewModel: bookViewModel,
             showFilterSheet: $showFilterSheet,
-            showSavedFilters: $showSavedFilters
+            showSavedFilters: $showSavedFilters,
+            selection: bookSelection
           ) {
             seriesActions
           }
@@ -184,7 +186,8 @@ struct SeriesDetailView: View {
                   seriesId: seriesId,
                   bookViewModel: bookViewModel,
                   showFilterSheet: $showFilterSheet,
-                  showSavedFilters: $showSavedFilters
+                  showSavedFilters: $showSavedFilters,
+                  selection: bookSelection
                 )
               }
             } else if hasError {
@@ -197,6 +200,15 @@ struct SeriesDetailView: View {
           .padding(.vertical)
         }
       }
+    }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if bookSelection.isActive {
+        BatchSelectionBar(selection: bookSelection, target: .seriesBooks(seriesId: seriesId))
+      }
+    }
+    .batchSelectionSheets(bookSelection, target: .seriesBooks(seriesId: seriesId))
+    .onChange(of: bookSelection.isActive) { _, _ in
+      syncReadingBarContext()
     }
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) {
       detailContentWidth = $0
@@ -722,7 +734,7 @@ extension SeriesDetailView {
     // unstructured projection/refresh tasks can complete after the lifecycle
     // hooks cleared the context, and must not resurrect the accessory.
     guard isReadingBarVisible else { return }
-    guard shouldShowReadingBar else {
+    guard shouldShowReadingBar, !bookSelection.isActive else {
       readingBarContext.clear(seriesId: seriesId)
       return
     }

@@ -17,26 +17,22 @@ struct CollectionSeriesListView: View {
   @AppStorage("currentAccount") private var current: Current = .init()
   @AppStorage("isOffline") private var isOffline: Bool = false
 
+  @Bindable var selection: BatchSelectionModel
+
   @State private var seriesViewModel = SeriesViewModel()
-  @State private var selectedSeriesIds: Set<String> = []
-  @State private var isSelectionMode = false
-  @State private var isDeleting = false
-  @State private var isBatchSelectionMode = false
-  @State private var batchController = BatchOperationController()
-  @State private var showCollectionPicker = false
-  @State private var showBatchEditor = false
-  @State private var showDeleteConfirmation = false
   @State private var collectionItem: CollectionDisplayItem?
   @State private var loadedCollectionId: String?
 
   init(
     collectionId: String,
     showFilterSheet: Binding<Bool>,
-    showSavedFilters: Binding<Bool>
+    showSavedFilters: Binding<Bool>,
+    selection: BatchSelectionModel
   ) {
     self.collectionId = collectionId
     self._showFilterSheet = showFilterSheet
     self._showSavedFilters = showSavedFilters
+    self.selection = selection
   }
 
   private var supportsSelectionMode: Bool {
@@ -58,12 +54,10 @@ struct CollectionSeriesListView: View {
           layoutMode: $layoutMode
         )
 
-        if supportsSelectionMode && !isSelectionMode && !isBatchSelectionMode {
+        if supportsSelectionMode && !selection.isActive {
           if !isOffline {
             Button {
-              withAnimation {
-                isBatchSelectionMode = true
-              }
+              selection.enter(.actions)
             } label: {
               Image(systemName: "checkmark.circle")
             }
@@ -74,9 +68,7 @@ struct CollectionSeriesListView: View {
 
           if current.isAdmin {
             Button {
-              withAnimation {
-                isSelectionMode = true
-              }
+              selection.enter(.membership)
             } label: {
               Image(systemName: "minus.circle")
             }
@@ -89,77 +81,14 @@ struct CollectionSeriesListView: View {
       }
       .padding(.horizontal)
 
-      if supportsSelectionMode && isSelectionMode {
-        SelectionToolbar(
-          selectedCount: selectedSeriesIds.count,
-          totalCount: collectionItem?.seriesCount ?? 0,
-          isDeleting: isDeleting,
-          onSelectAll: {
-            if let seriesIds = collectionItem?.seriesIds {
-              if selectedSeriesIds.count == seriesIds.count {
-                selectedSeriesIds.removeAll()
-              } else {
-                selectedSeriesIds = Set(seriesIds)
-              }
-            }
-          },
-          onDelete: {
-            Task {
-              await deleteSelectedSeries()
-            }
-          },
-          onCancel: {
-            isSelectionMode = false
-            selectedSeriesIds.removeAll()
-          }
-        )
-        .padding(.horizontal)
-      }
-
-      if supportsSelectionMode && isBatchSelectionMode {
-        SelectionActionsToolbar(
-          selectedCount: selectedSeriesIds.count,
-          totalCount: collectionItem?.seriesIds.count ?? 0,
-          isSubmitting: batchController.isRunning,
-          completedCount: batchController.completedCount,
-          runningTotalCount: batchController.totalCount,
-          addLabel: String(localized: "Add to Collection"),
-          editLabel: String(localized: "Edit Metadata"),
-          deleteLabel: current.isAdmin ? String(localized: "Delete Files") : nil,
-          komfMatchLabel: KomfIntegrationStore.shared.isAvailable
-            ? String(localized: "Match with komf") : nil,
-          onSelectAll: toggleSelectAll,
-          onMarkRead: {
-            Task { await markSelected(read: true) }
-          },
-          onMarkUnread: {
-            Task { await markSelected(read: false) }
-          },
-          onAdd: {
-            showCollectionPicker = true
-          },
-          onEdit: {
-            showBatchEditor = true
-          },
-          onDelete: {
-            showDeleteConfirmation = true
-          },
-          onKomfMatch: {
-            Task { await matchSelectedWithKomf() }
-          },
-          onCancel: exitBatchSelectionMode
-        )
-        .padding(.horizontal)
-      }
-
       if collectionItem != nil {
         CollectionSeriesQueryView(
           collectionId: collectionId,
           seriesViewModel: seriesViewModel,
           browseOpts: browseOpts,
           browseLayout: layoutMode,
-          isSelectionMode: isSelectionMode || isBatchSelectionMode,
-          selectedSeriesIds: $selectedSeriesIds
+          isSelectionMode: supportsSelectionMode && selection.isActive,
+          selectedSeriesIds: $selection.selectedIds
         )
       } else if seriesViewModel.isLoading {
         ProgressView()
@@ -187,39 +116,8 @@ struct CollectionSeriesListView: View {
       guard notification.userInfo?["collectionId"] as? String == collectionId else { return }
       Task { await revalidateSeries() }
     }
-    .sheet(isPresented: $showCollectionPicker) {
-      CollectionPickerSheet(
-        seriesIds: selectedSeriesIdsInCollectionOrder,
-        onSelect: addSelectedToCollection,
-        onCreate: { _ in finishBatchSelection([]) }
-      )
-    }
-    .sheet(isPresented: $showBatchEditor) {
-      SeriesBatchEditSheet(
-        seriesIds: selectedSeriesIdsInCollectionOrder,
-        onCompleted: finishBatchSelection
-      )
-    }
-    .alert("Delete Series Files", isPresented: $showDeleteConfirmation) {
-      Button("Cancel", role: .cancel) {}
-      Button("Delete", role: .destructive) {
-        Task { await deleteSelectedFiles() }
-      }
-    } message: {
-      Text("batch.series.deleteConfirmation \(selectedSeriesIds.count)")
-    }
-  }
-
-  private var selectedSeriesIdsInCollectionOrder: [String] {
-    (collectionItem?.seriesIds ?? []).filter(selectedSeriesIds.contains)
-  }
-
-  private func toggleSelectAll() {
-    guard let seriesIds = collectionItem?.seriesIds else { return }
-    if selectedSeriesIds.count == seriesIds.count {
-      selectedSeriesIds.removeAll()
-    } else {
-      selectedSeriesIds = Set(seriesIds)
+    .onChange(of: selection.reloadID) { _, _ in
+      Task { await refreshSeries() }
     }
   }
 
@@ -236,12 +134,14 @@ struct CollectionSeriesListView: View {
   private func loadCollection() async {
     guard let database = try? await DatabaseOperator.database() else {
       collectionItem = nil
+      selection.candidateIds = []
       return
     }
     collectionItem = try? await database.fetchCollectionDisplayItem(
       collectionId: collectionId,
       instanceId: current.instanceId
     )
+    selection.candidateIds = collectionItem?.seriesIds ?? []
   }
 
   /// Pure reading-progress changes (e.g. reader closed) are applied by the
@@ -265,105 +165,6 @@ struct CollectionSeriesListView: View {
       collectionId: collectionId,
       browseOpts: browseOpts
     )
-  }
-
-  private func markSelected(read: Bool) async {
-    guard !selectedSeriesIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await SeriesBatchActions.mark(
-      ids: Array(selectedSeriesIds),
-      read: read,
-      using: batchController
-    )
-    finishBatchSelection(Set(outcome.failed))
-  }
-
-  private func addSelectedToCollection(collectionId targetCollectionId: String) {
-    let seriesIds = selectedSeriesIdsInCollectionOrder
-    guard !seriesIds.isEmpty else { return }
-
-    Task {
-      do {
-        try await CollectionService.addSeriesToCollection(
-          collectionId: targetCollectionId,
-          seriesIds: seriesIds
-        )
-        ErrorManager.shared.notify(
-          message: String(localized: "notification.series.addedToCollection"))
-        await ContentProjectionNotifier.postCollectionDidChange(collectionId: targetCollectionId)
-        finishBatchSelection([])
-      } catch {
-        ErrorManager.shared.alert(error: error)
-      }
-    }
-  }
-
-  private func deleteSelectedFiles() async {
-    guard !selectedSeriesIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await SeriesBatchActions.deleteFiles(
-      ids: Array(selectedSeriesIds),
-      instanceId: current.instanceId,
-      using: batchController
-    )
-    finishBatchSelection(Set(outcome.failed))
-  }
-
-  private func matchSelectedWithKomf() async {
-    guard !selectedSeriesIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await SeriesBatchActions.matchWithKomf(
-      ids: Array(selectedSeriesIds),
-      using: batchController
-    )
-    finishBatchSelection(Set(outcome.failed))
-  }
-
-  private func finishBatchSelection(_ failedIds: Set<String>) {
-    withAnimation {
-      selectedSeriesIds = failedIds
-      isBatchSelectionMode = !failedIds.isEmpty
-    }
-    Task { await refreshSeries() }
-  }
-
-  private func exitBatchSelectionMode() {
-    withAnimation {
-      selectedSeriesIds.removeAll()
-      isBatchSelectionMode = false
-    }
-  }
-
-  private func deleteSelectedSeries() async {
-    guard !selectedSeriesIds.isEmpty else { return }
-    guard !isDeleting else { return }
-
-    isDeleting = true
-    defer { isDeleting = false }
-
-    do {
-      try await CollectionService.removeSeriesFromCollection(
-        collectionId: collectionId,
-        seriesIds: Array(selectedSeriesIds)
-      )
-      // Sync the collection to update its local series IDs
-      _ = try? await SyncService.syncCollection(id: collectionId)
-      await loadCollection()
-
-      ErrorManager.shared.notify(
-        message: String(localized: "notification.series.removedFromCollection"))
-
-      // Clear selection and exit selection mode with animation
-      withAnimation {
-        selectedSeriesIds.removeAll()
-        isSelectionMode = false
-      }
-
-      // Refresh the series list
-      await refreshSeries()
-    } catch {
-      ErrorManager.shared.alert(error: error)
-    }
   }
 
   private func shouldRefreshForSeriesProjection(_ notification: Notification) -> Bool {

@@ -11,6 +11,7 @@ import SwiftUI
 struct SmartListDetailWideLayoutView: View {
   let smartList: SmartList
   let availableWidth: CGFloat
+  @Bindable var selection: BatchSelectionModel
 
   /// Cover stays narrower than the rail instead of filling it edge to edge.
   private let coverWidth: CGFloat = LayoutConfig.detailWideCoverWidth
@@ -38,9 +39,9 @@ struct SmartListDetailWideLayoutView: View {
       VStack(alignment: .leading, spacing: 20) {
         switch smartList.target {
         case .book:
-          SmartListBooksListView(smartListId: smartList.id)
+          SmartListBooksListView(smartListId: smartList.id, selection: selection)
         case .series:
-          SmartListSeriesListView(smartListId: smartList.id)
+          SmartListSeriesListView(smartListId: smartList.id, selection: selection)
         }
       }
     }

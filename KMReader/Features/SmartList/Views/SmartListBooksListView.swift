@@ -7,22 +7,16 @@ import SwiftUI
 
 struct SmartListBooksListView: View {
   let smartListId: String
+  @Bindable var selection: BatchSelectionModel
 
   @AppStorage("smartListBookBrowseLayout") private var layoutMode: BrowseLayoutMode = .list
   @AppStorage("smartListBookBrowseOptions") private var browseOpts: BookBrowseOptions =
     BookBrowseOptions()
-  @AppStorage("currentAccount") private var current: Current = .init()
   @AppStorage("isOffline") private var isOffline: Bool = false
 
   @State private var bookViewModel = BookViewModel()
   @State private var showFilterSheet = false
   @State private var loadedSmartListId: String?
-  @State private var selectedBookIds: Set<String> = []
-  @State private var isSelectionMode = false
-  @State private var batchController = BatchOperationController()
-  @State private var showReadListPicker = false
-  @State private var showBatchEditor = false
-  @State private var showDeleteConfirmation = false
 
   private var columns: [GridItem] {
     LayoutConfig.adaptiveColumns(cardWidth: layoutMode.cardWidth)
@@ -44,10 +38,6 @@ struct SmartListBooksListView: View {
     bookViewModel.pagination.items.map(\.id)
   }
 
-  private var selectedBookIdsInDisplayOrder: [String] {
-    loadedBookIds.filter(selectedBookIds.contains)
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
@@ -59,44 +49,18 @@ struct SmartListBooksListView: View {
           layoutMode: $layoutMode
         )
 
-        if supportsSelectionMode && !isSelectionMode && !isOffline {
+        if supportsSelectionMode && !selection.isActive && !isOffline {
           Button {
-            withAnimation { isSelectionMode = true }
+            selection.enter()
           } label: {
             Image(systemName: "checkmark.circle")
           }
           .adaptiveButtonStyle(.bordered)
           .optimizedControlSize()
+          .transition(.opacity.combined(with: .scale))
         }
       }
       .padding(.horizontal)
-
-      if supportsSelectionMode && isSelectionMode {
-        SelectionActionsToolbar(
-          selectedCount: selectedBookIds.count,
-          totalCount: loadedBookIds.count,
-          isSubmitting: batchController.isRunning,
-          completedCount: batchController.completedCount,
-          runningTotalCount: batchController.totalCount,
-          addLabel: String(localized: "Add to Read List"),
-          editLabel: String(localized: "Edit Metadata"),
-          deleteLabel: current.isAdmin ? String(localized: "Delete Files") : nil,
-          komfMatchLabel: nil,
-          onSelectAll: toggleSelectAll,
-          onMarkRead: {
-            Task { await markSelected(read: true) }
-          },
-          onMarkUnread: {
-            Task { await markSelected(read: false) }
-          },
-          onAdd: { showReadListPicker = true },
-          onEdit: { showBatchEditor = true },
-          onDelete: { showDeleteConfirmation = true },
-          onKomfMatch: {},
-          onCancel: exitSelectionMode
-        )
-        .padding(.horizontal)
-      }
 
       BrowseStateView(
         isLoading: bookViewModel.isLoading,
@@ -113,11 +77,11 @@ struct SmartListBooksListView: View {
           LazyVGrid(columns: columns, spacing: spacing) {
             ForEach(bookViewModel.pagination.items) { book in
               Group {
-                if isSelectionMode {
+                if selection.isActive {
                   BookSelectionItemView(
                     bookId: book.id,
                     layout: layoutMode,
-                    selectedBookIds: $selectedBookIds,
+                    selectedBookIds: $selection.selectedIds,
                     cardWidth: layoutMode.cardWidth,
                     showSeriesTitle: true
                   )
@@ -145,11 +109,11 @@ struct SmartListBooksListView: View {
           LazyVStack {
             ForEach(bookViewModel.pagination.items) { book in
               Group {
-                if isSelectionMode {
+                if selection.isActive {
                   BookSelectionItemView(
                     bookId: book.id,
                     layout: .list,
-                    selectedBookIds: $selectedBookIds,
+                    selectedBookIds: $selection.selectedIds,
                     showSeriesTitle: true
                   )
                 } else {
@@ -197,89 +161,11 @@ struct SmartListBooksListView: View {
       guard notification.userInfo?["smartListId"] as? String == smartListId else { return }
       Task { await revalidateBooks() }
     }
-    .sheet(isPresented: $showReadListPicker) {
-      ReadListPickerSheet(
-        bookIds: selectedBookIdsInDisplayOrder,
-        onSelect: addSelectedToReadList,
-        onCreate: { _ in finishBatchSelection([]) }
-      )
+    .onChange(of: loadedBookIds, initial: true) { _, ids in
+      selection.candidateIds = ids
     }
-    .sheet(isPresented: $showBatchEditor) {
-      BookBatchEditSheet(
-        bookIds: selectedBookIdsInDisplayOrder,
-        onCompleted: finishBatchSelection
-      )
-    }
-    .alert("Delete Book Files", isPresented: $showDeleteConfirmation) {
-      Button("Cancel", role: .cancel) {}
-      Button("Delete", role: .destructive) {
-        Task { await deleteSelectedFiles() }
-      }
-    } message: {
-      Text("batch.books.deleteConfirmation \(selectedBookIds.count)")
-    }
-  }
-
-  private func toggleSelectAll() {
-    if selectedBookIds.count == loadedBookIds.count {
-      selectedBookIds.removeAll()
-    } else {
-      selectedBookIds = Set(loadedBookIds)
-    }
-  }
-
-  private func markSelected(read: Bool) async {
-    guard !selectedBookIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await BookBatchActions.mark(
-      ids: Array(selectedBookIds),
-      read: read,
-      instanceId: current.instanceId,
-      using: batchController
-    )
-    finishBatchSelection(Set(outcome.failed))
-  }
-
-  private func addSelectedToReadList(readListId: String) {
-    let bookIds = selectedBookIdsInDisplayOrder
-    guard !bookIds.isEmpty else { return }
-
-    Task {
-      do {
-        try await ReadListService.addBooksToReadList(readListId: readListId, bookIds: bookIds)
-        ErrorManager.shared.notify(
-          message: String(localized: "notification.book.booksAddedToReadList"))
-        await ContentProjectionNotifier.postReadListDidChange(readListId: readListId)
-        finishBatchSelection([])
-      } catch {
-        ErrorManager.shared.alert(error: error)
-      }
-    }
-  }
-
-  private func deleteSelectedFiles() async {
-    guard !selectedBookIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await BookBatchActions.deleteFiles(
-      ids: Array(selectedBookIds),
-      instanceId: current.instanceId,
-      using: batchController
-    )
-    finishBatchSelection(Set(outcome.failed))
-  }
-
-  private func finishBatchSelection(_ failedIds: Set<String>) {
-    withAnimation {
-      selectedBookIds = failedIds
-      isSelectionMode = !failedIds.isEmpty
-    }
-    Task { await revalidateBooks() }
-  }
-
-  private func exitSelectionMode() {
-    withAnimation {
-      selectedBookIds.removeAll()
-      isSelectionMode = false
+    .onChange(of: selection.reloadID) { _, _ in
+      Task { await revalidateBooks() }
     }
   }
 
