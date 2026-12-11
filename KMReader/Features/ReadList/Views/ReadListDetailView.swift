@@ -17,6 +17,7 @@ struct ReadListDetailView: View {
   @State private var item: ReadListDisplayItem?
   @State private var loadedReadListId: String?
   @State private var hasError = false
+  @State private var bookSelection = BatchSelectionModel()
   @State private var showDeleteConfirmation = false
   @State private var showEditSheet = false
   @State private var showFilterSheet = false
@@ -90,7 +91,8 @@ struct ReadListDetailView: View {
             readListId: readListId,
             availableWidth: detailContentWidth,
             showFilterSheet: $showFilterSheet,
-            showSavedFilters: $showSavedFilters
+            showSavedFilters: $showSavedFilters,
+            selection: bookSelection
           ) {
             readListActions
           }
@@ -123,7 +125,8 @@ struct ReadListDetailView: View {
                 BooksListViewForReadList(
                   readListId: readListId,
                   showFilterSheet: $showFilterSheet,
-                  showSavedFilters: $showSavedFilters
+                  showSavedFilters: $showSavedFilters,
+                  selection: bookSelection
                 )
               }
             } else if hasError {
@@ -137,6 +140,12 @@ struct ReadListDetailView: View {
         }
       }
     }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if bookSelection.isActive {
+        BatchSelectionBar(selection: bookSelection, target: .readListBooks(readListId: readListId))
+      }
+    }
+    .batchSelectionSheets(bookSelection, target: .readListBooks(readListId: readListId))
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) {
       detailContentWidth = $0
     }

@@ -15,6 +15,7 @@ struct CollectionDetailWideLayoutView: View {
   let availableWidth: CGFloat
   @Binding var showFilterSheet: Bool
   @Binding var showSavedFilters: Bool
+  @Bindable var selection: BatchSelectionModel
 
   /// Cover stays narrower than the rail instead of filling it edge to edge.
   private let coverWidth: CGFloat = LayoutConfig.detailWideCoverWidth
@@ -54,7 +55,8 @@ struct CollectionDetailWideLayoutView: View {
           CollectionSeriesListView(
             collectionId: collectionId,
             showFilterSheet: $showFilterSheet,
-            showSavedFilters: $showSavedFilters
+            showSavedFilters: $showSavedFilters,
+            selection: selection
           )
         }
       }

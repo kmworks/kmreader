@@ -16,6 +16,7 @@ struct CollectionDetailView: View {
   @State private var item: CollectionDisplayItem?
   @State private var loadedCollectionId: String?
   @State private var hasError = false
+  @State private var seriesSelection = BatchSelectionModel()
   @State private var showDeleteConfirmation = false
   @State private var showEditSheet = false
   @State private var showFilterSheet = false
@@ -69,7 +70,8 @@ struct CollectionDetailView: View {
             collectionId: collectionId,
             availableWidth: detailContentWidth,
             showFilterSheet: $showFilterSheet,
-            showSavedFilters: $showSavedFilters
+            showSavedFilters: $showSavedFilters,
+            selection: seriesSelection
           )
         } else if hasError {
           collectionLoadFailureView
@@ -96,7 +98,8 @@ struct CollectionDetailView: View {
                 CollectionSeriesListView(
                   collectionId: collectionId,
                   showFilterSheet: $showFilterSheet,
-                  showSavedFilters: $showSavedFilters
+                  showSavedFilters: $showSavedFilters,
+                  selection: seriesSelection
                 )
               }
             } else if hasError {
@@ -110,6 +113,15 @@ struct CollectionDetailView: View {
         }
       }
     }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if seriesSelection.isActive {
+        BatchSelectionBar(
+          selection: seriesSelection,
+          target: .collectionSeries(collectionId: collectionId)
+        )
+      }
+    }
+    .batchSelectionSheets(seriesSelection, target: .collectionSeries(collectionId: collectionId))
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) {
       detailContentWidth = $0
     }

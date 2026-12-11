@@ -12,22 +12,16 @@ struct SeriesBrowseView: View {
   let metadataFilter: MetadataFilterConfig?
   @Binding var showFilterSheet: Bool
   @Binding var showSavedFilters: Bool
+  @Bindable var selection: BatchSelectionModel
 
   @AppStorage("seriesBrowseOptions") private var storedBrowseOpts: SeriesBrowseOptions = SeriesBrowseOptions()
   @AppStorage("seriesBrowseLayout") private var browseLayout: BrowseLayoutMode = .grid
   @AppStorage("searchIgnoreFilters") private var searchIgnoreFilters: Bool = false
   @AppStorage("isOffline") private var isOffline: Bool = false
-  @AppStorage("currentAccount") private var current: Current = .init()
 
   @State private var browseOpts: SeriesBrowseOptions = SeriesBrowseOptions()
   @State private var viewModel = SeriesViewModel()
   @State private var initializedKey: String?
-  @State private var selectedSeriesIds: Set<String> = []
-  @State private var isSelectionMode = false
-  @State private var batchController = BatchOperationController()
-  @State private var showCollectionPicker = false
-  @State private var showBatchEditor = false
-  @State private var showDeleteConfirmation = false
 
   private var supportsSelectionMode: Bool {
     #if os(tvOS)
@@ -55,11 +49,9 @@ struct SeriesBrowseView: View {
           layoutMode: $browseLayout
         )
 
-        if supportsSelectionMode && !isSelectionMode && !isOffline {
+        if supportsSelectionMode && !selection.isActive && !isOffline {
           Button {
-            withAnimation {
-              isSelectionMode = true
-            }
+            selection.enter()
           } label: {
             Image(systemName: "checkmark.circle")
           }
@@ -70,69 +62,20 @@ struct SeriesBrowseView: View {
       }
       .padding(.horizontal)
 
-      if supportsSelectionMode && isSelectionMode {
-        SelectionActionsToolbar(
-          selectedCount: selectedSeriesIds.count,
-          totalCount: loadedSeriesIds.count,
-          isSubmitting: batchController.isRunning,
-          completedCount: batchController.completedCount,
-          runningTotalCount: batchController.totalCount,
-          addLabel: String(localized: "Add to Collection"),
-          editLabel: String(localized: "Edit Metadata"),
-          deleteLabel: current.isAdmin ? String(localized: "Delete Files") : nil,
-          komfMatchLabel: KomfIntegrationStore.shared.isAvailable
-            ? String(localized: "Match with komf") : nil,
-          onSelectAll: {
-            if selectedSeriesIds.count == loadedSeriesIds.count {
-              selectedSeriesIds.removeAll()
-            } else {
-              selectedSeriesIds = Set(loadedSeriesIds)
-            }
-          },
-          onMarkRead: {
-            Task {
-              await markSelected(read: true)
-            }
-          },
-          onMarkUnread: {
-            Task {
-              await markSelected(read: false)
-            }
-          },
-          onAdd: {
-            showCollectionPicker = true
-          },
-          onEdit: {
-            showBatchEditor = true
-          },
-          onDelete: {
-            showDeleteConfirmation = true
-          },
-          onKomfMatch: {
-            Task { await matchSelectedWithKomf() }
-          },
-          onCancel: {
-            isSelectionMode = false
-            selectedSeriesIds.removeAll()
-          }
-        )
-        .padding(.horizontal)
-      }
-
       SeriesQueryView(
         libraryIds: libraryIds,
         searchText: searchText,
         browseOpts: effectiveBrowseOpts,
         browseLayout: browseLayout,
         viewModel: viewModel,
-        selectedSeriesIds: supportsSelectionMode && isSelectionMode ? $selectedSeriesIds : nil
+        selectedSeriesIds: supportsSelectionMode && selection.isActive ? $selection.selectedIds : nil
       )
     }
     .task(id: initializationKey) {
       guard initializedKey != initializationKey else { return }
 
       // Replaced scopes must not keep acting on items hidden by the new query.
-      selectedSeriesIds.removeAll()
+      selection.clearSelection()
       if let metadataFilter = metadataFilter {
         var opts = SeriesBrowseOptions()
         opts.metadataFilter = metadataFilter
@@ -143,8 +86,16 @@ struct SeriesBrowseView: View {
       initializedKey = initializationKey
       await loadSeries(refresh: true)
     }
+    .onChange(of: loadedSeriesIds, initial: true) { _, ids in
+      selection.candidateIds = ids
+    }
+    .onChange(of: selection.reloadID) { _, _ in
+      Task {
+        await loadSeries(refresh: true)
+      }
+    }
     .onChange(of: refreshTrigger) { _, _ in
-      selectedSeriesIds.removeAll()
+      selection.clearSelection()
       Task {
         await loadSeries(refresh: true)
       }
@@ -164,42 +115,12 @@ struct SeriesBrowseView: View {
         browseOpts = newValue
       }
     }
-    .onChange(of: searchText) { _, newValue in
-      selectedSeriesIds.removeAll()
+    .onChange(of: searchText) { _, _ in
+      selection.clearSelection()
       Task {
         await loadSeries(refresh: true)
       }
     }
-    .sheet(isPresented: $showCollectionPicker) {
-      CollectionPickerSheet(
-        seriesIds: selectedSeriesIdsInDisplayOrder,
-        onSelect: { collectionId in
-          addSelectedToCollection(collectionId: collectionId)
-        },
-        onCreate: { _ in
-          exitSelectionMode()
-        }
-      )
-    }
-    .sheet(isPresented: $showBatchEditor) {
-      SeriesBatchEditSheet(
-        seriesIds: selectedSeriesIdsInDisplayOrder,
-        onCompleted: finishBatchSelection
-      )
-    }
-    .alert("Delete Series Files", isPresented: $showDeleteConfirmation) {
-      Button("Cancel", role: .cancel) {}
-      Button("Delete", role: .destructive) {
-        Task { await deleteSelectedFiles() }
-      }
-    } message: {
-      Text("batch.series.deleteConfirmation \(selectedSeriesIds.count)")
-    }
-  }
-
-  /// Selected ids in display order, so collection appends keep that order.
-  private var selectedSeriesIdsInDisplayOrder: [String] {
-    loadedSeriesIds.filter(selectedSeriesIds.contains)
   }
 
   private var effectiveBrowseOpts: SeriesBrowseOptions {
@@ -228,77 +149,5 @@ struct SeriesBrowseView: View {
       libraryIds: libraryIds,
       refresh: refresh
     )
-  }
-
-  private func markSelected(read: Bool) async {
-    guard !selectedSeriesIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await SeriesBatchActions.mark(
-      ids: Array(selectedSeriesIds),
-      read: read,
-      using: batchController
-    )
-
-    withAnimation {
-      selectedSeriesIds = Set(outcome.failed)
-      isSelectionMode = !outcome.failed.isEmpty
-    }
-    await loadSeries(refresh: true)
-  }
-
-  private func addSelectedToCollection(collectionId: String) {
-    let seriesIds = selectedSeriesIdsInDisplayOrder
-    guard !seriesIds.isEmpty else { return }
-
-    Task {
-      do {
-        try await CollectionService.addSeriesToCollection(
-          collectionId: collectionId,
-          seriesIds: seriesIds
-        )
-        ErrorManager.shared.notify(
-          message: String(localized: "notification.series.addedToCollection"))
-        await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId)
-        exitSelectionMode()
-      } catch {
-        ErrorManager.shared.alert(error: error)
-      }
-    }
-  }
-
-  private func deleteSelectedFiles() async {
-    guard !selectedSeriesIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await SeriesBatchActions.deleteFiles(
-      ids: Array(selectedSeriesIds),
-      instanceId: current.instanceId,
-      using: batchController
-    )
-    finishBatchSelection(Set(outcome.failed))
-  }
-
-  private func matchSelectedWithKomf() async {
-    guard !selectedSeriesIds.isEmpty, !batchController.isRunning else { return }
-
-    let outcome = await SeriesBatchActions.matchWithKomf(
-      ids: Array(selectedSeriesIds),
-      using: batchController
-    )
-    finishBatchSelection(Set(outcome.failed))
-  }
-
-  private func finishBatchSelection(_ failedIds: Set<String>) {
-    withAnimation {
-      selectedSeriesIds = failedIds
-      isSelectionMode = !failedIds.isEmpty
-    }
-    Task { await loadSeries(refresh: true) }
-  }
-
-  private func exitSelectionMode() {
-    withAnimation {
-      selectedSeriesIds.removeAll()
-      isSelectionMode = false
-    }
   }
 }

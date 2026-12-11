@@ -33,6 +33,8 @@ struct BrowseContentView: View {
   @AppStorage("browseContent") private var browseContent: BrowseContentType = .series
   @AppStorage("dashboard") private var dashboard: DashboardConfiguration = DashboardConfiguration()
 
+  @State private var selection = BatchSelectionModel()
+
   init(
     fixedContent: BrowseContentType? = nil,
     metadataFilter: MetadataFilterConfig? = nil,
@@ -61,6 +63,10 @@ struct BrowseContentView: View {
   /// live on the Lists page.
   private var availableContentTypes: [BrowseContentType] {
     [.series, .books]
+  }
+
+  private var selectionTarget: BatchSelectionModel.Target {
+    effectiveContent == .books ? .books : .series
   }
 
   private var effectiveContent: BrowseContentType {
@@ -161,6 +167,15 @@ struct BrowseContentView: View {
         browseContentView
       }
     }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if selection.isActive {
+        BatchSelectionBar(selection: selection, target: selectionTarget)
+      }
+    }
+    .batchSelectionSheets(selection, target: selectionTarget)
+    .onChange(of: effectiveContent) { _, _ in
+      selection.exit()
+    }
   }
 
   @ViewBuilder
@@ -174,6 +189,7 @@ struct BrowseContentView: View {
         metadataFilter: metadataFilter,
         showFilterSheet: $showFilterSheet,
         showSavedFilters: $showSavedFilters,
+        selection: selection
       )
     case .books:
       BooksBrowseView(
@@ -183,6 +199,7 @@ struct BrowseContentView: View {
         metadataFilter: metadataFilter,
         showFilterSheet: $showFilterSheet,
         showSavedFilters: $showSavedFilters,
+        selection: selection
       )
     case .collections:
       CollectionsBrowseView(

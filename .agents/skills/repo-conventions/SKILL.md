@@ -263,8 +263,9 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 ### Selection Mode & Batch Actions
 
 - Full batch selection (`supportsSelectionMode`, disabled on tvOS) uses `SelectionActionsToolbar`; read-list/collection member removal uses `SelectionToolbar` and blocks deletion at full selection. Read-list/collection full batch selection is online-only; Delete Files is admin-only.
+- The scroll-owning shell owns `BatchSelectionModel` and pins `BatchSelectionBar` to its bottom safe area via `.safeAreaInset(edge: .bottom)` (never inside scrolling content), hosting pickers/editors/alerts on the persistent shell through `.batchSelectionSheets(_:target:)`. Lists publish their selectable IDs to `selection.candidateIds`, bind row selection to `selection.selectedIds`, and reload on `selection.reloadID`. On iPhone series detail, active book selection hides the continue-reading `tabViewBottomAccessory` so bottom bars never stack.
 - Select-all covers full GRDB membership on detail pages and only the loaded window on browse/dashboard pages; selections clear when the query or scope changes so batch actions never target hidden items.
-- `BookBatchActions` / `SeriesBatchActions` own batch requests, re-sync, and notifications through sequential `BatchOperationController` runs; views own only selection state, and failed items stay selected for retry. Batch edits submit only dirty values and touched locks; file deletion goes through `BookDeletionService` / `SeriesDeletionService`.
+- `BookBatchActions` / `SeriesBatchActions` own batch requests, re-sync, and notifications through sequential `BatchOperationController` runs (driven from `BatchSelectionModel+Books` / `+Series`); failed items stay selected for retry. Batch edits submit only dirty values and touched locks; file deletion goes through `BookDeletionService` / `SeriesDeletionService`.
 - Membership pickers take id arrays; a row is disabled only when already containing every selected id.
 
 ### Page Structure, Search & Pagination
