@@ -214,7 +214,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 
 ### Local Database & GRDB
 
-- Shipped GRDB migrations in `LocalDatabase` are immutable: never edit a migration or helper that has shipped in a build or release tag, and never rewrite frozen migrations solely to adopt newer conventions. Migrations created during an unreleased development cycle (no distributed build number) may be consolidated before release; after release, every schema change is a new numbered migration.
+- Shipped GRDB migrations in `LocalDatabase` are immutable: never edit a migration or helper that has shipped in a distributed `CURRENT_PROJECT_VERSION` (build number, e.g. TestFlight or App Store) or release tag — `MARKETING_VERSION` is not the lock boundary — and never rewrite frozen migrations solely to adopt newer conventions. Migrations created during an undistributed build cycle may be consolidated before that build ships; once its build number is distributed, every schema change is a new numbered migration.
 - Migration bodies and schema helpers live only in `LocalDatabase.swift` (never in record models or feature stores) and use literal table/column names rather than model symbols.
 - `SQLiteErrorLog.install()` is the first statement of `MainApp.init` (SQLite accepts the hook only before any connection opens).
 - Adding a persisted field requires updating the record's `CodingKeys` plus a migration with a safe default; verify both upgrade and fresh-install paths.
