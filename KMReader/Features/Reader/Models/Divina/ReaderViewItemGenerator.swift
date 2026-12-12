@@ -127,6 +127,7 @@ struct ReaderViewItemGenerator {
         }
 
         let currentOrientation = effectiveOrientation(at: index)
+        let currentIsPortrait = currentOrientation == .portrait
         let currentIsLandscape = currentOrientation.isKnownLandscape
 
         var useSinglePage = false
@@ -138,7 +139,7 @@ struct ReaderViewItemGenerator {
         // Wide pages split only when enabled. In dual-page mode that produces a two-slot
         // spread; in single-page presentation, one whole spread that pans, or two
         // half items where the platform pages through the halves. Pages with unknown
-        // dimensions never split.
+        // dimensions neither split nor pair.
         let isWidePageEligibleForSplit =
           (splitWidePages || (pageCurl && allowDualPairs))
           && currentIsLandscape
@@ -148,8 +149,8 @@ struct ReaderViewItemGenerator {
           shouldSplitPage = true
         }
 
-        // Determine if page should be shown as single (without splitting)
-        if currentIsLandscape && !shouldSplitPage {
+        // Determine if page should be shown as single (without splitting or pairing)
+        if !currentIsPortrait && !shouldSplitPage {
           useSinglePage = true
         }
         if isCoverPage && !isWideCoverPage {

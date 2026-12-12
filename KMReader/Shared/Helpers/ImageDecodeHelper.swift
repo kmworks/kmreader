@@ -147,8 +147,8 @@ struct ImageDecodeHelper {
   /// 5–8 swap the axes); no decode happens here. Works with incremental
   /// sources once the image header has been fed.
   nonisolated static func displayPixelSize(from source: CGImageSource) -> CGSize? {
-    guard let (_, width, height) = displayPixelDimensions(from: source) else { return nil }
-    return CGSize(width: width, height: height)
+    guard let size = displayPixelDimensions(from: source) else { return nil }
+    return CGSize(width: size.displayWidth, height: size.displayHeight)
   }
 
   /// Header-only probe of the image at `url`: no decode happens here.
@@ -158,13 +158,13 @@ struct ImageDecodeHelper {
     source: CGImageSource, displayWidth: Double, displayHeight: Double
   )? {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-      let (_, displayWidth, displayHeight) = displayPixelDimensions(from: source)
+      let size = displayPixelDimensions(from: source)
     else { return nil }
-    return (source, displayWidth, displayHeight)
+    return (source, size.displayWidth, size.displayHeight)
   }
 
   nonisolated private static func displayPixelDimensions(from source: CGImageSource) -> (
-    orientation: Int, displayWidth: Double, displayHeight: Double
+    displayWidth: Double, displayHeight: Double
   )? {
     guard
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -175,7 +175,7 @@ struct ImageDecodeHelper {
 
     let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
     let swapsAxes = (5...8).contains(orientation)
-    return (orientation, swapsAxes ? height : width, swapsAxes ? width : height)
+    return (swapsAxes ? height : width, swapsAxes ? width : height)
   }
 
   nonisolated private static func createThumbnail(
