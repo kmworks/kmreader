@@ -44,7 +44,10 @@ extension BatchSelectionModel {
     guard !ids.isEmpty, !controller.isRunning else { return }
     guard let database = try? await DatabaseOperator.database() else { return }
     let downloadedIds = try? await database.filterBookIds(ids, matching: .downloaded, instanceId: instanceId)
-    guard let bookIds = downloadedIds, !bookIds.isEmpty else { return }
+    guard let bookIds = downloadedIds, !bookIds.isEmpty else {
+      ErrorManager.shared.notify(message: String(localized: "No matching downloads found."))
+      return
+    }
     var seriesIds = Set<String>()
     for bookId in bookIds {
       if let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId) {
@@ -63,7 +66,10 @@ extension BatchSelectionModel {
     guard !ids.isEmpty, !controller.isRunning else { return }
     guard let database = try? await DatabaseOperator.database() else { return }
     let taskIds = (try? await database.filterBookIds(ids, matching: .notDownloaded, instanceId: instanceId)) ?? []
-    guard !taskIds.isEmpty else { return }
+    guard !taskIds.isEmpty else {
+      ErrorManager.shared.notify(message: String(localized: "No matching downloads found."))
+      return
+    }
     var seriesIds = Set<String>()
     for bookId in taskIds {
       if let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId) {

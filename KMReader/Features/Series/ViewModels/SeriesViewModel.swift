@@ -38,6 +38,10 @@ class SeriesViewModel {
     offlineOnly: Bool = false,
     reportsErrors: Bool = true
   ) async {
+    var browseOpts = browseOpts
+    if AppConfig.current.isLocal {
+      browseOpts.downloadFilter = .all
+    }
     guard let loadID = beginLoad(refresh: refresh) else { return }
     lastBrowseQuery = (browseOpts, searchText, libraryIds, useLocalOnly, offlineOnly)
 
@@ -161,7 +165,7 @@ class SeriesViewModel {
             limit: windowSize,
             offlineOnly: query.offlineOnly
           )
-          return (ids, ids.count == windowSize)
+          return (ids, ids.count == windowSize, nil)
         }
         do {
           guard let database = try? await DatabaseOperator.database() else { return nil }
@@ -185,7 +189,7 @@ class SeriesViewModel {
             matchingIDs: { try await database.filterSeriesIds($0, matching: filter, instanceId: instanceId) },
             id: \.id
           )
-          return (result.ids, result.moreAvailable)
+          return (result.ids, result.moreAvailable, result.nextPage)
         } catch {
           return nil
         }
@@ -213,6 +217,10 @@ class SeriesViewModel {
     ordered: Bool = true,
     refresh: Bool = false
   ) async {
+    var browseOpts = browseOpts
+    if AppConfig.current.isLocal {
+      browseOpts.downloadFilter = .all
+    }
     guard let loadID = beginLoad(refresh: refresh) else { return }
 
     defer {
@@ -368,6 +376,10 @@ class SeriesViewModel {
     libraryIds: [String]? = nil,
     ordered: Bool = true
   ) async {
+    var browseOpts = browseOpts
+    if AppConfig.current.isLocal {
+      browseOpts.downloadFilter = .all
+    }
     await revalidateWindow(
       fetchWindow: { windowSize in
         if AppConfig.isOffline {
@@ -378,7 +390,7 @@ class SeriesViewModel {
             page: 0,
             size: windowSize
           )
-          return (ids, ids.count == windowSize)
+          return (ids, ids.count == windowSize, nil)
         }
         do {
           if browseOpts.downloadFilter != .all {
@@ -401,7 +413,7 @@ class SeriesViewModel {
               matchingIDs: { try await database.filterSeriesIds($0, matching: filter, instanceId: instanceId) },
               id: \.id
             )
-            return (result.ids, result.moreAvailable)
+            return (result.ids, result.moreAvailable, result.nextPage)
           }
           let page = try await SyncService.syncCollectionSeries(
             collectionId: collectionId,
@@ -411,7 +423,7 @@ class SeriesViewModel {
             libraryIds: libraryIds,
             ordered: ordered
           )
-          return (page.content.map { $0.id }, !page.last)
+          return (page.content.map { $0.id }, !page.last, nil)
         } catch {
           return nil
         }
@@ -461,7 +473,7 @@ class SeriesViewModel {
               matchingIDs: { try await database.filterSeriesIds($0, matching: filter, instanceId: instanceId) },
               id: \.id
             )
-            return (result.ids, result.moreAvailable)
+            return (result.ids, result.moreAvailable, result.nextPage)
           }
           let page = try await SyncService.syncSmartListSeries(
             smartListId: smartListId,
@@ -470,7 +482,7 @@ class SeriesViewModel {
             search: search,
             sort: [remoteOpts.sortString]
           )
-          return (page.content.map { $0.id }, !page.last)
+          return (page.content.map { $0.id }, !page.last, nil)
         } catch {
           return nil
         }
@@ -485,7 +497,7 @@ class SeriesViewModel {
   /// single window and replaces the loaded items in place, keeping currentPage
   /// and loadID so scroll position and item identity survive the update.
   private func revalidateWindow(
-    fetchWindow: (Int) async -> (ids: [String], moreAvailable: Bool)?,
+    fetchWindow: (Int) async -> (ids: [String], moreAvailable: Bool, nextScanPage: Int?)?,
     refreshFallback: () async -> Void
   ) async {
     guard !isLoading else { return }
@@ -509,6 +521,9 @@ class SeriesViewModel {
 
     guard let result = await fetchWindow(windowSize) else { return }
     guard loadID == pagination.loadID else { return }
+    if let nextScanPage = result.nextScanPage {
+      remoteScanPage = nextScanPage
+    }
     let wrappedIds = result.ids.map(IdentifiedString.init)
     withAnimation {
       _ = pagination.replaceItems(wrappedIds, moreAvailable: result.moreAvailable)

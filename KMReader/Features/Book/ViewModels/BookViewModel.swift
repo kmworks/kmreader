@@ -35,6 +35,10 @@ class BookViewModel {
     browseOpts: BookBrowseOptions,
     refresh: Bool = true
   ) async {
+    var browseOpts = browseOpts
+    if AppConfig.current.isLocal {
+      browseOpts.downloadFilter = .all
+    }
     guard let loadID = beginLoad(refresh: refresh) else { return }
 
     defer {
@@ -109,6 +113,10 @@ class BookViewModel {
     seriesId: String,
     browseOpts: BookBrowseOptions
   ) async {
+    var browseOpts = browseOpts
+    if AppConfig.current.isLocal {
+      browseOpts.downloadFilter = .all
+    }
     await revalidateWindow(
       fetchWindow: { windowSize in
         if AppConfig.isOffline {
@@ -119,7 +127,7 @@ class BookViewModel {
             page: 0,
             size: windowSize
           )
-          return (ids, ids.count == windowSize)
+          return (ids, ids.count == windowSize, nil)
         }
         do {
           if browseOpts.downloadFilter != .all {
@@ -141,7 +149,7 @@ class BookViewModel {
               matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
               id: \.id
             )
-            return (result.ids, result.moreAvailable)
+            return (result.ids, result.moreAvailable, result.nextPage)
           }
           let page = try await SyncService.syncBooks(
             seriesId: seriesId,
@@ -149,7 +157,7 @@ class BookViewModel {
             size: windowSize,
             browseOpts: normalizedRemoteBrowseOptions(browseOpts)
           )
-          return (page.content.map { $0.id }, !page.last)
+          return (page.content.map { $0.id }, !page.last, nil)
         } catch {
           return nil
         }
@@ -180,7 +188,7 @@ class BookViewModel {
   /// single window and replaces the loaded items in place, keeping currentPage
   /// and loadID so scroll position and item identity survive the update.
   private func revalidateWindow(
-    fetchWindow: (Int) async -> (ids: [String], moreAvailable: Bool)?,
+    fetchWindow: (Int) async -> (ids: [String], moreAvailable: Bool, nextScanPage: Int?)?,
     refreshFallback: () async -> Void
   ) async {
     guard !isLoading else { return }
@@ -204,6 +212,9 @@ class BookViewModel {
 
     guard let result = await fetchWindow(windowSize) else { return }
     guard loadID == pagination.loadID else { return }
+    if let nextScanPage = result.nextScanPage {
+      remoteScanPage = nextScanPage
+    }
     let wrappedIds = result.ids.map(IdentifiedString.init)
     withAnimation {
       _ = pagination.replaceItems(wrappedIds, moreAvailable: result.moreAvailable)
@@ -290,6 +301,10 @@ class BookViewModel {
     offlineOnly: Bool = false,
     reportsErrors: Bool = true
   ) async {
+    var browseOpts = browseOpts
+    if AppConfig.current.isLocal {
+      browseOpts.downloadFilter = .all
+    }
     guard let loadID = beginLoad(refresh: refresh) else { return }
     lastBrowseQuery = (browseOpts, searchText, libraryIds, useLocalOnly, offlineOnly)
 
@@ -410,7 +425,7 @@ class BookViewModel {
             limit: windowSize,
             offlineOnly: query.offlineOnly
           )
-          return (ids, ids.count == windowSize)
+          return (ids, ids.count == windowSize, nil)
         }
         do {
           guard let database = try? await DatabaseOperator.database() else { return nil }
@@ -434,7 +449,7 @@ class BookViewModel {
             matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
             id: \.id
           )
-          return (result.ids, result.moreAvailable)
+          return (result.ids, result.moreAvailable, result.nextPage)
         } catch {
           return nil
         }
@@ -472,6 +487,10 @@ class BookViewModel {
     ordered: Bool = true,
     refresh: Bool = false
   ) async {
+    var browseOpts = browseOpts
+    if AppConfig.current.isLocal {
+      browseOpts.downloadFilter = .all
+    }
     guard let loadID = beginLoad(refresh: refresh) else { return }
 
     defer {
@@ -550,6 +569,10 @@ class BookViewModel {
     libraryIds: [String]? = nil,
     ordered: Bool = true
   ) async {
+    var browseOpts = browseOpts
+    if AppConfig.current.isLocal {
+      browseOpts.downloadFilter = .all
+    }
     await revalidateWindow(
       fetchWindow: { windowSize in
         if AppConfig.isOffline {
@@ -560,7 +583,7 @@ class BookViewModel {
             page: 0,
             size: windowSize
           )
-          return (ids, ids.count == windowSize)
+          return (ids, ids.count == windowSize, nil)
         }
         do {
           if browseOpts.downloadFilter != .all {
@@ -583,7 +606,7 @@ class BookViewModel {
               matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
               id: \.id
             )
-            return (result.ids, result.moreAvailable)
+            return (result.ids, result.moreAvailable, result.nextPage)
           }
           let page = try await SyncService.syncReadListBooks(
             readListId: readListId,
@@ -593,7 +616,7 @@ class BookViewModel {
             libraryIds: libraryIds,
             ordered: ordered
           )
-          return (page.content.map { $0.id }, !page.last)
+          return (page.content.map { $0.id }, !page.last, nil)
         } catch {
           return nil
         }
@@ -711,7 +734,7 @@ class BookViewModel {
               matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
               id: \.id
             )
-            return (result.ids, result.moreAvailable)
+            return (result.ids, result.moreAvailable, result.nextPage)
           }
           let page = try await SyncService.syncSmartListBooks(
             smartListId: smartListId,
@@ -720,7 +743,7 @@ class BookViewModel {
             search: search,
             sort: remoteOpts.sortQueryValues
           )
-          return (page.content.map { $0.id }, !page.last)
+          return (page.content.map { $0.id }, !page.last, nil)
         } catch {
           return nil
         }

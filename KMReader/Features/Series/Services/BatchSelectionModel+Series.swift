@@ -61,7 +61,10 @@ extension BatchSelectionModel {
         contentsOf: await database.fetchSeriesDownloadedBookIds(
           seriesId: seriesId, instanceId: instanceId, readOnly: readOnly))
     }
-    guard !bookIds.isEmpty else { return }
+    guard !bookIds.isEmpty else {
+      ErrorManager.shared.notify(message: String(localized: "No matching downloads found."))
+      return
+    }
     await OfflineManager.shared.deleteBooksWithUndo(
       seriesIds: Set(ids), instanceId: instanceId, bookIds: bookIds,
       message: String(localized: "notification.series.offlineRemoved")
@@ -79,7 +82,10 @@ extension BatchSelectionModel {
         contentsOf: await database.fetchSeriesDownloadTaskBookIds(
           seriesId: seriesId, instanceId: instanceId))
     }
-    guard !bookIds.isEmpty else { return }
+    guard !bookIds.isEmpty else {
+      ErrorManager.shared.notify(message: String(localized: "No matching downloads found."))
+      return
+    }
     await OfflineManager.shared.cancelDownloadsWithUndo(
       seriesIds: Set(ids), instanceId: instanceId, bookIds: bookIds,
       message: String(localized: "notification.book.downloadCancelled", defaultValue: "Download cancelled")
