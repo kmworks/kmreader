@@ -34,7 +34,9 @@ nonisolated enum LocalFolderScanner {
   }
 
   @concurrent
-  static func scan(rootURL: URL, libraryId: String) async throws -> FolderScanResult {
+  static func scan(rootURL: URL, libraryId: String, oneshotsDirectory: String? = nil) async throws
+    -> FolderScanResult
+  {
     var result: FolderScanResult?
     var accessorError: Error?
     var coordinatedError: NSError?
@@ -44,7 +46,8 @@ nonisolated enum LocalFolderScanner {
       error: &coordinatedError
     ) { coordinatedRoot in
       do {
-        result = try scanDirectory(coordinatedRoot, rootURL: rootURL, libraryId: libraryId)
+        result = try scanDirectory(
+          coordinatedRoot, libraryId: libraryId, oneshotsDirectory: oneshotsDirectory)
       } catch {
         accessorError = error
       }
@@ -72,10 +75,19 @@ nonisolated enum LocalFolderScanner {
     return FileManager.default.fileExists(atPath: placeholder.path)
   }
 
+  /// Matches Komga's `FileSystemScanner`: any directory whose full path
+  /// contains `oneshotsDirectory` (case-insensitive) turns its books into
+  /// oneshots; a leading `/` anchors the match to the start of a folder name.
+  static func isOneshotsDirectory(_ directory: URL, matching pattern: String?) -> Bool {
+    guard let trimmed = pattern?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
+    else { return false }
+    return directory.path.range(of: trimmed, options: .caseInsensitive) != nil
+  }
+
   private static func scanDirectory(
     _ directory: URL,
-    rootURL: URL,
-    libraryId: String
+    libraryId: String,
+    oneshotsDirectory: String?
   ) throws -> FolderScanResult {
     let fileManager = FileManager.default
     // Root listing errors abort the scan; unreadable subfolders or broken
@@ -124,7 +136,7 @@ nonisolated enum LocalFolderScanner {
               forKeys: [.fileSizeKey, .contentModificationDateKey])
             scanned.append(
               makeScannedFile(
-                entry, rootURL: rootURL, libraryId: libraryId, seriesFolder: nil,
+                entry, libraryId: libraryId, pathInFolder: name, seriesFolder: nil,
                 size: targetValues?.fileSize ?? 0,
                 mtime: targetValues?.contentModificationDate ?? values.contentModificationDate)
             )
@@ -139,7 +151,7 @@ nonisolated enum LocalFolderScanner {
         {
           scanned.append(
             makeScannedFile(
-              entry, rootURL: rootURL, libraryId: libraryId, seriesFolder: nil,
+              entry, libraryId: libraryId, pathInFolder: name, seriesFolder: nil,
               size: values.fileSize ?? 0, mtime: values.contentModificationDate)
           )
         }
@@ -150,6 +162,7 @@ nonisolated enum LocalFolderScanner {
 
     for subfolder in subfolders {
       let folderName = subfolder.lastPathComponent
+      let seriesFolder = isOneshotsDirectory(subfolder, matching: oneshotsDirectory) ? nil : folderName
       do {
         let children = try fileManager.contentsOfDirectory(
           at: subfolder,
@@ -186,7 +199,8 @@ nonisolated enum LocalFolderScanner {
               : nil
             scanned.append(
               makeScannedFile(
-                child, rootURL: rootURL, libraryId: libraryId, seriesFolder: folderName,
+                child, libraryId: libraryId, pathInFolder: "\(folderName)/\(childName)",
+                seriesFolder: seriesFolder,
                 size: targetValues?.fileSize ?? values.fileSize ?? 0,
                 mtime: targetValues?.contentModificationDate ?? values.contentModificationDate)
             )
@@ -204,14 +218,12 @@ nonisolated enum LocalFolderScanner {
 
   private static func makeScannedFile(
     _ url: URL,
-    rootURL: URL,
     libraryId: String,
+    pathInFolder: String,
     seriesFolder: String?,
     size: Int,
     mtime: Date?
   ) -> ScannedLinkedFile {
-    let pathInFolder =
-      seriesFolder.map { "\($0)/\(url.lastPathComponent)" } ?? url.lastPathComponent
     return ScannedLinkedFile(
       url: url,
       relativePath: "\(libraryId)/\(pathInFolder)",

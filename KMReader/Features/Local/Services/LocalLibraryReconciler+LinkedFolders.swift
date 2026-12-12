@@ -53,14 +53,16 @@ extension LocalLibraryReconciler {
 
     var scan: LocalFolderScanner.FolderScanResult
     do {
-      scan = try await LocalFolderScanner.scan(rootURL: rootURL, libraryId: libraryId)
+      scan = try await LocalFolderScanner.scan(
+        rootURL: rootURL, libraryId: libraryId, oneshotsDirectory: source.oneshotsDirectory)
     } catch {
       // The folder may have moved on disk (macOS bookmarks track file IDs);
       // release the cached scope and re-resolve once before giving up.
       await LocalFolderAccessManager.shared.release(libraryId: libraryId)
       do {
         rootURL = try await LocalFolderAccessManager.shared.retainedRootURL(for: source)
-        scan = try await LocalFolderScanner.scan(rootURL: rootURL, libraryId: libraryId)
+        scan = try await LocalFolderScanner.scan(
+          rootURL: rootURL, libraryId: libraryId, oneshotsDirectory: source.oneshotsDirectory)
       } catch {
         logger.warning(
           "⏭️ Linked folder scan failed, skipping prune for \(libraryId): \(error.diagnosticDescription)")
@@ -111,6 +113,14 @@ extension LocalLibraryReconciler {
           database: database
         )
       },
+      needsRegrouping: { mapping, scanned in
+        await self.bookNeedsSeriesRegrouping(
+          mapping: mapping,
+          scanned: scanned,
+          seriesSources: seriesSources,
+          database: database
+        )
+      },
       database: database
     )
 
@@ -124,6 +134,44 @@ extension LocalLibraryReconciler {
         instanceId: instanceId, libraryId: libraryId, date: Date())
     }
     return result
+  }
+
+  /// Whether an unchanged file sits in the wrong kind of series for its
+  /// current location: folder files belong to their folder's series, while
+  /// root and `oneshotsDirectory` files must be oneshots or EPUB-grouped.
+  private func bookNeedsSeriesRegrouping(
+    mapping: LocalBookFile,
+    scanned: ScannedLocalFile,
+    seriesSources: [LocalSeriesSource],
+    database: DatabaseOperator
+  ) async -> Bool {
+    let instanceId = LocalInstance.instanceId
+    guard
+      let currentSeriesId = await database.fetchBookSeriesId(
+        instanceId: instanceId, bookId: mapping.bookId)
+    else { return false }
+
+    if let folder = scanned.seriesFolder {
+      if let source = seriesSources.first(where: { $0.relativePath == folder }) {
+        return currentSeriesId != source.seriesId
+      }
+      if currentSeriesId == mapping.bookId { return true }
+      if let currentSource = await database.fetchLocalSeriesSource(
+        instanceId: instanceId, seriesId: currentSeriesId)
+      {
+        return currentSource.relativePath.hasPrefix("/series/")
+      }
+      return true
+    }
+
+    if currentSeriesId == mapping.bookId { return false }
+    if let currentSource = await database.fetchLocalSeriesSource(
+      instanceId: instanceId, seriesId: currentSeriesId),
+      currentSource.relativePath.hasPrefix("/series/")
+    {
+      return false
+    }
+    return true
   }
 
   /// Resolves (or creates) the `LocalSeriesSource` mapping for a first-level

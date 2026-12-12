@@ -13,6 +13,7 @@ nonisolated struct LocalSource: Codable, Equatable, Sendable {
   var bookmarkData: Data?
   var displayPath: String?
   var lastScannedAt: Date?
+  var oneshotsDirectory: String?
   var createdAt: Date
 
   init(
@@ -22,6 +23,7 @@ nonisolated struct LocalSource: Codable, Equatable, Sendable {
     bookmarkData: Data? = nil,
     displayPath: String? = nil,
     lastScannedAt: Date? = nil,
+    oneshotsDirectory: String? = nil,
     createdAt: Date = Date()
   ) {
     self.instanceId = instanceId
@@ -30,6 +32,7 @@ nonisolated struct LocalSource: Codable, Equatable, Sendable {
     self.bookmarkData = bookmarkData
     self.displayPath = displayPath
     self.lastScannedAt = lastScannedAt
+    self.oneshotsDirectory = oneshotsDirectory
     self.createdAt = createdAt
   }
 }

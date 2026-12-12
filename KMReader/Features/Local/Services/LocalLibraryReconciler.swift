@@ -438,6 +438,7 @@ actor LocalLibraryReconciler {
       _ missingMappings: [LocalBookFile],
       _ scannedPaths: Set<String>
     ) async throws -> String?,
+    needsRegrouping: (LocalBookFile, ScannedLocalFile) async -> Bool = { _, _ in false },
     database: DatabaseOperator
   ) async -> (changed: [String], completed: Bool) {
     let instanceId = LocalInstance.instanceId
@@ -459,12 +460,22 @@ actor LocalLibraryReconciler {
 
     var missingMappings = existingFiles.filter { !scannedPaths.contains($0.relativePath) }
     var filesToMatch = scannedFiles.filter { !mappedPaths.contains($0.relativePath) }
+    var hadReadFailure = !canPrune
+
+    // Files whose grouping rules changed (e.g. `oneshotsDirectory` edited)
+    // keep their paths but re-run the relocation pass to switch series.
+    for existing in existingFiles {
+      guard let scanned = scannedByPath[existing.relativePath],
+        await needsRegrouping(existing, scanned)
+      else { continue }
+      missingMappings.append(existing)
+      filesToMatch.append(scanned)
+    }
     if !missingMappings.isEmpty {
       attemptedFingerprints.removeAll()
     }
 
     var changedBookIds: [String] = []
-    var hadReadFailure = !canPrune
     var precomputedHashes: [String: (partial: String, full: String)] = [:]
 
     // Pass 1a: hash every mapped file whose size, mtime, or inode changed.
@@ -689,6 +700,7 @@ actor LocalLibraryReconciler {
               newSeriesId: targetSeriesId,
               newSeriesName: scanned.seriesFolder,
               metadataSeriesTitle: metadataSeriesTitle,
+              extractedMetadata: renameMetadata,
               number: targetNumber,
               fileMtime: scanned.fileMtime,
               fileInode: scanned.fileInode

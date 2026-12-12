@@ -67,6 +67,15 @@ struct LibraryRowView: View {
     }
     .contextMenu {
       if current.isLocal {
+        if library.libraryId != LocalInstance.defaultLibraryId, let onEdit {
+          Button {
+            onEdit()
+          } label: {
+            Label(
+              String(localized: "library.action.edit", defaultValue: "Edit Library"),
+              systemImage: AppIcon.edit)
+          }
+        }
         if let onRescan {
           Button {
             onRescan()

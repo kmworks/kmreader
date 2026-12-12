@@ -47262,6 +47262,70 @@
         }
       }
     },
+    "Library name cannot be empty." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Bibliotheksname darf nicht leer sein."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Library name cannot be empty."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El nombre de la biblioteca no puede estar vacío."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le nom de la bibliothèque ne peut pas être vide."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il nome della libreria non può essere vuoto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ライブラリ名を入力してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "라이브러리 이름은 비워둘 수 없습니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Название библиотеки не может быть пустым."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "媒体库名称不能为空。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "媒體庫名稱不能為空。"
+          }
+        }
+      }
+    },
     "Library removed from KMReader." : {
       "localizations" : {
         "de" : {
@@ -52506,6 +52570,71 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本地書庫儲存不可用。"
+          }
+        }
+      }
+    },
+    "localLibrary.oneshotsDirectory.footer" : {
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Books in any folder whose path contains this text are imported as individual oneshots. Prefix with / to match the start of a folder name."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bücher in Ordnern, deren Pfad diesen Text enthält, werden als einzelne Oneshots importiert. Stelle / voran, um den Anfang eines Ordnernamens zu treffen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los libros en cualquier carpeta cuya ruta contenga este texto se importan como oneshots individuales. Añade / al principio para coincidir con el inicio del nombre de la carpeta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les livres dans tout dossier dont le chemin contient ce texte sont importés comme oneshots individuels. Préfixez avec / pour correspondre au début du nom du dossier."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I libri in qualsiasi cartella il cui percorso contiene questo testo vengono importati come singoli oneshot. Aggiungi / all'inizio per corrispondere all'inizio del nome della cartella."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パスにこの文字列を含むフォルダ内の書籍は、個別の読み切りとしてインポートされます。先頭に / を付けるとフォルダ名の先頭に一致します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "경로에 이 텍스트가 포함된 폴더의 책은 개별 원샷으로 가져옵니다. 앞에 /를 붙이면 폴더 이름의 시작 부분과 일치합니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Книги в любой папке, путь которой содержит этот текст, импортируются как отдельные ваншоты. Добавьте / в начало для совпадения с началом имени папки."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "路径中包含此文本的文件夹内的书籍将作为独立单篇（Oneshot）导入。以 / 开头可匹配文件夹名称的开头。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "路徑中包含此文字的資料夾內的書籍將作為獨立單篇（Oneshot）匯入。以 / 開頭可比對資料夾名稱的開頭。"
           }
         }
       }
