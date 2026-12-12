@@ -174,6 +174,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 
 ### Downloads & Content Resolution
 
+- `OfflineManager` remains a single `@globalActor` owning all download state in `OfflineManager.swift` (stored properties must stay on the actor declaration, never in extensions). Behavior is split by responsibility across `OfflineManager+Queue` (scheduling/debounce/suspension), `+ReadingPriority` (reader waiters and priority requests), `+Transfers` (in-process downloads and finalization), `+BackgroundTransfers` (iOS URLSession callbacks and Live Activity), `+Deletion` (cancellations and undo-staged removals), and `+Cleanup` (orphaned directories).
 - `BookStorageLayout` is the sole owner of `OfflineBooks` paths, archive path normalization, WebPub resource mapping, backup exclusion, and legacy migration. Read-only lookups use non-creating `*URL` accessors; only write paths create directories.
 - `BookContentStore` resolves readable content (`BookContentSource`), including PDF preparation stamps keyed by source size + mtime. Readers, thumbnails, and PDF preparation never gate file readability on `OfflineManager` download status (those checks only decide whether a download-to-read is needed).
 - EPUB WebPub preparation coalesces concurrent requests per book (cancelling when the last waiter leaves), extracts off-actor into a per-session staging directory, sanitizes path components *before* rejecting `.`/`..` and verifies containment under the destination root, and atomically swaps into place.
