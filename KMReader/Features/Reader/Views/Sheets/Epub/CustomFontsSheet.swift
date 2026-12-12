@@ -10,11 +10,13 @@
   import UniformTypeIdentifiers
 
   struct CustomFontsSheet: View {
+    @AppStorage("currentAccount") private var current: Current = .init()
     @State private var customFontInput: String = ""
     @State private var showFontInputError: Bool = false
     @State private var fontInputErrorMessage: String = ""
     @State private var showFontPicker: Bool = false
     @State private var showDocumentPicker: Bool = false
+    @State private var showServerFontsSheet: Bool = false
     @State private var customFonts: [CustomFontDisplayItem] = []
 
     var body: some View {
@@ -48,6 +50,20 @@
                 Image(systemName: "chevron.right")
                   .font(.caption)
                   .foregroundStyle(.secondary)
+              }
+            }
+
+            if !current.isLocal {
+              Button {
+                showServerFontsSheet = true
+              } label: {
+                HStack {
+                  Label("Import Fonts from Server", systemImage: AppIcon.download)
+                  Spacer()
+                  Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
               }
             }
           } header: {
@@ -153,6 +169,17 @@
           handleFontFileImport(url)
         }
       }
+      .sheet(isPresented: $showServerFontsSheet) {
+        ServerFontsSheet(
+          existingFonts: customFonts,
+          onFontsChanged: {
+            Task {
+              await loadCustomFonts()
+              FontProvider.refresh()
+            }
+          }
+        )
+      }
       .task {
         await loadCustomFonts()
       }
@@ -176,96 +203,27 @@
     }
 
     private func handleFontFileImport(_ url: URL) {
-      // Start accessing the security-scoped resource
-      guard url.startAccessingSecurityScopedResource() else {
-        showFontInputError = true
-        fontInputErrorMessage = "Failed to access font file"
-        return
-      }
-      defer { url.stopAccessingSecurityScopedResource() }
-
-      // Get the font file name and size
-      let fileName = url.lastPathComponent
-      var fileSize: Int64 = 0
-      do {
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        if let size = attributes[.size] as? NSNumber {
-          fileSize = size.int64Value
-        }
-      } catch {
-        showFontInputError = true
-        fontInputErrorMessage = "Failed to read font file attributes: \(error.localizedDescription)"
-        return
-      }
-
-      // Copy font file to app storage using FontFileManager
-      let relativePath: String
-      do {
-        relativePath = try FontFileManager.copyFont(from: url, fileName: fileName)
-      } catch {
-        showFontInputError = true
-        fontInputErrorMessage = "Failed to copy font file: \(error.localizedDescription)"
-        return
-      }
-
-      // Get absolute path for font registration
-      guard let absolutePath = FontFileManager.resolvePath(relativePath),
-        let destinationURL = URL(string: "file://\(absolutePath)")
-      else {
-        showFontInputError = true
-        fontInputErrorMessage = "Failed to resolve font file path"
-        return
-      }
-
-      // Register the font with CoreText
-      guard let fontDataProvider = CGDataProvider(url: destinationURL as CFURL),
-        let cgFont = CGFont(fontDataProvider)
-      else {
-        showFontInputError = true
-        fontInputErrorMessage = "Failed to load font file"
-        // Clean up the copied file
-        FontFileManager.deleteFont(at: relativePath)
-        return
-      }
-
-      var error: Unmanaged<CFError>?
-      if !CTFontManagerRegisterGraphicsFont(cgFont, &error) {
-        // Font might already be registered, which is okay
-        if let error = error?.takeRetainedValue() {
-          let errorDescription = CFErrorCopyDescription(error) as String
-          // Only show error if it's not about the font already being registered
-          if !errorDescription.contains("already registered") {
-            showFontInputError = true
-            fontInputErrorMessage = "Failed to register font: \(errorDescription)"
-            FontFileManager.deleteFont(at: relativePath)
-            return
-          }
-        }
-      }
-
-      // Get the actual font full name from the registered font (includes style like "Regular", "Bold")
-      let ctFont = CTFontCreateWithGraphicsFont(cgFont, 12, nil, nil)
-      let actualFontName = CTFontCopyFullName(ctFont) as String
-
-      // Unregister the font immediately after getting its name (we use CSS @font-face for WKWebView)
-      CTFontManagerUnregisterGraphicsFont(cgFont, nil)
-
-      // Check if font with this full name already exists
-      if customFonts.contains(where: { $0.name == actualFontName }) {
-        showFontInputError = true
-        fontInputErrorMessage = "Font already added"
-        FontFileManager.deleteFont(at: relativePath)
-        return
-      }
-
       Task {
-        await saveCustomFont(
-          name: actualFontName,
-          path: relativePath,
-          fileName: fileName,
-          fileSize: fileSize,
-          cleanupPathOnFailure: relativePath
-        )
+        guard url.startAccessingSecurityScopedResource() else {
+          showFontInputError = true
+          fontInputErrorMessage = "Failed to access font file"
+          return
+        }
+        defer { url.stopAccessingSecurityScopedResource() }
+
+        do {
+          _ = try await CustomFontImporter.importFont(
+            from: url,
+            destinationFileName: url.lastPathComponent
+          )
+          showFontInputError = false
+          fontInputErrorMessage = ""
+          await loadCustomFonts()
+          FontProvider.refresh()
+        } catch {
+          showFontInputError = true
+          fontInputErrorMessage = ErrorManager.shared.handleError(error)
+        }
       }
     }
 
@@ -348,20 +306,11 @@
 
     private func saveCustomFont(
       name: String,
-      path: String? = nil,
-      fileName: String? = nil,
-      fileSize: Int64? = nil,
-      clearInputOnSuccess: Bool = false,
-      cleanupPathOnFailure: String? = nil
+      clearInputOnSuccess: Bool = false
     ) async {
       do {
         let database = try await DatabaseOperator.database()
-        try await database.createCustomFont(
-          name: name,
-          path: path,
-          fileName: fileName,
-          fileSize: fileSize
-        )
+        try await database.createCustomFont(name: name)
 
         if clearInputOnSuccess {
           customFontInput = ""
@@ -371,9 +320,6 @@
         await loadCustomFonts()
         FontProvider.refresh()
       } catch {
-        if let cleanupPathOnFailure {
-          FontFileManager.deleteFont(at: cleanupPathOnFailure)
-        }
         showFontInputError = true
         fontInputErrorMessage = "Failed to save font: \(error.localizedDescription)"
       }

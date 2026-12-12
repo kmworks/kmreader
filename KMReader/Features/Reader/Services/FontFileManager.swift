@@ -6,7 +6,7 @@
 import Foundation
 
 /// Manages font file storage in the app support directory.
-enum FontFileManager {
+nonisolated enum FontFileManager {
   /// Returns the base directory for custom fonts
   static func fontsDirectory() -> URL? {
     guard let supportDirectory = try? AppStorageDirectory.supportDirectory() else { return nil }
@@ -82,6 +82,6 @@ enum FontFileManager {
   }
 }
 
-enum FontFileError: Error {
+nonisolated enum FontFileError: Error {
   case directoryAccessFailed
 }
