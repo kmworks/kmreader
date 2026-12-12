@@ -22,6 +22,11 @@ struct CollectionSeriesListView: View {
   @State private var seriesViewModel = SeriesViewModel()
   @State private var collectionItem: CollectionDisplayItem?
   @State private var loadedCollectionId: String?
+  @State private var loadedOrdered: Bool?
+
+  private var isOrdered: Bool {
+    collectionItem?.ordered ?? true
+  }
 
   init(
     collectionId: String,
@@ -51,7 +56,8 @@ struct CollectionSeriesListView: View {
           showFilterSheet: $showFilterSheet,
           showSavedFilters: $showSavedFilters,
           collectionId: collectionId,
-          layoutMode: $layoutMode
+          layoutMode: $layoutMode,
+          ordered: isOrdered
         )
 
         if supportsSelectionMode && !selection.isActive {
@@ -87,6 +93,7 @@ struct CollectionSeriesListView: View {
           seriesViewModel: seriesViewModel,
           browseOpts: browseOpts,
           browseLayout: layoutMode,
+          ordered: isOrdered,
           isSelectionMode: supportsSelectionMode && selection.isActive,
           selectedSeriesIds: $selection.selectedIds
         )
@@ -113,7 +120,7 @@ struct CollectionSeriesListView: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: .collectionProjectionDidChange)) {
       notification in
-      guard notification.userInfo?["collectionId"] as? String == collectionId else { return }
+      guard shouldRefreshForCollectionProjection(notification) else { return }
       Task { await revalidateSeries() }
     }
     .onChange(of: selection.reloadID) { _, _ in
@@ -123,10 +130,12 @@ struct CollectionSeriesListView: View {
 
   private func refreshSeries() async {
     await loadCollection()
-    guard collectionItem != nil else { return }
+    guard let collectionItem else { return }
+    loadedOrdered = collectionItem.ordered
     await seriesViewModel.loadCollectionSeries(
       collectionId: collectionId,
       browseOpts: browseOpts,
+      ordered: collectionItem.ordered,
       refresh: true
     )
   }
@@ -149,7 +158,9 @@ struct CollectionSeriesListView: View {
   /// change can alter membership for the current browse options.
   private func revalidateSeriesIfNeeded(for notification: Notification) async {
     let reasons = ContentProjectionNotifier.changeReasons(from: notification)
-    if reasons.isSubset(of: [.readingProgress]) && !browseOpts.isSensitiveToReadingProgress {
+    if reasons.isSubset(of: [.readingProgress])
+      && !browseOpts.isSensitiveToReadingProgress(ordered: isOrdered)
+    {
       await loadCollection()
       return
     }
@@ -157,14 +168,33 @@ struct CollectionSeriesListView: View {
   }
 
   /// Projection-change-driven refresh: revalidates the loaded window in place
-  /// so the scroll position and loaded pages are preserved.
+  /// so the scroll position and loaded pages are preserved. Switching between
+  /// ordered and unordered reloads from the first page.
   private func revalidateSeries() async {
     await loadCollection()
-    guard collectionItem != nil else { return }
+    guard let collectionItem else { return }
+    if loadedOrdered != collectionItem.ordered {
+      await refreshSeries()
+      return
+    }
     await seriesViewModel.revalidateCollectionSeries(
       collectionId: collectionId,
-      browseOpts: browseOpts
+      browseOpts: browseOpts,
+      ordered: collectionItem.ordered
     )
+  }
+
+  private func shouldRefreshForCollectionProjection(_ notification: Notification) -> Bool {
+    if notification.userInfo?["collectionId"] as? String == collectionId {
+      return true
+    }
+    if let ids = notification.userInfo?["collectionIds"] as? [String], ids.contains(collectionId) {
+      return true
+    }
+    if let ids = notification.userInfo?["collectionIds"] as? Set<String>, ids.contains(collectionId) {
+      return true
+    }
+    return false
   }
 
   private func shouldRefreshForSeriesProjection(_ notification: Notification) -> Bool {

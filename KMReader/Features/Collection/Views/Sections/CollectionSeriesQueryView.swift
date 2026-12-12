@@ -10,6 +10,7 @@ struct CollectionSeriesQueryView: View {
   @Bindable var seriesViewModel: SeriesViewModel
   let browseOpts: CollectionSeriesBrowseOptions
   let browseLayout: BrowseLayoutMode
+  let ordered: Bool
   let isSelectionMode: Bool
   @Binding var selectedSeriesIds: Set<String>
 
@@ -102,6 +103,7 @@ struct CollectionSeriesQueryView: View {
     await seriesViewModel.loadCollectionSeries(
       collectionId: collectionId,
       browseOpts: browseOpts,
+      ordered: ordered,
       refresh: refresh
     )
   }

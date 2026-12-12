@@ -53,8 +53,27 @@ nonisolated enum CollectionService {
     page: Int = 0,
     size: Int = 20,
     browseOpts: CollectionSeriesBrowseOptions,
-    libraryIds: [String]? = nil
+    libraryIds: [String]? = nil,
+    ordered: Bool = true
   ) async throws -> Page<Series> {
+    // Komga's collection endpoint ignores `sort`; unordered collections query
+    // the series search API scoped to the collection so sorting works.
+    if !ordered {
+      var remoteOpts = browseOpts
+      if remoteOpts.sortField == .downloadDate {
+        remoteOpts.sortField = .dateAdded
+      }
+      var filters = remoteOpts.toSearchFilters()
+      filters.libraryIds = libraryIds
+      filters.collectionId = collectionId
+      return try await SeriesService.getSeriesList(
+        search: SeriesSearch(condition: SeriesSearch.buildCondition(filters: filters)),
+        page: page,
+        size: size,
+        sort: remoteOpts.sortString
+      )
+    }
+
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
       URLQueryItem(name: "size", value: "\(size)"),

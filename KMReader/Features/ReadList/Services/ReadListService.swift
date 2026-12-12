@@ -53,8 +53,27 @@ nonisolated enum ReadListService {
     page: Int = 0,
     size: Int = 20,
     browseOpts: ReadListBookBrowseOptions,
-    libraryIds: [String]? = nil
+    libraryIds: [String]? = nil,
+    ordered: Bool = true
   ) async throws -> Page<Book> {
+    // Komga's read list endpoint ignores `sort`; unordered read lists query
+    // the book search API scoped to the read list so sorting works.
+    if !ordered {
+      var remoteOpts = browseOpts
+      if remoteOpts.sortField == .downloadDate {
+        remoteOpts.sortField = .dateAdded
+      }
+      var filters = remoteOpts.toSearchFilters()
+      filters.libraryIds = libraryIds
+      filters.readListId = readListId
+      return try await BookService.getBooksList(
+        search: BookSearch(condition: BookSearch.buildCondition(filters: filters)),
+        page: page,
+        size: size,
+        sort: remoteOpts.sortQueryValues
+      )
+    }
+
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
       URLQueryItem(name: "size", value: "\(size)"),

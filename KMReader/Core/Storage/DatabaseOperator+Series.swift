@@ -52,8 +52,12 @@ extension DatabaseOperator {
         guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
           return []
         }
-        let series = try fetchSeriesByIds(db: db, ids: collection.seriesIds, instanceId: instanceId)
+        let filtered = try fetchSeriesByIds(db: db, ids: collection.seriesIds, instanceId: instanceId)
           .filter { Self.matchesSeries($0, collectionBrowseOpts: browseOpts) }
+        let series =
+          collection.ordered
+          ? filtered
+          : Self.sortCollectionSeries(filtered, db: db, instanceId: instanceId, browseOpts: browseOpts)
         return Self.paginate(series, offset: page * size, limit: size).map(\.seriesId)
       }) ?? []
   }
@@ -298,8 +302,12 @@ extension DatabaseOperator {
     guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
       return []
     }
-    let series = try fetchSeriesByIds(db: db, ids: collection.seriesIds, instanceId: instanceId)
+    let filtered = try fetchSeriesByIds(db: db, ids: collection.seriesIds, instanceId: instanceId)
       .filter { Self.matchesSeries($0, collectionBrowseOpts: browseOpts) }
+    let series =
+      collection.ordered
+      ? filtered
+      : Self.sortCollectionSeries(filtered, db: db, instanceId: instanceId, browseOpts: browseOpts)
     return Self.paginate(series, offset: page * size, limit: size).map { $0.toSeries() }
   }
 
@@ -788,6 +796,44 @@ extension DatabaseOperator {
     return "meta_title_sort \(direction), id ASC"
   }
 
+  nonisolated static func sortCollectionSeries(
+    _ series: [KomgaSeries],
+    db: Database,
+    instanceId: String,
+    browseOpts: CollectionSeriesBrowseOptions
+  ) -> [KomgaSeries] {
+    guard browseOpts.sortField == .dateRead else {
+      return sortSeries(series, sort: browseOpts.sortString)
+    }
+    let rows =
+      (try? Row.fetchAll(
+        db,
+        sql: """
+          SELECT series_id, MAX(progress_read_date) AS last_read
+          FROM \(KomgaBook.databaseTableName)
+          WHERE instance_id = ?
+          GROUP BY series_id
+          """,
+        arguments: [instanceId]
+      )) ?? []
+    let readDates = Dictionary(
+      uniqueKeysWithValues: rows.compactMap { row -> (String, Date)? in
+        guard let date: Date = row["last_read"] else { return nil }
+        let seriesId: String = row["series_id"]
+        return (seriesId, date)
+      }
+    )
+    let isAsc = browseOpts.sortDirection == .ascending
+    return series.sorted {
+      let lhs = readDates[$0.seriesId] ?? .distantPast
+      let rhs = readDates[$1.seriesId] ?? .distantPast
+      if lhs != rhs {
+        return isAsc ? lhs < rhs : lhs > rhs
+      }
+      return $0.id < $1.id
+    }
+  }
+
   nonisolated static func sortSeries(_ series: [KomgaSeries], sort: String) -> [KomgaSeries] {
     if sort == "random" {
       return series.sorted {
@@ -800,26 +846,35 @@ extension DatabaseOperator {
       }
     }
     let isAsc = !sort.contains("desc")
-    if sort.contains("metadata.titleSort") {
-      return series.sorted { isAsc ? $0.metaTitleSort < $1.metaTitleSort : $0.metaTitleSort > $1.metaTitleSort }
+    func compare<T: Comparable>(_ lhs: T, _ rhs: T, idLhs: String, idRhs: String) -> Bool {
+      if lhs != rhs {
+        return isAsc ? lhs < rhs : lhs > rhs
+      }
+      return idLhs < idRhs
     }
-    if sort.contains("created") {
-      return series.sorted { isAsc ? $0.created < $1.created : $0.created > $1.created }
-    }
-    if sort.contains("lastModified") {
-      return series.sorted { isAsc ? $0.lastModified < $1.lastModified : $0.lastModified > $1.lastModified }
-    }
-    if sort.contains("downloadAt") {
-      return series.sorted {
-        isAsc
-          ? ($0.downloadAt ?? .distantPast) < ($1.downloadAt ?? .distantPast)
-          : ($0.downloadAt ?? .distantPast) > ($1.downloadAt ?? .distantPast)
+    let key = sort.split(separator: ",").first.map(String.init) ?? "metadata.titleSort"
+    return series.sorted { lhs, rhs in
+      switch key {
+      case "createdDate":
+        return compare(lhs.created, rhs.created, idLhs: lhs.id, idRhs: rhs.id)
+      case "lastModifiedDate":
+        return compare(lhs.lastModified, rhs.lastModified, idLhs: lhs.id, idRhs: rhs.id)
+      case "booksMetadata.releaseDate":
+        return compare(
+          lhs.booksMetadata?.releaseDate ?? "", rhs.booksMetadata?.releaseDate ?? "",
+          idLhs: lhs.id, idRhs: rhs.id)
+      case "downloadAt":
+        return compare(
+          lhs.downloadAt ?? .distantPast, rhs.downloadAt ?? .distantPast,
+          idLhs: lhs.id, idRhs: rhs.id)
+      case "name":
+        return compare(lhs.name, rhs.name, idLhs: lhs.id, idRhs: rhs.id)
+      case "booksCount":
+        return compare(lhs.booksCount, rhs.booksCount, idLhs: lhs.id, idRhs: rhs.id)
+      default:
+        return compare(lhs.metaTitleSort, rhs.metaTitleSort, idLhs: lhs.id, idRhs: rhs.id)
       }
     }
-    if sort.contains("booksCount") {
-      return series.sorted { isAsc ? $0.booksCount < $1.booksCount : $0.booksCount > $1.booksCount }
-    }
-    return series.sorted { isAsc ? $0.metaTitleSort < $1.metaTitleSort : $0.metaTitleSort > $1.metaTitleSort }
   }
 
   nonisolated static func stableRandomSortKey(_ value: String) -> UInt64 {

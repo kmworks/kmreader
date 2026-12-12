@@ -10,19 +10,47 @@ struct CollectionSeriesBrowseOptionsSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var tempOpts: CollectionSeriesBrowseOptions
   @State private var showSaveFilterSheet = false
+  @AppStorage("isOffline") private var isOffline: Bool = false
   let collectionId: String?
+  let ordered: Bool
 
-  init(browseOpts: Binding<CollectionSeriesBrowseOptions>, collectionId: String? = nil) {
+  private var availableSortFields: [SeriesSortField] {
+    isOffline ? SeriesSortField.offlineCases : SeriesSortField.onlineCases
+  }
+
+  init(
+    browseOpts: Binding<CollectionSeriesBrowseOptions>,
+    collectionId: String? = nil,
+    ordered: Bool = true
+  ) {
+    var initialOpts = browseOpts.wrappedValue
+    let availableSortFields =
+      AppConfig.isOffline ? SeriesSortField.offlineCases : SeriesSortField.onlineCases
+    if !availableSortFields.contains(initialOpts.sortField) {
+      initialOpts.sortField = .name
+    }
     self._browseOpts = browseOpts
-    self._tempOpts = State(initialValue: browseOpts.wrappedValue)
+    self._tempOpts = State(initialValue: initialOpts)
     self.collectionId = collectionId
+    self.ordered = ordered
   }
 
   var body: some View {
     SheetView(
-      title: String(localized: "Filter"), size: .both, onReset: resetOptions, applyFormStyle: true
+      title: ordered ? String(localized: "Filter") : String(localized: "Filter & Sort"),
+      size: .both,
+      onReset: resetOptions,
+      applyFormStyle: true
     ) {
       Form {
+        if !ordered {
+          SortOptionView(
+            sortField: $tempOpts.sortField,
+            sortDirection: $tempOpts.sortDirection,
+            sortFields: availableSortFields
+          )
+        }
+
         Section(String(localized: "Read Status")) {
           ForEach(ReadStatus.allCases, id: \.self) { filter in
             Button {

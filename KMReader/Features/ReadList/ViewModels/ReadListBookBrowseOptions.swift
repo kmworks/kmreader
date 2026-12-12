@@ -14,12 +14,22 @@ nonisolated struct ReadListBookBrowseOptions: Equatable, RawRepresentable, Senda
   var oneshotFilter: TriStateFilter<BoolTriStateFlag> = TriStateFilter()
   var deletedFilter: TriStateFilter<BoolTriStateFlag> = TriStateFilter()
   var metadataFilter: MetadataFilterConfig = MetadataFilterConfig()
+  var sortField: BookSortField = .releaseDate
+  var sortDirection: SortDirection = .ascending
 
-  /// Whether a pure reading-progress change can alter list membership.
-  /// Read lists have fixed manual ordering, so only read-status filters
-  /// make the ID list sensitive to progress changes.
-  var isSensitiveToReadingProgress: Bool {
-    !includeReadStatuses.isEmpty || !excludeReadStatuses.isEmpty
+  var sortString: String {
+    "\(sortField.rawValue),\(sortDirection.rawValue)"
+  }
+
+  var sortQueryValues: [String] {
+    sortField.serverSortKeys.map { "\($0),\(sortDirection.rawValue)" }
+  }
+
+  /// Ordered read lists keep their manual ordering; unordered ones also
+  /// reorder when sorting by last read date.
+  func isSensitiveToReadingProgress(ordered: Bool) -> Bool {
+    (!ordered && sortField == .dateRead)
+      || !includeReadStatuses.isEmpty || !excludeReadStatuses.isEmpty
   }
 
   var rawValue: String {
@@ -33,6 +43,8 @@ nonisolated struct ReadListBookBrowseOptions: Equatable, RawRepresentable, Senda
       "oneshotFilter": oneshotFilter.storageValue,
       "deletedFilter": deletedFilter.storageValue,
       "metadataFilter": metadataFilter.rawValue,
+      "sortField": sortField.rawValue,
+      "sortDirection": sortDirection.rawValue,
     ]
     if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),
       let json = String(data: data, encoding: .utf8)
@@ -62,7 +74,25 @@ nonisolated struct ReadListBookBrowseOptions: Equatable, RawRepresentable, Senda
     self.deletedFilter = TriStateFilter.decode(dict["deletedFilter"])
     self.metadataFilter =
       MetadataFilterConfig(rawValue: dict["metadataFilter"] ?? "") ?? MetadataFilterConfig()
+    self.sortField = BookSortField(rawValue: dict["sortField"] ?? "") ?? .releaseDate
+    self.sortDirection = SortDirection(rawValue: dict["sortDirection"] ?? "") ?? .ascending
   }
 
   init() {}
+}
+
+extension ReadListBookBrowseOptions {
+  /// Search filters for the unordered read list query on `/api/v1/books/list`.
+  nonisolated func toSearchFilters() -> BookSearchFilters {
+    BookSearchFilters(
+      includeReadStatuses: Array(includeReadStatuses),
+      excludeReadStatuses: Array(excludeReadStatuses),
+      oneshot: oneshotFilter.effectiveBool,
+      deleted: deletedFilter.effectiveBool,
+      authors: metadataFilter.authors,
+      authorsLogic: metadataFilter.authorsLogic,
+      tags: metadataFilter.tags,
+      tagsLogic: metadataFilter.tagsLogic
+    )
+  }
 }
