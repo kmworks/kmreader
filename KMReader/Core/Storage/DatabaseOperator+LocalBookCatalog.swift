@@ -198,29 +198,9 @@ extension DatabaseOperator {
     }
   }
 
-  /// Local EPUBs imported before Divina page detection (`epubDivinaCompatible`
-  /// is still nil in `media_raw`). Self-terminating once re-analyzed.
-  func fetchLocalEpubsNeedingDivinaAnalysis(
-    instanceId: String,
-    libraryId: String
-  ) throws -> [KomgaBook] {
-    try read { db in
-      try KomgaBook
-        .filter(
-          Column("instance_id") == instanceId
-            && Column("library_id") == libraryId
-            && Column("media_profile") == MediaProfile.epub.rawValue
-        )
-        .filter(sql: "json_extract(media_raw, '$.epubDivinaCompatible') IS NULL")
-        .fetchAll(db)
-    }
-  }
-
   /// Updates only file-derived fields on an existing local book when its
   /// linked original was modified or replaced in place, preserving reading
-  /// progress, creation date, and download state. Returns true when the
-  /// reader engine or page count changed.
-  @discardableResult
+  /// progress, creation date, and download state.
   func refreshLocalBookContent(
     instanceId: String,
     bookId: String,
@@ -230,17 +210,16 @@ extension DatabaseOperator {
     fullHash: String,
     fileInode: Int64? = nil,
     metadata: ExtractedLocalBookMetadata
-  ) throws -> Bool {
+  ) throws {
     try write { db in
       let key = CompositeID.generate(instanceId: instanceId, id: bookId)
-      guard var book = try KomgaBook.fetchOne(db, key: key) else { return false }
+      guard var book = try KomgaBook.fetchOne(db, key: key) else { return }
       let now = Date()
       let formattedSize = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
       let pagesCount =
         metadata.pages.isEmpty
         ? (metadata.webPubManifest?.readingOrder.count ?? 0)
         : metadata.pages.count
-      let oldPagesCount = book.mediaPagesCount
       let divinaCompatibilityChanged =
         (book.media?.epubDivinaCompatible ?? false) != (metadata.epubDivinaCompatible ?? false)
 
@@ -332,7 +311,6 @@ extension DatabaseOperator {
         db: db, instanceId: instanceId, bookId: bookId, metadata: metadata)
       _ = try refreshLocalLibraryMetrics(
         db: db, instanceId: instanceId, libraryId: book.libraryId)
-      return divinaCompatibilityChanged || oldPagesCount != pagesCount
     }
   }
 

@@ -23,8 +23,7 @@ nonisolated struct ExtractedLocalBookMetadata: Sendable {
   var tableOfContents: [ReaderTOCEntry]
   var webPubManifest: WebPubPublication?
   var coverArchiveEntry: String?
-  /// Non-nil for EPUBs once analyzed with Komga's image-only page heuristic;
-  /// also serves as the marker for re-analyzing EPUBs imported by older builds.
+  /// Non-nil for EPUBs analyzed with Komga's image-only page heuristic.
   var epubDivinaCompatible: Bool?
   /// EPUB-only series grouping title (Calibre / EPUB 3 collections).
   /// ComicInfo `<Series>` is display metadata and does not group root files.

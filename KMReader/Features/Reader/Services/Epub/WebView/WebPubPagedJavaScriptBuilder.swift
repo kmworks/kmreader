@@ -742,24 +742,10 @@
       """
       var reverseScrollLeft = \(paginationLayout.usesReverseScrollLeft ? "true" : "false");
       var activeLogicalOffset = 0;
-      var unwrapLegacyPaginationStrip = function() {
-        var body = document.body;
-        if (!body) { return; }
-        var wrapper = document.getElementById('kmreader-pagination-strip');
-        if (!wrapper) { return; }
-        wrapper.style.transition = '';
-        wrapper.style.transform = '';
-        while (wrapper.firstChild) {
-          body.insertBefore(wrapper.firstChild, wrapper);
-        }
-        wrapper.remove();
-      };
       var paginatedBodyChildren = function() {
         var body = document.body;
         if (!body) { return []; }
-        return Array.prototype.filter.call(body.children, function(element) {
-          return element.id !== 'kmreader-pagination-strip';
-        });
+        return Array.from(body.children);
       };
       var restorePageElementTransforms = function() {
         paginatedBodyChildren().forEach(function(element) {
@@ -785,7 +771,6 @@
       var applyPageElementTransforms = function(offset, animated) {
         var body = document.body;
         if (!body) { return; }
-        unwrapLegacyPaginationStrip();
         if (offset <= 0) {
           activeLogicalOffset = 0;
           restorePageElementTransforms();
@@ -835,7 +820,6 @@
         var body = document.body;
         var previousOffset = currentLogicalOffset();
         if (reverseScrollLeft) {
-          unwrapLegacyPaginationStrip();
           restorePageElementTransforms();
         }
         // CSS column pitch is `100vw`, which resolves to the fractional

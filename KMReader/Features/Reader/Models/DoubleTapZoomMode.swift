@@ -15,7 +15,7 @@ enum DoubleTapZoomMode: CaseIterable, Identifiable, RawRepresentable, Sendable {
 
   nonisolated init?(rawValue: String) {
     switch rawValue {
-    case "enabled", "fast", "slow":
+    case "enabled":
       self = .enabled
     case "disabled":
       self = .disabled
