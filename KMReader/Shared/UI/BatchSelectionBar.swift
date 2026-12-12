@@ -46,6 +46,8 @@ struct BatchSelectionBar: View {
           )
         } else {
           SelectionActionsToolbar(
+            selection: selection,
+            target: target,
             selectedCount: selection.selectedIds.count,
             totalCount: selection.candidateIds.count,
             isSubmitting: selection.controller.isRunning,

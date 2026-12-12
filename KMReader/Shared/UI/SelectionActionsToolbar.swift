@@ -8,6 +8,8 @@ import SwiftUI
 /// Selection-mode toolbar for common read-state actions and a More menu that
 /// mirrors the batch operations exposed by kmweb.
 struct SelectionActionsToolbar: View {
+  let selection: BatchSelectionModel
+  let target: BatchSelectionModel.Target
   let selectedCount: Int
   let totalCount: Int
   let isSubmitting: Bool
@@ -71,6 +73,8 @@ struct SelectionActionsToolbar: View {
           } label: {
             Label(addLabel, systemImage: AppIcon.addRow)
           }
+
+          BatchOfflineActionsMenuItems(selection: selection, target: target)
 
           if let editLabel {
             Button {

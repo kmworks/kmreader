@@ -9,6 +9,7 @@ import SwiftUI
 struct CollectionContextMenu: View {
   let collectionId: String
   let isPinned: Bool
+  var downloadStatus: SeriesDownloadStatus = .notDownloaded
   var onDeleteRequested: (() -> Void)? = nil
   var onEditRequested: (() -> Void)? = nil
   var onPinToggleRequested: (() -> Void)? = nil
@@ -24,6 +25,23 @@ struct CollectionContextMenu: View {
           isPinned ? String(localized: "action.unpinFromTop") : String(localized: "action.pinToTop"),
           systemImage: isPinned ? "pin.slash" : "pin"
         )
+      }
+
+      if !current.isLocal && !isOffline,
+        current.capabilities.canReadOnline || downloadStatus != .notDownloaded
+      {
+        Divider()
+        Menu {
+          CollectionDownloadActionMenuItems(
+            status: downloadStatus,
+            actions: CollectionOfflineActions(
+              collectionId: collectionId,
+              instanceId: current.instanceId
+            )
+          )
+        } label: {
+          Label("Offline", systemImage: downloadStatus.icon ?? AppIcon.download)
+        }
       }
 
       if current.capabilities.canModifyCatalog {

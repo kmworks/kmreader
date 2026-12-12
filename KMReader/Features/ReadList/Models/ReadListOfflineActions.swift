@@ -106,11 +106,9 @@ struct ReadListOfflineActions {
 
   func cancelDownload() {
     Task {
-      await OfflineManager.shared.cancelReadListDownload(
+      await OfflineManager.shared.cancelReadListDownloadWithUndo(
         readListId: readListId,
-        instanceId: instanceId
-      )
-      ErrorManager.shared.notify(
+        instanceId: instanceId,
         message: String(localized: "notification.book.downloadCancelled", defaultValue: "Download cancelled")
       )
       onMutationCompleted?()

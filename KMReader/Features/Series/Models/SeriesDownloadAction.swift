@@ -55,9 +55,9 @@ enum SeriesDownloadAction: String, Identifiable, CaseIterable {
 
   var isDestructive: Bool {
     switch self {
-    case .remove, .removeRead, .cancel:
+    case .remove, .removeRead:
       return true
-    default:
+    case .download, .downloadUnread, .cancel:
       return false
     }
   }
@@ -90,22 +90,19 @@ enum SeriesDownloadAction: String, Identifiable, CaseIterable {
     switch status {
     case .notDownloaded:
       return [.download, .downloadUnread]
-    case .partiallyDownloaded, .failed:
+    case .partiallyDownloaded:
       return [.download, .downloadUnread, .removeRead, .remove]
+    case .failed:
+      return [.download, .downloadUnread, .cancel, .removeRead, .remove]
     case .downloaded:
       return [.removeRead, .remove]
     case .pending:
-      return [.cancel]
+      return [.cancel, .remove]
     }
   }
 
   static func availableReadListActions(for status: SeriesDownloadStatus) -> [SeriesDownloadAction] {
-    switch status {
-    case .pending:
-      return [.cancel, .remove]
-    default:
-      return availableActions(for: status)
-    }
+    availableActions(for: status)
   }
 
   static func availableActions(

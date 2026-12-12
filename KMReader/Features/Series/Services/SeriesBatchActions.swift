@@ -93,6 +93,72 @@ enum SeriesBatchActions {
     return outcome
   }
 
+  static func queueDownloads(
+    ids: [String],
+    instanceId: String,
+    unreadLimit: Int?,
+    using controller: BatchOperationController
+  ) async -> BatchOperationOutcome {
+    let outcome = await controller.run(ids: ids) { seriesId in
+      try await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+      let database = try await DatabaseOperator.database()
+      if let unreadLimit {
+        await database.downloadSeriesUnreadOffline(
+          seriesId: seriesId, instanceId: instanceId, limit: unreadLimit)
+      } else {
+        await database.downloadSeriesOffline(seriesId: seriesId, instanceId: instanceId)
+      }
+    }
+
+    if let firstError = outcome.firstError {
+      ErrorManager.shared.alertBatchFailure(
+        failedCount: outcome.failed.count,
+        totalCount: outcome.totalCount,
+        error: firstError
+      )
+    } else if !outcome.succeeded.isEmpty {
+      ErrorManager.shared.notify(
+        message: String(localized: "notification.series.offlineDownloadQueued")
+      )
+    }
+    return outcome
+  }
+
+  static func updateOfflinePolicy(
+    ids: [String],
+    instanceId: String,
+    policy: OfflinePolicy,
+    limit: Int?,
+    using controller: BatchOperationController
+  ) async -> BatchOperationOutcome {
+    let outcome = await controller.run(ids: ids) { seriesId in
+      if policy != .manual {
+        try await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+      }
+      let database = try await DatabaseOperator.database()
+      if let limit {
+        await database.updateSeriesOfflinePolicy(
+          seriesId: seriesId, instanceId: instanceId, policy: policy, limit: limit)
+      } else {
+        await database.updateSeriesOfflinePolicy(
+          seriesId: seriesId, instanceId: instanceId, policy: policy)
+      }
+    }
+
+    if let firstError = outcome.firstError {
+      ErrorManager.shared.alertBatchFailure(
+        failedCount: outcome.failed.count,
+        totalCount: outcome.totalCount,
+        error: firstError
+      )
+    } else if !outcome.succeeded.isEmpty {
+      ErrorManager.shared.notify(
+        message: String(localized: "notification.series.offlinePolicyUpdated")
+      )
+    }
+    return outcome
+  }
+
   static func matchWithKomf(
     ids: [String],
     using controller: BatchOperationController

@@ -28,6 +28,65 @@ extension BatchSelectionModel {
     finish(Set(outcome.failed))
   }
 
+  func downloadSeries(instanceId: String, unreadLimit: Int? = nil) async {
+    guard !selectedIds.isEmpty, !controller.isRunning else { return }
+    let outcome = await SeriesBatchActions.queueDownloads(
+      ids: selectedIdsInDisplayOrder,
+      instanceId: instanceId,
+      unreadLimit: unreadLimit,
+      using: controller
+    )
+    finish(Set(outcome.failed))
+  }
+
+  func updateSeriesOfflinePolicy(instanceId: String, policy: OfflinePolicy, limit: Int? = nil) async {
+    guard !selectedIds.isEmpty, !controller.isRunning else { return }
+    let outcome = await SeriesBatchActions.updateOfflinePolicy(
+      ids: selectedIdsInDisplayOrder,
+      instanceId: instanceId,
+      policy: policy,
+      limit: limit,
+      using: controller
+    )
+    finish(Set(outcome.failed))
+  }
+
+  func removeSeriesDownloads(instanceId: String, readOnly: Bool) async {
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, !controller.isRunning else { return }
+    guard let database = try? await DatabaseOperator.database() else { return }
+    var bookIds: [String] = []
+    for seriesId in ids {
+      bookIds.append(
+        contentsOf: await database.fetchSeriesDownloadedBookIds(
+          seriesId: seriesId, instanceId: instanceId, readOnly: readOnly))
+    }
+    guard !bookIds.isEmpty else { return }
+    await OfflineManager.shared.deleteBooksWithUndo(
+      seriesIds: Set(ids), instanceId: instanceId, bookIds: bookIds,
+      message: String(localized: "notification.series.offlineRemoved")
+    )
+    finish([])
+  }
+
+  func cancelSeriesDownloads(instanceId: String) async {
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, !controller.isRunning else { return }
+    guard let database = try? await DatabaseOperator.database() else { return }
+    var bookIds: [String] = []
+    for seriesId in ids {
+      bookIds.append(
+        contentsOf: await database.fetchSeriesDownloadTaskBookIds(
+          seriesId: seriesId, instanceId: instanceId))
+    }
+    guard !bookIds.isEmpty else { return }
+    await OfflineManager.shared.cancelDownloadsWithUndo(
+      seriesIds: Set(ids), instanceId: instanceId, bookIds: bookIds,
+      message: String(localized: "notification.book.downloadCancelled", defaultValue: "Download cancelled")
+    )
+    finish([])
+  }
+
   func matchSeriesWithKomf() async {
     guard !selectedIds.isEmpty, !controller.isRunning else { return }
 

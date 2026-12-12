@@ -30,6 +30,53 @@ extension BatchSelectionModel {
     finish(Set(outcome.failed))
   }
 
+  func downloadBooks(instanceId: String) async {
+    guard !selectedIds.isEmpty, !controller.isRunning else { return }
+    let outcome = await BookBatchActions.queueDownloads(
+      ids: selectedIdsInDisplayOrder,
+      instanceId: instanceId
+    )
+    finish(Set(outcome.failed))
+  }
+
+  func removeBooksDownloads(instanceId: String) async {
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, !controller.isRunning else { return }
+    guard let database = try? await DatabaseOperator.database() else { return }
+    let downloadedIds = try? await database.filterBookIds(ids, matching: .downloaded, instanceId: instanceId)
+    guard let bookIds = downloadedIds, !bookIds.isEmpty else { return }
+    var seriesIds = Set<String>()
+    for bookId in bookIds {
+      if let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId) {
+        seriesIds.insert(item.book.seriesId)
+      }
+    }
+    await OfflineManager.shared.deleteBooksWithUndo(
+      seriesIds: seriesIds, instanceId: instanceId, bookIds: bookIds,
+      message: String(localized: "notification.book.offlineRemoved")
+    )
+    finish([])
+  }
+
+  func cancelBooksDownloads(instanceId: String) async {
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, !controller.isRunning else { return }
+    guard let database = try? await DatabaseOperator.database() else { return }
+    let taskIds = (try? await database.filterBookIds(ids, matching: .notDownloaded, instanceId: instanceId)) ?? []
+    guard !taskIds.isEmpty else { return }
+    var seriesIds = Set<String>()
+    for bookId in taskIds {
+      if let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId) {
+        seriesIds.insert(item.book.seriesId)
+      }
+    }
+    await OfflineManager.shared.cancelDownloadsWithUndo(
+      seriesIds: seriesIds, instanceId: instanceId, bookIds: taskIds,
+      message: String(localized: "notification.book.downloadCancelled", defaultValue: "Download cancelled")
+    )
+    finish([])
+  }
+
   func addBooksToReadList(readListId: String) {
     let bookIds = selectedIdsInDisplayOrder
     guard !bookIds.isEmpty else { return }

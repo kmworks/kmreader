@@ -13,9 +13,13 @@ struct CollectionDetailWideLayoutView: View {
   let item: CollectionDisplayItem?
   let collectionId: String
   let availableWidth: CGFloat
+  let downloadStatus: SeriesDownloadStatus
+  var onDownloadMutationCompleted: (() -> Void)? = nil
   @Binding var showFilterSheet: Bool
   @Binding var showSavedFilters: Bool
   @Bindable var selection: BatchSelectionModel
+
+  @AppStorage("currentAccount") private var current: Current = .init()
 
   /// Cover stays narrower than the rail instead of filling it edge to edge.
   private let coverWidth: CGFloat = LayoutConfig.detailWideCoverWidth
@@ -43,6 +47,19 @@ struct CollectionDetailWideLayoutView: View {
         .environment(\.detailHeroCentered, true)
         .frame(width: min(cardWidthCap, railWidth))
         .frame(maxWidth: .infinity, alignment: .center)
+
+        if !current.isLocal,
+          current.capabilities.canReadOnline || downloadStatus != .notDownloaded
+        {
+          CollectionDownloadActionsSection(
+            collectionId: collection.id,
+            status: downloadStatus,
+            onMutationCompleted: onDownloadMutationCompleted
+          )
+          .environment(\.detailHeroCentered, true)
+          .frame(width: min(cardWidthCap, railWidth))
+          .frame(maxWidth: .infinity, alignment: .center)
+        }
 
         DetailTimestampsView(
           created: collection.createdDate, lastModified: collection.lastModifiedDate
