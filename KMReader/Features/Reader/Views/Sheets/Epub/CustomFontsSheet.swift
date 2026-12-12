@@ -53,7 +53,7 @@
               }
             }
 
-            if !current.isLocal {
+            if current.capabilities.canSync {
               Button {
                 showServerFontsSheet = true
               } label: {

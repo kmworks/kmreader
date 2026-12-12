@@ -100,7 +100,8 @@ enum SeriesBatchActions {
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
     let outcome = await controller.run(ids: ids) { seriesId in
-      try await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+      // Best-effort refresh: already-synced books can still be queued while offline.
+      _ = try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
       let database = try await DatabaseOperator.database()
       if let unreadLimit {
         await database.downloadSeriesUnreadOffline(
@@ -133,7 +134,7 @@ enum SeriesBatchActions {
   ) async -> BatchOperationOutcome {
     let outcome = await controller.run(ids: ids) { seriesId in
       if policy != .manual {
-        try await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+        _ = try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
       }
       let database = try await DatabaseOperator.database()
       if let limit {

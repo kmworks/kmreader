@@ -43,23 +43,20 @@ struct CollectionDetailWideLayoutView: View {
 
         DetailActionCard {
           CollectionBookCountView(collection: collection)
+
+          if !current.isLocal,
+            current.capabilities.canReadOnline || downloadStatus != .notDownloaded
+          {
+            CollectionDownloadActionsSection(
+              collectionId: collection.id,
+              status: downloadStatus,
+              onMutationCompleted: onDownloadMutationCompleted
+            )
+          }
         }
         .environment(\.detailHeroCentered, true)
         .frame(width: min(cardWidthCap, railWidth))
         .frame(maxWidth: .infinity, alignment: .center)
-
-        if !current.isLocal,
-          current.capabilities.canReadOnline || downloadStatus != .notDownloaded
-        {
-          CollectionDownloadActionsSection(
-            collectionId: collection.id,
-            status: downloadStatus,
-            onMutationCompleted: onDownloadMutationCompleted
-          )
-          .environment(\.detailHeroCentered, true)
-          .frame(width: min(cardWidthCap, railWidth))
-          .frame(maxWidth: .infinity, alignment: .center)
-        }
 
         DetailTimestampsView(
           created: collection.createdDate, lastModified: collection.lastModifiedDate
