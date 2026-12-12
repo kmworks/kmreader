@@ -62,19 +62,6 @@ nonisolated struct ReadListBookBrowseOptions: Equatable, RawRepresentable, Senda
     self.deletedFilter = TriStateFilter.decode(dict["deletedFilter"])
     self.metadataFilter =
       MetadataFilterConfig(rawValue: dict["metadataFilter"] ?? "") ?? MetadataFilterConfig()
-
-    if includeReadStatuses.isEmpty && excludeReadStatuses.isEmpty,
-      let legacy = dict["readStatusFilter"]
-    {
-      let tri = TriStateFilter<ReadStatus>.decode(legacy)
-      if let value = tri.value {
-        if tri.state == .exclude {
-          excludeReadStatuses.insert(value)
-        } else if tri.state == .include {
-          includeReadStatuses.insert(value)
-        }
-      }
-    }
   }
 
   init() {}

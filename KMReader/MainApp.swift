@@ -71,10 +71,6 @@ struct MainApp: App {
   init() {
     SQLiteErrorLog.install()
     PlatformHelper.setup()
-    AppConfig.migrateOfflineProvenanceIfNeeded()
-    AppConfig.removeLegacyThemeColor()
-    AppConfig.migrateLegacyHorizontalBookCards()
-    AppConfig.removeLegacyServerCapabilityRecords()
     #if os(iOS) || os(tvOS)
       _ = MangaModelMemoryWarningObserver.shared
     #endif

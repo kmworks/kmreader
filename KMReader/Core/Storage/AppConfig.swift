@@ -264,12 +264,6 @@ enum AppConfig {
     UserDefaults.standard.bool(forKey: "offlineWasAutomatic")
   }
 
-  /// Per-library completion of the pre-grouping standalone EPUB backfill.
-  static nonisolated var localMetadataSeriesBackfilledLibraryIds: [String] {
-    get { UserDefaults.standard.stringArray(forKey: "localMetadataSeriesBackfilledLibraries_v1") ?? [] }
-    set { UserDefaults.standard.set(newValue, forKey: "localMetadataSeriesBackfilledLibraries_v1") }
-  }
-
   /// Transition to offline mode because a connection failure or bootstrap step
   /// failed. Eligible for automatic recovery when the configured server becomes
   /// reachable again. No-op when already offline.
@@ -289,18 +283,6 @@ enum AppConfig {
   static nonisolated func exitOfflineMode() {
     guard !current.isLocal else { return }
     connectionState = .online
-  }
-
-  /// One-time migration to classify a persisted `isOffline = true` state as
-  /// auto-offline for users upgrading from a version that did not track
-  /// offline-mode provenance.
-  static nonisolated func migrateOfflineProvenanceIfNeeded() {
-    let migrationKey = "offlineProvenanceMigrated_v1"
-    guard !UserDefaults.standard.bool(forKey: migrationKey) else { return }
-    UserDefaults.standard.set(true, forKey: migrationKey)
-    if UserDefaults.standard.bool(forKey: "isOffline") {
-      connectionState = .offlineAuto
-    }
   }
 
   private static nonisolated func storedKomgaConnectionState() -> ServerConnectionState {
@@ -323,40 +305,6 @@ enum AppConfig {
     }
     UserDefaults.standard.set(state.allowsAutomaticRecovery, forKey: "offlineWasAutomatic")
     UserDefaults.standard.set(state.isOffline, forKey: "isOffline")
-  }
-
-  /// Cleans up the accent-color preference persisted by the removed theme feature.
-  static nonisolated func removeLegacyThemeColor() {
-    UserDefaults.standard.removeObject(forKey: "themeColorHex")
-  }
-
-  /// Carries over the Keep Reading horizontal-card toggle removed in 6.5
-  /// (`dashboardHorizontalBookCards`, on by default): off meant the regular
-  /// book card, so it maps to a Keep Reading `large` override. Remove once
-  /// upgrades from 6.4 are no longer expected.
-  /// Per-feature 404 probe records and the client-side skip-read preference,
-  /// replaced by `serverProfiles`. Drop this once installs have migrated.
-  static nonisolated func removeLegacyServerCapabilityRecords() {
-    for key in [
-      "serverReadingStatsCapability", "serverKomfCapability", "serverStatsCapability",
-      "serverManagementCapability", "serverSessionsCapability", "serverTrackerCapability",
-      "serverSmartListCapability", "suggestNextUnreadBook",
-    ] {
-      UserDefaults.standard.removeObject(forKey: key)
-    }
-  }
-
-  static nonisolated func migrateLegacyHorizontalBookCards() {
-    let legacyKey = "dashboardHorizontalBookCards"
-    guard UserDefaults.standard.object(forKey: legacyKey) != nil else { return }
-    if !UserDefaults.standard.bool(forKey: legacyKey) {
-      var configuration = dashboard
-      if configuration.cardKindOverrides[.keepReading] == nil {
-        configuration.cardKindOverrides[.keepReading] = .large
-        dashboard = configuration
-      }
-    }
-    UserDefaults.standard.removeObject(forKey: legacyKey)
   }
 
   static nonisolated var maxPageCacheSize: Int {

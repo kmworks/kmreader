@@ -56,6 +56,8 @@ nonisolated enum MangaModelLibrary {
     guard archive.purpose == .mangaOCR else { return }
     var configuration = AppConfig.modelLibrary
     configuration.selectedStorageKeys[role.selectionStorageKey] = archive.storageKey
+    // TODO(9.0): Drop the pre-7.2 combined `mangaOCR` selection key fallback
+    // here, in `selectedArchive`, and in `MangaModelManagementView`.
     // The legacy combined key keeps the other role working until both roles
     // have explicit picks.
     let roleKeys = MangaModelRole.allCases.map(\.selectionStorageKey)

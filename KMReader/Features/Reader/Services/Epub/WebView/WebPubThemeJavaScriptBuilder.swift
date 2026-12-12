@@ -140,19 +140,7 @@
               element.removeAttribute('data-kmreader-author-transform');
             });
           };
-          var unwrapLegacyPaginationStrip = function() {
-            if (!document.body) { return; }
-            var wrapper = document.getElementById('kmreader-pagination-strip');
-            if (!wrapper) { return; }
-            wrapper.style.transition = '';
-            wrapper.style.transform = '';
-            while (wrapper.firstChild) {
-              document.body.insertBefore(wrapper.firstChild, wrapper);
-            }
-            wrapper.remove();
-          };
           if (document.body) {
-            unwrapLegacyPaginationStrip();
             if (transformPagination) {
               document.body.classList.add('kmreader-transform-pagination');
             } else {
@@ -321,7 +309,7 @@
           transform-origin: top right !important;
         }
 
-        body.kmreader-transform-pagination > :not(#kmreader-pagination-strip) {
+        body.kmreader-transform-pagination > * {
           transform-origin: top right !important;
           will-change: transform;
         }

@@ -6,16 +6,6 @@ nonisolated enum FontFamilyChoice: Hashable, Identifiable, Sendable {
 
   static let publisherStorageValue = "__kmreader_publisher_default__"
   static let publisherDisplayValue = String(localized: "Publisher Default")
-  static let legacyPublisherValues: Set<String> = [
-    "Publisher Default",
-    "Verleger-Standard",
-    "Par défaut de l'éditeur",
-    "出版社デフォルト",
-    "출판사 기본값",
-    "出版商默认",
-    "出版商預設",
-    publisherDisplayValue,
-  ]
 
   var id: String { rawValue }
 
@@ -27,9 +17,7 @@ nonisolated enum FontFamilyChoice: Hashable, Identifiable, Sendable {
   }
 
   init(rawValue: String) {
-    if rawValue == FontFamilyChoice.publisherStorageValue
-      || FontFamilyChoice.legacyPublisherValues.contains(rawValue)
-    {
+    if rawValue == FontFamilyChoice.publisherStorageValue {
       self = .publisher
     } else {
       self = .system(rawValue)

@@ -15,6 +15,9 @@ nonisolated enum ReferentialService {
 
   /// Fetches a metadata string list, preferring the v2 endpoint and falling back to the
   /// deprecated v1 endpoint for servers that do not expose the v2 endpoints yet.
+  /// TODO: Drop the v1 fallbacks once the minimum supported Komga version is
+  /// raised from 1.20.0 to 1.26.0+ (v2 referential routes other than
+  /// `/api/v2/authors` were added in Komga 1.26.0).
   private static func fetchStringList(
     v2Path: String,
     v1Path: String,

@@ -87,20 +87,6 @@ nonisolated struct BookBrowseOptions: Equatable, RawRepresentable, Sendable {
     self.metadataFilter =
       MetadataFilterConfig(rawValue: dict["metadataFilter"] ?? "") ?? MetadataFilterConfig()
 
-    // backward compatibility with legacy tri-state
-    if includeReadStatuses.isEmpty && excludeReadStatuses.isEmpty,
-      let legacy = dict["readStatusFilter"]
-    {
-      let tri = TriStateFilter<ReadStatus>.decode(legacy)
-      if let value = tri.value {
-        if tri.state == .exclude {
-          excludeReadStatuses.insert(value)
-        } else if tri.state == .include {
-          includeReadStatuses.insert(value)
-        }
-      }
-    }
-
     self.sortField = BookSortField(rawValue: dict["sortField"] ?? "") ?? .series
     self.sortDirection = SortDirection(rawValue: dict["sortDirection"] ?? "") ?? .ascending
   }

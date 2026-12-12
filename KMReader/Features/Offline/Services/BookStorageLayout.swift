@@ -44,13 +44,12 @@ nonisolated enum BookStorageLayout {
 
   // MARK: - Directories
 
-  /// Prepared once per launch: migrates any legacy Documents/OfflineBooks
-  /// directory, creates the base directory, and excludes it from backups.
+  /// Prepared once per launch: creates the base directory and excludes it
+  /// from backups.
   private static let preparedBaseDirectory: URL = {
     let supportDirectory =
       (try? AppStorageDirectory.supportDirectory()) ?? FileManager.default.temporaryDirectory
     let base = supportDirectory.appendingPathComponent(directoryName, isDirectory: true)
-    migrateLegacyDirectoryIfNeeded(to: base)
     ensureDirectoryExists(at: base)
     excludeFromBackupIfNeeded(at: base)
     return base
@@ -130,8 +129,9 @@ nonisolated enum BookStorageLayout {
     return targetPath.hasPrefix(rootPath + "/")
   }
 
-  // Legacy downloads used the full resource URL as the relative path. Resolve
-  // that layout only when a resource is requested; new extractions use canonical paths.
+  // TODO(9.0): Remove the legacy layout fallback once upgrades from pre-7.5
+  // builds are no longer expected. Pre-7.5 WebPub extractions used the full
+  // resource URL as the relative path; 7.5+ extracts to canonical paths.
   static func resolvedWebPubResourceURL(root: URL, href: String) -> URL {
     let destination = webPubResourceURL(root: root, href: href)
     guard isContained(destination, in: root) else { return root }
@@ -141,6 +141,8 @@ nonisolated enum BookStorageLayout {
     return FileManager.default.fileExists(atPath: legacy.path) ? legacy : destination
   }
 
+  // TODO(9.0): Remove together with `resolvedWebPubResourceURL` and its
+  // fallback arm in `webPubRelativePath` / `EpubReaderViewModel`.
   static func legacyWebPubResourceURL(root: URL, href: String) -> URL {
     root.appendingPathComponent(legacyWebPubRelativePath(from: href))
   }
@@ -449,84 +451,6 @@ nonisolated enum BookStorageLayout {
     values.isExcludedFromBackup = true
     var target = url
     try? target.setResourceValues(values)
-  }
-
-  private static func migrateLegacyDirectoryIfNeeded(to destination: URL) {
-    let legacy = legacyBaseDirectory()
-    var legacyIsDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: legacy.path, isDirectory: &legacyIsDirectory),
-      legacyIsDirectory.boolValue
-    else {
-      return
-    }
-
-    var destinationIsDirectory: ObjCBool = false
-    let destinationExists = FileManager.default.fileExists(
-      atPath: destination.path, isDirectory: &destinationIsDirectory)
-
-    if !destinationExists {
-      if (try? FileManager.default.moveItem(at: legacy, to: destination)) != nil {
-        return
-      }
-    } else if destinationIsDirectory.boolValue, isDirectoryEmpty(at: destination) {
-      do {
-        try FileManager.default.removeItem(at: destination)
-        try FileManager.default.moveItem(at: legacy, to: destination)
-        return
-      } catch {
-        // Fall back to merge.
-      }
-    }
-
-    mergeDirectoryContents(from: legacy, to: destination)
-    if isDirectoryEmpty(at: legacy) {
-      try? FileManager.default.removeItem(at: legacy)
-    }
-  }
-
-  private static func legacyBaseDirectory() -> URL {
-    let documentsDir =
-      FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
-      ?? FileManager.default.temporaryDirectory
-    return documentsDir.appendingPathComponent(directoryName, isDirectory: true)
-  }
-
-  private static func mergeDirectoryContents(from source: URL, to destination: URL) {
-    guard
-      let items = try? FileManager.default.contentsOfDirectory(
-        at: source,
-        includingPropertiesForKeys: [.isDirectoryKey],
-        options: [.skipsHiddenFiles]
-      )
-    else {
-      return
-    }
-
-    for item in items {
-      let destinationURL = destination.appendingPathComponent(item.lastPathComponent)
-      var sourceIsDirectory: ObjCBool = false
-      FileManager.default.fileExists(atPath: item.path, isDirectory: &sourceIsDirectory)
-
-      var destinationIsDirectory: ObjCBool = false
-      let destinationExists = FileManager.default.fileExists(
-        atPath: destinationURL.path, isDirectory: &destinationIsDirectory)
-
-      if !destinationExists {
-        try? FileManager.default.moveItem(at: item, to: destinationURL)
-        excludeFromBackupIfNeeded(at: destinationURL)
-        continue
-      }
-
-      if sourceIsDirectory.boolValue && destinationIsDirectory.boolValue {
-        mergeDirectoryContents(from: item, to: destinationURL)
-        if isDirectoryEmpty(at: item) {
-          try? FileManager.default.removeItem(at: item)
-        }
-        continue
-      }
-
-      try? FileManager.default.removeItem(at: item)
-    }
   }
 
   static func isDirectoryEmpty(at url: URL) -> Bool {

@@ -91,6 +91,8 @@ nonisolated extension KomgaInstance {
   var endpoints: [ServerEndpoint] {
     get {
       let decoded = ServerEndpoint.decodeEndpoints(endpointsRaw)
+      // TODO(9.0): Drop the empty-`endpointsRaw` synthesis once upgrades from
+      // pre-7.5 builds (which stored only `serverURL`) are no longer expected.
       let base = decoded.isEmpty ? [ServerEndpoint(url: serverURL)] : decoded
       let normalizedActive = Current.normalizeServerURL(serverURL)
       guard !normalizedActive.isEmpty,

@@ -70,18 +70,6 @@ nonisolated struct CollectionSeriesBrowseOptions: Equatable, RawRepresentable, S
     self.excludeReadStatuses = Set(
       excludeReadRaw.split(separator: ",").compactMap { ReadStatus(rawValue: String($0)) })
 
-    if includeReadStatuses.isEmpty && excludeReadStatuses.isEmpty,
-      let legacyRead = dict["readStatusFilter"]
-    {
-      let tri = TriStateFilter<ReadStatus>.decode(legacyRead)
-      if let value = tri.value {
-        if tri.state == .exclude {
-          excludeReadStatuses.insert(value)
-        } else if tri.state == .include {
-          includeReadStatuses.insert(value)
-        }
-      }
-    }
     let includeRaw = dict["includeSeriesStatuses"] ?? ""
     let excludeRaw = dict["excludeSeriesStatuses"] ?? ""
     self.includeSeriesStatuses = Set(
@@ -89,23 +77,8 @@ nonisolated struct CollectionSeriesBrowseOptions: Equatable, RawRepresentable, S
     self.excludeSeriesStatuses = Set(
       excludeRaw.split(separator: ",").compactMap { SeriesStatus.fromAPIValue(String($0)) })
 
-    if includeSeriesStatuses.isEmpty && excludeSeriesStatuses.isEmpty,
-      let legacy = dict["seriesStatusFilter"]
-    {
-      let tri = TriStateFilter<SeriesStatus>.decode(legacy)
-      if let value = tri.value {
-        if tri.state == .exclude {
-          excludeSeriesStatuses.insert(value)
-        } else if tri.state == .include {
-          includeSeriesStatuses.insert(value)
-        }
-      }
-    }
-
     let logicRaw = dict["seriesStatusLogic"] ?? ""
-    self.seriesStatusLogic =
-      FilterLogic(rawValue: logicRaw)
-      ?? (logicRaw == "AND" ? .all : logicRaw == "OR" ? .any : .all)
+    self.seriesStatusLogic = FilterLogic(rawValue: logicRaw) ?? .all
     self.completeFilter = TriStateFilter.decode(dict["completeFilter"])
     self.oneshotFilter = TriStateFilter.decode(dict["oneshotFilter"])
     self.deletedFilter = TriStateFilter.decode(dict["deletedFilter"])
