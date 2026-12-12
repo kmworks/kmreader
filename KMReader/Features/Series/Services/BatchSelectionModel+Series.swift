@@ -69,7 +69,9 @@ extension BatchSelectionModel {
         collectionId: collectionId,
         seriesIds: Array(selectedIds)
       )
-      _ = try? await SyncService.syncCollection(id: collectionId)
+      if !AppConfig.current.isLocal {
+        _ = try? await SyncService.syncCollection(id: collectionId)
+      }
       ErrorManager.shared.notify(
         message: String(localized: "notification.series.removedFromCollection"))
       finish([])

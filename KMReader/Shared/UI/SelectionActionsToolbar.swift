@@ -14,7 +14,7 @@ struct SelectionActionsToolbar: View {
   let completedCount: Int
   let runningTotalCount: Int
   let addLabel: String
-  let editLabel: String
+  let editLabel: String?
   let deleteLabel: String?
   let komfMatchLabel: String?
   let onSelectAll: () -> Void
@@ -72,10 +72,12 @@ struct SelectionActionsToolbar: View {
             Label(addLabel, systemImage: AppIcon.addRow)
           }
 
-          Button {
-            onEdit()
-          } label: {
-            Label(editLabel, systemImage: AppIcon.edit)
+          if let editLabel {
+            Button {
+              onEdit()
+            } label: {
+              Label(editLabel, systemImage: AppIcon.edit)
+            }
           }
 
           if let komfMatchLabel {

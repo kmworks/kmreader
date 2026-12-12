@@ -189,38 +189,27 @@ extension DatabaseOperator {
     return seriesId
   }
 
-  /// Regroups an existing standalone local EPUB into its metadata-derived
-  /// series when an import from an earlier version was still a oneshot.
-  func regroupBookIntoMetadataSeries(
-    instanceId: String,
-    bookId: String,
-    metadata: ExtractedLocalBookMetadata
-  ) throws -> Bool {
-    try write { db in
-      try regroupBookIntoMetadataSeries(
-        db: db, instanceId: instanceId, bookId: bookId, metadata: metadata)
-    }
-  }
-
-  @discardableResult
+  /// Regroups a standalone local EPUB whose in-place refresh gained series
+  /// metadata into its metadata-derived series, returning any local list
+  /// memberships touched by removing its former oneshot shell.
   func regroupBookIntoMetadataSeries(
     db: Database,
     instanceId: String,
     bookId: String,
     metadata: ExtractedLocalBookMetadata
-  ) throws -> Bool {
+  ) throws -> LocalListChanges? {
     guard let rawTitle = metadata.seriesGroupingTitle,
       var book = try KomgaBook.fetchOne(
         db, key: CompositeID.generate(instanceId: instanceId, id: bookId)),
       book.seriesId == bookId
-    else { return false }
+    else { return nil }
     let seriesId = try resolveMetadataSeriesId(
       db: db,
       instanceId: instanceId,
       libraryId: book.libraryId,
       title: rawTitle
     )
-    guard seriesId != bookId else { return false }
+    guard seriesId != bookId else { return nil }
     let title = rawTitle.precomposedStringWithCanonicalMapping
       .trimmingCharacters(in: .whitespacesAndNewlines)
     book.seriesId = seriesId
@@ -315,10 +304,12 @@ extension DatabaseOperator {
     // Remove the now-empty oneshot series shell.
     try KomgaSeries.deleteOne(
       db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+    let listChanges = try pruneLocalListMemberships(
+      db: db, instanceId: instanceId, bookIds: [], seriesIds: [bookId])
     try refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: seriesId)
     _ = try refreshLocalLibraryMetrics(
       db: db, instanceId: instanceId, libraryId: book.libraryId)
-    return true
+    return listChanges
   }
 
   /// Removes metadata-series mappings that no longer have any member books.

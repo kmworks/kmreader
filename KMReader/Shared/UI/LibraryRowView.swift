@@ -91,7 +91,7 @@ struct LibraryRowView: View {
             Label(String(localized: "Remove from KMReader"), systemImage: AppIcon.delete)
           }
         }
-      } else if current.capabilities.canManageServer && !isOffline {
+      } else if current.capabilities.canAdministerOnline {
         if let onEdit {
           Button {
             onEdit()

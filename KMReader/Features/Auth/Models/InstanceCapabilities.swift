@@ -38,6 +38,20 @@ nonisolated struct InstanceCapabilities: Equatable, Sendable {
     isAdmin || isLocal
   }
 
+  /// Whether catalog mutations are allowed right now (read status, list
+  /// membership, covers): online on a Komga server, or in Local Mode.
+  /// Komga offline mode is read-only.
+  var canModifyCatalog: Bool {
+    isLocal || isOnline
+  }
+
+  /// Editing, reordering, and deleting collections/read lists: online admins
+  /// and Local Mode (where lists are stored locally). Komga offline mode is
+  /// read-only.
+  var canEditLists: Bool {
+    isLocal || canAdministerOnline
+  }
+
   /// Server file downloads (`FILE_DOWNLOAD` role). Komga checks this role
   /// independently of `ADMIN`. Local library files are already on device.
   var canDownloadOffline: Bool {

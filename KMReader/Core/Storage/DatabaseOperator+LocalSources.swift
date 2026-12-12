@@ -61,13 +61,15 @@ extension DatabaseOperator {
     }
   }
 
-  /// Updates a linked library's display name and scanner options, returning
-  /// true when series grouping may have changed and a rescan is needed.
+  /// Updates a linked library's display name, scanner, and metadata options.
+  /// Returns true when series grouping may have changed and a rescan is needed.
   func updateLocalFolderLibrary(
     instanceId: String,
     libraryId: String,
     name: String,
-    oneshotsDirectory: String?
+    oneshotsDirectory: String?,
+    importComicInfoCollections: Bool,
+    importComicInfoReadLists: Bool
   ) throws -> Bool {
     try write { db in
       guard
@@ -82,6 +84,8 @@ extension DatabaseOperator {
       let groupingChanged = source.oneshotsDirectory != oneshotsDirectory
       library.name = name
       source.oneshotsDirectory = oneshotsDirectory
+      source.importComicInfoCollections = importComicInfoCollections
+      source.importComicInfoReadLists = importComicInfoReadLists
       try library.save(db)
       try source.save(db)
       return groupingChanged
@@ -104,13 +108,20 @@ extension DatabaseOperator {
   /// Deletes a linked folder library and all of its catalog rows. User files
   /// on disk are never touched; returns the removed file mappings so callers
   /// can clean up derived artifacts and caches.
-  func deleteLocalLibrary(instanceId: String, libraryId: String) throws -> [LocalBookFile] {
+  func deleteLocalLibrary(
+    instanceId: String, libraryId: String
+  ) throws -> (files: [LocalBookFile], listChanges: LocalListChanges) {
     try write { db in
       let files =
         try LocalBookFile
         .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
         .fetchAll(db)
       let bookIds = files.map(\.bookId)
+      let seriesIds =
+        try KomgaSeries
+        .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+        .fetchAll(db)
+        .map(\.seriesId)
 
       for bookId in bookIds {
         try EpubBookmark
@@ -146,9 +157,11 @@ extension DatabaseOperator {
       try KomgaLibrary
         .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
         .deleteAll(db)
+      let listChanges = try pruneLocalListMemberships(
+        db: db, instanceId: instanceId, bookIds: Set(bookIds), seriesIds: Set(seriesIds))
 
       try refreshAllLibrariesAggregate(db: db, instanceId: instanceId)
-      return files
+      return (files, listChanges)
     }
   }
 }

@@ -234,6 +234,8 @@ nonisolated extension LocalSource: FetchableRecord, MutablePersistableRecord {
     case displayPath = "display_path"
     case lastScannedAt = "last_scanned_at"
     case oneshotsDirectory = "oneshots_directory"
+    case importComicInfoCollections = "import_comicinfo_collections"
+    case importComicInfoReadLists = "import_comicinfo_readlists"
     case createdAt = "created_at"
   }
 }

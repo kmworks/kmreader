@@ -19,6 +19,7 @@ struct BooksBrowseView: View {
   @AppStorage("bookBrowseLayout") private var browseLayout: BrowseLayoutMode = .grid
   @AppStorage("searchIgnoreFilters") private var searchIgnoreFilters: Bool = false
   @AppStorage("isOffline") private var isOffline: Bool = false
+  @AppStorage("currentAccount") private var current: Current = .init()
 
   @State private var viewModel = BookViewModel()
   @State private var initializedKey: String?
@@ -50,7 +51,7 @@ struct BooksBrowseView: View {
           layoutMode: $browseLayout
         )
 
-        if supportsSelectionMode && !selection.isActive && !isOffline {
+        if supportsSelectionMode && !selection.isActive && current.capabilities.canModifyCatalog {
           Button {
             selection.enter()
           } label: {

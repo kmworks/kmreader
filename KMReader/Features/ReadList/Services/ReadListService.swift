@@ -99,7 +99,25 @@ nonisolated enum ReadListService {
     ordered: Bool = false,
     bookIds: [String] = []
   ) async throws -> ReadList {
-    // BookIds cannot be empty when creating a readlist
+    if AppConfig.current.isLocal {
+      let instanceId = AppConfig.current.instanceId
+      let readList = try await DatabaseOperator.database().createLocalReadList(
+        instanceId: instanceId,
+        name: name,
+        summary: summary,
+        ordered: ordered,
+        bookIds: bookIds
+      )
+      await notifyReadListChanges(
+        readListId: readList.id,
+        bookIds: readList.bookIds,
+        instanceId: instanceId,
+        refreshCover: !readList.bookIds.isEmpty
+      )
+      return readList
+    }
+
+    // Komga requires at least one book when creating a read list.
     guard !bookIds.isEmpty else {
       throw AppErrorType.validationFailed(message: "Cannot create read list without books")
     }
@@ -115,42 +133,68 @@ nonisolated enum ReadListService {
   }
 
   static func deleteReadList(readListId: String) async throws {
+    let instanceId = AppConfig.current.instanceId
+    if AppConfig.current.isLocal {
+      let bookIds = try await DatabaseOperator.database().deleteLocalReadList(
+        instanceId: instanceId, readListId: readListId)
+      await notifyReadListChanges(
+        readListId: readListId, bookIds: bookIds, instanceId: instanceId, refreshCover: false)
+      return
+    }
+
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/readlists/\(readListId)",
       method: "DELETE"
     )
     // Delete from local database
-    let instanceId = AppConfig.current.instanceId
     try await DatabaseOperator.database().deleteReadList(id: readListId, instanceId: instanceId)
     await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
     await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
   }
 
   static func removeBooksFromReadList(readListId: String, bookIds: [String]) async throws {
-    // Return early if no books to remove
     guard !bookIds.isEmpty else { return }
 
-    // Get current readlist
+    if AppConfig.current.isLocal {
+      let instanceId = AppConfig.current.instanceId
+      let currentIds = try await localReadListBookIds(readListId: readListId, instanceId: instanceId)
+      let updatedBookIds = currentIds.filter { !bookIds.contains($0) }
+      let affected = try await DatabaseOperator.database().updateLocalReadList(
+        instanceId: instanceId, readListId: readListId, bookIds: updatedBookIds)
+      await notifyReadListChanges(
+        readListId: readListId, bookIds: affected, instanceId: instanceId, refreshCover: true)
+      return
+    }
+
     let readList = try await getReadList(id: readListId)
-    // Remove the books from the list
     let updatedBookIds = readList.bookIds.filter { !bookIds.contains($0) }
 
-    // Throw error if result would be empty
     guard !updatedBookIds.isEmpty else {
       throw AppErrorType.operationNotAllowed(message: "Cannot remove all books from read list")
     }
 
     try await updateReadListBookIds(readListId: readListId, bookIds: updatedBookIds)
     _ = try? await SyncService.syncReadList(id: readListId)
+    await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
   }
 
   static func addBooksToReadList(readListId: String, bookIds: [String]) async throws {
-    // Return early if no books to add
     guard !bookIds.isEmpty else { return }
 
-    // Get current readlist
+    if AppConfig.current.isLocal {
+      let instanceId = AppConfig.current.instanceId
+      var updatedBookIds = try await localReadListBookIds(readListId: readListId, instanceId: instanceId)
+      for bookId in bookIds where !updatedBookIds.contains(bookId) {
+        updatedBookIds.append(bookId)
+      }
+      let affected = try await DatabaseOperator.database().updateLocalReadList(
+        instanceId: instanceId, readListId: readListId, bookIds: updatedBookIds)
+      await notifyReadListChanges(
+        readListId: readListId, bookIds: affected, instanceId: instanceId, refreshCover: true)
+      return
+    }
+
     let readList = try await getReadList(id: readListId)
-    // Add the books to the list (avoid duplicates)
     var updatedBookIds = readList.bookIds
     for bookId in bookIds {
       if !updatedBookIds.contains(bookId) {
@@ -160,6 +204,54 @@ nonisolated enum ReadListService {
 
     try await updateReadListBookIds(readListId: readListId, bookIds: updatedBookIds)
     _ = try? await SyncService.syncReadList(id: readListId)
+    await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
+  }
+
+  static func reorderReadList(readListId: String, bookIds: [String]) async throws {
+    if AppConfig.current.isLocal {
+      let instanceId = AppConfig.current.instanceId
+      _ = try await DatabaseOperator.database().updateLocalReadList(
+        instanceId: instanceId, readListId: readListId, ordered: true, bookIds: bookIds)
+      await notifyReadListChanges(
+        readListId: readListId, bookIds: [], instanceId: instanceId, refreshCover: true)
+      return
+    }
+
+    let body = ["ordered": true, "bookIds": bookIds] as [String: Any]
+    let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+    let _: EmptyResponse = try await apiClient.request(
+      path: "/api/v1/readlists/\(readListId)",
+      method: "PATCH",
+      body: jsonData
+    )
+    _ = try? await SyncService.syncReadList(id: readListId)
+    await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
+  }
+
+  private static func localReadListBookIds(readListId: String, instanceId: String) async throws -> [String] {
+    guard
+      let item = try await DatabaseOperator.database().fetchReadListDisplayItem(
+        readListId: readListId, instanceId: instanceId)
+    else {
+      throw AppErrorType.resourceNotFound(message: "Read list not found.")
+    }
+    return item.bookIds
+  }
+
+  private static func notifyReadListChanges(
+    readListId: String,
+    bookIds: [String],
+    instanceId: String,
+    refreshCover: Bool
+  ) async {
+    await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
+    if refreshCover {
+      try? await ThumbnailCache.refreshThumbnail(id: readListId, type: .readlist)
+    }
+    if !bookIds.isEmpty {
+      await ContentProjectionNotifier.postBooksDidChange(bookIds: bookIds, refreshDelay: 0)
+    }
+    await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
   }
 
   private static func updateReadListBookIds(readListId: String, bookIds: [String]) async throws {
@@ -185,11 +277,21 @@ nonisolated enum ReadListService {
     if let ordered = ordered {
       body["ordered"] = ordered
     }
+    if AppConfig.current.isLocal {
+      let instanceId = AppConfig.current.instanceId
+      _ = try await DatabaseOperator.database().updateLocalReadList(
+        instanceId: instanceId, readListId: readListId, name: name, summary: summary, ordered: ordered)
+      await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
+      return
+    }
+
     let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/readlists/\(readListId)",
       method: "PATCH",
       body: jsonData
     )
+    _ = try? await SyncService.syncReadList(id: readListId)
+    await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
   }
 }

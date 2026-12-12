@@ -12,6 +12,7 @@ struct CreateReadListSheet: View {
 
   @State private var name: String = ""
   @State private var summary: String = ""
+  @State private var ordered: Bool = false
   @State private var isCreating = false
 
   var body: some View {
@@ -21,6 +22,7 @@ struct CreateReadListSheet: View {
           TextField("Read List Name", text: $name)
           TextField("Summary (Optional)", text: $summary, axis: .vertical)
             .lineLimit(3...6)
+          Toggle("Ordered", isOn: $ordered)
         }
       }
     } controls: {
@@ -47,10 +49,13 @@ struct CreateReadListSheet: View {
         let readList = try await ReadListService.createReadList(
           name: name,
           summary: summary,
+          ordered: ordered,
           bookIds: bookIds
         )
-        // Sync the readlist to update its local book IDs
-        _ = try? await SyncService.syncReadList(id: readList.id)
+        if !AppConfig.current.isLocal {
+          // Sync the readlist to update its local book IDs
+          _ = try? await SyncService.syncReadList(id: readList.id)
+        }
         ErrorManager.shared.notify(message: String(localized: "notification.readList.created"))
         withAnimation {
           isCreating = false

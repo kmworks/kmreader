@@ -233,10 +233,10 @@ actor LocalLibraryReconciler {
       if FileManager.default.fileExists(atPath: originalURL.path) {
         try FileManager.default.removeItem(at: originalURL)
       }
-      guard
-        try await database.deleteLocalBook(
-          instanceId: instanceId, bookId: bookId, expectedRelativePath: mapping.relativePath) != nil
-      else { return }
+      let deleted = try await database.deleteLocalBook(
+        instanceId: instanceId, bookId: bookId, expectedRelativePath: mapping.relativePath)
+      guard deleted.file != nil else { return }
+      await deleted.listChanges.post(refreshDelay: 0)
 
       await LocalCoverLoader.evictCachedDocument(path: originalURL.path)
       let derivedDirectory = BookStorageLayout.bookDirectoryURL(
@@ -282,8 +282,10 @@ actor LocalLibraryReconciler {
 
     let removedFiles: [LocalBookFile]
     do {
-      removedFiles = try await database.deleteLocalLibrary(
+      let removed = try await database.deleteLocalLibrary(
         instanceId: instanceId, libraryId: libraryId)
+      removedFiles = removed.files
+      await removed.listChanges.post(refreshDelay: 0)
     } catch {
       return error
     }
@@ -461,6 +463,7 @@ actor LocalLibraryReconciler {
     var missingMappings = existingFiles.filter { !scannedPaths.contains($0.relativePath) }
     var filesToMatch = scannedFiles.filter { !mappedPaths.contains($0.relativePath) }
     var hadReadFailure = !canPrune
+    var listChanges = LocalListChanges()
 
     // Files whose grouping rules changed (e.g. `oneshotsDirectory` edited)
     // keep their paths but re-run the relocation pass to switch series.
@@ -585,7 +588,7 @@ actor LocalLibraryReconciler {
       do {
         let metadata = try await LocalMetadataExtractor.extract(
           from: scanned.url, fallbackTitle: scanned.url.deletingPathExtension().lastPathComponent)
-        try await database.refreshLocalBookContent(
+        let refreshed = try await database.refreshLocalBookContent(
           instanceId: instanceId,
           bookId: existing.bookId,
           fileSize: scanned.fileSize,
@@ -595,6 +598,7 @@ actor LocalLibraryReconciler {
           fileInode: scanned.fileInode,
           metadata: metadata
         )
+        listChanges.merge(refreshed)
         try? FileManager.default.removeItem(
           at: BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: existing.bookId))
         await LocalCoverLoader.evictCachedDocument(path: scanned.url.path)
@@ -758,7 +762,8 @@ actor LocalLibraryReconciler {
         deletingBookIds: hadReadFailure ? [] : unmatchedDisplacedIds,
         parkingBookIds: hadReadFailure ? unmatchedDisplacedIds : [],
         retainingSeriesIds: Set(pendingAdoptions.compactMap(\.seriesId)),
-        instanceId: instanceId
+        instanceId: instanceId,
+        listChanges: &listChanges
       )
       for relocation in pendingRelocations where appliedMoveIds.contains(relocation.bookId) {
         if let scanned = scannedByPath[relocation.newRelativePath] {
@@ -836,13 +841,13 @@ actor LocalLibraryReconciler {
         let url = originalURL(mapping.relativePath)
         guard !originalExists(url) else { continue }
         do {
-          guard
-            try await database.deleteLocalBook(
-              instanceId: instanceId,
-              bookId: mapping.bookId,
-              expectedRelativePath: mapping.relativePath
-            ) != nil
-          else { continue }
+          let deleted = try await database.deleteLocalBook(
+            instanceId: instanceId,
+            bookId: mapping.bookId,
+            expectedRelativePath: mapping.relativePath
+          )
+          guard deleted.file != nil else { continue }
+          listChanges.merge(deleted.listChanges)
           try? FileManager.default.removeItem(
             at: BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: mapping.bookId))
           await LocalCoverLoader.evictCachedDocument(path: url.path)
@@ -856,6 +861,7 @@ actor LocalLibraryReconciler {
       }
     }
 
+    await listChanges.post()
     return (changedBookIds, true)
   }
 

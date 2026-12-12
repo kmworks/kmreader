@@ -104,7 +104,7 @@ extension DatabaseOperator {
     extractedMetadata: ExtractedLocalBookMetadata? = nil,
     stagingURL: URL? = nil,
     destination: URL? = nil
-  ) throws -> String {
+  ) throws -> (seriesId: String, listChanges: LocalListChanges) {
     try write { db in
       if let stagingURL, let destination {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
@@ -168,6 +168,7 @@ extension DatabaseOperator {
         try book.save(db)
         try file.save(db)
         try refreshLocalSeriesMetrics(db: db, instanceId: file.instanceId, seriesId: book.seriesId)
+        var listChanges = LocalListChanges()
         if oldSeriesId != book.seriesId {
           if try KomgaBook
             .filter(Column("instance_id") == file.instanceId && Column("series_id") == oldSeriesId)
@@ -180,13 +181,28 @@ extension DatabaseOperator {
                 Column("instance_id") == file.instanceId && Column("series_id") == oldSeriesId
               )
               .deleteAll(db)
+            listChanges.merge(
+              try pruneLocalListMemberships(
+                db: db, instanceId: file.instanceId, bookIds: [], seriesIds: [oldSeriesId]))
           } else {
             try refreshLocalSeriesMetrics(db: db, instanceId: file.instanceId, seriesId: oldSeriesId)
           }
         }
+        if let extractedMetadata {
+          let changed = try applyLocalComicInfoLists(
+            db: db,
+            instanceId: file.instanceId,
+            libraryId: file.libraryId,
+            bookId: book.bookId,
+            seriesId: book.seriesId,
+            collections: extractedMetadata.collections,
+            readLists: extractedMetadata.readLists
+          )
+          listChanges.merge(collectionIds: changed.collectionIds, readListIds: changed.readListIds)
+        }
         _ = try refreshLocalLibraryMetrics(
           db: db, instanceId: file.instanceId, libraryId: file.libraryId)
-        return book.seriesId
+        return (book.seriesId, listChanges)
       } catch {
         if let stagingURL, let destination {
           try? FileManager.default.moveItem(at: destination, to: stagingURL)
@@ -210,10 +226,12 @@ extension DatabaseOperator {
     fullHash: String,
     fileInode: Int64? = nil,
     metadata: ExtractedLocalBookMetadata
-  ) throws {
+  ) throws -> LocalListChanges {
     try write { db in
       let key = CompositeID.generate(instanceId: instanceId, id: bookId)
-      guard var book = try KomgaBook.fetchOne(db, key: key) else { return }
+      guard var book = try KomgaBook.fetchOne(db, key: key) else {
+        return LocalListChanges()
+      }
       let now = Date()
       let formattedSize = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
       let pagesCount =
@@ -307,10 +325,26 @@ extension DatabaseOperator {
         try file.save(db)
       }
       // A standalone EPUB edited in place to add series metadata regroups.
-      try regroupBookIntoMetadataSeries(
+      var listChanges = LocalListChanges()
+      if let regroupedLists = try regroupBookIntoMetadataSeries(
         db: db, instanceId: instanceId, bookId: bookId, metadata: metadata)
+      {
+        listChanges.merge(regroupedLists)
+      }
+      let changedLists = try applyLocalComicInfoLists(
+        db: db,
+        instanceId: instanceId,
+        libraryId: book.libraryId,
+        bookId: book.bookId,
+        seriesId: book.seriesId,
+        collections: metadata.collections,
+        readLists: metadata.readLists
+      )
+      listChanges.merge(
+        collectionIds: changedLists.collectionIds, readListIds: changedLists.readListIds)
       _ = try refreshLocalLibraryMetrics(
         db: db, instanceId: instanceId, libraryId: book.libraryId)
+      return listChanges
     }
   }
 
@@ -329,9 +363,12 @@ extension DatabaseOperator {
     deletingBookIds: [String],
     parkingBookIds: [String] = [],
     retainingSeriesIds: Set<String> = [],
-    instanceId: String
+    instanceId: String,
+    listChanges: inout LocalListChanges
   ) throws -> Set<String> {
     guard !moves.isEmpty || !deletingBookIds.isEmpty || !parkingBookIds.isEmpty else { return [] }
+    var sweptChanges = LocalListChanges()
+    defer { listChanges.merge(sweptChanges) }
     return try write { db in
       var appliedMoveIds = Set<String>()
       var affectedOldSeriesIds = Set<String>()
@@ -382,8 +419,7 @@ extension DatabaseOperator {
           extractedMetadata: move.extractedMetadata,
           number: move.number,
           fileMtime: move.fileMtime,
-          fileInode: move.fileInode,
-          pruneEmptySeries: false
+          fileInode: move.fileInode
         )
         appliedMoveIds.insert(move.bookId)
       }
@@ -400,6 +436,9 @@ extension DatabaseOperator {
           try LocalSeriesSource
             .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
             .deleteAll(db)
+          sweptChanges.merge(
+            try pruneLocalListMemberships(
+              db: db, instanceId: instanceId, bookIds: [], seriesIds: [seriesId]))
         }
       }
       return appliedMoveIds
@@ -434,8 +473,7 @@ extension DatabaseOperator {
     extractedMetadata: ExtractedLocalBookMetadata? = nil,
     number: Double?,
     fileMtime: Date?,
-    fileInode: Int64?,
-    pruneEmptySeries: Bool = true
+    fileInode: Int64?
   ) throws {
     guard
       var file = try LocalBookFile.fetchOne(
@@ -455,7 +493,6 @@ extension DatabaseOperator {
       throw AppErrorType.missingRequiredData(message: "Local library no longer exists.")
     }
 
-    let oldSeriesId = existingBook.seriesId
     var resolvedMetadataSeriesId: String?
     if let metadataSeriesTitle, !metadataSeriesTitle.isEmpty {
       resolvedMetadataSeriesId = try resolveMetadataSeriesId(
@@ -603,21 +640,6 @@ extension DatabaseOperator {
       try shell.save(db)
     }
 
-    if oldSeriesId != targetSeriesId {
-      if pruneEmptySeries,
-        try KomgaBook
-          .filter(Column("instance_id") == instanceId && Column("series_id") == oldSeriesId)
-          .fetchCount(db) == 0
-      {
-        try KomgaSeries.deleteOne(
-          db, key: CompositeID.generate(instanceId: instanceId, id: oldSeriesId))
-        try LocalSeriesSource
-          .filter(Column("instance_id") == instanceId && Column("series_id") == oldSeriesId)
-          .deleteAll(db)
-      } else {
-        try refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: oldSeriesId)
-      }
-    }
     try refreshLocalSeriesMetrics(db: db, instanceId: instanceId, seriesId: targetSeriesId)
   }
 
@@ -629,10 +651,14 @@ extension DatabaseOperator {
     instanceId: String,
     bookId: String,
     expectedRelativePath: String? = nil
-  ) throws -> LocalBookFile? {
+  ) throws -> (file: LocalBookFile?, listChanges: LocalListChanges) {
     try write { db in
       try deleteLocalBook(
-        db: db, instanceId: instanceId, bookId: bookId, expectedRelativePath: expectedRelativePath)
+        db: db,
+        instanceId: instanceId,
+        bookId: bookId,
+        expectedRelativePath: expectedRelativePath
+      )
     }
   }
 
@@ -643,12 +669,12 @@ extension DatabaseOperator {
     bookId: String,
     expectedRelativePath: String? = nil,
     pruneEmptySeries: Bool = true
-  ) throws -> LocalBookFile? {
+  ) throws -> (file: LocalBookFile?, listChanges: LocalListChanges) {
     guard
       let file = try LocalBookFile.fetchOne(
         db, key: ["instance_id": instanceId, "book_id": bookId]),
       expectedRelativePath == nil || file.relativePath == expectedRelativePath
-    else { return nil }
+    else { return (nil, LocalListChanges()) }
 
     let compositeId = CompositeID.generate(instanceId: instanceId, id: bookId)
     let book = try KomgaBook.fetchOne(db, key: compositeId)
@@ -685,8 +711,14 @@ extension DatabaseOperator {
       }
     }
 
+    let listChanges = try pruneLocalListMemberships(
+      db: db,
+      instanceId: instanceId,
+      bookIds: [bookId],
+      seriesIds: book.map { [$0.seriesId] } ?? []
+    )
     _ = try refreshLocalLibraryMetrics(
       db: db, instanceId: instanceId, libraryId: file.libraryId)
-    return file
+    return (file, listChanges)
   }
 }

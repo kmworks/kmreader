@@ -93,7 +93,9 @@ enum LocalFolderLibraryService {
   static func updateLibrary(
     libraryId: String,
     name: String,
-    oneshotsDirectory: String?
+    oneshotsDirectory: String?,
+    importComicInfoCollections: Bool,
+    importComicInfoReadLists: Bool
   ) async throws {
     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedName.isEmpty else {
@@ -109,7 +111,9 @@ enum LocalFolderLibraryService {
       instanceId: instanceId,
       libraryId: libraryId,
       name: trimmedName,
-      oneshotsDirectory: normalizedOneshots
+      oneshotsDirectory: normalizedOneshots,
+      importComicInfoCollections: importComicInfoCollections,
+      importComicInfoReadLists: importComicInfoReadLists
     )
     if groupingChanged {
       // Re-grouping hashes and re-reads every affected book; let the caller

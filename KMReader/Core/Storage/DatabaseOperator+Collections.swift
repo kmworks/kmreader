@@ -69,20 +69,35 @@ extension DatabaseOperator {
   /// sorting happens once per query change instead of once per page.
   func fetchAllCollectionIds(
     instanceId: String,
+    libraryIds: [String]? = nil,
     searchText: String,
     sort: String?
   ) -> [String] {
     (try? read { db in
       let trimmedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-      let rows = try Row.fetchAll(
-        db,
-        sql: """
-          SELECT collection_id, name, created_date, last_modified_date, is_pinned
-          FROM \(KomgaCollection.databaseTableName)
-          WHERE instance_id = ?
-          """,
-        arguments: [instanceId]
-      )
+      var sql = """
+        SELECT collection_id, name, created_date, last_modified_date, is_pinned, series_ids_raw
+        FROM \(KomgaCollection.databaseTableName)
+        WHERE instance_id = ?
+        """
+      var arguments: StatementArguments = [instanceId]
+      if let libraryIds, !libraryIds.isEmpty {
+        sql += """
+
+          AND (
+            NOT EXISTS (SELECT 1 FROM json_each(\(KomgaCollection.databaseTableName).series_ids_raw))
+            OR EXISTS (
+              SELECT 1 FROM json_each(\(KomgaCollection.databaseTableName).series_ids_raw) je
+              JOIN \(KomgaSeries.databaseTableName) s
+                ON s.instance_id = \(KomgaCollection.databaseTableName).instance_id
+               AND s.series_id = je.value
+              WHERE s.library_id IN (\(libraryIds.map { _ in "?" }.joined(separator: ",")))
+            )
+          )
+          """
+        arguments += StatementArguments(libraryIds)
+      }
+      let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
       let items: [(id: String, name: String, createdDate: Date, lastModifiedDate: Date, isPinned: Bool)] =
         rows.map { row in
           let id: String = row["collection_id"]
@@ -140,6 +155,24 @@ extension DatabaseOperator {
   func fetchCollectionDisplayItem(collectionId: String, instanceId: String) throws -> CollectionDisplayItem? {
     try read { db in
       try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId).map(Self.makeCollectionDisplayItem)
+    }
+  }
+
+  /// Member titles keyed by id, for the manual reorder sheet.
+  func fetchCollectionSeriesTitles(
+    collectionId: String,
+    instanceId: String
+  ) throws -> (orderedIds: [String], titlesById: [String: String]) {
+    try read { db in
+      guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
+        return ([], [:])
+      }
+      let series = try fetchSeriesByIds(db: db, ids: collection.seriesIds, instanceId: instanceId)
+      let titles = Dictionary(
+        series.map { ($0.seriesId, $0.metaTitle.isEmpty ? $0.name : $0.metaTitle) },
+        uniquingKeysWith: { first, _ in first }
+      )
+      return (collection.seriesIds, titles)
     }
   }
 
@@ -292,20 +325,38 @@ extension DatabaseOperator {
   /// Same one-pass fetch as fetchAllCollectionIds, for read lists.
   func fetchAllReadListIds(
     instanceId: String,
+    libraryIds: [String]? = nil,
     searchText: String,
     sort: String?
   ) -> [String] {
     (try? read { db in
       let trimmedSearch = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-      let rows = try Row.fetchAll(
-        db,
-        sql: """
-          SELECT read_list_id, name, summary, created_date, last_modified_date, is_pinned
-          FROM \(KomgaReadList.databaseTableName)
-          WHERE instance_id = ?
-          """,
-        arguments: [instanceId]
-      )
+      var sql = """
+        SELECT rl.read_list_id, rl.name, rl.summary, rl.created_date, rl.last_modified_date, rl.is_pinned
+        FROM \(KomgaReadList.databaseTableName) rl
+        WHERE rl.instance_id = ?
+        """
+      var arguments: StatementArguments = [instanceId]
+      if let libraryIds, !libraryIds.isEmpty {
+        sql += """
+
+          AND (
+            NOT EXISTS (
+              SELECT 1 FROM \(ReadListBookMembership.databaseTableName) m0
+              WHERE m0.instance_id = rl.instance_id AND m0.read_list_id = rl.read_list_id
+            )
+            OR EXISTS (
+              SELECT 1 FROM \(ReadListBookMembership.databaseTableName) m
+              JOIN \(KomgaBook.databaseTableName) b
+                ON b.instance_id = m.instance_id AND b.book_id = m.book_id
+              WHERE m.instance_id = rl.instance_id AND m.read_list_id = rl.read_list_id
+                AND b.library_id IN (\(libraryIds.map { _ in "?" }.joined(separator: ",")))
+            )
+          )
+          """
+        arguments += StatementArguments(libraryIds)
+      }
+      let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
       let items:
         [(id: String, name: String, summary: String, createdDate: Date, lastModifiedDate: Date, isPinned: Bool)] =
           rows.map { row in
@@ -370,6 +421,32 @@ extension DatabaseOperator {
   func fetchReadListDisplayItem(readListId: String, instanceId: String) throws -> ReadListDisplayItem? {
     try read { db in
       try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId).map(Self.makeReadListDisplayItem)
+    }
+  }
+
+  /// Member titles and series subtitles keyed by book id, in read-list order.
+  func fetchReadListBookTitles(
+    readListId: String,
+    instanceId: String
+  ) throws -> (orderedIds: [String], titlesById: [String: String], subtitlesById: [String: String]) {
+    try read { db in
+      guard let readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
+        return ([], [:], [:])
+      }
+      let books = try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId)
+      var titles: [String: String] = [:]
+      var subtitles: [String: String] = [:]
+      for book in books {
+        titles[book.bookId] = book.metaTitle.isEmpty ? book.name : book.metaTitle
+        if !book.oneshot {
+          let number = book.metadata?.number
+          subtitles[book.bookId] =
+            [number.map { "#\($0)" }, book.seriesTitle]
+            .compactMap { $0?.isEmpty == false ? $0 : nil }
+            .joined(separator: " · ")
+        }
+      }
+      return (readList.bookIds, titles, subtitles)
     }
   }
 

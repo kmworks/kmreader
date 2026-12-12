@@ -61,10 +61,11 @@ class ReadListsViewModel {
         applyPage(ids: [], moreAvailable: false)
         return
       }
-      let loadKey = "\(searchText)|\(sort ?? "")"
+      let loadKey = "\(libraryIds?.joined(separator: ",") ?? "*")|\(searchText)|\(sort ?? "")"
       if refresh || loadKey != offlineLoadKey {
         offlineIds = await database.fetchAllReadListIds(
           instanceId: instanceId,
+          libraryIds: libraryIds,
           searchText: searchText,
           sort: sort
         )

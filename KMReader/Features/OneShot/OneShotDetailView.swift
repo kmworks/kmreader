@@ -11,6 +11,7 @@ struct OneshotDetailView: View {
 
   @Environment(\.dismiss) private var dismiss
   @AppStorage("currentAccount") private var current: Current = .init()
+  @AppStorage("isOffline") private var isOffline: Bool = false
 
   @State private var seriesItem: SeriesDisplayItem?
   @State private var loadedSeriesId: String?
@@ -188,27 +189,30 @@ struct OneshotDetailView: View {
     isLoading = true
     hasError = false
     await loadLocalOneshot()
-    do {
-      _ = try await SyncService.syncSeriesDetail(seriesId: seriesId)
-      let fetchedBooks = try await SyncService.syncBooks(
-        seriesId: seriesId,
-        page: 0,
-        size: 1
-      )
-      isLoading = false
-      await SyncService.syncSeriesCollections(seriesId: seriesId)
-      if let fetchedBook = fetchedBooks.content.first {
-        await SyncService.syncBookReadLists(bookId: fetchedBook.id)
+    if !isOffline {
+      do {
+        _ = try await SyncService.syncSeriesDetail(seriesId: seriesId)
+        let fetchedBooks = try await SyncService.syncBooks(
+          seriesId: seriesId,
+          page: 0,
+          size: 1
+        )
+        isLoading = false
+        await SyncService.syncSeriesCollections(seriesId: seriesId)
+        if let fetchedBook = fetchedBooks.content.first {
+          await SyncService.syncBookReadLists(bookId: fetchedBook.id)
+        }
+      } catch {
+        if case APIError.notFound = error {
+          dismiss()
+        } else if seriesItem == nil || bookItem == nil {
+          hasError = true
+          ErrorManager.shared.alert(error: error)
+        }
+        isLoading = false
       }
-    } catch {
-      if case APIError.notFound = error {
-        dismiss()
-      } else if seriesItem == nil || bookItem == nil {
-        hasError = true
-        ErrorManager.shared.alert(error: error)
-      }
-      isLoading = false
     }
+    isLoading = false
     await loadLocalOneshot()
   }
 
@@ -491,7 +495,7 @@ struct OneshotDetailView: View {
         #endif
       }
 
-      if !current.isLocal {
+      if current.capabilities.canModifyCatalog {
         Divider()
 
         Button {
@@ -517,9 +521,9 @@ struct OneshotDetailView: View {
         } label: {
           Label("Add to Read List", systemImage: ContentIcon.readList)
         }
-      }
 
-      Divider()
+        Divider()
+      }
 
       if let book = book {
         if !book.isCompleted {

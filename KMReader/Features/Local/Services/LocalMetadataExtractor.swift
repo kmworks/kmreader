@@ -141,7 +141,9 @@ nonisolated enum LocalMetadataExtractor {
           ? "application/vnd.comicbook-rar" : "application/vnd.comicbook+zip",
         mediaProfile: .divina,
         pages: pages,
-        tableOfContents: []
+        tableOfContents: [],
+        collections: ComicInfoParser.collections(from: comicInfo),
+        readLists: ComicInfoParser.readLists(from: comicInfo)
       )
     }.value
   }

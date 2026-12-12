@@ -37,7 +37,9 @@
           bookIds: [bookId]
         )
         // Sync so the local membership reflects the change immediately.
-        _ = try? await SyncService.syncReadList(id: readListId)
+        if !AppConfig.current.isLocal {
+          _ = try? await SyncService.syncReadList(id: readListId)
+        }
         ErrorManager.shared.notify(
           message: String(localized: "notification.book.booksAddedToReadList"))
         await ContentProjectionNotifier.postReadListDidChange(readListId: readListId)
@@ -53,7 +55,9 @@
           seriesIds: [seriesId]
         )
         // Sync so the local membership reflects the change immediately.
-        _ = try? await SyncService.syncCollection(id: collectionId)
+        if !AppConfig.current.isLocal {
+          _ = try? await SyncService.syncCollection(id: collectionId)
+        }
         ErrorManager.shared.notify(
           message: String(localized: "notification.series.addedToCollection"))
         await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId)
