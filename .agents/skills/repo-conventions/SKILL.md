@@ -23,6 +23,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - A later interactive commit supersedes any restoration anchor; a command resolving to the current position clears `navigationTarget` synchronously before committing.
 - Seamless cross-book navigation treats the committed `ReaderPositionAnchor` as the source of truth: `.end` items retain their segment's final `ReaderPageID`, `currentBook` follows the segment, and `currentBookId` remains the whole-book load anchor.
 - Split wide pages keep their committed side across rebuilds via `ReaderPositionAnchor.preferredSplitPart` / `ReaderViewItem.preferredSplitPart(preserving:)`.
+- Page orientation for pairing and wide-page splitting uses display-oriented pixel dimensions (`ImageDecodeHelper.displayPixelSize`, where EXIF orientations 5–8 swap axes); square pages count as portrait, and pages with missing or invalid dimensions neither split nor pair.
 - Whole-spread panning is opt-in only when Split Wide Pages is Scroll on iOS (`ReaderViewModel.keepsSplitSpreadsWhole`); every other mode and platform pages through split halves. Engines build `WholeSpreadPresentation` from their own mode, never the view model's dual flag.
 - Whole spreads keep their resting edge across item, viewport, and content-size rebuilds.
 - Whole-spread paged steps go through `ReaderViewModel.requestPagedStep(offset:)`: pan to the edge being exited first, land on the end edge when stepping back onto a spread, chain from an in-flight target, and turn directly while zoomed.
