@@ -44,11 +44,22 @@ struct CollectionOfflineActions {
       let seriesIds =
         (try? await database.fetchCollectionDisplayItem(
           collectionId: collectionId, instanceId: instanceId))?.seriesIds ?? []
+      // Bound concurrency so large collections don't flood the server and GRDB.
       await withTaskGroup(of: Void.self) { group in
-        for seriesId in seriesIds {
+        var iterator = seriesIds.makeIterator()
+        var active = 0
+        func submitNext() {
+          guard let seriesId = iterator.next() else { return }
           group.addTask {
             try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
           }
+          active += 1
+        }
+        for _ in 0..<4 { submitNext() }
+        while active > 0 {
+          await group.next()
+          active -= 1
+          submitNext()
         }
       }
       await database.downloadCollectionOffline(
