@@ -37,19 +37,19 @@ struct CollectionDetailContentView: View {
 
       DetailActionCard {
         CollectionBookCountView(collection: collection)
+
+        if !current.isLocal,
+          current.capabilities.canReadOnline || downloadStatus != .notDownloaded
+        {
+          CollectionDownloadActionsSection(
+            collectionId: collection.id,
+            status: downloadStatus,
+            onMutationCompleted: onDownloadMutationCompleted
+          )
+        }
       }
       .frame(maxWidth: 480)
       .frame(maxWidth: .infinity, alignment: isNarrowLayout ? .center : .leading)
-
-      if !current.isLocal,
-        current.capabilities.canReadOnline || downloadStatus != .notDownloaded
-      {
-        CollectionDownloadActionsSection(
-          collectionId: collection.id,
-          status: downloadStatus,
-          onMutationCompleted: onDownloadMutationCompleted
-        )
-      }
 
       DetailTimestampsView(
         created: collection.createdDate, lastModified: collection.lastModifiedDate
