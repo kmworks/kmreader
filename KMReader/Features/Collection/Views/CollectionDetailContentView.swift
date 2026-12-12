@@ -7,6 +7,8 @@ import SwiftUI
 
 struct CollectionDetailContentView: View {
   let collection: SeriesCollection
+  let downloadStatus: SeriesDownloadStatus
+  var onDownloadMutationCompleted: (() -> Void)? = nil
 
   /// Measured width driving the centered/leading header switch. Defaults wide
   /// where the leading layout can engage (iPad, macOS) so the first frame
@@ -17,9 +19,7 @@ struct CollectionDetailContentView: View {
     @State private var contentWidth: CGFloat = PlatformHelper.isPad ? .infinity : 0
   #endif
 
-  init(collection: SeriesCollection) {
-    self.collection = collection
-  }
+  @AppStorage("currentAccount") private var current: Current = .init()
 
   private var isNarrowLayout: Bool {
     contentWidth < LayoutConfig.detailWideLayoutMinimumWidth
@@ -40,6 +40,16 @@ struct CollectionDetailContentView: View {
       }
       .frame(maxWidth: 480)
       .frame(maxWidth: .infinity, alignment: isNarrowLayout ? .center : .leading)
+
+      if !current.isLocal,
+        current.capabilities.canReadOnline || downloadStatus != .notDownloaded
+      {
+        CollectionDownloadActionsSection(
+          collectionId: collection.id,
+          status: downloadStatus,
+          onMutationCompleted: onDownloadMutationCompleted
+        )
+      }
 
       DetailTimestampsView(
         created: collection.createdDate, lastModified: collection.lastModifiedDate

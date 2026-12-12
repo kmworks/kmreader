@@ -231,8 +231,20 @@ struct SeriesDownloadActionsSection: View {
       downloadUnread(limit: limit)
     case .removeRead:
       removeRead()
-    case .remove, .cancel:
+    case .remove:
       removeAll()
+    case .cancel:
+      cancelDownload()
+    }
+  }
+
+  private func cancelDownload() {
+    Task {
+      await OfflineManager.shared.cancelSeriesDownloadWithUndo(
+        seriesId: seriesId, instanceId: current.instanceId,
+        message: String(localized: "notification.book.downloadCancelled", defaultValue: "Download cancelled")
+      )
+      onMutationCompleted?()
     }
   }
 

@@ -1074,6 +1074,9 @@ extension DatabaseOperator {
   }
 
   nonisolated static func matchesBook(_ book: KomgaBook, browseOpts: BookBrowseOptions) -> Bool {
+    if !matchesBookDownloadFilter(book, filter: browseOpts.downloadFilter) {
+      return false
+    }
     if let deletedState = browseOpts.deletedFilter.effectiveBool, book.isUnavailable != deletedState {
       return false
     }
@@ -1091,6 +1094,9 @@ extension DatabaseOperator {
   }
 
   nonisolated static func matchesBook(_ book: KomgaBook, readListBrowseOpts: ReadListBookBrowseOptions) -> Bool {
+    if !matchesBookDownloadFilter(book, filter: readListBrowseOpts.downloadFilter) {
+      return false
+    }
     if let deletedState = readListBrowseOpts.deletedFilter.effectiveBool, book.isUnavailable != deletedState {
       return false
     }
@@ -1127,6 +1133,10 @@ extension DatabaseOperator {
 
     if offlineOnly {
       sql += "\nAND \(offlineBooksSQLPredicate)"
+    }
+
+    if let downloadSQL = bookDownloadStatusSQL(browseOpts.downloadFilter) {
+      sql += "\nAND \(downloadSQL)"
     }
 
     if let deletedState = browseOpts.deletedFilter.effectiveBool {

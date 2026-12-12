@@ -14,6 +14,7 @@ struct CollectionDetailView: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
   @State private var item: CollectionDisplayItem?
+  @State private var downloadStatus: SeriesDownloadStatus = .notDownloaded
   @State private var loadedCollectionId: String?
   @State private var hasError = false
   @State private var seriesSelection = BatchSelectionModel()
@@ -74,6 +75,8 @@ struct CollectionDetailView: View {
             item: item,
             collectionId: collectionId,
             availableWidth: detailContentWidth,
+            downloadStatus: downloadStatus,
+            onDownloadMutationCompleted: reloadAfterDownloadMutation,
             showFilterSheet: $showFilterSheet,
             showSavedFilters: $showSavedFilters,
             selection: seriesSelection
@@ -95,7 +98,9 @@ struct CollectionDetailView: View {
               #endif
 
               CollectionDetailContentView(
-                collection: collection
+                collection: collection,
+                downloadStatus: downloadStatus,
+                onDownloadMutationCompleted: reloadAfterDownloadMutation
               ).padding(.horizontal)
 
               // Series list
@@ -195,6 +200,13 @@ struct CollectionDetailView: View {
         }
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .seriesProjectionDidChange)) { notification in
+      guard ContentProjectionNotifier.changeReasons(from: notification).contains(.downloadStatus)
+      else { return }
+      Task {
+        await loadLocalCollection()
+      }
+    }
   }
 }
 
@@ -235,12 +247,23 @@ extension CollectionDetailView {
   private func loadLocalCollection() async {
     guard let database = try? await DatabaseOperator.database() else {
       item = nil
+      downloadStatus = .notDownloaded
       return
     }
     item = try? await database.fetchCollectionDisplayItem(
       collectionId: collectionId,
       instanceId: current.instanceId
     )
+    downloadStatus = await database.fetchCollectionDownloadSummary(
+      collectionId: collectionId,
+      instanceId: current.instanceId
+    )
+  }
+
+  private func reloadAfterDownloadMutation() {
+    Task {
+      await loadLocalCollection()
+    }
   }
 
   private func shouldHandleCollectionProjectionChange(_ notification: Notification) -> Bool {
@@ -302,6 +325,24 @@ extension CollectionDetailView {
           isPinned ? String(localized: "action.unpinFromTop") : String(localized: "action.pinToTop"),
           systemImage: isPinned ? "pin.slash" : "pin"
         )
+      }
+
+      if !current.isLocal,
+        current.capabilities.canReadOnline || downloadStatus != .notDownloaded
+      {
+        Divider()
+        Menu {
+          CollectionDownloadActionMenuItems(
+            status: downloadStatus,
+            actions: CollectionOfflineActions(
+              collectionId: collectionId,
+              instanceId: current.instanceId,
+              onMutationCompleted: reloadAfterDownloadMutation
+            )
+          )
+        } label: {
+          Label("Offline", systemImage: downloadStatus.icon ?? AppIcon.download)
+        }
       }
 
       if current.capabilities.canEditLists {

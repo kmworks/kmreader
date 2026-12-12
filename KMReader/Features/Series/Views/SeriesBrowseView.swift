@@ -122,6 +122,14 @@ struct SeriesBrowseView: View {
         await loadSeries(refresh: true)
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .seriesProjectionDidChange)) { notification in
+      guard effectiveBrowseOpts.downloadFilter != .all,
+        ContentProjectionNotifier.changeReasons(from: notification).contains(.downloadStatus)
+      else { return }
+      Task {
+        await viewModel.revalidateBrowseSeries()
+      }
+    }
   }
 
   private var effectiveBrowseOpts: SeriesBrowseOptions {

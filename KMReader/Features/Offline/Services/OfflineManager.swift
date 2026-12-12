@@ -634,6 +634,33 @@ actor OfflineManager {
       kind: .cancelDownload)
   }
 
+  /// Stage pending/failed download tasks behind an undo toast, keeping completed downloads.
+  func cancelDownloadsWithUndo(
+    seriesIds: Set<String>, instanceId: String, bookIds: [String], message: String
+  ) async {
+    await stagePendingDeletion(
+      seriesIds: seriesIds, instanceId: instanceId, bookIds: bookIds, message: message,
+      kind: .cancelDownload)
+  }
+
+  func cancelSeriesDownloadWithUndo(seriesId: String, instanceId: String, message: String) async {
+    guard let database = try? await DatabaseOperator.database() else { return }
+    let bookIds = await database.fetchSeriesDownloadTaskBookIds(
+      seriesId: seriesId, instanceId: instanceId)
+    guard !bookIds.isEmpty else { return }
+    await cancelDownloadsWithUndo(
+      seriesIds: [seriesId], instanceId: instanceId, bookIds: bookIds, message: message)
+  }
+
+  func cancelReadListDownloadWithUndo(readListId: String, instanceId: String, message: String) async {
+    guard let database = try? await DatabaseOperator.database() else { return }
+    let bookIds = await database.fetchReadListDownloadTaskBookIds(
+      readListId: readListId, instanceId: instanceId)
+    guard !bookIds.isEmpty else { return }
+    await cancelDownloadsWithUndo(
+      seriesIds: [], instanceId: instanceId, bookIds: bookIds, message: message)
+  }
+
   /// Stage a single downloaded book's removal behind an undo toast (plain delete on
   /// commit, mirroring toggle-off semantics — no protection-source flip).
   func deleteBookWithUndo(instanceId: String, bookId: String, message: String) async {
@@ -703,9 +730,22 @@ actor OfflineManager {
     case .readBooks:
       await deleteStagedBooks(entry, protectFromRedownload: false)
     case .cancelDownload:
+      try? await DatabaseOperator.database().updateOfflineProtectionSourcesToManual(
+        bookIds: entry.bookIds,
+        instanceId: entry.instanceId
+      )
       for bookId in entry.bookIds {
-        await cancelDownload(bookId: bookId, instanceId: entry.instanceId)
+        await cancelDownload(
+          bookId: bookId, instanceId: entry.instanceId, commit: false, syncSeriesStatus: false)
       }
+      for seriesId in entry.seriesIds {
+        try? await DatabaseOperator.database().syncSeriesDownloadStatus(
+          seriesId: seriesId, instanceId: entry.instanceId)
+      }
+      try? await DatabaseOperator.database().syncReadListsContainingBooks(
+        bookIds: entry.bookIds, instanceId: entry.instanceId)
+      await postDownloadProjectionsDidChange(bookIds: entry.bookIds, instanceId: entry.instanceId)
+      await refreshQueueStatus(instanceId: entry.instanceId)
       triggerSync(instanceId: entry.instanceId)
     case .singleBook:
       for bookId in entry.bookIds {
@@ -943,34 +983,6 @@ actor OfflineManager {
       await refreshQueueStatus(instanceId: resolvedInstanceId)
     }
     return true
-  }
-
-  func cancelReadListDownload(readListId: String, instanceId: String) async {
-    guard let database = try? await DatabaseOperator.database() else {
-      return
-    }
-
-    let bookIds = await database.prepareReadListDownloadCancellation(
-      readListId: readListId,
-      instanceId: instanceId
-    )
-    guard !bookIds.isEmpty else {
-      await database.syncReadListDownloadStatus(readListId: readListId, instanceId: instanceId)
-      await refreshQueueStatus(instanceId: instanceId)
-      return
-    }
-
-    for bookId in bookIds {
-      await cancelDownload(
-        bookId: bookId,
-        instanceId: instanceId,
-        commit: false,
-        syncSeriesStatus: true
-      )
-    }
-    await database.syncReadListDownloadStatus(readListId: readListId, instanceId: instanceId)
-    await postDownloadProjectionsDidChange(bookIds: bookIds, instanceId: instanceId)
-    await refreshQueueStatus(instanceId: instanceId)
   }
 
   /// Cancel all active downloads (used during cleanup).

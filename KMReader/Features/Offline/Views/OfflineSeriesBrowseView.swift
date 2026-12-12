@@ -84,6 +84,14 @@ struct OfflineSeriesBrowseView: View {
         await loadSeries(refresh: true)
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .seriesProjectionDidChange)) { notification in
+      guard !ignoresFiltersForSearch, browseOpts.downloadFilter != .all,
+        ContentProjectionNotifier.changeReasons(from: notification).contains(.downloadStatus)
+      else { return }
+      Task {
+        await viewModel.revalidateBrowseSeries()
+      }
+    }
   }
 
   private func loadSeries(refresh: Bool) async {

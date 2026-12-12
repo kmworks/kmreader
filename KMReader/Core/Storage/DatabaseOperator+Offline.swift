@@ -557,27 +557,6 @@ extension DatabaseOperator {
     }
   }
 
-  func prepareReadListDownloadCancellation(readListId: String, instanceId: String) -> [String] {
-    do {
-      return try write { db in
-        guard var readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
-          return []
-        }
-        readList.offlinePolicy = .manual
-        let books = try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId)
-        let cancellableBookIds =
-          books
-          .filter { ["pending", "downloading", "failed"].contains($0.downloadStatusRaw) }
-          .map(\.bookId)
-        try save(readList, db: db)
-        return cancellableBookIds
-      }
-    } catch {
-      logger.error("Failed to prepare read-list download cancellation: \(error)")
-      return []
-    }
-  }
-
   func updateOfflineProtectionSourcesToManual(bookIds: [String], instanceId: String) {
     guard !bookIds.isEmpty else { return }
     do {
@@ -1089,6 +1068,116 @@ extension DatabaseOperator {
     }
   }
 
+  func fetchCollectionDownloadSummary(collectionId: String, instanceId: String) -> SeriesDownloadStatus {
+    (try? read { db in
+      guard
+        let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId),
+        !collection.seriesIds.isEmpty
+      else { return .notDownloaded }
+      let memberSeries = try fetchSeriesByIds(db: db, ids: collection.seriesIds, instanceId: instanceId)
+      let total = memberSeries.reduce(0) { $0 + $1.booksCount }
+      let downloaded = memberSeries.reduce(0) { $0 + $1.downloadedBooks }
+      let pending = memberSeries.reduce(0) { $0 + $1.pendingBooks }
+      let hasFailed = memberSeries.contains { $0.downloadStatusRaw == "failed" }
+      guard total > 0 else { return .notDownloaded }
+      if downloaded >= total { return .downloaded }
+      if pending > 0 { return .pending(downloaded: downloaded, pending: pending, total: total) }
+      if hasFailed { return .failed }
+      if downloaded > 0 { return .partiallyDownloaded(downloaded: downloaded, total: total) }
+      return .notDownloaded
+    }) ?? .notDownloaded
+  }
+
+  func fetchCollectionDownloadedBookIds(
+    collectionId: String, instanceId: String, readOnly: Bool
+  ) -> [String] {
+    (try? read { db in
+      guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
+        return []
+      }
+      var result: [String] = []
+      for seriesId in collection.seriesIds {
+        let books = try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
+          .filter { $0.downloadStatusRaw == "downloaded" && (!readOnly || $0.progressCompleted == true) }
+        result.append(contentsOf: books.map(\.bookId))
+      }
+      return result
+    }) ?? []
+  }
+
+  func fetchCollectionDownloadTaskBookIds(collectionId: String, instanceId: String) -> [String] {
+    (try? read { db in
+      guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
+        return []
+      }
+      var result: [String] = []
+      for seriesId in collection.seriesIds {
+        let books = try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
+          .filter { ["pending", "downloading", "failed"].contains($0.downloadStatusRaw) }
+        result.append(contentsOf: books.map(\.bookId))
+      }
+      return result
+    }) ?? []
+  }
+
+  func downloadCollectionOffline(collectionId: String, instanceId: String, mode: OfflineQueueMode) {
+    let capabilities = AppConfig.capabilities
+    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else { return }
+    do {
+      var shouldTriggerSync = false
+      var affectedBookIds: [String] = []
+      var affectedSeriesIds: [String] = []
+      try write { db in
+        guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
+          return
+        }
+        let now = Date.now
+        var queueOrder = 0
+        for seriesId in collection.seriesIds {
+          guard try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) != nil else {
+            continue
+          }
+          var books = try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
+            .sorted(by: KomgaBook.seriesOfflinePolicySort)
+          if case .unread(let limit) = mode {
+            let unreadBooks = books.filter { $0.progressCompleted != true }
+            let limitValue = max(0, limit)
+            let targetIds = Set(
+              (limitValue > 0 ? Array(unreadBooks.prefix(limitValue)) : unreadBooks).map(\.bookId))
+            books = books.filter { targetIds.contains($0.bookId) }
+          }
+          for index in books.indices {
+            guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
+            if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true { continue }
+            if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
+              books[index].downloadStatusRaw = "pending"
+              books[index].downloadError = nil
+              books[index].downloadAt = now.addingTimeInterval(Double(queueOrder) * 0.001)
+              queueOrder += 1
+              try save(books[index], db: db)
+              shouldTriggerSync = true
+              affectedBookIds.append(books[index].bookId)
+              affectedSeriesIds.append(seriesId)
+            }
+          }
+        }
+        for seriesId in Set(affectedSeriesIds) {
+          try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
+        }
+        try syncReadListsContainingBooksInTransaction(db: db, bookIds: affectedBookIds, instanceId: instanceId)
+      }
+      if shouldTriggerSync {
+        Task {
+          await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+            bookIds: affectedBookIds, instanceId: instanceId, reason: .downloadStatus)
+        }
+        OfflineManager.shared.triggerSync(instanceId: instanceId)
+      }
+    } catch {
+      logger.error("Failed to update collection offline queue: \(error)")
+    }
+  }
+
   /// Ids of a series' downloaded books, mirroring the removal candidate set
   /// (minus other-policy protection); `readOnly` keeps only completed ones.
   func fetchSeriesDownloadedBookIds(seriesId: String, instanceId: String, readOnly: Bool) -> [String] {
@@ -1099,6 +1188,27 @@ extension DatabaseOperator {
         books = books.filter { $0.progressCompleted == true }
       }
       return books.map(\.bookId)
+    }) ?? []
+  }
+
+  /// Ids of a series' active or failed download tasks (never completed downloads).
+  func fetchSeriesDownloadTaskBookIds(seriesId: String, instanceId: String) -> [String] {
+    (try? read { db in
+      try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
+        .filter { ["pending", "downloading", "failed"].contains($0.downloadStatusRaw) }
+        .map(\.bookId)
+    }) ?? []
+  }
+
+  /// Ids of a read list's active or failed download tasks (never completed downloads).
+  func fetchReadListDownloadTaskBookIds(readListId: String, instanceId: String) -> [String] {
+    (try? read { db in
+      guard let readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
+        return []
+      }
+      return try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId)
+        .filter { ["pending", "downloading", "failed"].contains($0.downloadStatusRaw) }
+        .map(\.bookId)
     }) ?? []
   }
 

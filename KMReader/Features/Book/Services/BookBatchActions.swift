@@ -72,6 +72,30 @@ enum BookBatchActions {
     return outcome
   }
 
+  static func queueDownloads(
+    ids: [String],
+    instanceId: String
+  ) async -> BatchOperationOutcome {
+    guard let database = try? await DatabaseOperator.database() else {
+      return BatchOperationOutcome(succeeded: [], failed: ids, firstError: nil)
+    }
+    let queuedCount = await database.queueBooksOffline(bookIds: ids, instanceId: instanceId)
+    if queuedCount > 0 {
+      OfflineManager.shared.triggerSync(instanceId: instanceId)
+      ErrorManager.shared.notify(
+        message: String(
+          format: String(localized: "Queued %lld books for offline reading."),
+          Int64(queuedCount)
+        )
+      )
+    } else {
+      ErrorManager.shared.notify(
+        message: String(localized: "No new books were added to the offline queue.")
+      )
+    }
+    return BatchOperationOutcome(succeeded: ids, failed: [], firstError: nil)
+  }
+
   static func deleteFiles(
     ids: [String],
     instanceId: String,

@@ -40,6 +40,7 @@ struct CollectionSeriesFilterView: View {
       && browseOpts.excludeSeriesStatuses.isEmpty
       && !browseOpts.oneshotFilter.isActive
       && !browseOpts.deletedFilter.isActive
+      && browseOpts.downloadFilter == .all
   }
 
   var body: some View {
@@ -78,6 +79,8 @@ struct CollectionSeriesFilterView: View {
             openSheet: $showFilterSheet
           )
         }
+
+        DownloadStatusFilterChip(filter: browseOpts.downloadFilter, openSheet: $showFilterSheet)
 
         if let statusLabel = seriesStatusLabel() {
           FilterChip(

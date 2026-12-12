@@ -17,6 +17,7 @@ nonisolated struct SeriesBrowseOptions: Equatable, RawRepresentable, Sendable {
   var completeFilter: TriStateFilter<BoolTriStateFlag> = TriStateFilter()
   var oneshotFilter: TriStateFilter<BoolTriStateFlag> = TriStateFilter()
   var deletedFilter: TriStateFilter<BoolTriStateFlag> = TriStateFilter()
+  var downloadFilter: BrowseDownloadFilter = .all
   var metadataFilter: MetadataFilterConfig = MetadataFilterConfig()
   var sortField: SeriesSortField = .name
   var sortDirection: SortDirection = .ascending
@@ -38,6 +39,7 @@ nonisolated struct SeriesBrowseOptions: Equatable, RawRepresentable, Sendable {
     options.completeFilter = TriStateFilter()
     options.oneshotFilter = TriStateFilter()
     options.deletedFilter = TriStateFilter()
+    options.downloadFilter = .all
     options.metadataFilter = MetadataFilterConfig()
     return options
   }
@@ -60,6 +62,7 @@ nonisolated struct SeriesBrowseOptions: Equatable, RawRepresentable, Sendable {
       "completeFilter": completeFilter.storageValue,
       "oneshotFilter": oneshotFilter.storageValue,
       "deletedFilter": deletedFilter.storageValue,
+      "downloadFilter": downloadFilter.rawValue,
       "metadataFilter": metadataFilter.rawValue,
       "sortField": sortField.rawValue,
       "sortDirection": sortDirection.rawValue,
@@ -100,6 +103,7 @@ nonisolated struct SeriesBrowseOptions: Equatable, RawRepresentable, Sendable {
     self.completeFilter = TriStateFilter.decode(dict["completeFilter"])
     self.oneshotFilter = TriStateFilter.decode(dict["oneshotFilter"])
     self.deletedFilter = TriStateFilter.decode(dict["deletedFilter"])
+    self.downloadFilter = BrowseDownloadFilter(rawValue: dict["downloadFilter"] ?? "") ?? .all
     self.metadataFilter =
       MetadataFilterConfig(rawValue: dict["metadataFilter"] ?? "") ?? MetadataFilterConfig()
     self.sortField = SeriesSortField(rawValue: dict["sortField"] ?? "") ?? .name

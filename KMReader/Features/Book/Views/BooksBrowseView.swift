@@ -122,6 +122,14 @@ struct BooksBrowseView: View {
           await loadBooks(refresh: true)
         }
       }
+      .onReceive(NotificationCenter.default.publisher(for: .bookProjectionDidChange)) { notification in
+        guard effectiveBrowseOpts.downloadFilter != .all,
+          ContentProjectionNotifier.changeReasons(from: notification).contains(.downloadStatus)
+        else { return }
+        Task {
+          await viewModel.revalidateBrowseBooks()
+        }
+      }
     }
   }
 
