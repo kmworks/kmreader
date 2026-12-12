@@ -13,6 +13,7 @@ nonisolated struct BookBrowseOptions: Equatable, RawRepresentable, Sendable {
   var excludeReadStatuses: Set<ReadStatus> = []
   var oneshotFilter: TriStateFilter<BoolTriStateFlag> = TriStateFilter()
   var deletedFilter: TriStateFilter<BoolTriStateFlag> = TriStateFilter()
+  var downloadFilter: BrowseDownloadFilter = .all
   var metadataFilter: MetadataFilterConfig = MetadataFilterConfig()
   var sortField: BookSortField = .series
   var sortDirection: SortDirection = .ascending
@@ -40,6 +41,7 @@ nonisolated struct BookBrowseOptions: Equatable, RawRepresentable, Sendable {
     options.excludeReadStatuses = []
     options.oneshotFilter = TriStateFilter()
     options.deletedFilter = TriStateFilter()
+    options.downloadFilter = .all
     options.metadataFilter = MetadataFilterConfig()
     return options
   }
@@ -54,6 +56,7 @@ nonisolated struct BookBrowseOptions: Equatable, RawRepresentable, Sendable {
       ),
       "oneshotFilter": oneshotFilter.storageValue,
       "deletedFilter": deletedFilter.storageValue,
+      "downloadFilter": downloadFilter.rawValue,
       "metadataFilter": metadataFilter.rawValue,
       "sortField": sortField.rawValue,
       "sortDirection": sortDirection.rawValue,
@@ -84,6 +87,7 @@ nonisolated struct BookBrowseOptions: Equatable, RawRepresentable, Sendable {
 
     self.oneshotFilter = TriStateFilter.decode(dict["oneshotFilter"])
     self.deletedFilter = TriStateFilter.decode(dict["deletedFilter"])
+    self.downloadFilter = BrowseDownloadFilter(rawValue: dict["downloadFilter"] ?? "") ?? .all
     self.metadataFilter =
       MetadataFilterConfig(rawValue: dict["metadataFilter"] ?? "") ?? MetadataFilterConfig()
 

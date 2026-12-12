@@ -72,6 +72,11 @@ struct ReadListBookBrowseOptionsSheet: View {
           }
         }
 
+        DownloadStatusFilterSection(
+          selection: $tempOpts.downloadFilter,
+          cases: BrowseDownloadFilter.bookCases
+        )
+
         Section(String(localized: "Flags")) {
           Button {
             tempOpts.oneshotFilter.cycle(to: .yes)

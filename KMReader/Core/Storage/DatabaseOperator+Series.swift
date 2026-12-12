@@ -405,6 +405,9 @@ extension DatabaseOperator {
   }
 
   nonisolated static func matchesSeries(_ series: KomgaSeries, browseOpts: SeriesBrowseOptions) -> Bool {
+    if !matchesSeriesDownloadFilter(series, filter: browseOpts.downloadFilter) {
+      return false
+    }
     if let deletedState = browseOpts.deletedFilter.effectiveBool, series.isUnavailable != deletedState {
       return false
     }
@@ -440,6 +443,9 @@ extension DatabaseOperator {
     _ series: KomgaSeries,
     collectionBrowseOpts: CollectionSeriesBrowseOptions
   ) -> Bool {
+    if !matchesSeriesDownloadFilter(series, filter: collectionBrowseOpts.downloadFilter) {
+      return false
+    }
     if let deletedState = collectionBrowseOpts.deletedFilter.effectiveBool, series.isUnavailable != deletedState {
       return false
     }
@@ -688,6 +694,10 @@ extension DatabaseOperator {
 
     if offlineOnly {
       sql += "\nAND \(offlineSeriesSQLPredicate)"
+    }
+
+    if let downloadSQL = seriesDownloadStatusSQL(browseOpts.downloadFilter) {
+      sql += "\nAND \(downloadSQL)"
     }
 
     if let deletedState = browseOpts.deletedFilter.effectiveBool {

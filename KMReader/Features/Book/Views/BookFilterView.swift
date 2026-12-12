@@ -121,6 +121,12 @@ struct BookFilterView: View {
         )
       }
 
+      DownloadStatusFilterChip(
+        filter: browseOpts.downloadFilter,
+        openSheet: $showFilterSheet,
+        isHidden: includeOfflineSorts
+      )
+
       if browseOpts.oneshotFilter.isActive,
         let label = browseOpts.oneshotFilter.displayLabel(using: { _ in FilterStrings.oneshot })
       {

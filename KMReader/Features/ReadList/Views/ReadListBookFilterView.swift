@@ -35,6 +35,7 @@ struct ReadListBookFilterView: View {
 
   var emptyFilter: Bool {
     return browseOpts.includeReadStatuses.isEmpty && browseOpts.excludeReadStatuses.isEmpty
+      && browseOpts.downloadFilter == .all
   }
 
   var body: some View {
@@ -67,6 +68,8 @@ struct ReadListBookFilterView: View {
             openSheet: $showFilterSheet
           )
         }
+
+        DownloadStatusFilterChip(filter: browseOpts.downloadFilter, openSheet: $showFilterSheet)
 
         if browseOpts.oneshotFilter.isActive,
           let label = browseOpts.oneshotFilter.displayLabel(using: { _ in FilterStrings.oneshot })

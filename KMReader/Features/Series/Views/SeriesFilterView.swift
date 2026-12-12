@@ -110,6 +110,12 @@ struct SeriesFilterView: View {
         )
       }
 
+      DownloadStatusFilterChip(
+        filter: browseOpts.downloadFilter,
+        openSheet: $showFilterSheet,
+        isHidden: includeOfflineSorts
+      )
+
       if let statusLabel = seriesStatusLabel() {
         FilterChip(
           label: statusLabel.label,

@@ -72,6 +72,11 @@ struct CollectionSeriesBrowseOptionsSheet: View {
           }
         }
 
+        DownloadStatusFilterSection(
+          selection: $tempOpts.downloadFilter,
+          cases: BrowseDownloadFilter.seriesCases
+        )
+
         Section(String(localized: "Series Status")) {
           Picker(String(localized: "Logic"), selection: $tempOpts.seriesStatusLogic) {
             Text(String(localized: "All")).tag(FilterLogic.all)

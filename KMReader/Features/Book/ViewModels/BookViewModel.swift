@@ -15,6 +15,7 @@ class BookViewModel {
   private(set) var loadError: Error?
 
   private(set) var pagination: PaginationState<IdentifiedString>
+  private var remoteScanPage = 0
 
   init(pageSize: Int = 50) {
     pagination = PaginationState<IdentifiedString>(pageSize: pageSize)
@@ -60,11 +61,35 @@ class BookViewModel {
       applyPage(ids: ids, moreAvailable: ids.count == pagination.pageSize)
     } else {
       do {
+        let remoteOpts = normalizedRemoteBrowseOptions(browseOpts)
+        if browseOpts.downloadFilter != .all {
+          guard let database = try? await DatabaseOperator.database() else { return }
+          let instanceId = AppConfig.current.instanceId
+          let filter = browseOpts.downloadFilter
+          let result = try await DownloadFilteredRemoteScanner.scan(
+            startPage: remoteScanPage,
+            targetCount: pagination.pageSize,
+            fetchPage: { page, size in
+              try await SyncService.syncBooks(
+                seriesId: seriesId,
+                page: page,
+                size: size,
+                browseOpts: remoteOpts
+              )
+            },
+            matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
+            id: \.id
+          )
+          guard loadID == pagination.loadID else { return }
+          remoteScanPage = result.nextPage
+          applyPage(ids: result.ids, moreAvailable: result.moreAvailable)
+          return
+        }
         let page = try await SyncService.syncBooks(
           seriesId: seriesId,
           page: pagination.currentPage,
           size: pagination.pageSize,
-          browseOpts: normalizedRemoteBrowseOptions(browseOpts)
+          browseOpts: remoteOpts
         )
 
         guard loadID == pagination.loadID else { return }
@@ -97,6 +122,27 @@ class BookViewModel {
           return (ids, ids.count == windowSize)
         }
         do {
+          if browseOpts.downloadFilter != .all {
+            guard let database = try? await DatabaseOperator.database() else { return nil }
+            let instanceId = AppConfig.current.instanceId
+            let filter = browseOpts.downloadFilter
+            let remoteOpts = normalizedRemoteBrowseOptions(browseOpts)
+            let result = try await DownloadFilteredRemoteScanner.scan(
+              startPage: 0,
+              targetCount: windowSize,
+              fetchPage: { page, size in
+                try await SyncService.syncBooks(
+                  seriesId: seriesId,
+                  page: page,
+                  size: size,
+                  browseOpts: remoteOpts
+                )
+              },
+              matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
+              id: \.id
+            )
+            return (result.ids, result.moreAvailable)
+          }
           let page = try await SyncService.syncBooks(
             seriesId: seriesId,
             page: 0,
@@ -168,6 +214,7 @@ class BookViewModel {
     if refresh {
       totalCount = nil
       loadError = nil
+      remoteScanPage = 0
       withAnimation {
         pagination.reset()
         isLoading = true
@@ -283,12 +330,38 @@ class BookViewModel {
       applyPage(ids: ids, moreAvailable: ids.count == pagination.pageSize)
     } else {
       do {
+        let remoteOpts = normalizedRemoteBrowseOptions(browseOpts)
+        if browseOpts.downloadFilter != .all {
+          guard let database = try? await DatabaseOperator.database() else { return }
+          let instanceId = AppConfig.current.instanceId
+          let filter = browseOpts.downloadFilter
+          let result = try await DownloadFilteredRemoteScanner.scan(
+            startPage: remoteScanPage,
+            targetCount: pagination.pageSize,
+            fetchPage: { page, size in
+              try await SyncService.syncBrowseBooks(
+                libraryIds: libraryIds,
+                page: page,
+                size: size,
+                searchTerm: searchText.isEmpty ? nil : searchText,
+                browseOpts: remoteOpts
+              )
+            },
+            matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
+            id: \.id
+          )
+          guard loadID == pagination.loadID else { return }
+          remoteScanPage = result.nextPage
+          totalCount = nil
+          applyPage(ids: result.ids, moreAvailable: result.moreAvailable)
+          return
+        }
         let page = try await SyncService.syncBrowseBooks(
           libraryIds: libraryIds,
           page: pagination.currentPage,
           size: pagination.pageSize,
           searchTerm: searchText.isEmpty ? nil : searchText,
-          browseOpts: normalizedRemoteBrowseOptions(browseOpts)
+          browseOpts: remoteOpts
         )
 
         guard loadID == pagination.loadID else { return }
@@ -317,6 +390,57 @@ class BookViewModel {
     var fallback = browseOpts
     fallback.sortField = .dateAdded
     return fallback
+  }
+
+  /// Revalidates the loaded browse window in place when download states change
+  /// under an active download-status filter.
+  func revalidateBrowseBooks() async {
+    guard let query = lastBrowseQuery, query.browseOpts.downloadFilter != .all else { return }
+    await revalidateWindow(
+      fetchWindow: { windowSize in
+        if AppConfig.isOffline || query.useLocalOnly {
+          guard let database = try? await DatabaseOperator.database() else { return nil }
+          let instanceId = AppConfig.current.instanceId
+          let ids = await database.fetchBrowseBookIds(
+            instanceId: instanceId,
+            libraryIds: query.libraryIds,
+            searchText: query.searchText,
+            browseOpts: query.browseOpts,
+            offset: 0,
+            limit: windowSize,
+            offlineOnly: query.offlineOnly
+          )
+          return (ids, ids.count == windowSize)
+        }
+        do {
+          guard let database = try? await DatabaseOperator.database() else { return nil }
+          let instanceId = AppConfig.current.instanceId
+          let remoteOpts = normalizedRemoteBrowseOptions(query.browseOpts)
+          let filter = query.browseOpts.downloadFilter
+          let libraryIds = query.libraryIds
+          let searchTerm = query.searchText.isEmpty ? nil : query.searchText
+          let result = try await DownloadFilteredRemoteScanner.scan(
+            startPage: 0,
+            targetCount: windowSize,
+            fetchPage: { page, size in
+              try await SyncService.syncBrowseBooks(
+                libraryIds: libraryIds,
+                page: page,
+                size: size,
+                searchTerm: searchTerm,
+                browseOpts: remoteOpts
+              )
+            },
+            matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
+            id: \.id
+          )
+          return (result.ids, result.moreAvailable)
+        } catch {
+          return nil
+        }
+      },
+      refreshFallback: { await refreshBrowse() }
+    )
   }
 
   /// Re-runs the current browse query from the first page. No-op before the
@@ -374,6 +498,31 @@ class BookViewModel {
       applyPage(ids: ids, moreAvailable: ids.count == pagination.pageSize)
     } else {
       do {
+        if browseOpts.downloadFilter != .all {
+          guard let database = try? await DatabaseOperator.database() else { return }
+          let instanceId = AppConfig.current.instanceId
+          let filter = browseOpts.downloadFilter
+          let result = try await DownloadFilteredRemoteScanner.scan(
+            startPage: remoteScanPage,
+            targetCount: pagination.pageSize,
+            fetchPage: { page, size in
+              try await SyncService.syncReadListBooks(
+                readListId: readListId,
+                page: page,
+                size: size,
+                browseOpts: browseOpts,
+                libraryIds: libraryIds,
+                ordered: ordered
+              )
+            },
+            matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
+            id: \.id
+          )
+          guard loadID == pagination.loadID else { return }
+          remoteScanPage = result.nextPage
+          applyPage(ids: result.ids, moreAvailable: result.moreAvailable)
+          return
+        }
         let page = try await SyncService.syncReadListBooks(
           readListId: readListId,
           page: pagination.currentPage,
@@ -414,6 +563,28 @@ class BookViewModel {
           return (ids, ids.count == windowSize)
         }
         do {
+          if browseOpts.downloadFilter != .all {
+            guard let database = try? await DatabaseOperator.database() else { return nil }
+            let instanceId = AppConfig.current.instanceId
+            let filter = browseOpts.downloadFilter
+            let result = try await DownloadFilteredRemoteScanner.scan(
+              startPage: 0,
+              targetCount: windowSize,
+              fetchPage: { page, size in
+                try await SyncService.syncReadListBooks(
+                  readListId: readListId,
+                  page: page,
+                  size: size,
+                  browseOpts: browseOpts,
+                  libraryIds: libraryIds,
+                  ordered: ordered
+                )
+              },
+              matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
+              id: \.id
+            )
+            return (result.ids, result.moreAvailable)
+          }
           let page = try await SyncService.syncReadListBooks(
             readListId: readListId,
             page: 0,
@@ -465,6 +636,31 @@ class BookViewModel {
       let remoteOpts = normalizedRemoteBrowseOptions(browseOpts)
       let search = BookSearch(
         condition: BookSearch.buildCondition(filters: remoteOpts.toSearchFilters()))
+      if browseOpts.downloadFilter != .all {
+        guard let database = try? await DatabaseOperator.database() else { return }
+        let instanceId = AppConfig.current.instanceId
+        let filter = browseOpts.downloadFilter
+        let sort = remoteOpts.sortQueryValues
+        let result = try await DownloadFilteredRemoteScanner.scan(
+          startPage: remoteScanPage,
+          targetCount: pagination.pageSize,
+          fetchPage: { page, size in
+            try await SyncService.syncSmartListBooks(
+              smartListId: smartListId,
+              page: page,
+              size: size,
+              search: search,
+              sort: sort
+            )
+          },
+          matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
+          id: \.id
+        )
+        guard loadID == pagination.loadID else { return }
+        remoteScanPage = result.nextPage
+        applyPage(ids: result.ids, moreAvailable: result.moreAvailable)
+        return
+      }
       let page = try await SyncService.syncSmartListBooks(
         smartListId: smartListId,
         page: pagination.currentPage,
@@ -495,6 +691,28 @@ class BookViewModel {
           let remoteOpts = normalizedRemoteBrowseOptions(browseOpts)
           let search = BookSearch(
             condition: BookSearch.buildCondition(filters: remoteOpts.toSearchFilters()))
+          if browseOpts.downloadFilter != .all {
+            guard let database = try? await DatabaseOperator.database() else { return nil }
+            let instanceId = AppConfig.current.instanceId
+            let filter = browseOpts.downloadFilter
+            let sort = remoteOpts.sortQueryValues
+            let result = try await DownloadFilteredRemoteScanner.scan(
+              startPage: 0,
+              targetCount: windowSize,
+              fetchPage: { page, size in
+                try await SyncService.syncSmartListBooks(
+                  smartListId: smartListId,
+                  page: page,
+                  size: size,
+                  search: search,
+                  sort: sort
+                )
+              },
+              matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
+              id: \.id
+            )
+            return (result.ids, result.moreAvailable)
+          }
           let page = try await SyncService.syncSmartListBooks(
             smartListId: smartListId,
             page: 0,

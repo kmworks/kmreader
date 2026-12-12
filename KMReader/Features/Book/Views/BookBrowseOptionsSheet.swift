@@ -93,6 +93,12 @@ struct BookBrowseOptionsSheet: View {
           }
         }
 
+        DownloadStatusFilterSection(
+          selection: $tempOpts.downloadFilter,
+          cases: BrowseDownloadFilter.bookCases,
+          isHidden: includeOfflineSorts
+        )
+
         Section(String(localized: "Flags")) {
           Button {
             tempOpts.oneshotFilter.cycle(to: .yes)
