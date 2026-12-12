@@ -176,7 +176,9 @@ extension DatabaseOperator {
         }
         let books = try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId)
         let filtered = books.filter { Self.matchesBook($0, readListBrowseOpts: browseOpts) }
-        return Self.paginate(filtered, offset: page * size, limit: size).map(\.bookId)
+        let orderedBooks =
+          readList.ordered ? filtered : Self.sortBooks(filtered, sort: browseOpts.sortString)
+        return Self.paginate(orderedBooks, offset: page * size, limit: size).map(\.bookId)
       }) ?? []
   }
 
@@ -852,9 +854,11 @@ extension DatabaseOperator {
     guard let readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
       return []
     }
-    let books = try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId)
+    let filtered = try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId)
       .filter { Self.matchesBook($0, readListBrowseOpts: browseOpts) }
-    return Self.paginate(books, offset: page * size, limit: size).map { $0.toBook() }
+    let orderedBooks =
+      readList.ordered ? filtered : Self.sortBooks(filtered, sort: browseOpts.sortString)
+    return Self.paginate(orderedBooks, offset: page * size, limit: size).map { $0.toBook() }
   }
 
   func updateBookRecord(bookId: String, update: (inout KomgaBook) -> Void) {
@@ -1249,52 +1253,49 @@ extension DatabaseOperator {
 
   nonisolated static func sortBooks(_ books: [KomgaBook], sort: String) -> [KomgaBook] {
     let isAsc = !sort.contains("desc")
-    if sort.contains("created") {
-      return books.sorted { isAsc ? $0.created < $1.created : $0.created > $1.created }
+    func compare<T: Comparable>(_ lhs: T, _ rhs: T, idLhs: String, idRhs: String) -> Bool {
+      if lhs != rhs {
+        return isAsc ? lhs < rhs : lhs > rhs
+      }
+      return idLhs < idRhs
     }
-    if sort.contains("metadata.releaseDate") {
-      return books.sorted {
-        isAsc
-          ? ($0.metaReleaseDate ?? "") < ($1.metaReleaseDate ?? "")
-          : ($0.metaReleaseDate ?? "") > ($1.metaReleaseDate ?? "")
+    let key = sort.split(separator: ",").first.map(String.init) ?? "metadata.title"
+    return books.sorted { lhs, rhs in
+      switch key {
+      case "createdDate":
+        return compare(lhs.created, rhs.created, idLhs: lhs.id, idRhs: rhs.id)
+      case "lastModifiedDate":
+        return compare(lhs.lastModified, rhs.lastModified, idLhs: lhs.id, idRhs: rhs.id)
+      case "metadata.releaseDate":
+        return compare(
+          lhs.metaReleaseDate ?? "", rhs.metaReleaseDate ?? "",
+          idLhs: lhs.id, idRhs: rhs.id)
+      case "readProgress.readDate":
+        return compare(
+          lhs.progressReadDate ?? .distantPast, rhs.progressReadDate ?? .distantPast,
+          idLhs: lhs.id, idRhs: rhs.id)
+      case "downloadAt":
+        return compare(
+          lhs.downloadAt ?? .distantPast, rhs.downloadAt ?? .distantPast,
+          idLhs: lhs.id, idRhs: rhs.id)
+      case "fileSize":
+        return compare(lhs.sizeBytes, rhs.sizeBytes, idLhs: lhs.id, idRhs: rhs.id)
+      case "media.pagesCount":
+        return compare(lhs.mediaPagesCount, rhs.mediaPagesCount, idLhs: lhs.id, idRhs: rhs.id)
+      case "metadata.title":
+        return compare(lhs.metaTitle, rhs.metaTitle, idLhs: lhs.id, idRhs: rhs.id)
+      case "series":
+        let lhsSeries = lhs.seriesTitle.isEmpty ? lhs.seriesId : lhs.seriesTitle
+        let rhsSeries = rhs.seriesTitle.isEmpty ? rhs.seriesId : rhs.seriesTitle
+        return compare(lhsSeries, rhsSeries, idLhs: lhs.id, idRhs: rhs.id)
+          || (lhsSeries == rhsSeries
+            && compare(lhs.metaNumberSort, rhs.metaNumberSort, idLhs: lhs.id, idRhs: rhs.id))
+      case "metadata.numberSort":
+        return compare(lhs.metaNumberSort, rhs.metaNumberSort, idLhs: lhs.id, idRhs: rhs.id)
+      default:
+        return compare(lhs.name, rhs.name, idLhs: lhs.id, idRhs: rhs.id)
       }
     }
-    if sort.contains("readProgress.readDate") {
-      return books.sorted {
-        isAsc
-          ? ($0.progressReadDate ?? .distantPast) < ($1.progressReadDate ?? .distantPast)
-          : ($0.progressReadDate ?? .distantPast) > ($1.progressReadDate ?? .distantPast)
-      }
-    }
-    if sort.contains("downloadAt") {
-      return books.sorted {
-        isAsc
-          ? ($0.downloadAt ?? .distantPast) < ($1.downloadAt ?? .distantPast)
-          : ($0.downloadAt ?? .distantPast) > ($1.downloadAt ?? .distantPast)
-      }
-    }
-    if sort.contains("series") && sort.contains("metadata.numberSort") {
-      return books.sorted {
-        let lhsSeries = $0.seriesTitle.isEmpty ? $0.seriesId : $0.seriesTitle
-        let rhsSeries = $1.seriesTitle.isEmpty ? $1.seriesId : $1.seriesTitle
-        if lhsSeries != rhsSeries {
-          return isAsc ? lhsSeries < rhsSeries : lhsSeries > rhsSeries
-        }
-        if $0.metaNumberSort != $1.metaNumberSort {
-          return isAsc ? $0.metaNumberSort < $1.metaNumberSort : $0.metaNumberSort > $1.metaNumberSort
-        }
-        return $0.id < $1.id
-      }
-    }
-    if sort.contains("metadata.numberSort") {
-      return books.sorted {
-        if $0.metaNumberSort != $1.metaNumberSort {
-          return isAsc ? $0.metaNumberSort < $1.metaNumberSort : $0.metaNumberSort > $1.metaNumberSort
-        }
-        return $0.id < $1.id
-      }
-    }
-    return books.sorted { isAsc ? $0.name < $1.name : $0.name > $1.name }
   }
 
   private func encodeEpubProgressionRecord(progression: R2Progression?) async -> Data? {

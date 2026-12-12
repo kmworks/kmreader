@@ -11,19 +11,26 @@ struct ReadListBookFilterView: View {
   @Binding var showSavedFilters: Bool
   let readListId: String?
   let layoutMode: Binding<BrowseLayoutMode>?
+  let ordered: Bool
 
   init(
     browseOpts: Binding<ReadListBookBrowseOptions>,
     showFilterSheet: Binding<Bool>,
     showSavedFilters: Binding<Bool>,
     readListId: String? = nil,
-    layoutMode: Binding<BrowseLayoutMode>? = nil
+    layoutMode: Binding<BrowseLayoutMode>? = nil,
+    ordered: Bool = true
   ) {
     self._browseOpts = browseOpts
     self._showFilterSheet = showFilterSheet
     self._showSavedFilters = showSavedFilters
     self.readListId = readListId
     self.layoutMode = layoutMode
+    self.ordered = ordered
+  }
+
+  private var sortLabel: String {
+    "\(browseOpts.sortField.displayName) \(browseOpts.sortDirection == .ascending ? "↑" : "↓")"
   }
 
   var emptyFilter: Bool {
@@ -43,6 +50,14 @@ struct ReadListBookFilterView: View {
           variant: .preset,
           openSheet: $showSavedFilters
         )
+
+        if !ordered {
+          FilterChip(
+            label: sortLabel,
+            systemImage: AppIcon.sort,
+            openSheet: $showFilterSheet
+          )
+        }
 
         if let label = readStatusLabel() {
           FilterChip(
@@ -107,7 +122,8 @@ struct ReadListBookFilterView: View {
     }
     .scrollClipDisabled()
     .sheet(isPresented: $showFilterSheet) {
-      ReadListBookBrowseOptionsSheet(browseOpts: $browseOpts, readListId: readListId)
+      ReadListBookBrowseOptionsSheet(
+        browseOpts: $browseOpts, readListId: readListId, ordered: ordered)
     }
   }
 }

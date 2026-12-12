@@ -62,7 +62,7 @@ struct CollectionDetailView: View {
   }
 
   private var canReorder: Bool {
-    (item?.seriesIds.count ?? 0) > 1
+    (collection?.ordered ?? false) && (item?.seriesIds.count ?? 0) > 1
   }
 
   var body: some View {

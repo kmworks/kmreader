@@ -345,6 +345,7 @@ class BookViewModel {
     readListId: String,
     browseOpts: ReadListBookBrowseOptions,
     libraryIds: [String]? = nil,
+    ordered: Bool = true,
     refresh: Bool = false
   ) async {
     guard let loadID = beginLoad(refresh: refresh) else { return }
@@ -378,7 +379,8 @@ class BookViewModel {
           page: pagination.currentPage,
           size: pagination.pageSize,
           browseOpts: browseOpts,
-          libraryIds: libraryIds
+          libraryIds: libraryIds,
+          ordered: ordered
         )
 
         guard loadID == pagination.loadID else { return }
@@ -396,7 +398,8 @@ class BookViewModel {
   func revalidateReadListBooks(
     readListId: String,
     browseOpts: ReadListBookBrowseOptions,
-    libraryIds: [String]? = nil
+    libraryIds: [String]? = nil,
+    ordered: Bool = true
   ) async {
     await revalidateWindow(
       fetchWindow: { windowSize in
@@ -416,7 +419,8 @@ class BookViewModel {
             page: 0,
             size: windowSize,
             browseOpts: browseOpts,
-            libraryIds: libraryIds
+            libraryIds: libraryIds,
+            ordered: ordered
           )
           return (page.content.map { $0.id }, !page.last)
         } catch {
@@ -428,6 +432,7 @@ class BookViewModel {
           readListId: readListId,
           browseOpts: browseOpts,
           libraryIds: libraryIds,
+          ordered: ordered,
           refresh: true
         )
       }

@@ -18,12 +18,21 @@ nonisolated struct CollectionSeriesBrowseOptions: Equatable, RawRepresentable, S
   var oneshotFilter: TriStateFilter<BoolTriStateFlag> = TriStateFilter()
   var deletedFilter: TriStateFilter<BoolTriStateFlag> = TriStateFilter()
   var metadataFilter: MetadataFilterConfig = MetadataFilterConfig()
+  var sortField: SeriesSortField = .name
+  var sortDirection: SortDirection = .ascending
 
-  /// Whether a pure reading-progress change can alter list membership.
-  /// Collection series keep their manual ordering, so only read-status
-  /// filters make the ID list sensitive to progress changes.
-  var isSensitiveToReadingProgress: Bool {
-    !includeReadStatuses.isEmpty || !excludeReadStatuses.isEmpty
+  var sortString: String {
+    if sortField == .random {
+      return "random"
+    }
+    return "\(sortField.rawValue),\(sortDirection.rawValue)"
+  }
+
+  /// Ordered collections keep their manual ordering; unordered ones also
+  /// reorder when sorting by last read date.
+  func isSensitiveToReadingProgress(ordered: Bool) -> Bool {
+    (!ordered && sortField == .dateRead)
+      || !includeReadStatuses.isEmpty || !excludeReadStatuses.isEmpty
   }
 
   var rawValue: String {
@@ -45,6 +54,8 @@ nonisolated struct CollectionSeriesBrowseOptions: Equatable, RawRepresentable, S
       "oneshotFilter": oneshotFilter.storageValue,
       "deletedFilter": deletedFilter.storageValue,
       "metadataFilter": metadataFilter.rawValue,
+      "sortField": sortField.rawValue,
+      "sortDirection": sortDirection.rawValue,
     ]
     if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),
       let json = String(data: data, encoding: .utf8)
@@ -84,7 +95,39 @@ nonisolated struct CollectionSeriesBrowseOptions: Equatable, RawRepresentable, S
     self.deletedFilter = TriStateFilter.decode(dict["deletedFilter"])
     self.metadataFilter =
       MetadataFilterConfig(rawValue: dict["metadataFilter"] ?? "") ?? MetadataFilterConfig()
+    self.sortField = SeriesSortField(rawValue: dict["sortField"] ?? "") ?? .name
+    self.sortDirection = SortDirection(rawValue: dict["sortDirection"] ?? "") ?? .ascending
   }
 
   init() {}
+}
+
+extension CollectionSeriesBrowseOptions {
+  /// Search filters for the unordered collection query on `/api/v1/series/list`.
+  nonisolated func toSearchFilters() -> SeriesSearchFilters {
+    SeriesSearchFilters(
+      includeReadStatuses: Array(includeReadStatuses),
+      excludeReadStatuses: Array(excludeReadStatuses),
+      includeSeriesStatuses: includeSeriesStatuses.map { $0.apiValue }.filter { !$0.isEmpty },
+      excludeSeriesStatuses: excludeSeriesStatuses.map { $0.apiValue }.filter { !$0.isEmpty },
+      seriesStatusLogic: seriesStatusLogic,
+      oneshot: oneshotFilter.effectiveBool,
+      deleted: deletedFilter.effectiveBool,
+      complete: completeFilter.effectiveBool,
+      publishers: metadataFilter.publishers,
+      publishersLogic: metadataFilter.publishersLogic,
+      authors: metadataFilter.authors,
+      authorsLogic: metadataFilter.authorsLogic,
+      genres: metadataFilter.genres,
+      genresLogic: metadataFilter.genresLogic,
+      tags: metadataFilter.tags,
+      tagsLogic: metadataFilter.tagsLogic,
+      languages: metadataFilter.languages,
+      languagesLogic: metadataFilter.languagesLogic,
+      ageRatings: metadataFilter.ageRatings?.compactMap { Int($0) },
+      ageRatingsLogic: metadataFilter.ageRatingsLogic,
+      releaseYears: metadataFilter.releaseYears?.compactMap { Int($0) },
+      releaseYearsLogic: metadataFilter.releaseYearsLogic
+    )
+  }
 }

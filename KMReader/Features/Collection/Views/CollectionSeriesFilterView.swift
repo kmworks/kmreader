@@ -11,19 +11,26 @@ struct CollectionSeriesFilterView: View {
   @Binding var showSavedFilters: Bool
   let collectionId: String?
   let layoutMode: Binding<BrowseLayoutMode>?
+  let ordered: Bool
 
   init(
     browseOpts: Binding<CollectionSeriesBrowseOptions>,
     showFilterSheet: Binding<Bool>,
     showSavedFilters: Binding<Bool>,
     collectionId: String? = nil,
-    layoutMode: Binding<BrowseLayoutMode>? = nil
+    layoutMode: Binding<BrowseLayoutMode>? = nil,
+    ordered: Bool = true
   ) {
     self._browseOpts = browseOpts
     self._showFilterSheet = showFilterSheet
     self._showSavedFilters = showSavedFilters
     self.collectionId = collectionId
     self.layoutMode = layoutMode
+    self.ordered = ordered
+  }
+
+  private var sortLabel: String {
+    "\(browseOpts.sortField.displayName) \(browseOpts.sortDirection == .ascending ? "↑" : "↓")"
   }
 
   var emptyFilter: Bool {
@@ -49,11 +56,19 @@ struct CollectionSeriesFilterView: View {
           openSheet: $showSavedFilters
         )
 
-        FilterChip(
-          label: String(localized: "Filter"),
-          systemImage: AppIcon.filterCircle,
-          openSheet: $showFilterSheet
-        )
+        if ordered {
+          FilterChip(
+            label: String(localized: "Filter"),
+            systemImage: AppIcon.filterCircle,
+            openSheet: $showFilterSheet
+          )
+        } else {
+          FilterChip(
+            label: sortLabel,
+            systemImage: AppIcon.sort,
+            openSheet: $showFilterSheet
+          )
+        }
 
         if let readLabel = readStatusLabel() {
           FilterChip(
@@ -171,7 +186,8 @@ struct CollectionSeriesFilterView: View {
     }
     .scrollClipDisabled()
     .sheet(isPresented: $showFilterSheet) {
-      CollectionSeriesBrowseOptionsSheet(browseOpts: $browseOpts, collectionId: collectionId)
+      CollectionSeriesBrowseOptionsSheet(
+        browseOpts: $browseOpts, collectionId: collectionId, ordered: ordered)
     }
   }
 

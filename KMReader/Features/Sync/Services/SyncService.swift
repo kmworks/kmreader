@@ -466,7 +466,8 @@ nonisolated enum SyncService {
     page: Int,
     size: Int,
     browseOpts: CollectionSeriesBrowseOptions,
-    libraryIds: [String]?
+    libraryIds: [String]?,
+    ordered: Bool = true
   ) async throws -> Page<Series> {
     let database = try await DatabaseOperator.database()
     let result = try await CollectionService.getCollectionSeries(
@@ -474,7 +475,8 @@ nonisolated enum SyncService {
       page: page,
       size: size,
       browseOpts: browseOpts,
-      libraryIds: libraryIds
+      libraryIds: libraryIds,
+      ordered: ordered
     )
     let instanceId = AppConfig.current.instanceId
     await database.upsertSeriesList(result.content, instanceId: instanceId)
@@ -531,7 +533,8 @@ nonisolated enum SyncService {
     page: Int,
     size: Int,
     browseOpts: ReadListBookBrowseOptions,
-    libraryIds: [String]?
+    libraryIds: [String]?,
+    ordered: Bool = true
   ) async throws -> Page<Book> {
     let database = try await DatabaseOperator.database()
     let result = try await ReadListService.getReadListBooks(
@@ -539,7 +542,8 @@ nonisolated enum SyncService {
       page: page,
       size: size,
       browseOpts: browseOpts,
-      libraryIds: libraryIds
+      libraryIds: libraryIds,
+      ordered: ordered
     )
     let instanceId = AppConfig.current.instanceId
     await database.upsertBooks(result.content, instanceId: instanceId)

@@ -11,6 +11,7 @@ struct ReadListBooksQueryView: View {
   @Bindable var bookViewModel: BookViewModel
   let browseOpts: ReadListBookBrowseOptions
   let browseLayout: BrowseLayoutMode
+  let ordered: Bool
   let isSelectionMode: Bool
   @Binding var selectedBookIds: Set<String>
 
@@ -28,6 +29,7 @@ struct ReadListBooksQueryView: View {
     bookViewModel: BookViewModel,
     browseOpts: ReadListBookBrowseOptions,
     browseLayout: BrowseLayoutMode,
+    ordered: Bool,
     isSelectionMode: Bool,
     selectedBookIds: Binding<Set<String>>
   ) {
@@ -36,6 +38,7 @@ struct ReadListBooksQueryView: View {
     self.bookViewModel = bookViewModel
     self.browseOpts = browseOpts
     self.browseLayout = browseLayout
+    self.ordered = ordered
     self.isSelectionMode = isSelectionMode
     self._selectedBookIds = selectedBookIds
   }
@@ -124,6 +127,7 @@ struct ReadListBooksQueryView: View {
     await bookViewModel.loadReadListBooks(
       readListId: readListId,
       browseOpts: browseOpts,
+      ordered: ordered,
       refresh: refresh
     )
   }

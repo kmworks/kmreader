@@ -22,6 +22,11 @@ struct BooksListViewForReadList: View {
   @State private var bookViewModel = BookViewModel()
   @State private var readListItem: ReadListDisplayItem?
   @State private var loadedReadListId: String?
+  @State private var loadedOrdered: Bool?
+
+  private var isOrdered: Bool {
+    readListItem?.ordered ?? true
+  }
 
   private var readListContext: ReaderReadListContext? {
     guard let readListItem else { return nil }
@@ -56,7 +61,8 @@ struct BooksListViewForReadList: View {
           showFilterSheet: $showFilterSheet,
           showSavedFilters: $showSavedFilters,
           readListId: readListId,
-          layoutMode: $layoutMode
+          layoutMode: $layoutMode,
+          ordered: isOrdered
         )
 
         if supportsSelectionMode && !selection.isActive {
@@ -93,6 +99,7 @@ struct BooksListViewForReadList: View {
           bookViewModel: bookViewModel,
           browseOpts: browseOpts,
           browseLayout: layoutMode,
+          ordered: isOrdered,
           isSelectionMode: supportsSelectionMode && selection.isActive,
           selectedBookIds: $selection.selectedIds
         )
@@ -119,7 +126,7 @@ struct BooksListViewForReadList: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: .readListProjectionDidChange)) {
       notification in
-      guard notification.userInfo?["readListId"] as? String == readListId else { return }
+      guard shouldRefreshForReadListProjection(notification) else { return }
       Task { await revalidateBooks() }
     }
     .onChange(of: selection.reloadID) { _, _ in
@@ -129,10 +136,12 @@ struct BooksListViewForReadList: View {
 
   private func refreshBooks() async {
     await loadReadList()
-    guard readListItem != nil else { return }
+    guard let readListItem else { return }
+    loadedOrdered = readListItem.ordered
     await bookViewModel.loadReadListBooks(
       readListId: readListId,
       browseOpts: browseOpts,
+      ordered: readListItem.ordered,
       refresh: true
     )
   }
@@ -155,7 +164,9 @@ struct BooksListViewForReadList: View {
   /// change can alter membership for the current browse options.
   private func revalidateBooksIfNeeded(for notification: Notification) async {
     let reasons = ContentProjectionNotifier.changeReasons(from: notification)
-    if reasons.isSubset(of: [.readingProgress]) && !browseOpts.isSensitiveToReadingProgress {
+    if reasons.isSubset(of: [.readingProgress])
+      && !browseOpts.isSensitiveToReadingProgress(ordered: isOrdered)
+    {
       await loadReadList()
       return
     }
@@ -163,14 +174,33 @@ struct BooksListViewForReadList: View {
   }
 
   /// Projection-change-driven refresh: revalidates the loaded window in place
-  /// so the scroll position and loaded pages are preserved.
+  /// so the scroll position and loaded pages are preserved. Switching between
+  /// ordered and unordered reloads from the first page.
   private func revalidateBooks() async {
     await loadReadList()
-    guard readListItem != nil else { return }
+    guard let readListItem else { return }
+    if loadedOrdered != readListItem.ordered {
+      await refreshBooks()
+      return
+    }
     await bookViewModel.revalidateReadListBooks(
       readListId: readListId,
-      browseOpts: browseOpts
+      browseOpts: browseOpts,
+      ordered: readListItem.ordered
     )
+  }
+
+  private func shouldRefreshForReadListProjection(_ notification: Notification) -> Bool {
+    if notification.userInfo?["readListId"] as? String == readListId {
+      return true
+    }
+    if let ids = notification.userInfo?["readListIds"] as? [String], ids.contains(readListId) {
+      return true
+    }
+    if let ids = notification.userInfo?["readListIds"] as? Set<String>, ids.contains(readListId) {
+      return true
+    }
+    return false
   }
 
   private func shouldRefreshForBookProjection(_ notification: Notification) -> Bool {

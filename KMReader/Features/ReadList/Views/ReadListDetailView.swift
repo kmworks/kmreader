@@ -75,7 +75,7 @@ struct ReadListDetailView: View {
   }
 
   private var canReorder: Bool {
-    (item?.bookIds.count ?? 0) > 1
+    (readList?.ordered ?? false) && (item?.bookIds.count ?? 0) > 1
   }
 
   private var navigationTitle: String {
