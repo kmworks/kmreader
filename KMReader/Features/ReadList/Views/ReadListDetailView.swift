@@ -20,6 +20,7 @@ struct ReadListDetailView: View {
   @State private var bookSelection = BatchSelectionModel()
   @State private var showDeleteConfirmation = false
   @State private var showEditSheet = false
+  @State private var showReorderSheet = false
   @State private var showFilterSheet = false
   @State private var showSavedFilters = false
   /// Measured detail-column width driving the single/two-column layout switch.
@@ -71,6 +72,10 @@ struct ReadListDetailView: View {
 
   private var readList: ReadList? {
     item?.readList
+  }
+
+  private var canReorder: Bool {
+    (item?.bookIds.count ?? 0) > 1
   }
 
   private var navigationTitle: String {
@@ -163,7 +168,13 @@ struct ReadListDetailView: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This will permanently delete \(readList?.name ?? "this read list") from Komga.")
+      if current.isLocal {
+        Text(
+          "This will delete \(readList?.name ?? "this read list") from KMReader. Books are not deleted."
+        )
+      } else {
+        Text("This will permanently delete \(readList?.name ?? "this read list") from Komga.")
+      }
     }
     #if os(iOS) || os(macOS)
       .toolbar {
@@ -182,6 +193,14 @@ struct ReadListDetailView: View {
           }
       }
     }
+    #if os(iOS) || os(macOS)
+      .sheet(isPresented: $showReorderSheet) {
+        ReadListReorderSheet(
+          readListId: readListId,
+          initialBookIds: item?.bookIds ?? []
+        )
+      }
+    #endif
     .sheet(isPresented: $showSavedFilters) {
       SavedFiltersView(filterType: .readListBooks)
     }
@@ -208,6 +227,7 @@ extension ReadListDetailView {
   private func loadReadListDetails() async {
     hasError = false
     await loadLocalReadList()
+    guard !AppConfig.isOffline else { return }
     do {
       _ = try await SyncService.syncReadList(id: readListId)
     } catch {
@@ -304,8 +324,18 @@ extension ReadListDetailView {
 
       ReadListStopReadingButton(readListId: readListId, instanceId: current.instanceId)
 
-      if current.isAdmin {
+      if current.capabilities.canEditLists {
         Divider()
+
+        #if os(iOS) || os(macOS)
+          if canReorder {
+            Button {
+              showReorderSheet = true
+            } label: {
+              Label("Reorder Books", systemImage: "arrow.up.arrow.down")
+            }
+          }
+        #endif
 
         Button {
           showEditSheet = true

@@ -75,7 +75,7 @@ struct SeriesContextMenu: View {
         Divider()
       }
 
-      if !isOffline && !current.isLocal {
+      if current.capabilities.canModifyCatalog {
         Button {
           deferMenuActionPresentation { onShowCollectionPicker?() }
         } label: {
@@ -83,7 +83,7 @@ struct SeriesContextMenu: View {
         }
       }
 
-      if !isOffline || current.isLocal {
+      if current.capabilities.canModifyCatalog {
         if canMarkAsRead {
           Button {
             markSeriesAsRead()

@@ -14,8 +14,10 @@ struct ReadListsBrowseView: View {
   @AppStorage("readListSortOptions") private var sortOpts: SimpleSortOptions =
     SimpleSortOptions()
   @AppStorage("readListBrowseLayout") private var browseLayout: BrowseLayoutMode = .grid
+  @AppStorage("currentAccount") private var current: Current = .init()
   @State private var viewModel = ReadListsViewModel()
   @State private var hasInitialized = false
+  @State private var projectionReloadTask: Task<Void, Never>?
 
   private var columns: [GridItem] {
     LayoutConfig.adaptiveColumns(cardWidth: browseLayout.cardWidth)
@@ -108,6 +110,15 @@ struct ReadListsBrowseView: View {
     }
     .onChange(of: searchText) { _, _ in
       Task {
+        await loadReadLists(refresh: true)
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .readListProjectionDidChange)) { _ in
+      guard current.isLocal else { return }
+      projectionReloadTask?.cancel()
+      projectionReloadTask = Task {
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        guard !Task.isCancelled else { return }
         await loadReadLists(refresh: true)
       }
     }

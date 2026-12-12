@@ -14,15 +14,22 @@ enum BookBatchActions {
     seriesId: String? = nil,
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
+    let isLocal = AppConfig.current.isLocal
     let outcome = await controller.run(ids: ids) { bookId in
-      if read {
+      if isLocal {
+        if read {
+          try await LocalBookOrganizer.markAsRead(bookId: bookId, showsNotification: false)
+        } else {
+          try await LocalBookOrganizer.markAsUnread(bookId: bookId, showsNotification: false)
+        }
+      } else if read {
         try await BookService.markAsRead(bookId: bookId)
       } else {
         try await BookService.markAsUnread(bookId: bookId)
       }
     }
 
-    if !outcome.succeeded.isEmpty {
+    if !isLocal, !outcome.succeeded.isEmpty {
       if let seriesId {
         _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
         try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)

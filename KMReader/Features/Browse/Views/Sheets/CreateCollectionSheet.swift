@@ -11,6 +11,7 @@ struct CreateCollectionSheet: View {
   let onCreate: (String) -> Void
 
   @State private var name: String = ""
+  @State private var ordered: Bool = false
   @State private var isCreating = false
 
   var body: some View {
@@ -18,6 +19,7 @@ struct CreateCollectionSheet: View {
       Form {
         Section {
           TextField("Collection Name", text: $name)
+          Toggle("Ordered", isOn: $ordered)
         }
       }
     } controls: {
@@ -43,10 +45,13 @@ struct CreateCollectionSheet: View {
       do {
         let collection = try await CollectionService.createCollection(
           name: name,
+          ordered: ordered,
           seriesIds: seriesIds
         )
-        // Sync the collection to update its local series IDs
-        _ = try? await SyncService.syncCollection(id: collection.id)
+        if !AppConfig.current.isLocal {
+          // Sync the collection to update its local series IDs
+          _ = try? await SyncService.syncCollection(id: collection.id)
+        }
         ErrorManager.shared.notify(message: String(localized: "notification.collection.created"))
         withAnimation {
           isCreating = false

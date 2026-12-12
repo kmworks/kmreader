@@ -18,6 +18,7 @@ struct SeriesBrowseView: View {
   @AppStorage("seriesBrowseLayout") private var browseLayout: BrowseLayoutMode = .grid
   @AppStorage("searchIgnoreFilters") private var searchIgnoreFilters: Bool = false
   @AppStorage("isOffline") private var isOffline: Bool = false
+  @AppStorage("currentAccount") private var current: Current = .init()
 
   @State private var browseOpts: SeriesBrowseOptions = SeriesBrowseOptions()
   @State private var viewModel = SeriesViewModel()
@@ -49,7 +50,7 @@ struct SeriesBrowseView: View {
           layoutMode: $browseLayout
         )
 
-        if supportsSelectionMode && !selection.isActive && !isOffline {
+        if supportsSelectionMode && !selection.isActive && current.capabilities.canModifyCatalog {
           Button {
             selection.enter()
           } label: {

@@ -10,7 +10,7 @@ struct ReaderContentService {
   private let logger = AppLogger(.reader)
 
   private var isLocalOnlyContent: Bool {
-    AppConfig.isOffline || AppConfig.current.isLocal
+    !AppConfig.capabilities.canSync
   }
 
   func resolveBook(

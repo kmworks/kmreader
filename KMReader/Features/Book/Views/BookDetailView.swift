@@ -11,6 +11,7 @@ struct BookDetailView: View {
 
   @Environment(\.dismiss) private var dismiss
   @AppStorage("currentAccount") private var current: Current = .init()
+  @AppStorage("isOffline") private var isOffline: Bool = false
 
   @State private var item: BookDisplayItem?
   @State private var loadedBookId: String?
@@ -263,16 +264,18 @@ struct BookDetailView: View {
     hasError = false
     await loadLocalBook()
 
-    do {
-      _ = try await SyncService.syncBook(bookId: bookId)
-      await SyncService.syncBookReadLists(bookId: bookId)
-    } catch {
-      if case APIError.notFound = error {
-        dismiss()
-      } else {
-        if item == nil {
-          hasError = true
-          ErrorManager.shared.alert(error: error)
+    if !isOffline {
+      do {
+        _ = try await SyncService.syncBook(bookId: bookId)
+        await SyncService.syncBookReadLists(bookId: bookId)
+      } catch {
+        if case APIError.notFound = error {
+          dismiss()
+        } else {
+          if item == nil {
+            hasError = true
+            ErrorManager.shared.alert(error: error)
+          }
         }
       }
     }
@@ -366,7 +369,7 @@ struct BookDetailView: View {
         }
       }
 
-      if !current.isLocal {
+      if current.capabilities.canModifyCatalog {
         Divider()
 
         Button {

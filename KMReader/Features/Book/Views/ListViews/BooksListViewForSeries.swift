@@ -41,7 +41,7 @@ struct BooksListViewForSeries: View {
           layoutMode: $layoutMode
         )
 
-        if supportsSelectionMode && !selection.isActive && !isOffline {
+        if supportsSelectionMode && !selection.isActive && current.capabilities.canModifyCatalog {
           Button {
             selection.enter()
           } label: {

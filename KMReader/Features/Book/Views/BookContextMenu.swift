@@ -24,13 +24,11 @@ struct BookContextMenu: View {
     Group {
       detailsSection
 
-      if !isOffline || current.isLocal {
-        if !current.isLocal {
-          Button {
-            deferMenuActionPresentation { onShowReadListPicker?() }
-          } label: {
-            Label("Add to Read List", systemImage: ContentIcon.readList)
-          }
+      if current.capabilities.canModifyCatalog {
+        Button {
+          deferMenuActionPresentation { onShowReadListPicker?() }
+        } label: {
+          Label("Add to Read List", systemImage: ContentIcon.readList)
         }
         if !book.isCompleted {
           Button {
@@ -130,7 +128,7 @@ struct BookContextMenu: View {
         }
       }
 
-      if !isOffline || current.isLocal {
+      if current.capabilities.canModifyCatalog {
         Divider()
         Button {
           refreshCover()

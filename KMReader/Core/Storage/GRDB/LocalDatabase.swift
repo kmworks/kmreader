@@ -278,6 +278,13 @@ nonisolated enum LocalDatabase {
       }
     }
 
+    migrator.registerMigration("00021_add_local_source_comicinfo_lists") { db in
+      try db.alter(table: "local_sources") { table in
+        table.add(column: "import_comicinfo_collections", .boolean).notNull().defaults(to: true)
+        table.add(column: "import_comicinfo_readlists", .boolean).notNull().defaults(to: true)
+      }
+    }
+
     try migrator.migrate(writer)
   }
 

@@ -14,6 +14,8 @@ nonisolated struct LocalSource: Codable, Equatable, Sendable {
   var displayPath: String?
   var lastScannedAt: Date?
   var oneshotsDirectory: String?
+  var importComicInfoCollections: Bool
+  var importComicInfoReadLists: Bool
   var createdAt: Date
 
   init(
@@ -24,6 +26,8 @@ nonisolated struct LocalSource: Codable, Equatable, Sendable {
     displayPath: String? = nil,
     lastScannedAt: Date? = nil,
     oneshotsDirectory: String? = nil,
+    importComicInfoCollections: Bool = true,
+    importComicInfoReadLists: Bool = true,
     createdAt: Date = Date()
   ) {
     self.instanceId = instanceId
@@ -33,6 +37,8 @@ nonisolated struct LocalSource: Codable, Equatable, Sendable {
     self.displayPath = displayPath
     self.lastScannedAt = lastScannedAt
     self.oneshotsDirectory = oneshotsDirectory
+    self.importComicInfoCollections = importComicInfoCollections
+    self.importComicInfoReadLists = importComicInfoReadLists
     self.createdAt = createdAt
   }
 }

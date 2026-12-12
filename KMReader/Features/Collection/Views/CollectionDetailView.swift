@@ -19,6 +19,7 @@ struct CollectionDetailView: View {
   @State private var seriesSelection = BatchSelectionModel()
   @State private var showDeleteConfirmation = false
   @State private var showEditSheet = false
+  @State private var showReorderSheet = false
   @State private var showFilterSheet = false
   @State private var showSavedFilters = false
   /// Measured detail-column width driving the single/two-column layout switch.
@@ -58,6 +59,10 @@ struct CollectionDetailView: View {
 
   private var isPinned: Bool {
     item?.isPinned ?? false
+  }
+
+  private var canReorder: Bool {
+    (item?.seriesIds.count ?? 0) > 1
   }
 
   var body: some View {
@@ -139,7 +144,13 @@ struct CollectionDetailView: View {
       }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text("This will permanently delete \(collection?.name ?? "this collection") from Komga.")
+      if current.isLocal {
+        Text(
+          "This will delete \(collection?.name ?? "this collection") from KMReader. Series and books are not deleted."
+        )
+      } else {
+        Text("This will permanently delete \(collection?.name ?? "this collection") from Komga.")
+      }
     }
     #if os(iOS) || os(macOS)
       .toolbar {
@@ -158,6 +169,14 @@ struct CollectionDetailView: View {
           }
       }
     }
+    #if os(iOS) || os(macOS)
+      .sheet(isPresented: $showReorderSheet) {
+        CollectionReorderSheet(
+          collectionId: collectionId,
+          initialSeriesIds: item?.seriesIds ?? []
+        )
+      }
+    #endif
     .sheet(isPresented: $showSavedFilters) {
       SavedFiltersView(filterType: .collectionSeries)
     }
@@ -184,6 +203,7 @@ extension CollectionDetailView {
   private func loadCollectionDetails() async {
     hasError = false
     await loadLocalCollection()
+    guard !AppConfig.isOffline else { return }
     do {
       _ = try await SyncService.syncCollection(id: collectionId)
     } catch {
@@ -284,8 +304,18 @@ extension CollectionDetailView {
         )
       }
 
-      if current.isAdmin {
+      if current.capabilities.canEditLists {
         Divider()
+
+        #if os(iOS) || os(macOS)
+          if canReorder {
+            Button {
+              showReorderSheet = true
+            } label: {
+              Label("Reorder Series", systemImage: "arrow.up.arrow.down")
+            }
+          }
+        #endif
 
         Button {
           showEditSheet = true

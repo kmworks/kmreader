@@ -26,6 +26,7 @@ struct ListsBrowseDetailView: View {
   @State private var activeSearchText: String = ""
   @State private var showLibraryPicker = false
   @State private var showFilterSheet = false
+  @State private var showCreateListSheet = false
   @State private var scopeStore = LibraryScopeStore()
   @State private var browseScope: LibraryBrowseScope
 
@@ -105,6 +106,20 @@ struct ListsBrowseDetailView: View {
             }
           }
         #endif
+        if current.isLocal, fixedContent != .smartlists {
+          ToolbarItem(placement: .primaryAction) {
+            Button {
+              showCreateListSheet = true
+            } label: {
+              Image(systemName: AppIcon.add)
+            }
+            .accessibilityLabel(
+              fixedContent == .collections
+                ? String(localized: "Create Collection")
+                : String(localized: "Create Read List")
+            )
+          }
+        }
         ToolbarItem(placement: .confirmationAction) {
           BrowseActionsMenu(
             layoutMode: browseLayoutBinding,
@@ -117,6 +132,17 @@ struct ListsBrowseDetailView: View {
       }
       .sheet(isPresented: $showLibraryPicker) {
         LibraryPickerSheet()
+      }
+      .sheet(isPresented: $showCreateListSheet) {
+        if fixedContent == .collections {
+          CreateCollectionSheet(seriesIds: []) { _ in
+            refreshTrigger = UUID()
+          }
+        } else {
+          CreateReadListSheet(bookIds: []) { _ in
+            refreshTrigger = UUID()
+          }
+        }
       }
       .task(id: current.instanceId) {
         await scopeStore.refresh(instanceId: current.instanceId)

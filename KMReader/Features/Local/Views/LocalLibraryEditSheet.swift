@@ -10,6 +10,8 @@ struct LocalLibraryEditSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var name = ""
   @State private var oneshotsDirectory = ""
+  @State private var importComicInfoCollections = true
+  @State private var importComicInfoReadLists = true
   @State private var isLoaded = false
   @State private var isSaving = false
 
@@ -43,6 +45,23 @@ struct LocalLibraryEditSheet: View {
             text: $oneshotsDirectory
           )
         }
+
+        Section(
+          header: Text(String(localized: "library.add.subsection.comicinfo", defaultValue: "ComicInfo"))
+        ) {
+          Toggle(
+            String(
+              localized: "library.add.field.importComicInfoCollection",
+              defaultValue: "Import collections"),
+            isOn: $importComicInfoCollections
+          )
+          Toggle(
+            String(
+              localized: "library.add.field.importComicInfoReadList",
+              defaultValue: "Import read lists"),
+            isOn: $importComicInfoReadLists
+          )
+        }
       }
       .task {
         loadLibrary()
@@ -71,6 +90,8 @@ struct LocalLibraryEditSheet: View {
       {
         name = library.name
         oneshotsDirectory = source.oneshotsDirectory ?? ""
+        importComicInfoCollections = source.importComicInfoCollections
+        importComicInfoReadLists = source.importComicInfoReadLists
         isLoaded = true
       }
     }
@@ -83,7 +104,9 @@ struct LocalLibraryEditSheet: View {
         try await LocalFolderLibraryService.updateLibrary(
           libraryId: libraryId,
           name: name,
-          oneshotsDirectory: oneshotsDirectory
+          oneshotsDirectory: oneshotsDirectory,
+          importComicInfoCollections: importComicInfoCollections,
+          importComicInfoReadLists: importComicInfoReadLists
         )
         ErrorManager.shared.notify(
           message: String(

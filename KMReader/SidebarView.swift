@@ -151,7 +151,7 @@ struct SidebarView: View {
               count: library.displayBookCount
             )
             .contextMenu {
-              if current.capabilities.canManageServer && !isOffline {
+              if current.capabilities.canAdministerOnline {
                 ForEach(LibraryAction.allCases, id: \.self) { action in
                   Button {
                     action.perform(for: library.libraryId)

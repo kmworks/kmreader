@@ -349,15 +349,17 @@ extension SeriesDetailView {
     hasError = false
     await loadLocalSeries()
     await refreshReadingTargetBook(localOnly: true)
-    do {
-      _ = try await SyncService.syncSeriesDetail(seriesId: seriesId)
-      await SyncService.syncSeriesCollections(seriesId: seriesId)
-    } catch {
-      if case APIError.notFound = error {
-        dismiss()
-      } else if item == nil {
-        hasError = true
-        ErrorManager.shared.alert(error: error)
+    if !AppConfig.isOffline {
+      do {
+        _ = try await SyncService.syncSeriesDetail(seriesId: seriesId)
+        await SyncService.syncSeriesCollections(seriesId: seriesId)
+      } catch {
+        if case APIError.notFound = error {
+          dismiss()
+        } else if item == nil {
+          hasError = true
+          ErrorManager.shared.alert(error: error)
+        }
       }
     }
     await loadLocalSeries()
@@ -565,8 +567,9 @@ extension SeriesDetailView {
           collectionId: collectionId,
           seriesIds: [seriesId]
         )
-        // Sync the collection to update its local series IDs
-        _ = try? await SyncService.syncCollection(id: collectionId)
+        if !AppConfig.current.isLocal {
+          _ = try? await SyncService.syncCollection(id: collectionId)
+        }
         ErrorManager.shared.notify(
           message: String(localized: "notification.series.addedToCollection"))
         await refreshSeriesData()
@@ -653,7 +656,7 @@ extension SeriesDetailView {
         Divider()
       }
 
-      if !current.isLocal {
+      if current.capabilities.canModifyCatalog {
         Button {
           #if os(macOS)
             // Present in a standalone window: a view-attached sheet triggered

@@ -28,6 +28,10 @@ nonisolated struct ExtractedLocalBookMetadata: Sendable {
   /// EPUB-only series grouping title (Calibre / EPUB 3 collections).
   /// ComicInfo `<Series>` is display metadata and does not group root files.
   var seriesGroupingTitle: String?
+  /// Collection names declared in ComicInfo (`<SeriesGroup>`, `<Collections>`).
+  var collections: [String]
+  /// Read lists declared in ComicInfo (`<AlternateSeries>`, `<StoryArc>`, `<ReadLists>`).
+  var readLists: [LocalComicInfoReadListEntry]
 
   init(
     title: String,
@@ -48,7 +52,9 @@ nonisolated struct ExtractedLocalBookMetadata: Sendable {
     webPubManifest: WebPubPublication? = nil,
     coverArchiveEntry: String? = nil,
     epubDivinaCompatible: Bool? = nil,
-    seriesGroupingTitle: String? = nil
+    seriesGroupingTitle: String? = nil,
+    collections: [String] = [],
+    readLists: [LocalComicInfoReadListEntry] = []
   ) {
     self.title = title
     self.seriesTitle = seriesTitle
@@ -69,5 +75,7 @@ nonisolated struct ExtractedLocalBookMetadata: Sendable {
     self.coverArchiveEntry = coverArchiveEntry
     self.epubDivinaCompatible = epubDivinaCompatible
     self.seriesGroupingTitle = seriesGroupingTitle
+    self.collections = collections
+    self.readLists = readLists
   }
 }

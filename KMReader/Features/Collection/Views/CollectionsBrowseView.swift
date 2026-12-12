@@ -14,8 +14,10 @@ struct CollectionsBrowseView: View {
   @AppStorage("collectionSortOptions") private var sortOpts: SimpleSortOptions =
     SimpleSortOptions()
   @AppStorage("collectionBrowseLayout") private var browseLayout: BrowseLayoutMode = .grid
+  @AppStorage("currentAccount") private var current: Current = .init()
   @State private var viewModel = CollectionsViewModel()
   @State private var hasInitialized = false
+  @State private var projectionReloadTask: Task<Void, Never>?
 
   private var columns: [GridItem] {
     LayoutConfig.adaptiveColumns(cardWidth: browseLayout.cardWidth)
@@ -108,6 +110,17 @@ struct CollectionsBrowseView: View {
     }
     .onChange(of: searchText) { _, _ in
       Task {
+        await loadCollections(refresh: true)
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .collectionProjectionDidChange)) { _ in
+      // Remote SSE already syncs the projection and cards individually; only
+      // Local Mode needs a local ID-list reload after list CRUD.
+      guard current.isLocal else { return }
+      projectionReloadTask?.cancel()
+      projectionReloadTask = Task {
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        guard !Task.isCancelled else { return }
         await loadCollections(refresh: true)
       }
     }

@@ -136,7 +136,24 @@ nonisolated enum CollectionService {
     ordered: Bool = false,
     seriesIds: [String] = []
   ) async throws -> SeriesCollection {
-    // SeriesIds cannot be empty when creating a collection
+    if AppConfig.current.isLocal {
+      let instanceId = AppConfig.current.instanceId
+      let collection = try await DatabaseOperator.database().createLocalCollection(
+        instanceId: instanceId,
+        name: name,
+        ordered: ordered,
+        seriesIds: seriesIds
+      )
+      await notifyCollectionChanges(
+        collectionId: collection.id,
+        seriesIds: collection.seriesIds,
+        instanceId: instanceId,
+        refreshCover: !collection.seriesIds.isEmpty
+      )
+      return collection
+    }
+
+    // Komga requires at least one series when creating a collection.
     guard !seriesIds.isEmpty else {
       throw AppErrorType.validationFailed(message: "Cannot create collection without series")
     }
@@ -151,42 +168,69 @@ nonisolated enum CollectionService {
   }
 
   static func deleteCollection(collectionId: String) async throws {
+    let instanceId = AppConfig.current.instanceId
+    if AppConfig.current.isLocal {
+      let seriesIds = try await DatabaseOperator.database().deleteLocalCollection(
+        instanceId: instanceId, collectionId: collectionId)
+      await notifyCollectionChanges(
+        collectionId: collectionId, seriesIds: seriesIds, instanceId: instanceId, refreshCover: false)
+      return
+    }
+
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/collections/\(collectionId)",
       method: "DELETE"
     )
     // Delete from local database
-    let instanceId = AppConfig.current.instanceId
     try await DatabaseOperator.database().deleteCollection(id: collectionId, instanceId: instanceId)
     await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
     await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
   }
 
   static func removeSeriesFromCollection(collectionId: String, seriesIds: [String]) async throws {
-    // Return early if no series to remove
     guard !seriesIds.isEmpty else { return }
 
-    // Get current collection
+    if AppConfig.current.isLocal {
+      let instanceId = AppConfig.current.instanceId
+      let currentIds = try await localCollectionSeriesIds(collectionId: collectionId, instanceId: instanceId)
+      let updatedSeriesIds = currentIds.filter { !seriesIds.contains($0) }
+      let affected = try await DatabaseOperator.database().updateLocalCollection(
+        instanceId: instanceId, collectionId: collectionId, seriesIds: updatedSeriesIds)
+      await notifyCollectionChanges(
+        collectionId: collectionId, seriesIds: affected, instanceId: instanceId, refreshCover: true)
+      return
+    }
+
     let collection = try await getCollection(id: collectionId)
-    // Remove the series from the list
     let updatedSeriesIds = collection.seriesIds.filter { !seriesIds.contains($0) }
 
-    // Throw error if result would be empty
     guard !updatedSeriesIds.isEmpty else {
       throw AppErrorType.operationNotAllowed(message: "Cannot remove all series from collection")
     }
 
-    // Update collection with new series list
     try await updateCollectionSeriesIds(collectionId: collectionId, seriesIds: updatedSeriesIds)
+    _ = try? await SyncService.syncCollection(id: collectionId)
+    await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
   }
 
   static func addSeriesToCollection(collectionId: String, seriesIds: [String]) async throws {
-    // Return early if no series to add
     guard !seriesIds.isEmpty else { return }
 
-    // Get current collection
+    if AppConfig.current.isLocal {
+      let instanceId = AppConfig.current.instanceId
+      var updatedSeriesIds = try await localCollectionSeriesIds(
+        collectionId: collectionId, instanceId: instanceId)
+      for seriesId in seriesIds where !updatedSeriesIds.contains(seriesId) {
+        updatedSeriesIds.append(seriesId)
+      }
+      let affected = try await DatabaseOperator.database().updateLocalCollection(
+        instanceId: instanceId, collectionId: collectionId, seriesIds: updatedSeriesIds)
+      await notifyCollectionChanges(
+        collectionId: collectionId, seriesIds: affected, instanceId: instanceId, refreshCover: true)
+      return
+    }
+
     let collection = try await getCollection(id: collectionId)
-    // Add the series to the list (avoid duplicates)
     var updatedSeriesIds = collection.seriesIds
     for seriesId in seriesIds {
       if !updatedSeriesIds.contains(seriesId) {
@@ -194,8 +238,60 @@ nonisolated enum CollectionService {
       }
     }
 
-    // Update collection with new series list
     try await updateCollectionSeriesIds(collectionId: collectionId, seriesIds: updatedSeriesIds)
+    _ = try? await SyncService.syncCollection(id: collectionId)
+    await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
+  }
+
+  static func reorderCollection(collectionId: String, seriesIds: [String]) async throws {
+    if AppConfig.current.isLocal {
+      let instanceId = AppConfig.current.instanceId
+      _ = try await DatabaseOperator.database().updateLocalCollection(
+        instanceId: instanceId, collectionId: collectionId, ordered: true, seriesIds: seriesIds)
+      await notifyCollectionChanges(
+        collectionId: collectionId, seriesIds: [], instanceId: instanceId, refreshCover: true)
+      return
+    }
+
+    let body = ["ordered": true, "seriesIds": seriesIds] as [String: Any]
+    let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+    let _: EmptyResponse = try await apiClient.request(
+      path: "/api/v1/collections/\(collectionId)",
+      method: "PATCH",
+      body: jsonData
+    )
+    _ = try? await SyncService.syncCollection(id: collectionId)
+    await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
+  }
+
+  private static func localCollectionSeriesIds(collectionId: String, instanceId: String) async throws -> [String] {
+    guard
+      let item = try await DatabaseOperator.database().fetchCollectionDisplayItem(
+        collectionId: collectionId, instanceId: instanceId)
+    else {
+      throw AppErrorType.resourceNotFound(message: "Collection not found.")
+    }
+    return item.seriesIds
+  }
+
+  private static func notifyCollectionChanges(
+    collectionId: String,
+    seriesIds: [String],
+    instanceId: String,
+    refreshCover: Bool
+  ) async {
+    await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
+    if refreshCover {
+      try? await ThumbnailCache.refreshThumbnail(id: collectionId, type: .collection)
+    }
+    if seriesIds.count > 20 {
+      await ContentProjectionNotifier.postAllSeriesDidChange(refreshDelay: 0)
+    } else {
+      for seriesId in seriesIds {
+        await ContentProjectionNotifier.postSeriesDidChange(seriesId: seriesId, refreshDelay: 0)
+      }
+    }
+    await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
   }
 
   private static func updateCollectionSeriesIds(collectionId: String, seriesIds: [String]) async throws {
@@ -218,11 +314,21 @@ nonisolated enum CollectionService {
     if let ordered = ordered {
       body["ordered"] = ordered
     }
+    if AppConfig.current.isLocal {
+      let instanceId = AppConfig.current.instanceId
+      _ = try await DatabaseOperator.database().updateLocalCollection(
+        instanceId: instanceId, collectionId: collectionId, name: name, ordered: ordered)
+      await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
+      return
+    }
+
     let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/collections/\(collectionId)",
       method: "PATCH",
       body: jsonData
     )
+    _ = try? await SyncService.syncCollection(id: collectionId)
+    await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
   }
 }

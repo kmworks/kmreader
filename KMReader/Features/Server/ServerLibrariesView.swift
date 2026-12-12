@@ -87,7 +87,7 @@ struct ServerLibrariesView: View {
           }
         }
       #endif
-      if !current.isLocal, current.capabilities.canManageServer && !isOffline {
+      if current.capabilities.canAdministerOnline {
         ToolbarItem(placement: .primaryAction) {
           Button {
             showAddSheet = true

@@ -186,7 +186,7 @@ nonisolated enum LocalCatalogWriter {
       fileInode: fileInode
     )
 
-    let persistedSeriesId = try await database.saveLocalBook(
+    let saved = try await database.saveLocalBook(
       book: book,
       series: series,
       file: localFile,
@@ -195,7 +195,8 @@ nonisolated enum LocalCatalogWriter {
       stagingURL: stagingURL,
       destination: destination
     )
-    book.seriesId = persistedSeriesId
+    book.seriesId = saved.seriesId
+    await saved.listChanges.post()
     return book.toBook()
   }
 

@@ -26,9 +26,9 @@ struct CollectionContextMenu: View {
         )
       }
 
-      if !isOffline {
+      if current.capabilities.canModifyCatalog {
         Divider()
-        if current.isAdmin {
+        if current.capabilities.canEditLists {
           Button {
             deferMenuActionPresentation { onEditRequested?() }
           } label: {
@@ -42,7 +42,7 @@ struct CollectionContextMenu: View {
           Label("Refresh Cover", systemImage: AppIcon.refresh)
         }
 
-        if current.isAdmin, onDeleteRequested != nil {
+        if current.capabilities.canEditLists, onDeleteRequested != nil {
           Divider()
           Button(role: .destructive) {
             deferMenuActionPresentation { onDeleteRequested?() }

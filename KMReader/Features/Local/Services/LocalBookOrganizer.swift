@@ -12,7 +12,7 @@ enum LocalBookOrganizer {
     try await LocalLibraryReconciler.shared.deleteBook(bookId: bookId)
   }
 
-  static func markAsRead(bookId: String) async throws {
+  static func markAsRead(bookId: String, showsNotification: Bool = true) async throws {
     let database = try await DatabaseOperator.database()
     guard
       let item = try await database.fetchBookDisplayItem(
@@ -22,9 +22,12 @@ enum LocalBookOrganizer {
     let lastPage = item.book.media.pagesCount
     await database.updateReadingProgress(bookId: bookId, page: lastPage, completed: true)
     await postReadStatusChange(bookId: bookId, seriesId: item.book.seriesId)
+    if showsNotification {
+      ErrorManager.shared.notify(message: String(localized: "notification.book.markedRead"))
+    }
   }
 
-  static func markAsUnread(bookId: String) async throws {
+  static func markAsUnread(bookId: String, showsNotification: Bool = true) async throws {
     let database = try await DatabaseOperator.database()
     guard
       let item = try await database.fetchBookDisplayItem(
@@ -33,17 +36,26 @@ enum LocalBookOrganizer {
 
     await database.clearReadingProgress(bookId: bookId)
     await postReadStatusChange(bookId: bookId, seriesId: item.book.seriesId)
+    if showsNotification {
+      ErrorManager.shared.notify(message: String(localized: "notification.book.markedUnread"))
+    }
   }
 
-  static func markSeriesAsRead(seriesId: String) async throws {
-    try await setSeriesReadStatus(seriesId: seriesId, completed: true)
+  static func markSeriesAsRead(seriesId: String, showsNotification: Bool = true) async throws {
+    try await setSeriesReadStatus(
+      seriesId: seriesId, completed: true, showsNotification: showsNotification)
   }
 
-  static func markSeriesAsUnread(seriesId: String) async throws {
-    try await setSeriesReadStatus(seriesId: seriesId, completed: false)
+  static func markSeriesAsUnread(seriesId: String, showsNotification: Bool = true) async throws {
+    try await setSeriesReadStatus(
+      seriesId: seriesId, completed: false, showsNotification: showsNotification)
   }
 
-  private static func setSeriesReadStatus(seriesId: String, completed: Bool) async throws {
+  private static func setSeriesReadStatus(
+    seriesId: String,
+    completed: Bool,
+    showsNotification: Bool
+  ) async throws {
     let database = try await DatabaseOperator.database()
     try await database.setLocalSeriesReadStatus(
       instanceId: LocalInstance.instanceId, seriesId: seriesId, completed: completed)
@@ -56,11 +68,13 @@ enum LocalBookOrganizer {
       source: .manual,
       reason: "Local series read status changed"
     )
-    ErrorManager.shared.notify(
-      message: completed
-        ? String(localized: "notification.series.markedRead")
-        : String(localized: "notification.series.markedUnread")
-    )
+    if showsNotification {
+      ErrorManager.shared.notify(
+        message: completed
+          ? String(localized: "notification.series.markedRead")
+          : String(localized: "notification.series.markedUnread")
+      )
+    }
   }
 
   private static func postReadStatusChange(bookId: String, seriesId: String) async {

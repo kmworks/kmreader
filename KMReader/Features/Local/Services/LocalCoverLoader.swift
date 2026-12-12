@@ -121,7 +121,38 @@ nonisolated enum LocalCoverLoader {
       guard let first = books.first else { throw AppErrorType.resourceNotFound(message: "No books") }
       return try await bookCoverData(bookId: first.bookId, database: database)
 
-    case .collection, .readlist, .smartList:
+    case .collection:
+      guard
+        let collection = try await database.fetchCollectionDisplayItem(
+          collectionId: id, instanceId: instanceId)
+      else { throw AppErrorType.resourceNotFound(message: "Collection not found.") }
+      for seriesId in collection.seriesIds {
+        let books = try await database.read { db in
+          try KomgaBook
+            .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
+            .order(KomgaBook.Columns.metaNumberSort)
+            .limit(1)
+            .fetchAll(db)
+        }
+        if let first = books.first, let data = try? await bookCoverData(bookId: first.bookId, database: database) {
+          return data
+        }
+      }
+      throw AppErrorType.resourceNotFound(message: "No local cover available.")
+
+    case .readlist:
+      guard
+        let readList = try await database.fetchReadListDisplayItem(
+          readListId: id, instanceId: instanceId)
+      else { throw AppErrorType.resourceNotFound(message: "Read list not found.") }
+      for bookId in readList.bookIds {
+        if let data = try? await bookCoverData(bookId: bookId, database: database) {
+          return data
+        }
+      }
+      throw AppErrorType.resourceNotFound(message: "No local cover available.")
+
+    case .smartList:
       throw AppErrorType.resourceNotFound(message: "No local cover available.")
     }
   }

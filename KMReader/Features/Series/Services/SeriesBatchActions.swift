@@ -12,15 +12,23 @@ enum SeriesBatchActions {
     read: Bool,
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
+    let isLocal = AppConfig.current.isLocal
     let outcome = await controller.run(ids: ids) { seriesId in
-      if read {
+      if isLocal {
+        if read {
+          try await LocalBookOrganizer.markSeriesAsRead(seriesId: seriesId, showsNotification: false)
+        } else {
+          try await LocalBookOrganizer.markSeriesAsUnread(
+            seriesId: seriesId, showsNotification: false)
+        }
+      } else if read {
         try await SeriesService.markAsRead(seriesId: seriesId)
       } else {
         try await SeriesService.markAsUnread(seriesId: seriesId)
       }
     }
 
-    if !outcome.succeeded.isEmpty {
+    if !isLocal, !outcome.succeeded.isEmpty {
       await withTaskGroup(of: Void.self) { group in
         for seriesId in outcome.succeeded {
           group.addTask {

@@ -55,7 +55,7 @@ struct CollectionSeriesListView: View {
         )
 
         if supportsSelectionMode && !selection.isActive {
-          if !isOffline {
+          if current.capabilities.canModifyCatalog {
             Button {
               selection.enter(.actions)
             } label: {
@@ -66,7 +66,7 @@ struct CollectionSeriesListView: View {
             .transition(.opacity.combined(with: .scale))
           }
 
-          if current.isAdmin {
+          if current.capabilities.canEditLists {
             Button {
               selection.enter(.membership)
             } label: {

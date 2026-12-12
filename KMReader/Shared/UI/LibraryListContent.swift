@@ -203,7 +203,7 @@ struct LibraryListContent: View {
   }
 
   private func triggerMetricsUpdate(force: Bool) async {
-    guard loadMetrics, current.capabilities.canManageServer && !isOffline,
+    guard loadMetrics, current.capabilities.canAdministerOnline,
       !current.instanceId.isEmpty
     else {
       return
@@ -277,7 +277,7 @@ struct LibraryListContent: View {
       }
     }
     .contextMenu {
-      if current.capabilities.canManageServer && !isOffline {
+      if current.capabilities.canAdministerOnline {
         allLibrariesContextMenu()
       }
     }
