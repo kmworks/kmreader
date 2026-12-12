@@ -233,6 +233,7 @@ nonisolated extension LocalSource: FetchableRecord, MutablePersistableRecord {
     case bookmarkData = "bookmark_data"
     case displayPath = "display_path"
     case lastScannedAt = "last_scanned_at"
+    case oneshotsDirectory = "oneshots_directory"
     case createdAt = "created_at"
   }
 }

@@ -379,6 +379,7 @@ extension DatabaseOperator {
           newSeriesId: move.newSeriesId,
           newSeriesName: move.newSeriesName,
           metadataSeriesTitle: move.metadataSeriesTitle,
+          extractedMetadata: move.extractedMetadata,
           number: move.number,
           fileMtime: move.fileMtime,
           fileInode: move.fileInode,
@@ -430,6 +431,7 @@ extension DatabaseOperator {
     newSeriesId: String?,
     newSeriesName: String?,
     metadataSeriesTitle: String?,
+    extractedMetadata: ExtractedLocalBookMetadata? = nil,
     number: Double?,
     fileMtime: Date?,
     fileInode: Int64?,
@@ -525,6 +527,33 @@ extension DatabaseOperator {
     let targetKey = CompositeID.generate(instanceId: instanceId, id: targetSeriesId)
     if var series = try KomgaSeries.fetchOne(db, key: targetKey) {
       series.lastModified = Date()
+      if isOneshot, let metadata = series.metadata {
+        series.name = resolvedSeriesName
+        series.url = localURL
+        series.updateMetadata(
+          LocalCatalogWriter.makeSeriesMetadata(
+            title: resolvedSeriesName,
+            summary: extractedMetadata?.summary ?? metadata.summary,
+            readingDirection: extractedMetadata?.readingDirection ?? metadata.readingDirection,
+            publisher: extractedMetadata?.publisher ?? metadata.publisher,
+            language: extractedMetadata?.language ?? metadata.language,
+            genres: extractedMetadata?.genres ?? metadata.genres ?? [],
+            tags: extractedMetadata?.tags ?? metadata.tags ?? [],
+            totalBookCount: 1,
+            created: metadata.created,
+            status: metadata.status ?? SeriesStatus.ongoing.rawValue
+          ),
+          raw: nil
+        )
+        series.updateBooksMetadata(
+          LocalCatalogWriter.makeOneshotBooksMetadata(
+            bookMetadata: book.metadata,
+            extractedMetadata: extractedMetadata,
+            created: series.booksMetadata?.created
+          ),
+          raw: nil
+        )
+      }
       try series.save(db)
     } else {
       let now = Date()
@@ -552,16 +581,25 @@ extension DatabaseOperator {
       shell.updateMetadata(
         LocalCatalogWriter.makeSeriesMetadata(
           title: resolvedSeriesName,
-          summary: nil,
-          readingDirection: nil,
-          publisher: nil,
-          language: nil,
-          genres: [],
-          tags: [],
+          summary: isOneshot ? extractedMetadata?.summary : nil,
+          readingDirection: extractedMetadata?.readingDirection,
+          publisher: extractedMetadata?.publisher,
+          language: extractedMetadata?.language,
+          genres: extractedMetadata?.genres ?? [],
+          tags: extractedMetadata?.tags ?? [],
           totalBookCount: isOneshot ? 1 : nil
         ),
         raw: nil
       )
+      if isOneshot {
+        shell.updateBooksMetadata(
+          LocalCatalogWriter.makeOneshotBooksMetadata(
+            bookMetadata: book.metadata,
+            extractedMetadata: extractedMetadata
+          ),
+          raw: nil
+        )
+      }
       try shell.save(db)
     }
 

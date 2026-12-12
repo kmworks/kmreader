@@ -12,6 +12,7 @@ nonisolated struct LocalBookRelocation: Sendable {
   let newSeriesId: String?
   let newSeriesName: String?
   let metadataSeriesTitle: String?
+  let extractedMetadata: ExtractedLocalBookMetadata?
   let number: Double?
   let fileMtime: Date?
   let fileInode: Int64?

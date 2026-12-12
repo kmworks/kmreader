@@ -272,6 +272,12 @@ nonisolated enum LocalDatabase {
       }
     }
 
+    migrator.registerMigration("00020_add_local_source_oneshots_directory") { db in
+      try db.alter(table: "local_sources") { table in
+        table.add(column: "oneshots_directory", .text)
+      }
+    }
+
     try migrator.migrate(writer)
   }
 

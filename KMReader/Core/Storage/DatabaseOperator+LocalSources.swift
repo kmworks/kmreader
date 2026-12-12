@@ -61,6 +61,33 @@ extension DatabaseOperator {
     }
   }
 
+  /// Updates a linked library's display name and scanner options, returning
+  /// true when series grouping may have changed and a rescan is needed.
+  func updateLocalFolderLibrary(
+    instanceId: String,
+    libraryId: String,
+    name: String,
+    oneshotsDirectory: String?
+  ) throws -> Bool {
+    try write { db in
+      guard
+        var source = try LocalSource.fetchOne(
+          db, key: ["instance_id": instanceId, "library_id": libraryId]),
+        source.kind == .folder,
+        var library = try KomgaLibrary.fetchOne(
+          db, key: ["instance_id": instanceId, "library_id": libraryId])
+      else {
+        throw AppErrorType.missingRequiredData(message: "Local library no longer exists.")
+      }
+      let groupingChanged = source.oneshotsDirectory != oneshotsDirectory
+      library.name = name
+      source.oneshotsDirectory = oneshotsDirectory
+      try library.save(db)
+      try source.save(db)
+      return groupingChanged
+    }
+  }
+
   func updateLocalSourceLastScannedAt(
     instanceId: String,
     libraryId: String,

@@ -14,6 +14,7 @@ struct ServerLibrariesView: View {
   @State private var showAddSheet = false
   @State private var showFolderImporter = false
   @State private var libraryToEdit: Library?
+  @State private var localLibraryToEditId: String?
   @State private var libraryListRefreshTrigger = 0
 
   private var isDeleteAlertPresented: Binding<Bool> {
@@ -35,16 +36,28 @@ struct ServerLibrariesView: View {
     )
   }
 
+  private var isLocalEditSheetPresented: Binding<Bool> {
+    Binding(
+      get: { localLibraryToEditId != nil },
+      set: { if !$0 { localLibraryToEditId = nil } }
+    )
+  }
+
   var body: some View {
     LibraryListContent(
       selectionEnabled: false,
       alwaysRefreshMetrics: true,
       forceMetricsOnAppear: true,
-      onEditLibrary: current.isLocal
-        ? nil
-        : { libraryId in
+      onEditLibrary: { libraryId in
+        if current.isLocal {
+          guard libraryId != LocalInstance.defaultLibraryId else { return }
+          deferMenuActionPresentation {
+            localLibraryToEditId = libraryId
+          }
+        } else {
           fetchAndEditLibrary(libraryId)
-        },
+        }
+      },
       onDeleteLibrary: { library in
         libraryPendingDelete = library
         deleteConfirmationText = ""
@@ -112,6 +125,11 @@ struct ServerLibrariesView: View {
     .sheet(isPresented: isEditSheetPresented, onDismiss: refreshLibraryList) {
       if let library = libraryToEdit {
         LibraryEditSheet(library: library)
+      }
+    }
+    .sheet(isPresented: isLocalEditSheetPresented, onDismiss: refreshLibraryList) {
+      if let localLibraryToEditId {
+        LocalLibraryEditSheet(libraryId: localLibraryToEditId)
       }
     }
     .alert(

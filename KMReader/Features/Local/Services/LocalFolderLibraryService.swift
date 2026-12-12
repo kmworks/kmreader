@@ -90,6 +90,37 @@ enum LocalFolderLibraryService {
     return didRun
   }
 
+  static func updateLibrary(
+    libraryId: String,
+    name: String,
+    oneshotsDirectory: String?
+  ) async throws {
+    let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedName.isEmpty else {
+      throw AppErrorType.validationFailed(
+        message: String(localized: "Library name cannot be empty."))
+    }
+    let trimmedOneshots = oneshotsDirectory?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedOneshots = (trimmedOneshots?.isEmpty ?? true) ? nil : trimmedOneshots
+
+    let database = try await DatabaseOperator.database()
+    let instanceId = LocalInstance.instanceId
+    let groupingChanged = try await database.updateLocalFolderLibrary(
+      instanceId: instanceId,
+      libraryId: libraryId,
+      name: trimmedName,
+      oneshotsDirectory: normalizedOneshots
+    )
+    if groupingChanged {
+      // Re-grouping hashes and re-reads every affected book; let the caller
+      // finish saving immediately while the reconciler posts updates on completion.
+      Task {
+        await LocalLibraryReconciler.shared.rescanLibrary(libraryId: libraryId)
+      }
+    }
+    await postLibraryListChanged(bookIds: [])
+  }
+
   /// Removes a linked library from KMReader without touching its folder.
   static func removeLibrary(libraryId: String) async throws {
     try await LocalLibraryReconciler.shared.removeLinkedLibrary(libraryId: libraryId)
