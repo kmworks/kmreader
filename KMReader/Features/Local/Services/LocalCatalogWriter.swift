@@ -101,16 +101,24 @@ nonisolated enum LocalCatalogWriter {
       totalBookCount: isOneshot ? 1 : nil
     )
 
-    let booksMetadata = SeriesBooksMetadata(
-      created: now.ISO8601Format(),
-      lastModified: now.ISO8601Format(),
-      authors: metadata.authors.isEmpty ? nil : metadata.authors,
-      notableEntities: nil,
-      tags: metadata.tags.isEmpty ? nil : metadata.tags,
-      releaseDate: nil,
-      summary: metadata.summary,
-      summaryNumber: isOneshot ? numberString : nil
-    )
+    let booksMetadata: SeriesBooksMetadata
+    if isOneshot {
+      booksMetadata = makeOneshotBooksMetadata(
+        bookMetadata: bookMetadata,
+        extractedMetadata: metadata
+      )
+    } else {
+      booksMetadata = SeriesBooksMetadata(
+        created: now.ISO8601Format(),
+        lastModified: now.ISO8601Format(),
+        authors: metadata.authors.isEmpty ? nil : metadata.authors,
+        notableEntities: nil,
+        tags: metadata.tags.isEmpty ? nil : metadata.tags,
+        releaseDate: nil,
+        summary: metadata.summary,
+        summaryNumber: nil
+      )
+    }
 
     let media = Media(
       status: .ready,
@@ -189,6 +197,28 @@ nonisolated enum LocalCatalogWriter {
     )
     book.seriesId = persistedSeriesId
     return book.toBook()
+  }
+
+  /// Aggregate book metadata for a oneshot series shell, mirrored from its
+  /// single book (used on initial import and when regrouping into a oneshot).
+  static func makeOneshotBooksMetadata(
+    bookMetadata: BookMetadata?,
+    extractedMetadata: ExtractedLocalBookMetadata?,
+    created: String? = nil
+  ) -> SeriesBooksMetadata {
+    let now = Date().ISO8601Format()
+    let authors = extractedMetadata?.authors ?? bookMetadata?.authors ?? []
+    let tags = extractedMetadata?.tags ?? bookMetadata?.tags ?? []
+    return SeriesBooksMetadata(
+      created: created ?? now,
+      lastModified: now,
+      authors: authors.isEmpty ? nil : authors,
+      notableEntities: bookMetadata?.notableEntities,
+      tags: tags.isEmpty ? nil : tags,
+      releaseDate: bookMetadata?.releaseDate,
+      summary: extractedMetadata?.summary ?? bookMetadata?.summary,
+      summaryNumber: bookMetadata?.number
+    )
   }
 
   static func makeSeriesMetadata(

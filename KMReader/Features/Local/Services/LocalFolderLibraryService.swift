@@ -112,7 +112,11 @@ enum LocalFolderLibraryService {
       oneshotsDirectory: normalizedOneshots
     )
     if groupingChanged {
-      await LocalLibraryReconciler.shared.rescanLibrary(libraryId: libraryId)
+      // Re-grouping hashes and re-reads every affected book; let the caller
+      // finish saving immediately while the reconciler posts updates on completion.
+      Task {
+        await LocalLibraryReconciler.shared.rescanLibrary(libraryId: libraryId)
+      }
     }
     await postLibraryListChanged(bookIds: [])
   }

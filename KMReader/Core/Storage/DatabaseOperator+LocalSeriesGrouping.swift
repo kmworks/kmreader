@@ -29,6 +29,23 @@ extension DatabaseOperator {
     }
   }
 
+  /// Lightweight `(book_id, series_id)` projection for a whole library,
+  /// avoiding full `KomgaBook` row decodes (pages/manifests) during scans.
+  func fetchLocalBookSeriesIds(instanceId: String, libraryId: String) throws -> [String: String] {
+    try read { db in
+      let rows = try Row.fetchAll(
+        db,
+        sql: "SELECT book_id, series_id FROM komga_books WHERE instance_id = ? AND library_id = ?",
+        arguments: [instanceId, libraryId]
+      )
+      return rows.reduce(into: [:]) { result, row in
+        let bookId: String = row["book_id"]
+        let seriesId: String = row["series_id"]
+        result[bookId] = seriesId
+      }
+    }
+  }
+
   func saveLocalSeriesSource(_ mapping: LocalSeriesSource) throws {
     try write { db in
       var mapping = mapping

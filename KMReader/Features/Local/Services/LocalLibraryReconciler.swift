@@ -438,7 +438,7 @@ actor LocalLibraryReconciler {
       _ missingMappings: [LocalBookFile],
       _ scannedPaths: Set<String>
     ) async throws -> String?,
-    needsRegrouping: (LocalBookFile, ScannedLocalFile) async -> Bool = { _, _ in false },
+    needsRegrouping: (LocalBookFile, ScannedLocalFile) -> Bool = { _, _ in false },
     database: DatabaseOperator
   ) async -> (changed: [String], completed: Bool) {
     let instanceId = LocalInstance.instanceId
@@ -466,7 +466,7 @@ actor LocalLibraryReconciler {
     // keep their paths but re-run the relocation pass to switch series.
     for existing in existingFiles {
       guard let scanned = scannedByPath[existing.relativePath],
-        await needsRegrouping(existing, scanned)
+        needsRegrouping(existing, scanned)
       else { continue }
       missingMappings.append(existing)
       filesToMatch.append(scanned)

@@ -75,13 +75,26 @@ extension LocalLibraryReconciler {
     }
 
     var seriesSources: [LocalSeriesSource] = []
+    var bookSeriesIds: [String: String] = [:]
     do {
       seriesSources = try await database.fetchLocalSeriesSources(
+        instanceId: instanceId, libraryId: libraryId)
+      bookSeriesIds = try await database.fetchLocalBookSeriesIds(
         instanceId: instanceId, libraryId: libraryId)
     } catch {
       logger.error("⏭️ Linked series mappings unreadable for \(libraryId): \(error.diagnosticDescription)")
       return ([], false)
     }
+    let seriesIdByFolder = Dictionary(
+      seriesSources.filter { !$0.relativePath.hasPrefix("/series/") }.map {
+        ($0.relativePath, $0.seriesId)
+      },
+      uniquingKeysWith: { first, _ in first }
+    )
+    let seriesPathById = Dictionary(
+      seriesSources.map { ($0.seriesId, $0.relativePath) },
+      uniquingKeysWith: { first, _ in first }
+    )
 
     let scanned = scan.files.map {
       ScannedLocalFile(
@@ -114,11 +127,12 @@ extension LocalLibraryReconciler {
         )
       },
       needsRegrouping: { mapping, scanned in
-        await self.bookNeedsSeriesRegrouping(
+        Self.bookNeedsSeriesRegrouping(
           mapping: mapping,
           scanned: scanned,
-          seriesSources: seriesSources,
-          database: database
+          bookSeriesIds: bookSeriesIds,
+          seriesIdByFolder: seriesIdByFolder,
+          seriesPathById: seriesPathById
         )
       },
       database: database
@@ -139,35 +153,29 @@ extension LocalLibraryReconciler {
   /// Whether an unchanged file sits in the wrong kind of series for its
   /// current location: folder files belong to their folder's series, while
   /// root and `oneshotsDirectory` files must be oneshots or EPUB-grouped.
-  private func bookNeedsSeriesRegrouping(
+  private static func bookNeedsSeriesRegrouping(
     mapping: LocalBookFile,
     scanned: ScannedLocalFile,
-    seriesSources: [LocalSeriesSource],
-    database: DatabaseOperator
-  ) async -> Bool {
-    let instanceId = LocalInstance.instanceId
-    guard
-      let currentSeriesId = await database.fetchBookSeriesId(
-        instanceId: instanceId, bookId: mapping.bookId)
-    else { return false }
+    bookSeriesIds: [String: String],
+    seriesIdByFolder: [String: String],
+    seriesPathById: [String: String]
+  ) -> Bool {
+    guard let currentSeriesId = bookSeriesIds[mapping.bookId] else { return false }
 
     if let folder = scanned.seriesFolder {
-      if let source = seriesSources.first(where: { $0.relativePath == folder }) {
-        return currentSeriesId != source.seriesId
+      if let folderSeriesId = seriesIdByFolder[folder] {
+        return currentSeriesId != folderSeriesId
       }
       if currentSeriesId == mapping.bookId { return true }
-      if let currentSource = await database.fetchLocalSeriesSource(
-        instanceId: instanceId, seriesId: currentSeriesId)
-      {
-        return currentSource.relativePath.hasPrefix("/series/")
+      if let currentPath = seriesPathById[currentSeriesId] {
+        return currentPath.hasPrefix("/series/")
       }
       return true
     }
 
     if currentSeriesId == mapping.bookId { return false }
-    if let currentSource = await database.fetchLocalSeriesSource(
-      instanceId: instanceId, seriesId: currentSeriesId),
-      currentSource.relativePath.hasPrefix("/series/")
+    if let currentPath = seriesPathById[currentSeriesId],
+      currentPath.hasPrefix("/series/")
     {
       return false
     }

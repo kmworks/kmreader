@@ -545,6 +545,14 @@ extension DatabaseOperator {
           ),
           raw: nil
         )
+        series.updateBooksMetadata(
+          LocalCatalogWriter.makeOneshotBooksMetadata(
+            bookMetadata: book.metadata,
+            extractedMetadata: extractedMetadata,
+            created: series.booksMetadata?.created
+          ),
+          raw: nil
+        )
       }
       try series.save(db)
     } else {
@@ -583,6 +591,15 @@ extension DatabaseOperator {
         ),
         raw: nil
       )
+      if isOneshot {
+        shell.updateBooksMetadata(
+          LocalCatalogWriter.makeOneshotBooksMetadata(
+            bookMetadata: book.metadata,
+            extractedMetadata: extractedMetadata
+          ),
+          raw: nil
+        )
+      }
       try shell.save(db)
     }
 
