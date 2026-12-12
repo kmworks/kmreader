@@ -63,11 +63,13 @@ struct ReaderViewItemGenerator {
 
     func effectiveOrientation(at index: Int) -> PageOrientation {
       let page = readerPages[index].page
-      guard let width = page.width, let height = page.height else { return .unknown }
+      guard let width = page.width, let height = page.height, width > 0, height > 0 else {
+        return .unknown
+      }
       let size = rotation.rotatedSize(
         CGSize(width: CGFloat(width), height: CGFloat(height))
       )
-      return size.height > size.width ? .portrait : .landscape
+      return size.height >= size.width ? .portrait : .landscape
     }
 
     var items: [ReaderViewItem] = []
@@ -125,20 +127,21 @@ struct ReaderViewItemGenerator {
         }
 
         let currentOrientation = effectiveOrientation(at: index)
-        let currentIsPortrait = currentOrientation == .portrait
+        let currentIsLandscape = currentOrientation.isKnownLandscape
 
         var useSinglePage = false
         var shouldSplitPage = false
 
         let isCoverPage = !noCover && index == segmentStartIndex
-        let isWideCoverPage = isCoverPage && !currentIsPortrait
+        let isWideCoverPage = isCoverPage && currentIsLandscape
 
         // Wide pages split only when enabled. In dual-page mode that produces a two-slot
         // spread; in single-page presentation, one whole spread that pans, or two
-        // half items where the platform pages through the halves.
+        // half items where the platform pages through the halves. Pages with unknown
+        // dimensions never split.
         let isWidePageEligibleForSplit =
           (splitWidePages || (pageCurl && allowDualPairs))
-          && !currentIsPortrait
+          && currentIsLandscape
           && (noCover || isWideCoverPage || index != segmentStartIndex)
 
         if isWidePageEligibleForSplit {
@@ -146,7 +149,7 @@ struct ReaderViewItemGenerator {
         }
 
         // Determine if page should be shown as single (without splitting)
-        if !currentIsPortrait && !shouldSplitPage {
+        if currentIsLandscape && !shouldSplitPage {
           useSinglePage = true
         }
         if isCoverPage && !isWideCoverPage {

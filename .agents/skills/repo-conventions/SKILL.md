@@ -23,6 +23,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - A later interactive commit supersedes any restoration anchor; a command resolving to the current position clears `navigationTarget` synchronously before committing.
 - Seamless cross-book navigation treats the committed `ReaderPositionAnchor` as the source of truth: `.end` items retain their segment's final `ReaderPageID`, `currentBook` follows the segment, and `currentBookId` remains the whole-book load anchor.
 - Split wide pages keep their committed side across rebuilds via `ReaderPositionAnchor.preferredSplitPart` / `ReaderViewItem.preferredSplitPart(preserving:)`.
+- Page orientation for pairing and wide-page splitting uses display-oriented pixel dimensions (`ImageDecodeHelper.displayPixelSize`, where EXIF orientations 5–8 swap axes); square pages count as portrait, and pages with missing or invalid dimensions never split.
 - Whole-spread panning is opt-in only when Split Wide Pages is Scroll on iOS (`ReaderViewModel.keepsSplitSpreadsWhole`); every other mode and platform pages through split halves. Engines build `WholeSpreadPresentation` from their own mode, never the view model's dual flag.
 - Whole spreads keep their resting edge across item, viewport, and content-size rebuilds.
 - Whole-spread paged steps go through `ReaderViewModel.requestPagedStep(offset:)`: pan to the edge being exited first, land on the end edge when stepping back onto a spread, chain from an in-flight target, and turn directly while zoomed.
@@ -212,7 +213,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 
 ### Local Database & GRDB
 
-- Shipped GRDB migrations in `LocalDatabase` are immutable: never edit a migration or helper that has shipped in a build or release tag, and never rewrite frozen migrations solely to adopt newer conventions. Migrations created during an unreleased development cycle (no distributed build number) may be consolidated before release; after release, every schema change is a new numbered migration.
+- Shipped GRDB migrations in `LocalDatabase` are immutable: never edit a migration or helper that has shipped in a distributed `CURRENT_PROJECT_VERSION` (build number, e.g. TestFlight or App Store) or release tag — `MARKETING_VERSION` is not the lock boundary — and never rewrite frozen migrations solely to adopt newer conventions. Migrations created during an undistributed build cycle may be consolidated before that build ships; once its build number is distributed, every schema change is a new numbered migration.
 - Migration bodies and schema helpers live only in `LocalDatabase.swift` (never in record models or feature stores) and use literal table/column names rather than model symbols.
 - `SQLiteErrorLog.install()` is the first statement of `MainApp.init` (SQLite accepts the hook only before any connection opens).
 - Adding a persisted field requires updating the record's `CodingKeys` plus a migration with a safe default; verify both upgrade and fresh-install paths.

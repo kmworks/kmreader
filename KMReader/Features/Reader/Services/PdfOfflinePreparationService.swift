@@ -501,19 +501,7 @@ actor PdfOfflinePreparationService {
     }
 
     nonisolated private static func imagePixelSize(at fileURL: URL) -> CGSize? {
-      let options = [kCGImageSourceShouldCache: false] as CFDictionary
-      guard
-        let source = CGImageSourceCreateWithURL(fileURL as CFURL, options),
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-        let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
-        let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
-        width > 0,
-        height > 0
-      else {
-        return nil
-      }
-
-      return CGSize(width: width, height: height)
+      ImageDecodeHelper.displayPixelSize(at: fileURL)
     }
 
     nonisolated private static func buildTableOfContents(from document: PDFDocument) -> [ReaderTOCEntry] {

@@ -5,6 +5,7 @@
 
 import CoreGraphics
 import Foundation
+import ImageIO
 
 #if os(iOS) || os(tvOS)
   import UIKit
@@ -137,8 +138,17 @@ struct ImageDecodeHelper {
   /// Header-only probe of the image at `url`, in display orientation (EXIF
   /// orientations 5–8 swap the axes); no decode happens here.
   nonisolated static func displayPixelSize(at url: URL) -> CGSize? {
-    guard let (_, displayWidth, displayHeight) = probeDisplayPixelSize(at: url) else { return nil }
-    return CGSize(width: displayWidth, height: displayHeight)
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, options) else { return nil }
+    return displayPixelSize(from: source)
+  }
+
+  /// Header-only probe of `source` in display orientation (EXIF orientations
+  /// 5–8 swap the axes); no decode happens here. Works with incremental
+  /// sources once the image header has been fed.
+  nonisolated static func displayPixelSize(from source: CGImageSource) -> CGSize? {
+    guard let (_, width, height) = displayPixelDimensions(from: source) else { return nil }
+    return CGSize(width: width, height: height)
   }
 
   /// Header-only probe of the image at `url`: no decode happens here.
@@ -147,7 +157,15 @@ struct ImageDecodeHelper {
   nonisolated private static func probeDisplayPixelSize(at url: URL) -> (
     source: CGImageSource, displayWidth: Double, displayHeight: Double
   )? {
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let (_, displayWidth, displayHeight) = displayPixelDimensions(from: source)
+    else { return nil }
+    return (source, displayWidth, displayHeight)
+  }
+
+  nonisolated private static func displayPixelDimensions(from source: CGImageSource) -> (
+    orientation: Int, displayWidth: Double, displayHeight: Double
+  )? {
     guard
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
       let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
@@ -157,7 +175,7 @@ struct ImageDecodeHelper {
 
     let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
     let swapsAxes = (5...8).contains(orientation)
-    return (source, swapsAxes ? height : width, swapsAxes ? width : height)
+    return (orientation, swapsAxes ? height : width, swapsAxes ? width : height)
   }
 
   nonisolated private static func createThumbnail(

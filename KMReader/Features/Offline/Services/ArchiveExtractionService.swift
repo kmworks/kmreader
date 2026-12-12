@@ -216,18 +216,7 @@ nonisolated enum ArchiveExtractionService {
   }
 
   private static func imagePixelSize(from source: CGImageSource) -> CGSize? {
-    guard
-      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
-        as? [CFString: Any],
-      let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-      let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-      width > 0,
-      height > 0
-    else {
-      return nil
-    }
-
-    return CGSize(width: width, height: height)
+    ImageDecodeHelper.displayPixelSize(from: source)
   }
 
   private static func merge(block: ArchiveDataBlock, into data: inout Data) -> Bool {
