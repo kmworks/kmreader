@@ -77,8 +77,6 @@
     private var totalTextWeight: Int = 0
     private var hasFullTextWeights = false
     private var tocTitleByHref: [String: String] = [:]
-    private var maxProgressionByHref: [String: Float] = [:]
-    private var positionsLoadTask: Task<[String: Float], Never>?
     private var textLengthTask: Task<Void, Never>?
     // Local positions are always saved; uploads wait while a remote choice is unresolved.
     private var progressionRetryTask: Task<Void, Never>?
@@ -232,9 +230,6 @@
       totalTextWeight = 0
       hasFullTextWeights = false
       tocTitleByHref = [:]
-      maxProgressionByHref = [:]
-      positionsLoadTask?.cancel()
-      positionsLoadTask = nil
       textLengthTask?.cancel()
       textLengthTask = nil
       resumeSyncState = .ready
@@ -1129,10 +1124,6 @@
         logger.warning("⚠️ [Progress/Epub] Skip end sync: missing book ID")
         return
       }
-      guard !AppConfig.isOffline else {
-        logger.debug("⏭️ [Progress/Epub] Skip end sync: app is offline")
-        return
-      }
       guard let lastPosition = lastPagePosition() else {
         logger.debug("⏭️ [Progress/Epub] Skip end sync: last page position unavailable")
         return
@@ -1142,26 +1133,13 @@
         "🏁 [Progress/Epub] Trigger end sync: book=\(bookId), chapterIndex=\(lastPosition.chapterIndex), pageIndex=\(lastPosition.pageIndex)"
       )
       updateLocation(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
-
-      Task {
-        guard let href = readingOrder[lastPosition.chapterIndex].href else { return }
-        let overrideProgression = await maxProgressionOverride(for: href)
-        guard let overrideProgression else {
-          logger.debug(
-            "⏭️ [Progress/Epub] Skip end sync: max progression override unavailable, href=\(href)"
-          )
-          return
-        }
-        logger.debug(
-          "📤 [Progress/Epub] Submit end progression override: book=\(bookId), href=\(href), progression=\(overrideProgression)"
-        )
-        updateProgression(
-          chapterIndex: lastPosition.chapterIndex,
-          pageIndex: lastPosition.pageIndex,
-          chapterProgressOverride: Double(overrideProgression),
-          totalProgressOverride: nil
-        )
-      }
+      progressRecordingGate.markRecorded()
+      updateProgression(
+        chapterIndex: lastPosition.chapterIndex,
+        pageIndex: lastPosition.pageIndex,
+        chapterProgressOverride: 1,
+        totalProgressOverride: 1
+      )
     }
 
     func pageLocation(chapterIndex: Int, pageIndex: Int) -> WebPubPageLocation? {
@@ -1911,8 +1889,8 @@
         )
         ?? 0
 
-      let totalProgression = Float(totalProgressionValue)
-      let chapterProgression: Float? = chapterProgress.map(Float.init)
+      let totalProgression = Float(min(max(totalProgressionValue, 0), 1))
+      let chapterProgression: Float? = chapterProgress.map { Float(min(max($0, 0), 1)) }
 
       let r2Location = R2Locator.Location(
         fragments: nil,
@@ -2249,7 +2227,7 @@
       database: DatabaseOperator
     ) async -> R2Progression? {
       guard
-        let progression = await EpubPageProgressionMapper.progression(
+        let progression = await EpubPageProgressionMapper.shared.progression(
           bookId: bookId,
           page: page
         )
@@ -2282,45 +2260,6 @@
         return String(href[range.upperBound...])
       }
       return href
-    }
-
-    private func maxProgressionOverride(for href: String) async -> Float? {
-      let normalizedHref = Self.normalizedHref(href)
-      if let cached = maxProgressionByHref[normalizedHref] {
-        return cached
-      }
-      guard !AppConfig.isOffline, !bookId.isEmpty else { return nil }
-
-      if let task = positionsLoadTask {
-        let map = await task.value
-        return map[normalizedHref]
-      }
-
-      let task = Task { [bookId] in
-        do {
-          let positions = try await BookService.getWebPubPositions(bookId: bookId)
-          var map: [String: Float] = [:]
-          for locator in positions.positions {
-            guard let progression = locator.locations?.progression else { continue }
-            let key = Self.normalizedHref(locator.href)
-            let existing = map[key] ?? -1
-            if progression > existing {
-              map[key] = progression
-            }
-          }
-          return map
-        } catch {
-          return [:]
-        }
-      }
-
-      positionsLoadTask = task
-      let map = await task.value
-      positionsLoadTask = nil
-      if !map.isEmpty {
-        maxProgressionByHref = map
-      }
-      return map[normalizedHref]
     }
 
     nonisolated private static func normalizedHref(_ href: String) -> String {

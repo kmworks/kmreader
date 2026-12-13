@@ -1310,8 +1310,7 @@ extension DatabaseOperator {
 
   private func encodeEpubProgressionRecord(progression: R2Progression?) async -> Data? {
     await MainActor.run {
-      let encoder = JSONEncoder()
-      encoder.dateEncodingStrategy = .iso8601
+      let encoder = R2ProgressionCodec.makeEncoder()
       let record =
         if let progression {
           EpubProgressionRecord(state: .available, progression: progression)

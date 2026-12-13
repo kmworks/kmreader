@@ -22,9 +22,7 @@ extension DatabaseOperator {
     instanceId: String, bookId: String, progression: R2Progression,
     page: Int, mode: ProgressPersistenceMode
   ) throws -> Bool {
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    let data = try encoder.encode(progression)
+    let data = try R2ProgressionCodec.makeEncoder().encode(progression)
     return try write { db in
       let modified = try Date.fetchOne(
         db,
