@@ -10,6 +10,7 @@ import SwiftUI
   struct ReaderOverlay: View {
     let namespace: Namespace.ID
     let readerPresentation: ReaderPresentationManager
+    let masksContent: Bool
 
     private var isReaderPresented: Binding<Bool> {
       Binding(
@@ -23,6 +24,14 @@ import SwiftUI
         .frame(width: 0, height: 0)
         .fullScreenCover(isPresented: isReaderPresented) {
           ReaderContentView(readerPresentation: readerPresentation)
+            // The cover sits above the root view's mask, so it needs its own.
+            .overlay {
+              if masksContent {
+                Rectangle()
+                  .fill(.ultraThinMaterial)
+                  .ignoresSafeArea()
+              }
+            }
             .navigationTransitionZoomIfAvailable(
               sourceID: readerPresentation.sourceBookId,
               in: namespace

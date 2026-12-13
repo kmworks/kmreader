@@ -8,6 +8,8 @@ import SwiftUI
 struct ContentView: View {
   private enum ProtectedAccessGate: Equatable {
     case checking
+    case awaitingFallback
+    case switchingToFallback
     case unlocked(instanceId: String, protected: Bool)
   }
 
@@ -63,6 +65,8 @@ struct ContentView: View {
 
   private var protectedAccessTaskID: String {
     guard isLoggedIn else { return "logged-out" }
+    // Restarts the view task once the switch is over.
+    guard protectedAccessGate != .switchingToFallback else { return "switching" }
     return current.instanceId
   }
 
@@ -131,7 +135,9 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { oldPhase, phase in
           if phase == .active {
-            let shouldReauthenticate = shouldReauthenticateProtectedCurrentInstance
+            let needsFallback = protectedAccessGate == .awaitingFallback
+            let shouldReauthenticate =
+              needsFallback || shouldReauthenticateProtectedCurrentInstance
             if shouldReauthenticate {
               protectedAccessGate = .checking
             }
@@ -147,13 +153,24 @@ struct ContentView: View {
             }
             Task {
               if shouldReauthenticate {
-                guard await unlockProtectedCurrentInstanceForRendering() else { return }
+                guard
+                  await unlockProtectedCurrentInstanceForRendering(allowsFallback: needsFallback)
+                else { return }
               } else {
                 guard hasRenderableAccessForCurrentInstance else { return }
               }
               await InstanceLifecycleCoordinator.shared.handleScenePhase(.active)
             }
           } else if phase == .inactive {
+            #if os(iOS)
+              // Mask before the app switcher snapshot, which can precede .background.
+              if AppConfig.protectedServerAutoSwitch,
+                case .unlocked(_, let protected) = protectedAccessGate,
+                protected
+              {
+                showPrivacyBlur = true
+              }
+            #endif
             // Lift the mask as soon as the app starts coming forward so the
             // snapshot cross-fade reveals live content. Skip when
             // reauthentication is due — content is only swapped for the
@@ -164,7 +181,7 @@ struct ContentView: View {
               }
             }
           } else if phase == .background {
-            // Mask only on real backgrounding, not .inactive, so the
+            // The general privacy mask applies only on real backgrounding, so the
             // swipe-to-switcher gesture keeps showing live content. No
             // fade-in here: the switcher snapshot is taken while the
             // animation is still running and would capture the mask
@@ -172,6 +189,11 @@ struct ContentView: View {
             if privacyProtection {
               showPrivacyBlur = true
             }
+            #if os(iOS)
+              if AppConfig.protectedServerAutoSwitch {
+                lockProtectedAccessForBackgrounding()
+              }
+            #endif
             Task(priority: .utility) {
               await InstanceLifecycleCoordinator.shared.handleScenePhase(.background)
             }
@@ -187,7 +209,11 @@ struct ContentView: View {
     #if os(iOS) || os(tvOS)
       .environment(\.zoomNamespace, zoomNamespace)
       .overlay {
-        ReaderOverlay(namespace: zoomNamespace, readerPresentation: readerPresentation)
+        ReaderOverlay(
+          namespace: zoomNamespace,
+          readerPresentation: readerPresentation,
+          masksContent: showPrivacyBlur && AppConfig.protectedServerAutoSwitch
+        )
       }
     #endif
     #if os(iOS) || os(tvOS)
@@ -204,19 +230,58 @@ struct ContentView: View {
     }
   }
 
-  private func unlockProtectedCurrentInstanceForRendering() async -> Bool {
+  #if os(iOS)
+    private func lockProtectedAccessForBackgrounding() {
+      LocalDeviceAuthenticationService.shared.clearProtectedAccess()
+      AppConfig.showProtectedServers = false
+
+      guard case .unlocked(let instanceId, let protected) = protectedAccessGate,
+        protected, instanceId == current.instanceId
+      else { return }
+
+      showPrivacyBlur = true
+      // Request background time before closing, while the session still exists.
+      readerPresentation.flushForBackgrounding()
+      readerPresentation.closeReader()
+      protectedAccessGate = .awaitingFallback
+    }
+  #endif
+
+  private func unlockProtectedCurrentInstanceForRendering(
+    allowsFallback: Bool = true
+  ) async -> Bool {
     guard isLoggedIn else {
       protectedAccessGate = .checking
       return false
     }
 
+    // A switch clears the instance id midway; nothing may render until it ends.
+    guard protectedAccessGate != .switchingToFallback else { return false }
+
     let instanceId = current.instanceId
+    #if os(iOS)
+      let wasRenderable = hasRenderableAccessForCurrentInstance
+    #endif
     protectedAccessGate = .checking
 
     guard !instanceId.isEmpty else {
       protectedAccessGate = .unlocked(instanceId: instanceId, protected: false)
       return true
     }
+
+    #if os(iOS)
+      if allowsFallback, !wasRenderable,
+        await ProtectedServerFallbackService.isFallbackRequired(instanceId: instanceId)
+      {
+        guard protectedAccessGate == .checking, current.instanceId == instanceId else {
+          return false
+        }
+        protectedAccessGate = .switchingToFallback
+        await ProtectedServerFallbackService.switchAway(authViewModel: authViewModel)
+        protectedAccessGate = .checking
+        return false
+      }
+    #endif
 
     let result = await authenticateProtectedCurrentInstanceIfNeeded(instanceId: instanceId)
     guard result.authenticated else { return false }

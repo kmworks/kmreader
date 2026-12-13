@@ -636,6 +636,24 @@ enum AppConfig {
     }
   }
 
+  static nonisolated var protectedServerAutoSwitch: Bool {
+    get {
+      UserDefaults.standard.bool(forKey: "protectedServerAutoSwitch")
+    }
+    set {
+      UserDefaults.standard.set(newValue, forKey: "protectedServerAutoSwitch")
+    }
+  }
+
+  static nonisolated var protectedServerFallbackInstanceId: String {
+    get {
+      UserDefaults.standard.string(forKey: "protectedServerFallbackInstanceId") ?? ""
+    }
+    set {
+      UserDefaults.standard.set(newValue, forKey: "protectedServerFallbackInstanceId")
+    }
+  }
+
   static nonisolated var searchIgnoreFilters: Bool {
     get {
       if UserDefaults.standard.object(forKey: "searchIgnoreFilters") != nil {
