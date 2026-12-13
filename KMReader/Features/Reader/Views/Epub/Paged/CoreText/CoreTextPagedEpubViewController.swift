@@ -5,7 +5,7 @@
 
   @MainActor
   final class CoreTextPagedEpubViewController: UIViewController, UIPageViewControllerDataSource,
-    UIPageViewControllerDelegate, UIScrollViewDelegate, UIGestureRecognizerDelegate
+    UIPageViewControllerDelegate, UIGestureRecognizerDelegate
   {
     private let viewModel: EpubReaderViewModel
     private var preferences: EpubThemePreferences
@@ -197,9 +197,6 @@
 
       runningLabelsView = EpubRunningLabelsView.install(in: view, container: pageViewController.view)
       refreshRunningLabels()
-      if let scrollView = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
-        scrollView.delegate = self
-      }
 
       let indicator = UIActivityIndicatorView(style: .medium)
       indicator.hidesWhenStopped = true
@@ -231,6 +228,7 @@
       longPressRecognizer.delegate = self
       longPressRecognizer.cancelsTouchesInView = true
       if let scrollView = pageViewController.view.subviews.compactMap({ $0 as? UIScrollView }).first {
+        scrollView.panGestureRecognizer.addTarget(self, action: #selector(handlePageScrollPan(_:)))
         tapRecognizer.require(toFail: scrollView.panGestureRecognizer)
         scrollView.panGestureRecognizer.require(toFail: longPressRecognizer)
         for handlePan in selectionController.handlePanRecognizers {
@@ -261,6 +259,7 @@
     private func imageTarget(at point: CGPoint) -> EpubImageTarget? {
       guard isContentReady, !chapterLoadFailed,
         let visiblePage = pageViewController.viewControllers?.first as? CoreTextPageViewController,
+        visiblePage.layoutGeneration == layoutGeneration,
         displayLists.indices.contains(visiblePage.pageIndex),
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let rootURL = viewModel.resourceRootURL
@@ -320,6 +319,7 @@
     private func reloadChapter(preservePosition: Bool = false) {
       selectionController.clearSelection()
       activeChapterBoundaryStep = nil
+      pendingPageCommitIndex = nil
       layoutGeneration += 1
       let generation = layoutGeneration
       layoutTask?.cancel()
@@ -429,8 +429,11 @@
       let pageIndex = resolvePendingAnchor() ?? max(0, min(pageCount - 1, requestedPage))
       currentPageIndex = pageIndex
       restoreProgression = nil
+      guard let controller = makePageController(at: pageIndex) else {
+        showChapterError(AppErrorType.noRenderablePages)
+        return
+      }
       pageViewController.dataSource = self
-      let controller = makePageController(at: pageIndex)
       pageViewController.setViewControllers([controller], direction: .forward, animated: false)
       commitPage(at: pageIndex, notify: true)
       showContent()
@@ -461,7 +464,7 @@
     }
 
     private func showPage(at pageIndex: Int, animated: Bool) {
-      guard displayLists.indices.contains(pageIndex) else { return }
+      guard let controller = makePageController(at: pageIndex) else { return }
       let direction: UIPageViewController.NavigationDirection
       if pageIndex > currentPageIndex {
         direction = paginationLayout.usesReverseScrollLeft ? .reverse : .forward
@@ -471,11 +474,15 @@
       pendingPageCommitIndex = pageIndex
       let requestID = navigationID
       pageViewController.setViewControllers(
-        [makePageController(at: pageIndex)],
+        [controller],
         direction: direction,
         animated: animated
       ) { [weak self] completed in
-        guard completed, let self, navigationID == requestID, viewModel.navigationID == requestID else { return }
+        guard let self, navigationID == requestID, viewModel.navigationID == requestID else { return }
+        guard completed else {
+          if pendingPageCommitIndex == pageIndex { pendingPageCommitIndex = nil }
+          return
+        }
         commitPage(at: pageIndex, notify: true)
       }
     }
@@ -512,6 +519,7 @@
     private func bindSelectionToCurrentPage() {
       guard !chapterLoadFailed,
         let pageController = pageViewController.viewControllers?.first as? CoreTextPageViewController,
+        pageController.layoutGeneration == layoutGeneration,
         displayLists.indices.contains(pageController.pageIndex),
         let displayView = pageController.view as? CoreTextDisplayListView
       else { return }
@@ -522,9 +530,11 @@
       )
     }
 
-    private func makePageController(at pageIndex: Int) -> CoreTextPageViewController {
-      CoreTextPageViewController(
+    private func makePageController(at pageIndex: Int) -> CoreTextPageViewController? {
+      guard displayLists.indices.contains(pageIndex), linkRegions.indices.contains(pageIndex) else { return nil }
+      return CoreTextPageViewController(
         pageIndex: pageIndex,
+        layoutGeneration: layoutGeneration,
         displayList: displayLists[pageIndex],
         linkRegions: linkRegions[pageIndex],
         theme: theme, searchRange: searchRange
@@ -604,7 +614,8 @@
       }
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+    @objc private func handlePageScrollPan(_ recognizer: UIPanGestureRecognizer) {
+      guard recognizer.state == .began else { return }
       selectionController.clearSelection()
       viewModel.setControlsVisible(false)
     }
@@ -652,6 +663,7 @@
       viewControllerBefore viewController: UIViewController
     ) -> UIViewController? {
       guard let pageController = viewController as? CoreTextPageViewController,
+        pageController.layoutGeneration == layoutGeneration,
         pageController.pageIndex > 0
       else {
         return nil
@@ -664,7 +676,7 @@
       viewControllerAfter viewController: UIViewController
     ) -> UIViewController? {
       guard let pageController = viewController as? CoreTextPageViewController,
-        pageController.pageIndex + 1 < displayLists.count
+        pageController.layoutGeneration == layoutGeneration
       else {
         return nil
       }
@@ -677,12 +689,19 @@
       previousViewControllers: [UIViewController],
       transitionCompleted completed: Bool
     ) {
-      guard completed,
+      guard finished,
         let pageController = pageViewController.viewControllers?.first as? CoreTextPageViewController,
-        pendingPageCommitIndex != pageController.pageIndex
+        pageController.layoutGeneration == layoutGeneration
       else {
         return
       }
+      guard completed else {
+        if pageController.pageIndex == currentPageIndex {
+          pendingPageCommitIndex = nil
+        }
+        return
+      }
+      guard pendingPageCommitIndex != pageController.pageIndex else { return }
       commitPage(at: pageController.pageIndex, notify: true)
     }
 
