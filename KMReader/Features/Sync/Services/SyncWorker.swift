@@ -280,7 +280,7 @@ actor SyncWorker {
         // map the page to a locator so offline resume can use it.
         let page = pageByBookId[checkpoint.bookId] ?? 0
         if page > 0,
-          let progression = await EpubPageProgressionMapper.progression(
+          let progression = await EpubPageProgressionMapper.shared.progression(
             bookId: checkpoint.bookId,
             page: page
           )

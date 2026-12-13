@@ -281,13 +281,17 @@ actor ProgressSyncService {
 
       try Task.checkCancellation()
       guard AppConfig.current.instanceId == item.instanceId else { throw CancellationError() }
+      let uploadProgression = await EpubPageProgressionMapper.shared.snapForUpload(
+        progression, bookId: item.bookId)
+      try Task.checkCancellation()
+      guard AppConfig.current.instanceId == item.instanceId else { throw CancellationError() }
       try await BookService.updateWebPubProgression(
         bookId: item.bookId,
-        progression: progression
+        progression: uploadProgression
       )
       try await DatabaseOperator.database().updateBookEpubProgression(
         bookId: item.bookId, instanceId: item.instanceId,
-        progression: progression
+        progression: uploadProgression
       )
       logger.debug("✅ Synced EPUB progression for book \(item.bookId)")
 

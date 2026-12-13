@@ -163,6 +163,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - `DatabaseOperator.saveLocalEpubProgression` atomically persists the device locator, browse progress, and pending intent according to `ProgressPersistenceMode` (`.localOnly` books never write `PendingProgress`).
 - EPUB writes serialize through a session-owned task chain. `ReaderPresentationManager` awaits the persistence task returned by reader flush handlers before capturing checkpoints or releasing background time; remote-check resolution awaits the same chain before releasing held uploads.
 - `ReaderProgressDispatchService` owns checkpoints/drains and delegates EPUB uploads to `ProgressSyncService` through one persistent queue; queue acknowledgments compare the sent snapshot before deleting, and automatic uploads suppress routine sync toasts.
+- EPUB progression uploads snap the chapter fraction to the server's published WebPub positions via `EpubPageProgressionMapper` (Komga rejects fractions past a chapter's final position with 400) and encode `modified` with fractional seconds via `R2ProgressionCodec` (whole-second truncation turns rapid page turns into 409 conflicts). Local device positions keep the unsnapped page-centre fraction.
 - Online progress pulls must first `await ProgressSyncService.syncPendingProgress` so they never overwrite newer queued local progress.
 
 ### EPUB Bookmark Sync

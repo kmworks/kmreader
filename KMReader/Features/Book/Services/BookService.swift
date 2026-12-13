@@ -180,9 +180,7 @@ nonisolated enum BookService {
     logger.debug(
       "📡 [Progress/Epub] Request start: book=\(bookId), href=\(progression.locator.href), progression=\(progression.locator.locations?.progression ?? 0), totalProgression=\(progression.locator.locations?.totalProgression ?? 0), timeout=\(timeout ?? progressRequestTimeout)s"
     )
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    let data = try encoder.encode(progression)
+    let data = try R2ProgressionCodec.makeEncoder().encode(progression)
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/books/\(bookId)/progression",
       method: "PUT",
