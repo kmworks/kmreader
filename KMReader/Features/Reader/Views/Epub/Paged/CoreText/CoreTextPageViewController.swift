@@ -5,6 +5,7 @@
   @MainActor
   final class CoreTextPageViewController: UIViewController {
     let pageIndex: Int
+    let layoutGeneration: Int
     let linkRegions: LinkInteractionRegionSet
 
     private let displayList: DisplayList
@@ -12,10 +13,11 @@
     private let theme: ReaderTheme
 
     init(
-      pageIndex: Int, displayList: DisplayList, linkRegions: LinkInteractionRegionSet, theme: ReaderTheme,
-      searchRange: NSRange? = nil
+      pageIndex: Int, layoutGeneration: Int, displayList: DisplayList, linkRegions: LinkInteractionRegionSet,
+      theme: ReaderTheme, searchRange: NSRange? = nil
     ) {
       self.pageIndex = pageIndex
+      self.layoutGeneration = layoutGeneration
       self.displayList = displayList
       self.linkRegions = linkRegions
       self.theme = theme

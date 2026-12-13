@@ -45,7 +45,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 
 ### Curl, Cover & EPUB Engines
 
-- Page Curl and Cover adapters never publish a position while mounting or dismantling, and cross update/rotation/teardown boundaries by stable item identity, never array indices or view tags.
+- Page Curl and Cover adapters never publish a position while mounting or dismantling, and cross update/rotation/teardown boundaries by stable item identity, never array indices or view tags. CoreText paged page controllers carry their layout generation, and data-source/transition callbacks ignore controllers from superseded generations; never replace a `UIPageViewController` scroll view's delegate (hook its pan gesture recognizer instead).
 - Programmatic turns keep their `setViewControllers` completion authoritative; `willTransitionTo` must not invalidate the in-flight transition token, and programmatic turns never land while a pan is active.
 - Cover/Fade adapters never finalize a turn across an item-list rebuild; `teardown()` invalidates tokens, and a viewport size change cancels an in-flight drag.
 - Idle Cover/Fade neighbor slots stay composited underneath the front slot (never `isHidden` or `alpha = 0` at rest) and receive page invalidations regardless of `isHidden`; the coordinator alone owns slot `isHidden` and `alpha`, only the active front slot is interactive or exposed to accessibility, and macOS `hitTest` returns `nil` for inactive slots.
