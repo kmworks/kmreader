@@ -8,13 +8,18 @@
   struct ProtectedServerFallbackSection: View {
     let servers: [ServerDisplayItem]
 
-    @AppStorage("protectedServerAutoSwitch") private var autoSwitch: Bool = false
+    @AppStorage("protectedServerLeaveBehavior")
+    private var behavior: ProtectedServerLeaveBehavior = .off
     @AppStorage("protectedServerFallbackInstanceId") private var fallbackInstanceId: String = ""
 
     var body: some View {
       Section(footer: footer) {
-        Toggle(String(localized: "Leave Protected Server in Background"), isOn: $autoSwitch)
-        if autoSwitch {
+        Picker(String(localized: "When Leaving a Protected Server"), selection: $behavior) {
+          ForEach(ProtectedServerLeaveBehavior.allCases, id: \.self) { behavior in
+            Text(behavior.displayName).tag(behavior)
+          }
+        }
+        if behavior != .off {
           Picker(String(localized: "Switch To"), selection: $fallbackInstanceId) {
             Text(String(localized: "On My Device")).tag("")
             ForEach(servers) { server in
@@ -35,7 +40,7 @@
       Text(
         String(
           localized:
-            "When the app goes to the background, protected servers lock. If one is active, the app switches to the server chosen here."
+            "Lock asks you to authenticate when you return. Switch Automatically changes to the server chosen here. After a restart, both switch to it."
         )
       )
       .foregroundStyle(.secondary)

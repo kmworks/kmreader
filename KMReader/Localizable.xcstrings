@@ -45,66 +45,258 @@
     " · " : {
       "shouldTranslate" : false
     },
-    "Leave Protected Server in Background" : {
+    "Do Nothing" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geschützten Server im Hintergrund verlassen"
+            "value" : "Nichts tun"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leave Protected Server in Background"
+            "value" : "Do Nothing"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Salir del servidor protegido en segundo plano"
+            "value" : "No hacer nada"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quitter le serveur protégé en arrière-plan"
+            "value" : "Ne rien faire"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lascia il server protetto in background"
+            "value" : "Non fare nulla"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "バックグラウンドで保護されたサーバーから離れる"
+            "value" : "何もしない"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "백그라운드에서 보호된 서버 나가기"
+            "value" : "아무것도 하지 않음"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Покидать защищенный сервер в фоне"
+            "value" : "Ничего не делать"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "进入后台时离开受保护服务器"
+            "value" : "不执行操作"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "進入背景時離開受保護的伺服器"
+            "value" : "不執行任何操作"
+          }
+        }
+      }
+    },
+    "Lock" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sperren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lock"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloquear"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verrouiller"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blocca"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ロック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠그기"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Заблокировать"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "锁定"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鎖定"
+          }
+        }
+      }
+    },
+    "Lock asks you to authenticate when you return. Switch Automatically changes to the server chosen here. After a restart, both switch to it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Sperren“ verlangt bei der Rückkehr eine Authentifizierung. „Automatisch wechseln“ wechselt zum hier gewählten Server. Nach einem Neustart wechseln beide dorthin."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lock asks you to authenticate when you return. Switch Automatically changes to the server chosen here. After a restart, both switch to it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloquear pide autenticación al volver. Cambiar automáticamente pasa al servidor elegido aquí. Tras un reinicio, ambos cambian a él."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verrouiller demande une authentification à votre retour. Basculer automatiquement passe au serveur choisi ici. Après un redémarrage, les deux basculent vers lui."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blocca richiede l’autenticazione al ritorno. Passa automaticamente cambia al server scelto qui. Dopo un riavvio, entrambi passano a quel server."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「ロック」は戻ったときに認証を求めます。「自動的に切り替える」はここで選んだサーバーに切り替えます。再起動後はどちらもそのサーバーに切り替わります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘잠그기’는 돌아올 때 인증을 요청합니다. ‘자동으로 전환’은 여기에서 선택한 서버로 바꿉니다. 다시 시작하면 둘 다 해당 서버로 전환합니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Заблокировать» запрашивает аутентификацию при возвращении. «Переключаться автоматически» переходит на выбранный здесь сервер. После перезапуска оба варианта переходят на него."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“锁定”会在返回时要求验证。“自动切换”会切换到此处选择的服务器。重新启动后，两者都会切换到该服务器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「鎖定」會在返回時要求驗證。「自動切換」會切換到此處選擇的伺服器。重新啟動後，兩者都會切換到該伺服器。"
+          }
+        }
+      }
+    },
+    "Switch Automatically" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch wechseln"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch Automatically"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambiar automáticamente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Basculer automatiquement"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passa automaticamente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動的に切り替える"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동으로 전환"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переключаться автоматически"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动切换"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動切換"
           }
         }
       }
@@ -173,66 +365,194 @@
         }
       }
     },
-    "When the app goes to the background, protected servers lock. If one is active, the app switches to the server chosen here." : {
+    "Switch to Fallback Server" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wenn die App in den Hintergrund wechselt, werden geschützte Server gesperrt. Ist einer aktiv, wechselt die App zum hier gewählten Server."
+            "value" : "Zum Ausweichserver wechseln"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When the app goes to the background, protected servers lock. If one is active, the app switches to the server chosen here."
+            "value" : "Switch to Fallback Server"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cuando la app pasa a segundo plano, los servidores protegidos se bloquean. Si uno está activo, la app cambia al servidor elegido aquí."
+            "value" : "Cambiar al servidor alternativo"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lorsque l’app passe en arrière-plan, les serveurs protégés se verrouillent. Si l’un d’eux est actif, l’app bascule vers le serveur choisi ici."
+            "value" : "Basculer vers le serveur de repli"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quando l’app passa in background, i server protetti si bloccano. Se uno è attivo, l’app passa al server scelto qui."
+            "value" : "Passa al server di riserva"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アプリがバックグラウンドに移ると、保護されたサーバーはロックされます。使用中の場合は、ここで選んだサーバーに切り替わります。"
+            "value" : "代替サーバーに切り替える"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "앱이 백그라운드로 전환되면 보호된 서버가 잠깁니다. 보호된 서버를 사용 중이면 여기에서 선택한 서버로 전환합니다."
+            "value" : "대체 서버로 전환"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Когда приложение уходит в фон, защищенные серверы блокируются. Если один из них активен, приложение переключается на выбранный здесь сервер."
+            "value" : "Переключиться на резервный сервер"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "应用进入后台时，受保护服务器会锁定。如果正在使用受保护服务器，应用会切换到此处选择的服务器。"
+            "value" : "切换到备用服务器"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App 進入背景時，受保護的伺服器會鎖定。如果正在使用受保護的伺服器，App 會切換到此處選擇的伺服器。"
+            "value" : "切換到備用伺服器"
+          }
+        }
+      }
+    },
+    "Unlock" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entsperren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlock"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquear"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déverrouiller"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sblocca"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ロック解除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠금 해제"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разблокировать"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解锁"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解鎖"
+          }
+        }
+      }
+    },
+    "When Leaving a Protected Server" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beim Verlassen eines geschützten Servers"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When Leaving a Protected Server"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al salir de un servidor protegido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En quittant un serveur protégé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando si lascia un server protetto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保護されたサーバーから離れるとき"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보호된 서버를 벗어날 때"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При выходе из защищенного сервера"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "离开受保护服务器时"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開受保護的伺服器時"
           }
         }
       }

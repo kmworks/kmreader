@@ -23,7 +23,8 @@ struct ServerListView: View {
   @AppStorage("currentAccount") private var current: Current = .init()
   @AppStorage("isLoggedInV2") private var isLoggedIn: Bool = false
   @AppStorage("showProtectedServers") private var showProtectedServers: Bool = false
-  @AppStorage("protectedServerAutoSwitch") private var protectedServerAutoSwitch: Bool = false
+  @AppStorage("protectedServerLeaveBehavior")
+  private var protectedServerLeaveBehavior: ProtectedServerLeaveBehavior = .off
 
   @State private var allInstances: [ServerDisplayItem] = []
   @State private var instancePendingDeletion: ServerDisplayItem?
@@ -78,9 +79,7 @@ struct ServerListView: View {
         }
 
         #if os(iOS)
-          if canShowProtectedServers {
-            ProtectedServerFallbackSection(servers: fallbackCandidates)
-          }
+          ProtectedServerFallbackSection(servers: fallbackCandidates)
         #endif
       }
 
@@ -206,7 +205,7 @@ struct ServerListView: View {
       }
     }
     .formStyle(.grouped)
-    .animation(.appCurve(0.2), value: protectedServerAutoSwitch)
+    .animation(.appCurve(0.2), value: protectedServerLeaveBehavior)
     #if os(iOS) || os(macOS)
       .scrollContentBackground(.hidden)
       .refreshable {

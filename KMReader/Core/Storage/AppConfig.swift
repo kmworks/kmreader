@@ -636,12 +636,13 @@ enum AppConfig {
     }
   }
 
-  static nonisolated var protectedServerAutoSwitch: Bool {
+  static nonisolated var protectedServerLeaveBehavior: ProtectedServerLeaveBehavior {
     get {
-      UserDefaults.standard.bool(forKey: "protectedServerAutoSwitch")
+      UserDefaults.standard.string(forKey: "protectedServerLeaveBehavior")
+        .flatMap(ProtectedServerLeaveBehavior.init) ?? .off
     }
     set {
-      UserDefaults.standard.set(newValue, forKey: "protectedServerAutoSwitch")
+      UserDefaults.standard.set(newValue.rawValue, forKey: "protectedServerLeaveBehavior")
     }
   }
 

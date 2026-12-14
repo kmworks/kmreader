@@ -8,8 +8,8 @@ import SwiftUI
 struct ContentView: View {
   private enum ProtectedAccessGate: Equatable {
     case checking
-    case awaitingFallback
-    case switchingToFallback
+    case locked(instanceId: String, promptPending: Bool)
+    case switching
     case unlocked(instanceId: String, protected: Bool)
   }
 
@@ -25,6 +25,10 @@ struct ContentView: View {
 
   @State private var showPrivacyBlur = false
   @State private var protectedAccessGate: ProtectedAccessGate = .checking
+
+  #if os(iOS)
+    @State private var coverModel = ProtectedCoverModel()
+  #endif
 
   #if os(iOS) || os(tvOS)
     @Namespace private var zoomNamespace
@@ -48,10 +52,13 @@ struct ContentView: View {
   }
 
   private var hasRenderableAccessForCurrentInstance: Bool {
-    guard case .unlocked(let instanceId, _) = protectedAccessGate else {
+    switch protectedAccessGate {
+    case .unlocked(let instanceId, _), .locked(let instanceId, _):
+      // A locked server stays mounted underneath the cover.
+      return instanceId == current.instanceId
+    case .checking, .switching:
       return false
     }
-    return instanceId == current.instanceId
   }
 
   private var shouldReauthenticateProtectedCurrentInstance: Bool {
@@ -66,7 +73,7 @@ struct ContentView: View {
   private var protectedAccessTaskID: String {
     guard isLoggedIn else { return "logged-out" }
     // Restarts the view task once the switch is over.
-    guard protectedAccessGate != .switchingToFallback else { return "switching" }
+    guard protectedAccessGate != .switching else { return "switching" }
     return current.instanceId
   }
 
@@ -135,9 +142,10 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { oldPhase, phase in
           if phase == .active {
-            let needsFallback = protectedAccessGate == .awaitingFallback
-            let shouldReauthenticate =
-              needsFallback || shouldReauthenticateProtectedCurrentInstance
+            #if os(iOS)
+              resumeLockedInstance()
+            #endif
+            let shouldReauthenticate = shouldReauthenticateProtectedCurrentInstance
             if shouldReauthenticate {
               protectedAccessGate = .checking
             }
@@ -153,18 +161,19 @@ struct ContentView: View {
             }
             Task {
               if shouldReauthenticate {
-                guard
-                  await unlockProtectedCurrentInstanceForRendering(allowsFallback: needsFallback)
+                guard await unlockProtectedCurrentInstanceForRendering(allowsFallback: false)
                 else { return }
               } else {
-                guard hasRenderableAccessForCurrentInstance else { return }
+                // A locked or switching server resumes its own side effects.
+                guard case .unlocked = protectedAccessGate, hasRenderableAccessForCurrentInstance
+                else { return }
               }
               await InstanceLifecycleCoordinator.shared.handleScenePhase(.active)
             }
           } else if phase == .inactive {
             #if os(iOS)
               // Mask before the app switcher snapshot, which can precede .background.
-              if AppConfig.protectedServerAutoSwitch,
+              if AppConfig.protectedServerLeaveBehavior != .off,
                 case .unlocked(_, let protected) = protectedAccessGate,
                 protected
               {
@@ -190,8 +199,8 @@ struct ContentView: View {
               showPrivacyBlur = true
             }
             #if os(iOS)
-              if AppConfig.protectedServerAutoSwitch {
-                lockProtectedAccessForBackgrounding()
+              if AppConfig.protectedServerLeaveBehavior != .off {
+                lockForBackgrounding()
               }
             #endif
             Task(priority: .utility) {
@@ -212,8 +221,25 @@ struct ContentView: View {
         ReaderOverlay(
           namespace: zoomNamespace,
           readerPresentation: readerPresentation,
-          masksContent: showPrivacyBlur && AppConfig.protectedServerAutoSwitch
+          masksContent: showPrivacyBlur
         )
+      }
+    #endif
+    #if os(iOS)
+      .background {
+        ProtectedCoverPresenter(model: coverModel, isPresented: isCoverPresented)
+      }
+      .onChange(of: coverModel.requestedAction) { _, action in
+        guard let action else { return }
+        coverModel.requestedAction = nil
+        Task {
+          switch action {
+          case .unlock:
+            await unlockLockedInstance()
+          case .switchServer:
+            await switchToFallbackServer()
+          }
+        }
       }
     #endif
     #if os(iOS) || os(tvOS)
@@ -231,19 +257,63 @@ struct ContentView: View {
   }
 
   #if os(iOS)
-    private func lockProtectedAccessForBackgrounding() {
-      LocalDeviceAuthenticationService.shared.clearProtectedAccess()
-      AppConfig.showProtectedServers = false
+    private var isCoverPresented: Bool {
+      guard isLoggedIn else { return false }
+      switch protectedAccessGate {
+      case .locked, .switching:
+        return true
+      case .checking, .unlocked:
+        return false
+      }
+    }
 
-      guard case .unlocked(let instanceId, let protected) = protectedAccessGate,
-        protected, instanceId == current.instanceId
+    private func lockForBackgrounding() {
+      InstanceLifecycleCoordinator.shared.revokeProtectedAccess()
+
+      switch protectedAccessGate {
+      case .unlocked(let instanceId, true), .locked(let instanceId, _):
+        coverModel.showsProgress = AppConfig.protectedServerLeaveBehavior == .switchServer
+        protectedAccessGate = .locked(instanceId: instanceId, promptPending: true)
+      default:
+        break
+      }
+    }
+
+    private func resumeLockedInstance() {
+      guard case .locked(let instanceId, let promptPending) = protectedAccessGate else { return }
+
+      if AppConfig.protectedServerLeaveBehavior == .switchServer {
+        Task { await switchToFallbackServer() }
+      } else if promptPending {
+        // Cleared first: the authentication prompt triggers .active again.
+        protectedAccessGate = .locked(instanceId: instanceId, promptPending: false)
+        Task { await unlockLockedInstance() }
+      }
+    }
+
+    private func unlockLockedInstance() async {
+      let authenticated = await LocalDeviceAuthenticationService.shared.authenticateProtectedAccess(
+        reason: String(localized: "Authenticate to unlock this protected server.")
+      )
+      guard authenticated,
+        case .locked(let instanceId, _) = protectedAccessGate,
+        instanceId == current.instanceId
       else { return }
 
-      showPrivacyBlur = true
-      // Request background time before closing, while the session still exists.
-      readerPresentation.flushForBackgrounding()
-      readerPresentation.closeReader()
-      protectedAccessGate = .awaitingFallback
+      protectedAccessGate = .unlocked(instanceId: instanceId, protected: true)
+      await InstanceLifecycleCoordinator.shared.handleScenePhase(.active)
+    }
+
+    private func switchToFallbackServer() async {
+      guard protectedAccessGate != .switching else { return }
+      coverModel.showsProgress = true
+      protectedAccessGate = .switching
+      // Readers already saved progress when they were backgrounded, and syncing
+      // visited items here would race the switch.
+      readerPresentation.closeReader(syncVisited: false)
+      await InstanceLifecycleCoordinator.shared.switchToFallbackServer(authViewModel: authViewModel)
+      // The new instance id restarts the view task, which unlocks it.
+      protectedAccessGate = .checking
     }
   #endif
 
@@ -256,12 +326,13 @@ struct ContentView: View {
     }
 
     // A switch clears the instance id midway; nothing may render until it ends.
-    guard protectedAccessGate != .switchingToFallback else { return false }
+    guard protectedAccessGate != .switching else { return false }
 
     let instanceId = current.instanceId
-    #if os(iOS)
-      let wasRenderable = hasRenderableAccessForCurrentInstance
-    #endif
+    // A locked server is unlocked from its cover.
+    if case .locked(let lockedId, _) = protectedAccessGate, lockedId == instanceId {
+      return false
+    }
     protectedAccessGate = .checking
 
     guard !instanceId.isEmpty else {
@@ -270,15 +341,13 @@ struct ContentView: View {
     }
 
     #if os(iOS)
-      if allowsFallback, !wasRenderable,
-        await ProtectedServerFallbackService.isFallbackRequired(instanceId: instanceId)
+      if allowsFallback,
+        await InstanceLifecycleCoordinator.shared.isFallbackRequired(instanceId: instanceId)
       {
         guard protectedAccessGate == .checking, current.instanceId == instanceId else {
           return false
         }
-        protectedAccessGate = .switchingToFallback
-        await ProtectedServerFallbackService.switchAway(authViewModel: authViewModel)
-        protectedAccessGate = .checking
+        await switchToFallbackServer()
         return false
       }
     #endif
