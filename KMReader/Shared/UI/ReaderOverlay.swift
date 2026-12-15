@@ -27,9 +27,7 @@ import SwiftUI
             // The cover sits above the root view's mask, so it needs its own.
             .overlay {
               if masksContent {
-                Rectangle()
-                  .fill(.ultraThinMaterial)
-                  .ignoresSafeArea()
+                PrivacyMask()
               }
             }
             .navigationTransitionZoomIfAvailable(

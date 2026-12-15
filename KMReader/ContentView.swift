@@ -249,9 +249,7 @@ struct ContentView: View {
     #endif
     .overlay {
       if showPrivacyBlur {
-        Rectangle()
-          .fill(.ultraThinMaterial)
-          .ignoresSafeArea()
+        PrivacyMask()
       }
     }
   }

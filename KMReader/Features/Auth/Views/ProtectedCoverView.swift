@@ -10,9 +10,7 @@
 
     var body: some View {
       ZStack {
-        Rectangle()
-          .fill(.ultraThickMaterial)
-          .ignoresSafeArea()
+        PrivacyMask()
 
         if model.showsProgress {
           ProgressView()
