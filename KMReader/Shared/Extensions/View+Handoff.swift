@@ -8,7 +8,7 @@ import SwiftUI
 
 enum HandoffScope {
   case browse
-  case reader
+  case reader(instanceId: String?)
 }
 
 extension View {
@@ -24,6 +24,8 @@ private struct HandoffActivityModifier: ViewModifier {
 
   @AppStorage("enableBrowseHandoff") private var enableBrowseHandoff: Bool = true
   @AppStorage("enableReaderHandoff") private var enableReaderHandoff: Bool = false
+  @AppStorage("isLoggedInV2") private var isLoggedIn = false
+  @AppStorage("currentAccount") private var current: Current = .init()
 
   private var isEnabled: Bool {
     switch scope {
@@ -34,12 +36,22 @@ private struct HandoffActivityModifier: ViewModifier {
     }
   }
 
+  /// Protected servers never hand their content to other devices.
+  private var exposesContent: Bool {
+    guard isLoggedIn, !current.protected, !current.instanceId.isEmpty else { return false }
+    switch scope {
+    case .browse: return true
+    case .reader(let instanceId): return instanceId == current.instanceId
+    }
+  }
+
   func body(content: Content) -> some View {
-    content.userActivity(NSUserActivityTypeBrowsingWeb) { activity in
-      let isEligible = isEnabled && url != nil
+    content.userActivity(
+      NSUserActivityTypeBrowsingWeb, isActive: isEnabled && exposesContent && url != nil
+    ) { activity in
       activity.title = title
       activity.webpageURL = url
-      activity.isEligibleForHandoff = isEligible
+      activity.isEligibleForHandoff = true
       activity.isEligibleForSearch = false
       activity.isEligibleForPublicIndexing = false
     }

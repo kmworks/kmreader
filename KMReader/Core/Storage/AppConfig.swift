@@ -636,6 +636,15 @@ enum AppConfig {
     }
   }
 
+  static nonisolated var lockProtectedServersInBackground: Bool {
+    get {
+      UserDefaults.standard.bool(forKey: "lockProtectedServersInBackground")
+    }
+    set {
+      UserDefaults.standard.set(newValue, forKey: "lockProtectedServersInBackground")
+    }
+  }
+
   static nonisolated var searchIgnoreFilters: Bool {
     get {
       if UserDefaults.standard.object(forKey: "searchIgnoreFilters") != nil {

@@ -71,6 +71,10 @@ struct ServerListView: View {
           }
           .disabled(isAuthenticatingProtectedServers)
         }
+
+        #if os(iOS)
+          ProtectedServerLockSection()
+        #endif
       }
 
       Section(header: introHeader, footer: footerText) {

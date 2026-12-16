@@ -91,8 +91,20 @@ final class InstanceLifecycleCoordinator {
     }
   }
 
+  #if os(iOS)
+    /// Leaves a locked protected server for the local library, and logs out
+    /// only when that fails.
+    func leaveProtectedServer(authViewModel: AuthViewModel) async {
+      if await LocalInstanceService.enterLocalLibrary(authViewModel: authViewModel) { return }
+      authViewModel.logout(clearCurrent: true)
+    }
+  #endif
+
   /// Tear down connectivity side effects on logout.
   func deactivate() {
+    #if os(iOS)
+      LiveActivityManager.shared.endActivity()
+    #endif
     OfflineRecoveryService.shared.stop()
     OfflineRecoveryService.shared.probe = nil
     NetworkPathMonitorService.shared.onPathBecameSatisfied = nil

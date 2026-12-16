@@ -341,7 +341,8 @@ class AuthViewModel {
           authMethod: instance.authMethod,
           username: instance.username,
           isAdmin: false,
-          instanceId: instance.instanceId
+          instanceId: instance.instanceId,
+          protected: instance.protected
         )
 
         AppConfig.isLoggedIn = true
@@ -481,7 +482,8 @@ class AuthViewModel {
       username: user.email,
       isAdmin: user.isAdmin,
       instanceId: finalInstanceId,
-      sessionToken: sessionToken
+      sessionToken: sessionToken,
+      protected: finalProtected
     )
 
     AppConfig.isLoggedIn = true

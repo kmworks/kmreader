@@ -10,6 +10,7 @@ import Foundation
   @MainActor
   final class ReaderLiveActivityManager {
     private struct SessionSnapshot {
+      let instanceId: String
       var book: Book
       var incognito: Bool
       var readingProgress: Double
@@ -33,8 +34,9 @@ import Foundation
       }
     }
 
-    func readerDidOpen(book: Book, incognito: Bool) {
+    func readerDidOpen(book: Book, incognito: Bool, instanceId: String) {
       currentSnapshot = SessionSnapshot(
+        instanceId: instanceId,
         book: book,
         incognito: incognito,
         readingProgress: initialProgress(for: book, incognito: incognito)
@@ -43,18 +45,13 @@ import Foundation
     }
 
     func readerDidUpdateBook(_ book: Book, incognito: Bool) {
-      let updatedProgress: Double
-      if currentSnapshot?.book.id == book.id {
-        updatedProgress = currentSnapshot?.readingProgress ?? initialProgress(for: book, incognito: incognito)
-      } else {
-        updatedProgress = initialProgress(for: book, incognito: incognito)
+      guard var snapshot = currentSnapshot else { return }
+      if snapshot.book.id != book.id {
+        snapshot.readingProgress = initialProgress(for: book, incognito: incognito)
       }
-
-      currentSnapshot = SessionSnapshot(
-        book: book,
-        incognito: incognito,
-        readingProgress: updatedProgress
-      )
+      snapshot.book = book
+      snapshot.incognito = incognito
+      currentSnapshot = snapshot
       syncActivity()
     }
 
@@ -89,12 +86,11 @@ import Foundation
     }
 
     private func syncActivity() {
-      guard AppConfig.enableReaderLiveActivity else {
-        endCurrentActivity()
-        return
-      }
-
-      guard let snapshot = currentSnapshot else {
+      // Protected servers never reach the lock screen.
+      let current = AppConfig.current
+      guard AppConfig.enableReaderLiveActivity, AppConfig.isLoggedIn, !current.protected,
+        let snapshot = currentSnapshot, snapshot.instanceId == current.instanceId
+      else {
         endCurrentActivity()
         return
       }

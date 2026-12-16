@@ -40,6 +40,9 @@ enum ExternalContentSurfaceService {
   }
 
   static func clearAll() {
+    #if os(iOS)
+      LiveActivityManager.shared.endActivity()
+    #endif
     WidgetDataService.clearWidgetData()
     #if os(iOS) || os(macOS)
       SpotlightIndexService.removeAllItems()

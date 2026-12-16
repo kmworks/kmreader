@@ -15,6 +15,10 @@ final class LocalDeviceAuthenticationService {
   private let protectedAccessCacheDuration: TimeInterval = 5 * 60
   private var protectedAccessExpiresAt: Date?
 
+  #if os(iOS) || os(macOS)
+    private var protectedContext: LAContext?
+  #endif
+
   private init() {}
 
   var canAuthenticate: Bool {
@@ -32,57 +36,47 @@ final class LocalDeviceAuthenticationService {
     return expiresAt > Date()
   }
 
-  func authenticateProtectedAccess(reason: String) async -> Bool {
-    if isProtectedAccessUnlocked {
-      return true
-    }
+  func authenticateProtectedAccess(
+    reason: String,
+    onFailure: @MainActor (String) -> Void = { ErrorManager.shared.notify(message: $0) }
+  ) async -> Bool {
+    guard !Task.isCancelled else { return false }
+    if hasProtectedAccess { return true }
 
-    let authenticated = await authenticate(reason: reason)
-    if authenticated {
-      markProtectedAccessUnlocked()
-    }
-    return authenticated
-  }
-
-  func clearProtectedAccess() {
-    protectedAccessExpiresAt = nil
-  }
-
-  func authenticate(reason: String) async -> Bool {
     #if os(iOS) || os(macOS)
       let context = LAContext()
+      protectedContext?.invalidate()
+      protectedContext = context
+      defer {
+        if protectedContext === context { protectedContext = nil }
+      }
       do {
-        return try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        let authenticated = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        // A queued success from before backgrounding cannot renew revoked access.
+        guard authenticated, protectedContext === context, !Task.isCancelled else { return false }
+        protectedAccessExpiresAt = Date().addingTimeInterval(protectedAccessCacheDuration)
+        return true
       } catch {
-        guard !isCancellation(error) else { return false }
+        guard protectedContext === context, !Task.isCancelled, !isCancellation(error) else { return false }
         if isUnavailable(error) {
-          ErrorManager.shared.notify(
-            message: String(localized: "Device authentication is not available on this device."))
+          onFailure(String(localized: "Device authentication is not available on this device."))
         } else {
-          ErrorManager.shared.notify(message: String(localized: "Authentication failed."))
+          onFailure(String(localized: "Authentication failed."))
         }
         return false
       }
     #else
-      ErrorManager.shared.notify(
-        message: String(localized: "Device authentication is not available on this device."))
+      onFailure(String(localized: "Device authentication is not available on this device."))
       return false
     #endif
   }
 
-  private var isProtectedAccessUnlocked: Bool {
-    guard let expiresAt = protectedAccessExpiresAt else {
-      return false
-    }
-    if expiresAt <= Date() {
-      protectedAccessExpiresAt = nil
-      return false
-    }
-    return true
-  }
-
-  private func markProtectedAccessUnlocked() {
-    protectedAccessExpiresAt = Date().addingTimeInterval(protectedAccessCacheDuration)
+  func clearProtectedAccess() {
+    protectedAccessExpiresAt = nil
+    #if os(iOS) || os(macOS)
+      protectedContext?.invalidate()
+      protectedContext = nil
+    #endif
   }
 
   #if os(iOS) || os(macOS)

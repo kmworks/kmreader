@@ -10,6 +10,7 @@ import SwiftUI
   struct ReaderOverlay: View {
     let namespace: Namespace.ID
     let readerPresentation: ReaderPresentationManager
+    let masksContent: Bool
 
     private var isReaderPresented: Binding<Bool> {
       Binding(
@@ -23,6 +24,12 @@ import SwiftUI
         .frame(width: 0, height: 0)
         .fullScreenCover(isPresented: isReaderPresented) {
           ReaderContentView(readerPresentation: readerPresentation)
+            // The cover sits above the root view's mask, so it needs its own.
+            .overlay {
+              if masksContent {
+                PrivacyMask()
+              }
+            }
             .navigationTransitionZoomIfAvailable(
               sourceID: readerPresentation.sourceBookId,
               in: namespace
@@ -59,7 +66,7 @@ import SwiftUI
       .komgaHandoff(
         title: readerPresentation.handoffTitle,
         url: readerPresentation.handoffURL,
-        scope: .reader
+        scope: .reader(instanceId: readerPresentation.currentSession?.instanceId)
       )
     }
   }

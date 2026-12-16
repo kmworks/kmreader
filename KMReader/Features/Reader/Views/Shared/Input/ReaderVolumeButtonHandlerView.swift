@@ -48,6 +48,18 @@
         name: UIScene.willDeactivateNotification,
         object: nil
       )
+      notificationCenter.addObserver(
+        self,
+        selector: #selector(sceneActivationDidChange),
+        name: UIWindow.didBecomeKeyNotification,
+        object: nil
+      )
+      notificationCenter.addObserver(
+        self,
+        selector: #selector(sceneActivationDidChange),
+        name: UIWindow.didResignKeyNotification,
+        object: nil
+      )
     }
 
     required init?(coder: NSCoder) {
@@ -73,11 +85,16 @@
       updateCaptureState()
     }
 
-    private func updateCaptureState() {
-      let shouldObserve =
-        isCaptureEnabled
+    private var shouldCaptureVolume: Bool {
+      // A window covering the reader, such as the protected-server lock,
+      // takes key status and with it the volume buttons.
+      isCaptureEnabled
         && window?.windowScene?.activationState == .foregroundActive
-      if shouldObserve {
+        && window?.windowScene?.keyWindow === window
+    }
+
+    private func updateCaptureState() {
+      if shouldCaptureVolume {
         startObservingVolume()
       } else {
         stopObservingVolume()
@@ -113,8 +130,7 @@
             return
           }
           view.didActivateAudioSession = true
-          guard !Task.isCancelled, view.isCaptureEnabled,
-            view.window?.windowScene?.activationState == .foregroundActive
+          guard !Task.isCancelled, view.shouldCaptureVolume
           else {
             view.stopObservingVolume()
             return
@@ -178,7 +194,7 @@
     }
 
     private func handleVolumeChange(_ newVolume: Float) {
-      guard isCaptureEnabled, let previousVolume = lastVolume else { return }
+      guard shouldCaptureVolume, let previousVolume = lastVolume else { return }
       let delta = newVolume - previousVolume
       guard abs(delta) > 0.001 else { return }
       if delta > 0 {
