@@ -509,21 +509,12 @@ struct DashboardSectionDetailView: View {
       }
 
       do {
-        let page = try await section.fetchBooks(libraryIds: libraryIds, page: 0, size: 20)
-        let ids = page?.content.map(\.id) ?? []
-        let queuedCount =
-          ids.isEmpty
-          ? 0
-          : await DatabaseOperator.databaseIfConfigured()?.queueBooksOffline(
-            bookIds: ids,
-            instanceId: instanceId
-          ) ?? 0
-
-        notifyOfflineQueueResult(
-          queuedCount: queuedCount,
-          foundBooks: !ids.isEmpty,
+        let result = try await DashboardOfflineQueueService.queueLatestBooks(
+          section: section,
+          libraryIds: libraryIds,
           instanceId: instanceId
         )
+        notifyOfflineQueueResult(result, instanceId: instanceId)
       } catch {
         ErrorManager.shared.alert(error: error)
       }
@@ -552,36 +543,32 @@ struct DashboardSectionDetailView: View {
       }
 
       do {
-        let result = try await queueAllBookPagesOffline(
+        let result = try await DashboardOfflineQueueService.queueAllBooks(
+          section: section,
           libraryIds: libraryIds,
           instanceId: instanceId
         )
-
-        notifyOfflineQueueResult(
-          queuedCount: result.queuedCount,
-          foundBooks: result.foundBooks,
-          instanceId: instanceId
-        )
+        notifyOfflineQueueResult(result, instanceId: instanceId)
       } catch {
         ErrorManager.shared.alert(error: error)
       }
     }
   }
 
-  private func notifyOfflineQueueResult(queuedCount: Int, foundBooks: Bool, instanceId: String) {
-    guard foundBooks else {
+  private func notifyOfflineQueueResult(_ result: DashboardOfflineQueueResult, instanceId: String) {
+    guard result.foundBooks else {
       ErrorManager.shared.notify(
         message: String(localized: "No books found to queue for offline reading.")
       )
       return
     }
 
-    if queuedCount > 0 {
+    if result.queuedCount > 0 {
       OfflineManager.shared.triggerSync(instanceId: instanceId)
       ErrorManager.shared.notify(
         message: String(
           format: String(localized: "Queued %lld books for offline reading."),
-          Int64(queuedCount)
+          Int64(result.queuedCount)
         )
       )
     } else {
@@ -589,43 +576,6 @@ struct DashboardSectionDetailView: View {
         message: String(localized: "No new books were added to the offline queue.")
       )
     }
-  }
-
-  private func queueAllBookPagesOffline(
-    libraryIds: [String],
-    instanceId: String,
-    pageSize: Int = 100
-  ) async throws -> (queuedCount: Int, foundBooks: Bool) {
-    guard !instanceId.isEmpty else { return (0, false) }
-
-    var pageIndex = 0
-    var queuedCount = 0
-    var foundBooks = false
-
-    while true {
-      guard
-        let page = try await section.fetchBooks(
-          libraryIds: libraryIds,
-          page: pageIndex,
-          size: pageSize
-        )
-      else {
-        break
-      }
-
-      foundBooks = foundBooks || !page.content.isEmpty
-      let ids = page.content.map(\.id)
-      queuedCount +=
-        await DatabaseOperator.databaseIfConfigured()?.queueBooksOffline(
-          bookIds: ids,
-          instanceId: instanceId
-        ) ?? 0
-
-      guard !page.last else { break }
-      pageIndex += 1
-    }
-
-    return (queuedCount, foundBooks)
   }
 
   private func applyPage(ids: [String], moreAvailable: Bool) {
