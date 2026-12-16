@@ -7,8 +7,8 @@ import SwiftUI
 
 /// Single owner of the protected-server access gate. It decides whether the
 /// current instance may render, runs device authentication, and on iOS locks
-/// protected servers when the app is backgrounded and switches to the fallback
-/// server. Work runs in tasks owned here, so view updates never cancel it.
+/// protected servers when the app is backgrounded and leaves them for the
+/// local library. Work runs in tasks owned here, so view updates never cancel it.
 @MainActor
 @Observable
 final class ProtectedAccessController {
@@ -57,23 +57,18 @@ final class ProtectedAccessController {
     gate = .checking
     evaluatingInstanceId = instanceId
     evaluation = Task {
-      guard await unlock(instanceId: instanceId, allowsFallback: true) else { return }
+      guard await unlock(instanceId: instanceId, allowsLeaving: true) else { return }
       await InstanceLifecycleCoordinator.shared.activate(authViewModel: authViewModel)
     }
   }
 
   func sceneDidBecomeActive() {
     #if os(iOS)
-      if case .locked(let instanceId, let resumption) = gate {
-        switch resumption {
-        case .prompt:
-          // Prompt once: the system authentication UI itself reactivates the scene.
-          gate = .locked(instanceId: instanceId, resumption: .manual)
+      if case .locked(let instanceId, let promptsOnReturn) = gate {
+        // Prompt once: the system authentication UI itself reactivates the scene.
+        if promptsOnReturn {
+          gate = .locked(instanceId: instanceId, promptsOnReturn: false)
           unlockLockedServer()
-        case .switchServer:
-          switchToFallbackServer()
-        case .manual:
-          break
         }
         return
       }
@@ -87,7 +82,7 @@ final class ProtectedAccessController {
       gate = .checking
       evaluatingInstanceId = instanceId
       evaluation = Task {
-        guard await unlock(instanceId: instanceId, allowsFallback: false) else { return }
+        guard await unlock(instanceId: instanceId, allowsLeaving: false) else { return }
         await InstanceLifecycleCoordinator.shared.handleScenePhase(.active)
       }
     } else {
@@ -104,7 +99,7 @@ final class ProtectedAccessController {
   }
 
   /// Resolves the gate for `instanceId`. Returns true once it is unlocked.
-  private func unlock(instanceId: String, allowsFallback: Bool) async -> Bool {
+  private func unlock(instanceId: String, allowsLeaving: Bool) async -> Bool {
     defer {
       if evaluatingInstanceId == instanceId {
         evaluatingInstanceId = nil
@@ -130,10 +125,10 @@ final class ProtectedAccessController {
     if protected {
       #if os(iOS)
         // A cold launch leaves the protected server instead of prompting for it.
-        if allowsFallback, AppConfig.protectedServerLeaveBehavior != .off,
+        if allowsLeaving, AppConfig.lockProtectedServersInBackground,
           !LocalDeviceAuthenticationService.shared.hasProtectedAccess
         {
-          await performFallbackSwitch()
+          await performLeave()
           return false
         }
       #endif
@@ -172,27 +167,20 @@ final class ProtectedAccessController {
       }
     }
 
-    /// The cover shows progress instead of actions while a switch is due or running.
     var coverShowsProgress: Bool {
-      switch gate {
-      case .locked(_, .switchServer), .switching:
-        return true
-      case .locked, .checking, .unlocked:
-        return false
-      }
+      gate == .switching
     }
 
     /// True when the app switcher snapshot must not show the current server.
     var masksAppSwitcherSnapshot: Bool {
-      guard AppConfig.protectedServerLeaveBehavior != .off,
-        case .unlocked(_, true) = gate
-      else { return false }
+      guard AppConfig.lockProtectedServersInBackground, case .unlocked(_, true) = gate else {
+        return false
+      }
       return true
     }
 
     func sceneDidEnterBackground() {
-      let behavior = AppConfig.protectedServerLeaveBehavior
-      guard behavior != .off else { return }
+      guard AppConfig.lockProtectedServersInBackground else { return }
 
       LocalDeviceAuthenticationService.shared.clearProtectedAccess()
       AppConfig.showProtectedServers = false
@@ -200,10 +188,7 @@ final class ProtectedAccessController {
       switch gate {
       case .unlocked(let instanceId, true), .locked(let instanceId, _):
         // The reader stays open: readers save their own progress on backgrounding.
-        gate = .locked(
-          instanceId: instanceId,
-          resumption: behavior == .switchServer ? .switchServer : .prompt
-        )
+        gate = .locked(instanceId: instanceId, promptsOnReturn: true)
       case .unlocked, .checking, .switching:
         break
       }
@@ -222,26 +207,26 @@ final class ProtectedAccessController {
       }
     }
 
-    func switchToFallbackServer() {
-      guard gate != .switching, !isAuthenticating else { return }
+    func leaveLockedServer() {
+      guard case .locked = gate, !isAuthenticating else { return }
       cancelEvaluation()
       evaluation = Task {
-        await performFallbackSwitch()
+        await performLeave()
       }
     }
 
-    private func performFallbackSwitch() async {
+    private func performLeave() async {
       gate = .switching
       // Readers already saved progress when backgrounded, and syncing visited
       // items here would race the switch.
       readerPresentation.closeReader(syncVisited: false)
-      await InstanceLifecycleCoordinator.shared.switchToFallbackServer(authViewModel: authViewModel)
+      await InstanceLifecycleCoordinator.shared.leaveProtectedServer(authViewModel: authViewModel)
       gate = .checking
 
       guard AppConfig.isLoggedIn else { return }
       let instanceId = AppConfig.current.instanceId
       evaluatingInstanceId = instanceId
-      guard await unlock(instanceId: instanceId, allowsFallback: false) else { return }
+      guard await unlock(instanceId: instanceId, allowsLeaving: false) else { return }
       await InstanceLifecycleCoordinator.shared.activate(authViewModel: authViewModel)
     }
   #endif

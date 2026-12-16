@@ -23,8 +23,6 @@ struct ServerListView: View {
   @AppStorage("currentAccount") private var current: Current = .init()
   @AppStorage("isLoggedInV2") private var isLoggedIn: Bool = false
   @AppStorage("showProtectedServers") private var showProtectedServers: Bool = false
-  @AppStorage("protectedServerLeaveBehavior")
-  private var protectedServerLeaveBehavior: ProtectedServerLeaveBehavior = .off
 
   @State private var allInstances: [ServerDisplayItem] = []
   @State private var instancePendingDeletion: ServerDisplayItem?
@@ -61,10 +59,6 @@ struct ServerListView: View {
     return canShowProtectedServers ? komgaInstances : komgaInstances.filter { !$0.protected }
   }
 
-  private var fallbackCandidates: [ServerDisplayItem] {
-    allInstances.filter { $0.id != LocalInstance.id && !$0.protected }
-  }
-
   var body: some View {
     Form {
       if protectedServerCount > 0 {
@@ -79,7 +73,7 @@ struct ServerListView: View {
         }
 
         #if os(iOS)
-          ProtectedServerFallbackSection(servers: fallbackCandidates)
+          ProtectedServerLockSection()
         #endif
       }
 
@@ -205,7 +199,6 @@ struct ServerListView: View {
       }
     }
     .formStyle(.grouped)
-    .animation(.appCurve(0.2), value: protectedServerLeaveBehavior)
     #if os(iOS) || os(macOS)
       .scrollContentBackground(.hidden)
       .refreshable {

@@ -636,22 +636,12 @@ enum AppConfig {
     }
   }
 
-  static nonisolated var protectedServerLeaveBehavior: ProtectedServerLeaveBehavior {
+  static nonisolated var lockProtectedServersInBackground: Bool {
     get {
-      UserDefaults.standard.string(forKey: "protectedServerLeaveBehavior")
-        .flatMap(ProtectedServerLeaveBehavior.init) ?? .off
+      UserDefaults.standard.bool(forKey: "lockProtectedServersInBackground")
     }
     set {
-      UserDefaults.standard.set(newValue.rawValue, forKey: "protectedServerLeaveBehavior")
-    }
-  }
-
-  static nonisolated var protectedServerFallbackInstanceId: String {
-    get {
-      UserDefaults.standard.string(forKey: "protectedServerFallbackInstanceId") ?? ""
-    }
-    set {
-      UserDefaults.standard.set(newValue, forKey: "protectedServerFallbackInstanceId")
+      UserDefaults.standard.set(newValue, forKey: "lockProtectedServersInBackground")
     }
   }
 

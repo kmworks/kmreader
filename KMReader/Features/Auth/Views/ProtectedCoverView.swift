@@ -23,8 +23,8 @@
               controller.unlockLockedServer()
             }
             .adaptiveButtonStyle(.borderedProminent)
-            Button(String(localized: "Switch to Fallback Server")) {
-              controller.switchToFallbackServer()
+            Button(String(localized: "Switch to On My Device")) {
+              controller.leaveLockedServer()
             }
             .adaptiveButtonStyle(.bordered)
           }

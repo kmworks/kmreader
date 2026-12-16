@@ -92,23 +92,11 @@ final class InstanceLifecycleCoordinator {
   }
 
   #if os(iOS)
-    /// Leaves a protected server for the fallback the user chose, then the local
-    /// library, and logs out only when both fail.
-    func switchToFallbackServer(authViewModel: AuthViewModel) async {
-      if await switchToSelectedFallback(authViewModel: authViewModel) { return }
+    /// Leaves a locked protected server for the local library, and logs out
+    /// only when that fails.
+    func leaveProtectedServer(authViewModel: AuthViewModel) async {
       if await LocalInstanceService.enterLocalLibrary(authViewModel: authViewModel) { return }
       authViewModel.logout(clearCurrent: true)
-    }
-
-    /// False when no remote fallback is selected, or switching to it failed.
-    private func switchToSelectedFallback(authViewModel: AuthViewModel) async -> Bool {
-      let fallbackId = AppConfig.protectedServerFallbackInstanceId
-      guard !fallbackId.isEmpty,
-        let database = await DatabaseOperator.databaseIfConfigured(),
-        let instance = try? await database.fetchServerDisplayItem(instanceId: fallbackId),
-        !instance.protected
-      else { return false }
-      return await authViewModel.switchTo(instance: instance)
     }
   #endif
 
