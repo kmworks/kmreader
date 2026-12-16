@@ -256,6 +256,10 @@ extension OfflineManager {
     readingDownloadRequests = readingDownloadRequests.filter { $0.value.instanceId != instanceId }
     readingDownloadRequestOrder.removeAll { readingDownloadRequests[$0] == nil }
     failReadingWaitersForOffline()
+    #if os(iOS)
+      // Late callbacks from the outgoing instance no longer update or end the activity.
+      await LiveActivityManager.shared.endActivity()
+    #endif
   }
 
   func removeActiveTask(_ bookId: String) {

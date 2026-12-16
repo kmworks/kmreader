@@ -85,14 +85,16 @@
       updateCaptureState()
     }
 
-    private func updateCaptureState() {
+    private var shouldCaptureVolume: Bool {
       // A window covering the reader, such as the protected-server lock,
       // takes key status and with it the volume buttons.
-      let shouldObserve =
-        isCaptureEnabled
+      isCaptureEnabled
         && window?.windowScene?.activationState == .foregroundActive
         && window?.windowScene?.keyWindow === window
-      if shouldObserve {
+    }
+
+    private func updateCaptureState() {
+      if shouldCaptureVolume {
         startObservingVolume()
       } else {
         stopObservingVolume()
@@ -128,8 +130,7 @@
             return
           }
           view.didActivateAudioSession = true
-          guard !Task.isCancelled, view.isCaptureEnabled,
-            view.window?.windowScene?.activationState == .foregroundActive
+          guard !Task.isCancelled, view.shouldCaptureVolume
           else {
             view.stopObservingVolume()
             return
@@ -193,7 +194,7 @@
     }
 
     private func handleVolumeChange(_ newVolume: Float) {
-      guard isCaptureEnabled, let previousVolume = lastVolume else { return }
+      guard shouldCaptureVolume, let previousVolume = lastVolume else { return }
       let delta = newVolume - previousVolume
       guard abs(delta) > 0.001 else { return }
       if delta > 0 {

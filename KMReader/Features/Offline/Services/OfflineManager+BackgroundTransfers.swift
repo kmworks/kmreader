@@ -438,7 +438,7 @@ import UniformTypeIdentifiers
         return
       }
 
-      let candidate = foregroundDownloadInfoByBookId.values.first?.info
+      let candidate = foregroundDownloadInfoByBookId.values.first { $0.instanceId == instanceId }?.info
       let seriesTitle: String?
       let bookInfo: String
       if let candidate {
@@ -462,8 +462,7 @@ import UniformTypeIdentifiers
       seriesTitle: String?,
       bookInfo: String
     ) async {
-      guard await !isProtectedInstance(instanceId) else { return }
-      guard let queue = await readQueueSummary(instanceId: instanceId) else { return }
+      guard let queue = await liveActivityQueue(instanceId: instanceId) else { return }
       await LiveActivityManager.shared.startActivity(
         seriesTitle: seriesTitle,
         bookInfo: bookInfo,
@@ -479,8 +478,7 @@ import UniformTypeIdentifiers
       bookInfo: String,
       progress: Double
     ) async {
-      guard await !isProtectedInstance(instanceId) else { return }
-      guard let queue = await readQueueSummary(instanceId: instanceId) else { return }
+      guard let queue = await liveActivityQueue(instanceId: instanceId) else { return }
       await LiveActivityManager.shared.updateActivity(
         seriesTitle: seriesTitle,
         bookInfo: bookInfo,
@@ -490,18 +488,22 @@ import UniformTypeIdentifiers
       )
     }
 
-    /// Protected servers never put download titles on the lock screen. Unreadable
-    /// state counts as protected.
-    private func isProtectedInstance(_ instanceId: String) async -> Bool {
-      guard let database = await DatabaseOperator.databaseIfConfigured() else { return true }
-      return (try? await database.isServerProtected(instanceId: instanceId)) ?? true
+    /// All activity writes, including completion and failure, belong to the active public instance.
+    private func liveActivityQueue(instanceId: String) async -> DownloadQueueSummary? {
+      guard let database = await DatabaseOperator.databaseIfConfigured(),
+        (try? await database.isServerProtected(instanceId: instanceId)) == false,
+        let queue = await readQueueSummary(instanceId: instanceId)
+      else { return nil }
+      let current = AppConfig.current
+      guard AppConfig.isLoggedIn, current.instanceId == instanceId, !current.protected else { return nil }
+      return queue
     }
 
     /// Ends the Live Activity (or leaves a failure summary) once nothing is pending.
     /// Returns the queue while downloads remain; `nil` when it drained or could not
     /// be read, so an unreadable queue never reads as finished.
     func concludeDownloadLiveActivityIfDrained(instanceId: String) async -> DownloadQueueSummary? {
-      guard let queue = await readQueueSummary(instanceId: instanceId) else { return nil }
+      guard let queue = await liveActivityQueue(instanceId: instanceId) else { return nil }
       guard queue.pendingCount == 0 else { return queue }
       if queue.failedCount > 0 {
         await LiveActivityManager.shared.updateActivity(

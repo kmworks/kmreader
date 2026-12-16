@@ -94,7 +94,7 @@ final class ReaderPresentationManager {
     recordReadListEntryPoint(session: session, bookId: book.id)
 
     #if os(iOS)
-      ReaderLiveActivityManager.shared.readerDidOpen(book: book, incognito: incognito)
+      ReaderLiveActivityManager.shared.readerDidOpen(book: book, incognito: incognito, instanceId: session.instanceId)
     #endif
 
     #if os(macOS)

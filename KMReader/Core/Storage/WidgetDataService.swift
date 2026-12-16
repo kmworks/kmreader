@@ -396,7 +396,8 @@ enum WidgetDataService {
     instanceId: String,
     libraryIds: [String]
   ) -> Bool {
-    guard !instanceId.isEmpty, AppConfig.current.instanceId == instanceId else { return false }
+    let current = AppConfig.current
+    guard !instanceId.isEmpty, current.instanceId == instanceId, !current.protected else { return false }
     return Set(AppConfig.dashboard.libraryIds) == Set(libraryIds)
   }
 

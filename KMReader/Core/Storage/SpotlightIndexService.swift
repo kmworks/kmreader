@@ -149,7 +149,7 @@ import Foundation
           items.append(contentsOf: seriesItems)
         }
 
-        guard !items.isEmpty else { return }
+        guard !items.isEmpty, !(await isProtectedInstance(instanceId)) else { return }
         let count = items.count
         do {
           try await CSSearchableIndex.default().indexSearchableItems(items)
@@ -175,6 +175,7 @@ import Foundation
         )
       )
       Task.detached(priority: .utility) {
+        guard !(await isProtectedInstance(instanceId)) else { return }
         do {
           try await CSSearchableIndex.default().indexSearchableItems([item])
         } catch {

@@ -12,13 +12,11 @@ import SwiftUI
 @MainActor
 @Observable
 final class ProtectedAccessController {
-  private(set) var gate: ProtectedAccessGate = .checking
-  private(set) var isAuthenticating = false
+  private var gate: ProtectedAccessGate = .checking(instanceId: nil)
 
   @ObservationIgnored private let authViewModel: AuthViewModel
   @ObservationIgnored private let readerPresentation: ReaderPresentationManager
   @ObservationIgnored private var evaluation: Task<Void, Never>?
-  @ObservationIgnored private var evaluatingInstanceId: String?
   @ObservationIgnored private var isSceneActive = true
 
   init(authViewModel: AuthViewModel, readerPresentation: ReaderPresentationManager) {
@@ -28,18 +26,22 @@ final class ProtectedAccessController {
 
   func canRender(instanceId: String) -> Bool {
     switch gate {
-    case .unlocked(let unlockedId, _), .locked(let unlockedId, _):
+    case .unlocked(let unlockedId), .locked(let unlockedId, _), .unlocking(let unlockedId):
       return unlockedId == instanceId
     case .checking, .switching:
       return false
     }
   }
 
+  // Protection can change in the server editor without changing the instance ID.
+  private var isProtectedServerUnlocked: Bool {
+    let current = AppConfig.current
+    return current.protected && gate == .unlocked(instanceId: current.instanceId)
+  }
+
   /// True when the current protected server's authentication has expired.
   var requiresReauthentication: Bool {
-    guard case .unlocked(let instanceId, true) = gate else { return false }
-    return instanceId == AppConfig.current.instanceId
-      && !LocalDeviceAuthenticationService.shared.hasProtectedAccess
+    isProtectedServerUnlocked && !LocalDeviceAuthenticationService.shared.hasProtectedAccess
   }
 
   /// Called with the logged-in instance id whenever it changes, including on
@@ -47,16 +49,20 @@ final class ProtectedAccessController {
   func instanceDidChange(to instanceId: String?) {
     // The switch evaluates its target itself once the instance id is stable.
     guard gate != .switching else { return }
+    #if os(iOS)
+      if let session = readerPresentation.currentSession, session.instanceId != instanceId {
+        readerPresentation.closeReader(syncVisited: false)
+      }
+    #endif
     guard let instanceId else {
       cancelEvaluation()
-      gate = .checking
+      gate = .checking(instanceId: nil)
       return
     }
-    guard !canRender(instanceId: instanceId), evaluatingInstanceId != instanceId else { return }
+    guard !canRender(instanceId: instanceId), gate != .checking(instanceId: instanceId) else { return }
 
     cancelEvaluation()
-    gate = .checking
-    evaluatingInstanceId = instanceId
+    gate = .checking(instanceId: instanceId)
     evaluation = Task {
       guard await unlock(instanceId: instanceId, allowsLeaving: true) else { return }
       await InstanceLifecycleCoordinator.shared.activate(authViewModel: authViewModel)
@@ -67,29 +73,27 @@ final class ProtectedAccessController {
     isSceneActive = true
 
     #if os(iOS)
-      if case .locked(let instanceId, let promptsOnReturn) = gate {
+      if case .locked(_, let promptsOnReturn) = gate {
         // Prompt once: the system authentication UI itself reactivates the scene.
         if promptsOnReturn {
-          gate = .locked(instanceId: instanceId, promptsOnReturn: false)
           unlockLockedServer()
         }
         return
       }
 
       // An evaluation cancelled by backgrounding starts over like a cold launch.
-      if gate == .checking, evaluatingInstanceId == nil, AppConfig.isLoggedIn {
+      if gate == .checking(instanceId: nil), AppConfig.isLoggedIn {
         instanceDidChange(to: AppConfig.current.instanceId)
         return
       }
     #endif
 
-    guard case .unlocked(let instanceId, _) = gate, instanceId == AppConfig.current.instanceId
+    guard case .unlocked(let instanceId) = gate, instanceId == AppConfig.current.instanceId
     else { return }
 
     if requiresReauthentication {
       cancelEvaluation()
-      gate = .checking
-      evaluatingInstanceId = instanceId
+      gate = .checking(instanceId: instanceId)
       evaluation = Task {
         guard await unlock(instanceId: instanceId, allowsLeaving: false) else { return }
         await resumeForegroundIfActive()
@@ -116,19 +120,13 @@ final class ProtectedAccessController {
   private func cancelEvaluation() {
     evaluation?.cancel()
     evaluation = nil
-    evaluatingInstanceId = nil
   }
 
   /// Resolves the gate for `instanceId`. Returns true once it is unlocked.
   private func unlock(instanceId: String, allowsLeaving: Bool) async -> Bool {
-    defer {
-      if evaluatingInstanceId == instanceId {
-        evaluatingInstanceId = nil
-      }
-    }
-
+    guard isCurrent(instanceId) else { return false }
     guard !instanceId.isEmpty else {
-      gate = .unlocked(instanceId: instanceId, protected: false)
+      gate = .unlocked(instanceId: instanceId)
       return true
     }
 
@@ -137,6 +135,7 @@ final class ProtectedAccessController {
       let database = try await DatabaseOperator.database()
       protected = try await database.isServerProtected(instanceId: instanceId)
     } catch {
+      guard isCurrent(instanceId) else { return false }
       ErrorManager.shared.alert(error: error)
       authViewModel.logout(clearCurrent: true)
       return false
@@ -158,12 +157,14 @@ final class ProtectedAccessController {
         if allowsLeaving, AppConfig.lockProtectedServersInBackground,
           !LocalDeviceAuthenticationService.shared.hasProtectedAccess
         {
-          await performLeave()
+          beginLeave()
           return false
         }
       #endif
 
-      let authenticated = await authenticate()
+      let authenticated = await LocalDeviceAuthenticationService.shared.authenticateProtectedAccess(
+        reason: String(localized: "Authenticate to unlock this protected server.")
+      )
       guard isCurrent(instanceId) else { return false }
       guard authenticated else {
         authViewModel.logout(clearCurrent: true)
@@ -171,7 +172,7 @@ final class ProtectedAccessController {
       }
     }
 
-    gate = .unlocked(instanceId: instanceId, protected: protected)
+    gate = .unlocked(instanceId: instanceId)
     return true
   }
 
@@ -179,18 +180,22 @@ final class ProtectedAccessController {
     !Task.isCancelled && AppConfig.isLoggedIn && AppConfig.current.instanceId == instanceId
   }
 
-  private func authenticate() async -> Bool {
-    isAuthenticating = true
-    defer { isAuthenticating = false }
-    return await LocalDeviceAuthenticationService.shared.authenticateProtectedAccess(
-      reason: String(localized: "Authenticate to unlock this protected server.")
-    )
-  }
-
   #if os(iOS)
+    private var authenticationNoticeID: UUID?
+
+    var authenticationNotice: AppNotification? {
+      guard let authenticationNoticeID else { return nil }
+      return ErrorManager.shared.notifications.first { $0.id == authenticationNoticeID }
+    }
+
+    var isAuthenticating: Bool {
+      if case .unlocking = gate { return true }
+      return false
+    }
+
     var isCoverPresented: Bool {
       switch gate {
-      case .locked, .switching:
+      case .locked, .unlocking, .switching:
         return true
       case .checking, .unlocked:
         return false
@@ -203,65 +208,70 @@ final class ProtectedAccessController {
 
     /// True when the app switcher snapshot must not show the current server.
     var masksAppSwitcherSnapshot: Bool {
-      guard AppConfig.lockProtectedServersInBackground, case .unlocked(_, true) = gate else {
-        return false
-      }
-      return true
+      AppConfig.lockProtectedServersInBackground && isProtectedServerUnlocked
     }
 
     func sceneDidEnterBackground() {
+      isSceneActive = false
       guard AppConfig.lockProtectedServersInBackground else { return }
 
       LocalDeviceAuthenticationService.shared.clearProtectedAccess()
       AppConfig.showProtectedServers = false
+      authenticationNoticeID = nil
 
       switch gate {
-      case .unlocked(let instanceId, true), .locked(let instanceId, _):
+      case .unlocked(let instanceId) where isProtectedServerUnlocked:
         // The reader stays open: readers save their own progress on backgrounding.
         gate = .locked(instanceId: instanceId, promptsOnReturn: true)
-      case .checking:
-        // An authentication prompt cannot finish in the background, and
-        // failing it would log out; re-evaluate on return instead.
+      case .locked(let instanceId, _), .unlocking(let instanceId):
         cancelEvaluation()
+        gate = .locked(instanceId: instanceId, promptsOnReturn: true)
+      case .checking:
+        cancelEvaluation()
+        gate = .checking(instanceId: nil)
       case .unlocked, .switching:
         break
       }
     }
 
     func unlockLockedServer() {
-      guard case .locked(let instanceId, _) = gate, !isAuthenticating else { return }
-      Task {
-        guard await authenticate(),
-          case .locked(let lockedId, _) = gate,
-          lockedId == instanceId,
-          AppConfig.current.instanceId == instanceId
-        else { return }
-        gate = .unlocked(instanceId: instanceId, protected: true)
+      guard case .locked(let instanceId, _) = gate else { return }
+      gate = .unlocking(instanceId: instanceId)
+      authenticationNoticeID = nil
+      evaluation = Task {
+        let authenticated = await LocalDeviceAuthenticationService.shared.authenticateProtectedAccess(
+          reason: String(localized: "Authenticate to unlock this protected server.")
+        ) { message in
+          self.authenticationNoticeID = ErrorManager.shared.notify(message: message)
+        }
+        guard isCurrent(instanceId), gate == .unlocking(instanceId: instanceId) else { return }
+        guard authenticated else {
+          gate = .locked(instanceId: instanceId, promptsOnReturn: false)
+          return
+        }
+        gate = .unlocked(instanceId: instanceId)
         await resumeForegroundIfActive()
       }
     }
 
     func leaveLockedServer() {
-      guard case .locked = gate, !isAuthenticating else { return }
-      cancelEvaluation()
-      evaluation = Task {
-        await performLeave()
-      }
+      guard case .locked = gate else { return }
+      beginLeave()
     }
 
-    private func performLeave() async {
+    private func beginLeave() {
       gate = .switching
       // Readers already saved progress when backgrounded, and syncing visited
       // items here would race the switch.
       readerPresentation.closeReader(syncVisited: false)
-      await InstanceLifecycleCoordinator.shared.leaveProtectedServer(authViewModel: authViewModel)
-      gate = .checking
-
-      guard AppConfig.isLoggedIn else { return }
-      let instanceId = AppConfig.current.instanceId
-      evaluatingInstanceId = instanceId
-      guard await unlock(instanceId: instanceId, allowsLeaving: false) else { return }
-      await InstanceLifecycleCoordinator.shared.activate(authViewModel: authViewModel)
+      evaluation = Task {
+        await InstanceLifecycleCoordinator.shared.leaveProtectedServer(authViewModel: authViewModel)
+        gate = .checking(instanceId: nil)
+        evaluation = nil
+        if AppConfig.isLoggedIn {
+          instanceDidChange(to: AppConfig.current.instanceId)
+        }
+      }
     }
   #endif
 }

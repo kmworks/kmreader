@@ -128,12 +128,6 @@ struct ContentView: View {
             }
           } else if phase == .inactive {
             protectedAccess.sceneWillResignActive()
-            #if os(iOS)
-              // Mask before the app switcher snapshot, which can precede .background.
-              if protectedAccess.masksAppSwitcherSnapshot {
-                showPrivacyBlur = true
-              }
-            #endif
             // Lift the mask as soon as the app starts coming forward so the
             // snapshot cross-fade reveals live content. Skip when
             // reauthentication is due — content is only swapped for the
@@ -170,11 +164,13 @@ struct ContentView: View {
     #if os(iOS) || os(tvOS)
       .environment(\.zoomNamespace, zoomNamespace)
       .overlay {
-        ReaderOverlay(
-          namespace: zoomNamespace,
-          readerPresentation: readerPresentation,
-          masksContent: showPrivacyBlur
-        )
+        if isLoggedIn {
+          ReaderOverlay(
+            namespace: zoomNamespace,
+            readerPresentation: readerPresentation,
+            masksContent: showPrivacyBlur || !protectedAccess.canRender(instanceId: current.instanceId)
+          )
+        }
       }
     #endif
     .onChange(of: protectedAccessInstanceId, initial: true) { _, instanceId in
@@ -184,7 +180,9 @@ struct ContentView: View {
       .background {
         ProtectedCoverPresenter(
           controller: protectedAccess,
-          isPresented: isLoggedIn && protectedAccess.isCoverPresented
+          isPresented: isLoggedIn
+            && (protectedAccess.isCoverPresented
+              || (scenePhase != .active && protectedAccess.masksAppSwitcherSnapshot))
         )
       }
     #endif

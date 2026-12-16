@@ -14,7 +14,7 @@
 
         if controller.coverShowsProgress {
           ProgressView()
-        } else {
+        } else if controller.isCoverPresented {
           VStack(spacing: 16) {
             Image(systemName: "lock")
               .symbolVariant(.fill)
@@ -32,11 +32,14 @@
           .disabled(controller.isAuthenticating)
         }
       }
-      // Toasts only: error alerts stay with the main window's overlay.
+      // Global toasts can include server names, book titles and Undo actions.
       .overlay(alignment: .bottom) {
-        NotificationToastStack()
-          .padding(.horizontal, 8)
-          .padding(.bottom, 64)
+        if let notice = controller.authenticationNotice {
+          NotificationToastView(notification: notice)
+            .id(notice.id)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 64)
+        }
       }
     }
   }

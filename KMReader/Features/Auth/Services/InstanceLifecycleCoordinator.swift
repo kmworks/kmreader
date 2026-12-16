@@ -102,6 +102,9 @@ final class InstanceLifecycleCoordinator {
 
   /// Tear down connectivity side effects on logout.
   func deactivate() {
+    #if os(iOS)
+      LiveActivityManager.shared.endActivity()
+    #endif
     OfflineRecoveryService.shared.stop()
     OfflineRecoveryService.shared.probe = nil
     NetworkPathMonitorService.shared.onPathBecameSatisfied = nil

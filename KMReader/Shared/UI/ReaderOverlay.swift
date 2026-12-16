@@ -66,7 +66,7 @@ import SwiftUI
       .komgaHandoff(
         title: readerPresentation.handoffTitle,
         url: readerPresentation.handoffURL,
-        scope: .reader
+        scope: .reader(instanceId: readerPresentation.currentSession?.instanceId)
       )
     }
   }
