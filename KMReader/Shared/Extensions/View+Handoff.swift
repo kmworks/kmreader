@@ -24,6 +24,7 @@ private struct HandoffActivityModifier: ViewModifier {
 
   @AppStorage("enableBrowseHandoff") private var enableBrowseHandoff: Bool = true
   @AppStorage("enableReaderHandoff") private var enableReaderHandoff: Bool = false
+  @AppStorage("currentAccount") private var current: Current = .init()
 
   private var isEnabled: Bool {
     switch scope {
@@ -34,11 +35,16 @@ private struct HandoffActivityModifier: ViewModifier {
     }
   }
 
+  /// Protected servers never hand their content to other devices.
+  private var exposesContent: Bool {
+    !current.protected
+  }
+
   func body(content: Content) -> some View {
     content.userActivity(NSUserActivityTypeBrowsingWeb) { activity in
-      let isEligible = isEnabled && url != nil
-      activity.title = title
-      activity.webpageURL = url
+      let isEligible = isEnabled && exposesContent && url != nil
+      activity.title = exposesContent ? title : nil
+      activity.webpageURL = exposesContent ? url : nil
       activity.isEligibleForHandoff = isEligible
       activity.isEligibleForSearch = false
       activity.isEligibleForPublicIndexing = false

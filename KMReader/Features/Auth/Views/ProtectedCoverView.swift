@@ -16,7 +16,8 @@
           ProgressView()
         } else {
           VStack(spacing: 16) {
-            Image(systemName: "lock.fill")
+            Image(systemName: "lock")
+              .symbolVariant(.fill)
               .font(.largeTitle)
               .foregroundStyle(.secondary)
             Button(String(localized: "Unlock")) {

@@ -462,6 +462,7 @@ import UniformTypeIdentifiers
       seriesTitle: String?,
       bookInfo: String
     ) async {
+      guard await !isProtectedInstance(instanceId) else { return }
       guard let queue = await readQueueSummary(instanceId: instanceId) else { return }
       await LiveActivityManager.shared.startActivity(
         seriesTitle: seriesTitle,
@@ -478,6 +479,7 @@ import UniformTypeIdentifiers
       bookInfo: String,
       progress: Double
     ) async {
+      guard await !isProtectedInstance(instanceId) else { return }
       guard let queue = await readQueueSummary(instanceId: instanceId) else { return }
       await LiveActivityManager.shared.updateActivity(
         seriesTitle: seriesTitle,
@@ -486,6 +488,13 @@ import UniformTypeIdentifiers
         pendingCount: queue.pendingCount,
         failedCount: queue.failedCount
       )
+    }
+
+    /// Protected servers never put download titles on the lock screen. Unreadable
+    /// state counts as protected.
+    private func isProtectedInstance(_ instanceId: String) async -> Bool {
+      guard let database = await DatabaseOperator.databaseIfConfigured() else { return true }
+      return (try? await database.isServerProtected(instanceId: instanceId)) ?? true
     }
 
     /// Ends the Live Activity (or leaves a failure summary) once nothing is pending.

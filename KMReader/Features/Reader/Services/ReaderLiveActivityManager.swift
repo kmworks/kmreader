@@ -89,7 +89,8 @@ import Foundation
     }
 
     private func syncActivity() {
-      guard AppConfig.enableReaderLiveActivity else {
+      // Protected servers never reach the lock screen.
+      guard AppConfig.enableReaderLiveActivity, !AppConfig.current.protected else {
         endCurrentActivity()
         return
       }

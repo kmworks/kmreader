@@ -590,6 +590,7 @@ struct ServerEditView: View {
         }
 
         if current.instanceId == updatedInstance.instanceId {
+          current.protected = updatedInstance.protected
           Task {
             let switched = await authViewModel.switchEndpoint(
               updatedInstance.activeEndpoint, of: updatedInstance)

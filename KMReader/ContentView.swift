@@ -127,6 +127,7 @@ struct ContentView: View {
               OfflineRecoveryService.shared.wakeNow()
             }
           } else if phase == .inactive {
+            protectedAccess.sceneWillResignActive()
             #if os(iOS)
               // Mask before the app switcher snapshot, which can precede .background.
               if protectedAccess.masksAppSwitcherSnapshot {

@@ -19,6 +19,7 @@ final class ProtectedAccessController {
   @ObservationIgnored private let readerPresentation: ReaderPresentationManager
   @ObservationIgnored private var evaluation: Task<Void, Never>?
   @ObservationIgnored private var evaluatingInstanceId: String?
+  @ObservationIgnored private var isSceneActive = true
 
   init(authViewModel: AuthViewModel, readerPresentation: ReaderPresentationManager) {
     self.authViewModel = authViewModel
@@ -63,6 +64,8 @@ final class ProtectedAccessController {
   }
 
   func sceneDidBecomeActive() {
+    isSceneActive = true
+
     #if os(iOS)
       if case .locked(let instanceId, let promptsOnReturn) = gate {
         // Prompt once: the system authentication UI itself reactivates the scene.
@@ -70,6 +73,12 @@ final class ProtectedAccessController {
           gate = .locked(instanceId: instanceId, promptsOnReturn: false)
           unlockLockedServer()
         }
+        return
+      }
+
+      // An evaluation cancelled by backgrounding starts over like a cold launch.
+      if gate == .checking, evaluatingInstanceId == nil, AppConfig.isLoggedIn {
+        instanceDidChange(to: AppConfig.current.instanceId)
         return
       }
     #endif
@@ -83,13 +92,25 @@ final class ProtectedAccessController {
       evaluatingInstanceId = instanceId
       evaluation = Task {
         guard await unlock(instanceId: instanceId, allowsLeaving: false) else { return }
-        await InstanceLifecycleCoordinator.shared.handleScenePhase(.active)
+        await resumeForegroundIfActive()
       }
     } else {
       Task {
         await InstanceLifecycleCoordinator.shared.handleScenePhase(.active)
       }
     }
+  }
+
+  func sceneWillResignActive() {
+    isSceneActive = false
+  }
+
+  /// Runs foreground side effects after an unlock. The system authentication
+  /// UI deactivates the scene, so when it is still inactive the next
+  /// `sceneDidBecomeActive` runs them instead, exactly once.
+  private func resumeForegroundIfActive() async {
+    guard isSceneActive else { return }
+    await InstanceLifecycleCoordinator.shared.handleScenePhase(.active)
   }
 
   private func cancelEvaluation() {
@@ -121,6 +142,15 @@ final class ProtectedAccessController {
       return false
     }
     guard isCurrent(instanceId) else { return false }
+
+    // The gate reads protection from the database on every activation, so it
+    // keeps the synchronous copy in `Current` in sync, including for installs
+    // whose stored `Current` predates the flag.
+    if AppConfig.current.protected != protected {
+      var current = AppConfig.current
+      current.protected = protected
+      AppConfig.current = current
+    }
 
     if protected {
       #if os(iOS)
@@ -189,7 +219,11 @@ final class ProtectedAccessController {
       case .unlocked(let instanceId, true), .locked(let instanceId, _):
         // The reader stays open: readers save their own progress on backgrounding.
         gate = .locked(instanceId: instanceId, promptsOnReturn: true)
-      case .unlocked, .checking, .switching:
+      case .checking:
+        // An authentication prompt cannot finish in the background, and
+        // failing it would log out; re-evaluate on return instead.
+        cancelEvaluation()
+      case .unlocked, .switching:
         break
       }
     }
@@ -203,7 +237,7 @@ final class ProtectedAccessController {
           AppConfig.current.instanceId == instanceId
         else { return }
         gate = .unlocked(instanceId: instanceId, protected: true)
-        await InstanceLifecycleCoordinator.shared.handleScenePhase(.active)
+        await resumeForegroundIfActive()
       }
     }
 

@@ -89,9 +89,13 @@ nonisolated enum AuthService {
   @concurrent
   static func logout(clearCurrent: Bool = false) async throws {
     do {
+      // Best effort: local state is cleared either way, so callers such as an
+      // instance switch must not wait out full timeouts and retries.
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/logout",
         method: "POST",
+        timeout: 3,
+        maxRetryCount: 0,
         category: .general
       )
     } catch {

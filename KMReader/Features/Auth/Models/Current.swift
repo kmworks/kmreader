@@ -24,6 +24,9 @@ struct Current: Equatable, Sendable {
   var isAdmin: Bool = false
   var instanceId: String = ""
   var sessionToken: String = ""
+  /// Whether the instance is a protected server. External surfaces (Live
+  /// Activities, Handoff) read it synchronously to stay off protected content.
+  var protected: Bool = false
 
   nonisolated init() {}
 
@@ -37,7 +40,8 @@ struct Current: Equatable, Sendable {
     roles: [String] = [],
     isAdmin: Bool = false,
     instanceId: String = "",
-    sessionToken: String = ""
+    sessionToken: String = "",
+    protected: Bool = false
   ) {
     self.serverURL = Self.normalizeServerURL(serverURL)
     self.serverDisplayName = serverDisplayName
@@ -49,6 +53,7 @@ struct Current: Equatable, Sendable {
     self.isAdmin = isAdmin
     self.instanceId = instanceId
     self.sessionToken = sessionToken
+    self.protected = protected
   }
 
   nonisolated var isLocal: Bool {
@@ -117,6 +122,7 @@ extension Current: RawRepresentable {
     self.isAdmin = dict["isAdmin"] as? Bool ?? false
     self.instanceId = dict["instanceId"] as? String ?? ""
     self.sessionToken = dict["sessionToken"] as? String ?? ""
+    self.protected = dict["protected"] as? Bool ?? false
   }
 
   public nonisolated var rawValue: String {
@@ -125,6 +131,7 @@ extension Current: RawRepresentable {
       "authToken": authToken,
       "instanceId": instanceId,
       "isAdmin": isAdmin,
+      "protected": protected,
       "roles": roles,
       "serverURL": serverURL,
       "serverDisplayName": serverDisplayName,
