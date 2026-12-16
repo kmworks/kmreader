@@ -48,6 +48,18 @@
         name: UIScene.willDeactivateNotification,
         object: nil
       )
+      notificationCenter.addObserver(
+        self,
+        selector: #selector(sceneActivationDidChange),
+        name: UIWindow.didBecomeKeyNotification,
+        object: nil
+      )
+      notificationCenter.addObserver(
+        self,
+        selector: #selector(sceneActivationDidChange),
+        name: UIWindow.didResignKeyNotification,
+        object: nil
+      )
     }
 
     required init?(coder: NSCoder) {
@@ -74,9 +86,12 @@
     }
 
     private func updateCaptureState() {
+      // A window covering the reader, such as the protected-server lock,
+      // takes key status and with it the volume buttons.
       let shouldObserve =
         isCaptureEnabled
         && window?.windowScene?.activationState == .foregroundActive
+        && window?.windowScene?.keyWindow === window
       if shouldObserve {
         startObservingVolume()
       } else {

@@ -6,13 +6,13 @@
   import SwiftUI
 
   struct ProtectedCoverView: View {
-    let model: ProtectedCoverModel
+    let controller: ProtectedAccessController
 
     var body: some View {
       ZStack {
         PrivacyMask()
 
-        if model.showsProgress {
+        if controller.coverShowsProgress {
           ProgressView()
         } else {
           VStack(spacing: 16) {
@@ -20,15 +20,22 @@
               .font(.largeTitle)
               .foregroundStyle(.secondary)
             Button(String(localized: "Unlock")) {
-              model.requestedAction = .unlock
+              controller.unlockLockedServer()
             }
             .adaptiveButtonStyle(.borderedProminent)
             Button(String(localized: "Switch to Fallback Server")) {
-              model.requestedAction = .switchServer
+              controller.switchToFallbackServer()
             }
             .adaptiveButtonStyle(.bordered)
           }
+          .disabled(controller.isAuthenticating)
         }
+      }
+      // Toasts only: error alerts stay with the main window's overlay.
+      .overlay(alignment: .bottom) {
+        NotificationToastStack()
+          .padding(.horizontal, 8)
+          .padding(.bottom, 64)
       }
     }
   }

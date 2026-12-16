@@ -92,29 +92,12 @@ final class InstanceLifecycleCoordinator {
   }
 
   #if os(iOS)
-    /// Makes protected servers require authentication again.
-    func revokeProtectedAccess() {
-      LocalDeviceAuthenticationService.shared.clearProtectedAccess()
-      AppConfig.showProtectedServers = false
-    }
-
-    /// True when a cold launch must leave this server instead of prompting.
-    func isFallbackRequired(instanceId: String) async -> Bool {
-      guard AppConfig.protectedServerLeaveBehavior != .off,
-        !LocalDeviceAuthenticationService.shared.hasProtectedAccess,
-        let database = await DatabaseOperator.databaseIfConfigured()
-      else { return false }
-      return (try? await database.isServerProtected(instanceId: instanceId)) ?? false
-    }
-
+    /// Leaves a protected server for the fallback the user chose, then the local
+    /// library, and logs out only when both fail.
     func switchToFallbackServer(authViewModel: AuthViewModel) async {
-      // Unstructured: the switch changes the view task id, which cancels the
-      // caller, and the switch must still finish.
-      await Task {
-        if await switchToSelectedFallback(authViewModel: authViewModel) { return }
-        if await LocalInstanceService.enterLocalLibrary(authViewModel: authViewModel) { return }
-        authViewModel.logout(clearCurrent: true)
-      }.value
+      if await switchToSelectedFallback(authViewModel: authViewModel) { return }
+      if await LocalInstanceService.enterLocalLibrary(authViewModel: authViewModel) { return }
+      authViewModel.logout(clearCurrent: true)
     }
 
     /// False when no remote fallback is selected, or switching to it failed.

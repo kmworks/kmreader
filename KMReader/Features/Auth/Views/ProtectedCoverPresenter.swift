@@ -8,11 +8,11 @@
   /// Shows the cover in a window above this scene, so it also hides the reader
   /// cover, sheets and alerts.
   struct ProtectedCoverPresenter: UIViewRepresentable {
-    let model: ProtectedCoverModel
+    let controller: ProtectedAccessController
     let isPresented: Bool
 
     func makeUIView(context: Context) -> ProtectedCoverAnchorView {
-      ProtectedCoverAnchorView(model: model)
+      ProtectedCoverAnchorView(controller: controller)
     }
 
     func updateUIView(_ view: ProtectedCoverAnchorView, context: Context) {
