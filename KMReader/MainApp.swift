@@ -3,7 +3,6 @@
 //
 //
 
-import GRDB
 import SwiftUI
 
 #if os(iOS) || os(macOS)
@@ -60,9 +59,7 @@ struct MainApp: App {
     @Environment(\.openWindow) private var openWindow
   #endif
 
-  @State private var databaseQueue: DatabaseQueue?
-  @State private var isPreparingDatabase = false
-  @State private var databaseFailureDetails: String?
+  @State private var localDatabase = LocalDatabaseBootstrap.shared
   @State private var authViewModel: AuthViewModel
   @State private var readerPresentation = ReaderPresentationManager()
   @State private var externalImportCoordinator = LocalExternalImportCoordinator.shared
@@ -79,74 +76,24 @@ struct MainApp: App {
   }
 
   @MainActor
-  private func prepareDatabaseIfNeeded(forceRetry: Bool = false) async {
-    guard databaseQueue == nil, !isPreparingDatabase else { return }
-    isPreparingDatabase = true
-    defer { isPreparingDatabase = false }
-    if forceRetry {
-      databaseFailureDetails = nil
-    }
-
-    do {
-      let queue = try await Task.detached(priority: .userInitiated) {
-        try Self.makePreparedDatabaseQueue()
-      }.value
-      CustomFontStore.shared.configure(with: queue)
-      await DatabaseOperator.configure(databaseQueue: queue)
-      _ = OfflineManager.shared
-      databaseQueue = queue
-      Task.detached(priority: .utility) {
-        do {
-          _ = try await OfflineManager.shared.cleanupOrphanedFiles()
-        } catch {
-          AppLogger(.offline).error("Failed to clean orphaned offline files at launch: \(error)")
-        }
-      }
-      #if os(iOS)
-        QuickActionService.handlePendingShortcutIfNeeded()
-      #endif
-      databaseFailureDetails = nil
-    } catch {
-      let errorMessage = String(describing: error)
-      AppLogger(.database).error("Failed to prepare local database: \(errorMessage)")
-      databaseFailureDetails = errorMessage
-    }
-  }
-
-  private nonisolated static func makePreparedDatabaseQueue() throws -> DatabaseQueue {
-    let queue = try LocalDatabase.open()
-    try LocalDatabase.migrate(queue)
-    return queue
-  }
-
-  @MainActor
   private func resetLocalDataAndRetryDatabase() async {
-    databaseQueue = nil
-    databaseFailureDetails = nil
-
-    do {
-      try LocalDataResetService.resetAllLocalData()
-      authViewModel = AuthViewModel()
-      await prepareDatabaseIfNeeded(forceRetry: true)
-    } catch {
-      let errorMessage = String(describing: error)
-      AppLogger(.database).error("Failed to reset local data: \(errorMessage)")
-      databaseFailureDetails = errorMessage
-    }
+    guard (try? localDatabase.resetLocalData()) != nil else { return }
+    authViewModel = AuthViewModel()
+    try? await localDatabase.prepare()
   }
 
   @ViewBuilder
   private func databaseGate<Content: View>(
     @ViewBuilder content: () -> Content
   ) -> some View {
-    if databaseQueue != nil {
+    if localDatabase.isReady {
       content()
-    } else if let databaseFailureDetails {
+    } else if let failureDetails = localDatabase.failureDetails {
       StartupFailureView(
-        details: databaseFailureDetails,
+        details: failureDetails,
         onRetry: {
           Task {
-            await prepareDatabaseIfNeeded(forceRetry: true)
+            try? await localDatabase.prepare()
           }
         },
         onReset: {
@@ -158,7 +105,7 @@ struct MainApp: App {
     } else {
       SplashView(isMigration: true)
         .task {
-          await prepareDatabaseIfNeeded()
+          try? await localDatabase.prepare()
         }
     }
   }
@@ -435,13 +382,16 @@ struct MainApp: App {
           mainWindowContent()
         }
       }
-      .onChange(of: databaseFailureDetails != nil) { _, failed in
+      .onChange(of: localDatabase.failureDetails != nil) { _, failed in
         if failed {
           externalImportCoordinator.cancelPendingAfterStartupFailure()
         }
       }
-      .onChange(of: databaseQueue != nil, initial: true) { _, isReady in
+      .onChange(of: localDatabase.isReady, initial: true) { _, isReady in
         if isReady {
+          #if os(iOS)
+            QuickActionService.handlePendingShortcutIfNeeded()
+          #endif
           externalImportCoordinator.onDatabaseReady()
         } else {
           externalImportCoordinator.onDatabaseUnavailable()
