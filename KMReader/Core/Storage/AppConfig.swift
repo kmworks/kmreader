@@ -980,7 +980,7 @@ enum AppConfig {
       {
         return engine
       }
-      return .webView
+      return .coreText
     }
     set {
       UserDefaults.standard.set(newValue.rawValue, forKey: "epubRenderingEngine")

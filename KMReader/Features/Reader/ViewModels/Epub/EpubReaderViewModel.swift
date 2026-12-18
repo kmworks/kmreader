@@ -22,6 +22,9 @@
     private(set) var bookTitle = ""
     var overlayPreferences: EpubOverlayPreferences = AppConfig.epubOverlayPreferences
     var flowStyle: EpubFlowStyle = .paged
+    // Session-only engine choice that wins over the global setting, so a book
+    // Core Text cannot render can be read in WebView without changing the default.
+    private(set) var renderingEngineOverride: EpubRenderingEngine?
     var loadingStage: LoadingStage = .fetchingMetadata
     var downloadProgress: Double = 0.0
     var downloadBytesReceived: Int64 = 0
@@ -1220,6 +1223,14 @@
       logger.error("EPUB document load failed: chapter=\(chapterIndex), error=\(error)")
       markChapterLoadFailed(chapterIndex)
       errorMessage = offlineEpubRecoveryMessage()
+    }
+
+    func useWebViewForSession() {
+      renderingEngineOverride = .webView
+    }
+
+    func clearRenderingEngineOverride() {
+      renderingEngineOverride = nil
     }
 
     func markChapterLoadFailed(_ chapterIndex: Int) {

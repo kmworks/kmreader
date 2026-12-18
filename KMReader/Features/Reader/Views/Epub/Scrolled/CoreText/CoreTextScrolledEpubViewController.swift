@@ -271,7 +271,9 @@
       selectionController.clearSelection()
       documentView.document = nil
       documentView.frame = .zero
-      let errorView = CoreTextChapterErrorView(message: CoreTextEpubError.message(for: error), theme: theme)
+      let errorView = CoreTextChapterErrorView(
+        message: CoreTextEpubError.message(for: error), theme: theme,
+        onUseWebView: { [weak viewModel] in viewModel?.useWebViewForSession() })
       let viewportSize = scrollView.bounds.size
       errorView.frame = CGRect(origin: .zero, size: viewportSize)
       scrollView.addSubview(errorView)

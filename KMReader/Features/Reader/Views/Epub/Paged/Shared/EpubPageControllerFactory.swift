@@ -83,6 +83,9 @@
       controller.onChapterLoadFailed = { [weak viewModel] in
         viewModel?.markChapterLoadFailed(chapterIndex)
       }
+      controller.onUseWebView = { [weak viewModel] in
+        viewModel?.useWebViewForSession()
+      }
       return controller
     }
 
