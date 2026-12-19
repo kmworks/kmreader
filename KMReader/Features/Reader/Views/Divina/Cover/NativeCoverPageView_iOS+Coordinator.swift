@@ -879,7 +879,6 @@
           slotView.mask = nil
         }
         guard let targetIndex, slots.indices.contains(targetIndex), let transitionDirection else {
-          refreshMaskView.ghostView.removeFromSuperview()
           return
         }
         let slotView = slots[targetIndex]
@@ -898,23 +897,6 @@
           edge: refreshEdge(isForward: transitionDirection == 1),
           progress: blendProgress
         )
-        updateRefreshGhost(in: containerView, over: slotView)
-      }
-
-      /// The ghost sits above both pages; the mask view lays it out in slot coordinates,
-      /// which match the container while blend slots stay in place.
-      private func updateRefreshGhost(in containerView: NativeCoverContainerView, over slotView: UIView) {
-        let ghostView = refreshMaskView.ghostView
-        guard parent.transitionKind.showsRefreshGhost else {
-          ghostView.removeFromSuperview()
-          return
-        }
-        if ghostView.superview !== containerView {
-          UIView.performWithoutAnimation {
-            containerView.addSubview(ghostView)
-          }
-        }
-        ghostView.layer.zPosition = slotView.layer.zPosition + 1
       }
 
       /// The sweep enters from the edge the incoming page would slide in from.

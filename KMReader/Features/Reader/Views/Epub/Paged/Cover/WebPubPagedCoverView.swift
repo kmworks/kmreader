@@ -723,10 +723,6 @@
         UIView.performWithoutAnimation {
           layoutRefreshSweep(sweep, direction: direction, size: containerView.bounds.size, progress: 0)
           overlay.mask = sweep
-          if parent.transitionKind.showsRefreshGhost {
-            containerView.addSubview(sweep.ghostView)
-            sweep.ghostView.layer.zPosition = overlay.layer.zPosition + 1
-          }
         }
         return sweep
       }
@@ -755,7 +751,6 @@
       private func detachRefreshSweep(_ sweep: PageRefreshSweepView?, from overlay: UIView) {
         guard let sweep else { return }
         overlay.mask = nil
-        sweep.ghostView.removeFromSuperview()
       }
 
       private func layoutSession(offset: CGFloat) {

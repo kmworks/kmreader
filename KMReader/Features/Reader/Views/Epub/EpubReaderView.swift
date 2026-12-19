@@ -25,7 +25,6 @@
     @AppStorage("epubTapScrollPercentage") private var epubTapScrollPercentage: Double = AppConfig
       .epubTapScrollPercentage
     @AppStorage("epubPageTransitionStyle") private var epubPageTransitionStyle: PageTransitionStyle = .scroll
-    @AppStorage("refreshPageGhosting") private var refreshPageGhosting: Bool = true
     @AppStorage("epubShowsStatusBarWhileReading") private var epubShowsStatusBarWhileReading: Bool = false
     @AppStorage("animateEpubTapTurns") private var animateEpubTapTurns: Bool = AppConfig.animateEpubTapTurns
     @AppStorage("epubOverlayPreferences") private var epubOverlayPreferences: EpubOverlayPreferences = AppConfig
@@ -876,10 +875,7 @@
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 animateTapTurns: animateEpubTapTurns,
-                transitionKind: CoverTransitionKind(
-                  style: epubPageTransitionStyle,
-                  refreshGhosting: refreshPageGhosting
-                ),
+                transitionKind: CoverTransitionKind(style: epubPageTransitionStyle),
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .pageCurl:
@@ -920,10 +916,7 @@
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 animateTapTurns: animateEpubTapTurns,
-                transitionKind: CoverTransitionKind(
-                  style: epubPageTransitionStyle,
-                  refreshGhosting: refreshPageGhosting
-                ),
+                transitionKind: CoverTransitionKind(style: epubPageTransitionStyle),
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .pageCurl:

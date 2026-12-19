@@ -16,7 +16,6 @@
     @AppStorage("epubFlowStyle") private var flowStyle: EpubFlowStyle = .paged
     @AppStorage("epubTapScrollPercentage") private var tapScrollPercentage: Double = AppConfig.epubTapScrollPercentage
     @AppStorage("epubPageTransitionStyle") private var epubPageTransitionStyle: PageTransitionStyle = .scroll
-    @AppStorage("refreshPageGhosting") private var refreshPageGhosting: Bool = true
     @AppStorage("animateEpubTapTurns") private var animateEpubTapTurns: Bool = AppConfig.animateEpubTapTurns
     @AppStorage("epubShowsStatusBarWhileReading") private var epubShowsStatusBarWhileReading: Bool = false
     @AppStorage("epubOverlayPreferences") private var epubOverlayPreferences: EpubOverlayPreferences = AppConfig
@@ -86,19 +85,6 @@
               Text(epubPageTransitionStyle.description)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            }
-          }
-        }
-
-        if flowStyle.isPaged && epubPageTransitionStyle == .refresh {
-          Toggle(isOn: $refreshPageGhosting) {
-            VStack(alignment: .leading, spacing: 4) {
-              Text("Ripple Ghosting")
-              if !inSheet {
-                Text("Tint the sweeping edge gray, like the residue left while the page refreshes")
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-              }
             }
           }
         }
