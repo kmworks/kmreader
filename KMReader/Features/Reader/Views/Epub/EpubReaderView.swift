@@ -681,11 +681,11 @@
     private func readerContentArea(for fallbackSize: CGSize) -> some View {
       contentView(for: fallbackSize, viewModel: viewModel)
         .overlay(alignment: .bottom) {
-          if !viewModel.isLoading, viewModel.remoteProgressionOffer != nil || viewModel.remoteProgressionCheckFailed {
+          if !viewModel.isLoading, let offer = viewModel.remoteProgressOffer {
             EpubRemoteProgressBanner(
-              hasRemotePosition: viewModel.remoteProgressionOffer != nil,
+              offer: offer,
               onJump: { viewModel.acceptRemoteProgression() },
-              onContinue: { viewModel.keepLocalProgression() }
+              onIgnore: { viewModel.ignoreRemoteProgression() }
             )
             .disabled(viewModel.navigationRequest != nil)
             .padding(.bottom, bottomBarHeight)
