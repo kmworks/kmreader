@@ -124,11 +124,13 @@
         let target: TurnTarget
         let originPage: Int
         let overlay: UIView
+        /// Owned per session: a cancelled overlay can outlive its session while it scrolls
+        /// back, so a shared sweep would be torn down under the next session.
+        let refreshSweep: PageRefreshSweepView?
         var offset: CGFloat = 0
       }
 
       private var rubberOffset: CGFloat = 0
-      private let refreshSweepView = PageRefreshSweepView()
       private var lastLayoutSize: CGSize = .zero
 
       private enum Metrics {
@@ -630,6 +632,7 @@
         container.view.addSubview(overlay)
         let width = container.view.bounds.width
 
+        var refreshSweep: PageRefreshSweepView?
         if usesRefresh {
           if target.isCrossChapter {
             addChildController(target.host, to: container)
@@ -645,7 +648,7 @@
             current.scrollToPageIndex(target.subPageIndex)
           }
           overlay.layer.zPosition = 2
-          attachRefreshSweep(to: overlay, in: container.view, direction: direction)
+          refreshSweep = makeRefreshSweep(for: overlay, in: container.view, direction: direction)
         } else {
           beginSlidePlacement(
             direction: direction, target: target, isInteractive: isInteractive,
@@ -659,7 +662,8 @@
           navigationID: parent.viewModel.navigationID,
           target: target,
           originPage: currentPageIndex,
-          overlay: overlay
+          overlay: overlay,
+          refreshSweep: refreshSweep
         )
         return true
       }
@@ -710,24 +714,32 @@
 
       // MARK: - Refresh sweep
 
-      private func attachRefreshSweep(to overlay: UIView, in containerView: UIView, direction: SlideDirection) {
+      private func makeRefreshSweep(
+        for overlay: UIView,
+        in containerView: UIView,
+        direction: SlideDirection
+      ) -> PageRefreshSweepView {
+        let sweep = PageRefreshSweepView()
         UIView.performWithoutAnimation {
-          layoutRefreshSweep(direction: direction, size: containerView.bounds.size, progress: 0)
-          overlay.mask = refreshSweepView
-          let ghostView = refreshSweepView.ghostView
+          layoutRefreshSweep(sweep, direction: direction, size: containerView.bounds.size, progress: 0)
+          overlay.mask = sweep
           if parent.transitionKind.showsRefreshGhost {
-            containerView.addSubview(ghostView)
-            ghostView.layer.zPosition = overlay.layer.zPosition + 1
-          } else {
-            ghostView.removeFromSuperview()
+            containerView.addSubview(sweep.ghostView)
+            sweep.ghostView.layer.zPosition = overlay.layer.zPosition + 1
           }
         }
+        return sweep
       }
 
-      private func layoutRefreshSweep(direction: SlideDirection, size: CGSize, progress: CGFloat) {
+      private func layoutRefreshSweep(
+        _ sweep: PageRefreshSweepView,
+        direction: SlideDirection,
+        size: CGSize,
+        progress: CGFloat
+      ) {
         // The sweep enters from the edge the incoming page would slide in from.
         let sign = direction == .forward ? forwardDragSign : backwardDragSign
-        refreshSweepView.update(
+        sweep.update(
           size: size,
           edge: sign < 0 ? .right : .left,
           polarity: .concealOutgoing,
@@ -740,18 +752,18 @@
         return min(abs(offset) / (width * Metrics.refreshFullDragRatio), 1)
       }
 
-      private func detachRefreshSweep(from overlay: UIView) {
-        if overlay.mask === refreshSweepView {
-          overlay.mask = nil
-        }
-        refreshSweepView.ghostView.removeFromSuperview()
+      private func detachRefreshSweep(_ sweep: PageRefreshSweepView?, from overlay: UIView) {
+        guard let sweep else { return }
+        overlay.mask = nil
+        sweep.ghostView.removeFromSuperview()
       }
 
       private func layoutSession(offset: CGFloat) {
         guard let session, let container = containerViewController else { return }
         let width = container.view.bounds.width
-        if usesRefresh {
+        if let sweep = session.refreshSweep {
           layoutRefreshSweep(
+            sweep,
             direction: session.direction,
             size: container.view.bounds.size,
             progress: refreshProgress(forOffset: offset, width: width)
@@ -774,11 +786,11 @@
         isAnimating = true
         let width = container.view.bounds.width
 
-        if usesRefresh {
+        if let sweep = session.refreshSweep {
           let size = container.view.bounds.size
           let progress: CGFloat = commit ? 1 : 0
           guard animated else {
-            layoutRefreshSweep(direction: session.direction, size: size, progress: progress)
+            layoutRefreshSweep(sweep, direction: session.direction, size: size, progress: progress)
             finishSlideSession(commit: commit)
             return
           }
@@ -787,7 +799,7 @@
             delay: 0,
             options: [.curveEaseInOut]
           ) {
-            self.layoutRefreshSweep(direction: session.direction, size: size, progress: progress)
+            self.layoutRefreshSweep(sweep, direction: session.direction, size: size, progress: progress)
           } completion: { _ in
             self.finishSlideSession(commit: commit)
           }
@@ -842,7 +854,7 @@
         let target = session.target
 
         if commit {
-          detachRefreshSweep(from: session.overlay)
+          detachRefreshSweep(session.refreshSweep, from: session.overlay)
           session.overlay.removeFromSuperview()
           self.session = nil
           if target.isCrossChapter {
@@ -878,7 +890,7 @@
               self.configureSlot(current.view, isFront: true)
               self.updateShadow(for: current.view, isElevated: true, offset: 0)
             }
-            self.detachRefreshSweep(from: overlay)
+            self.detachRefreshSweep(session.refreshSweep, from: overlay)
             overlay.removeFromSuperview()
             if self.parent.viewModel.navigationID != session.navigationID {
               self.navigateToPendingTarget()

@@ -1,5 +1,4 @@
-#!/usr/bin/env swift  // Generates manga-like CBZ fixtures for eyeballing reader page transitions.  // Every page has a distinct hue band, a huge page number, panels, speech bubbles,  // screentone, and a direction arrow, so the old and new page are easy to tell apart.
-//
+#!/usr/bin/env swift  // Generates manga-like CBZ fixtures for eyeballing reader page transitions.  // Every page has a distinct hue band, a huge page number, panels, speech bubbles,  // screentone, and a direction arrow, so the old and new page are easy to tell apart.  //
 // Usage: swift misc/make_test_comics.swift <output-dir>
 
 import AppKit
