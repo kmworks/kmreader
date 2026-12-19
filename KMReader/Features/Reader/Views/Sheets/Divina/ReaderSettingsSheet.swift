@@ -18,6 +18,7 @@ struct ReaderSettingsSheet: View {
   @AppStorage("panelZoomFillFactor") private var panelZoomFillFactor: Double = 0.9
   @AppStorage("doubleTapZoomMode") private var doubleTapZoomMode: DoubleTapZoomMode = .enabled
   @AppStorage("pageTransitionStyle") private var pageTransitionStyle: PageTransitionStyle = .cover
+  @AppStorage("refreshPageGhosting") private var refreshPageGhosting: Bool = true
   @AppStorage("tapZoneMode") private var tapZoneMode: TapZoneMode = .defaultLayout
   @AppStorage("tapZoneInversionMode") private var tapZoneInversionMode: TapZoneInversionMode = .auto
   @AppStorage("showTapZoneHints") private var showTapZoneHints: Bool = true
@@ -146,6 +147,12 @@ struct ReaderSettingsSheet: View {
               }
             }
             .pickerStyle(.menu)
+          }
+
+          if shouldShowPagedTurnSettings && pageTransitionStyle == .refresh {
+            Toggle(isOn: $refreshPageGhosting) {
+              Text("Ripple Ghosting")
+            }
           }
 
           #if os(iOS) || os(macOS)

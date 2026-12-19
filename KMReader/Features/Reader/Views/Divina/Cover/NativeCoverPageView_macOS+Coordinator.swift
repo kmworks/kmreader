@@ -226,8 +226,10 @@
         deckState.currentItem
       }
 
+      // The refresh sweep is not ported to AppKit yet and is not offered on macOS;
+      // a stray stored value renders as a fade until the sweep lands here.
       private var isFadeTransition: Bool {
-        parent.usesFadeTransition
+        parent.transitionKind.blendsInPlace
       }
 
       private var isUserPanning: Bool {

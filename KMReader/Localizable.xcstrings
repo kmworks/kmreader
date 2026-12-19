@@ -79593,6 +79593,134 @@
         }
       }
     },
+    "reader.page_transition.refresh" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welle"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ripple"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onda"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vague"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Onda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウェーブ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "물결"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Волна"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "水波纹"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "水波紋"
+          }
+        }
+      }
+    },
+    "reader.page_transition.refresh.description" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine weiche Aktualisierungslinie wandert vom Rand über den Bildschirm und gibt nach und nach die nächste Seite frei."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A soft refresh line sweeps across from one edge, gradually revealing the next page."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una línea de refresco suave recorre la pantalla desde un borde y va revelando la página siguiente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une ligne de rafraîchissement douce balaie l’écran depuis un bord et révèle peu à peu la page suivante."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una morbida linea di aggiornamento attraversa lo schermo da un bordo, rivelando gradualmente la pagina successiva."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "やわらかなリフレッシュラインが端から画面を横切り、少しずつ次のページに切り替わります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "부드러운 새로고침 선이 가장자리부터 화면을 가로지르며 다음 페이지를 서서히 보여 줍니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Мягкая линия обновления проходит по экрану от края, постепенно открывая следующую страницу."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一道柔和的刷新线从屏幕一边扫过，逐渐刷新成下一页。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一道柔和的刷新線從螢幕一側掃過，逐漸刷新成下一頁。"
+          }
+        }
+      }
+    },
     "reader.page_transition.scroll" : {
       "localizations" : {
         "de" : {
@@ -86373,6 +86501,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "返回先前的位置"
+          }
+        }
+      }
+    },
+    "Ripple Ghosting" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wellen-Nachbild"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ripple Ghosting"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estela de la onda"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rémanence de la vague"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scia dell’onda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ウェーブの残像"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "물결 잔상"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остаточный след волны"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "水波纹残影"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "水波紋殘影"
           }
         }
       }
@@ -108012,6 +108204,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "時間戳"
+          }
+        }
+      }
+    },
+    "Tint the sweeping edge gray, like the residue left while the page refreshes" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Färbt die wandernde Kante grau – wie das Nachbild beim Aktualisieren der Seite"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tint the sweeping edge gray, like the residue left while the page refreshes"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiñe de gris el borde en movimiento, como el rastro que queda al refrescar la página"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teinte en gris le bord qui balaie l’écran, comme la rémanence laissée pendant le rafraîchissement"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Colora di grigio il bordo in movimento, come la scia lasciata durante l’aggiornamento della pagina"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページ切り替え中に残る残像のように、走査する境界をグレーに色付けします"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페이지가 새로고침될 때 남는 잔상처럼 지나가는 경계를 회색으로 표시합니다"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Окрашивает движущуюся границу в серый, как остаточный след при обновлении страницы"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让扫过的边缘带一层灰色，像刷新页面时留下的残影"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讓掃過的邊緣帶一層灰色，像刷新頁面時留下的殘影"
           }
         }
       }

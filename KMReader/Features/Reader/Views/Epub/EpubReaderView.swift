@@ -25,6 +25,7 @@
     @AppStorage("epubTapScrollPercentage") private var epubTapScrollPercentage: Double = AppConfig
       .epubTapScrollPercentage
     @AppStorage("epubPageTransitionStyle") private var epubPageTransitionStyle: PageTransitionStyle = .scroll
+    @AppStorage("refreshPageGhosting") private var refreshPageGhosting: Bool = true
     @AppStorage("epubShowsStatusBarWhileReading") private var epubShowsStatusBarWhileReading: Bool = false
     @AppStorage("animateEpubTapTurns") private var animateEpubTapTurns: Bool = AppConfig.animateEpubTapTurns
     @AppStorage("epubOverlayPreferences") private var epubOverlayPreferences: EpubOverlayPreferences = AppConfig
@@ -823,8 +824,8 @@
               },
               onEndReached: showEndPage
             )
-          // Fade is DIVINA-only; EPUB falls back to its default paged scroll.
-          case .scroll, .fade, .pageCurl:
+          // Fade and refresh are DIVINA-only; EPUB falls back to its default paged scroll.
+          case .scroll, .fade, .refresh, .pageCurl:
             WebPubPagedScrollView(
               viewModel: viewModel,
               animatePageTransitions: animateEpubTapTurns,
@@ -868,13 +869,17 @@
                 animatePageTransitions: animateEpubTapTurns,
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
-            case .cover:
+            case .cover, .refresh:
               WebPubPagedCoverView(
                 viewModel: viewModel,
                 renderingEngine: .coreText,
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 animateTapTurns: animateEpubTapTurns,
+                transitionKind: CoverTransitionKind(
+                  style: epubPageTransitionStyle,
+                  refreshGhosting: refreshPageGhosting
+                ),
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .pageCurl:
@@ -909,12 +914,16 @@
                 colorScheme: readerColorScheme,
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
-            case .cover:
+            case .cover, .refresh:
               WebPubPagedCoverView(
                 viewModel: viewModel,
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 animateTapTurns: animateEpubTapTurns,
+                transitionKind: CoverTransitionKind(
+                  style: epubPageTransitionStyle,
+                  refreshGhosting: refreshPageGhosting
+                ),
                 onEndReached: showEndPage
               ).readerIgnoresSafeArea()
             case .pageCurl:

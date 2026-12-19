@@ -13,6 +13,7 @@
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
     let animateTapTurns: Bool
+    var transitionKind: CoverTransitionKind = .slide
     let onEndReached: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -123,6 +124,9 @@
         let target: TurnTarget
         let originPage: Int
         let overlay: UIView
+        /// Owned per session: a cancelled overlay can outlive its session while it scrolls
+        /// back, so a shared sweep would be torn down under the next session.
+        let refreshSweep: PageRefreshSweepView?
         var offset: CGFloat = 0
       }
 
@@ -144,6 +148,13 @@
         static let idleShadowOffset: CGFloat = 1
         static let animationDuration: TimeInterval = 0.3
         static let boundaryFeedbackMinimumOffset: CGFloat = 8
+        static let refreshFullDragRatio: CGFloat = 0.9
+      }
+
+      /// Refresh keeps every page in place: the outgoing snapshot stays on top and a
+      /// concealing sweep mask uncovers the already-turned live page beneath it.
+      private var usesRefresh: Bool {
+        parent.transitionKind.isRefresh
       }
 
       private var paginationLayout: WebPubPaginationLayout {
@@ -621,6 +632,51 @@
         container.view.addSubview(overlay)
         let width = container.view.bounds.width
 
+        var refreshSweep: PageRefreshSweepView?
+        if usesRefresh {
+          if target.isCrossChapter {
+            addChildController(target.host, to: container)
+            target.host.view.frame = container.view.bounds
+            target.host.view.layer.zPosition = 1
+            configureSlot(target.host.view, isFront: true)
+            current.view.isHidden = true
+            current.view.layer.zPosition = 0
+            configureSlot(current.view, isFront: false)
+          } else if direction == .backward || isInteractive
+            || parent.viewModel.navigationRequest?.destination.requiresFullExtent != true
+          {
+            current.scrollToPageIndex(target.subPageIndex)
+          }
+          overlay.layer.zPosition = 2
+          refreshSweep = makeRefreshSweep(for: overlay, in: container.view, direction: direction)
+        } else {
+          beginSlidePlacement(
+            direction: direction, target: target, isInteractive: isInteractive,
+            current: current, overlay: overlay, container: container, width: width
+          )
+        }
+
+        session = SlideSession(
+          direction: direction,
+          isInteractive: isInteractive,
+          navigationID: parent.viewModel.navigationID,
+          target: target,
+          originPage: currentPageIndex,
+          overlay: overlay,
+          refreshSweep: refreshSweep
+        )
+        return true
+      }
+
+      private func beginSlidePlacement(
+        direction: SlideDirection,
+        target: TurnTarget,
+        isInteractive: Bool,
+        current: EpubPageViewController,
+        overlay: UIView,
+        container: UIViewController,
+        width: CGFloat
+      ) {
         switch direction {
         case .forward:
           if target.isCrossChapter {
@@ -654,21 +710,66 @@
           configureSlot(target.host.view, isFront: true)
           updateShadow(for: target.host.view, isElevated: true, offset: -backwardDragSign * width)
         }
+      }
 
-        session = SlideSession(
-          direction: direction,
-          isInteractive: isInteractive,
-          navigationID: parent.viewModel.navigationID,
-          target: target,
-          originPage: currentPageIndex,
-          overlay: overlay
+      // MARK: - Refresh sweep
+
+      private func makeRefreshSweep(
+        for overlay: UIView,
+        in containerView: UIView,
+        direction: SlideDirection
+      ) -> PageRefreshSweepView {
+        let sweep = PageRefreshSweepView()
+        UIView.performWithoutAnimation {
+          layoutRefreshSweep(sweep, direction: direction, size: containerView.bounds.size, progress: 0)
+          overlay.mask = sweep
+          if parent.transitionKind.showsRefreshGhost {
+            containerView.addSubview(sweep.ghostView)
+            sweep.ghostView.layer.zPosition = overlay.layer.zPosition + 1
+          }
+        }
+        return sweep
+      }
+
+      private func layoutRefreshSweep(
+        _ sweep: PageRefreshSweepView,
+        direction: SlideDirection,
+        size: CGSize,
+        progress: CGFloat
+      ) {
+        // The sweep enters from the edge the incoming page would slide in from.
+        let sign = direction == .forward ? forwardDragSign : backwardDragSign
+        sweep.update(
+          size: size,
+          edge: sign < 0 ? .right : .left,
+          polarity: .concealOutgoing,
+          progress: progress
         )
-        return true
+      }
+
+      private func refreshProgress(forOffset offset: CGFloat, width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 0 }
+        return min(abs(offset) / (width * Metrics.refreshFullDragRatio), 1)
+      }
+
+      private func detachRefreshSweep(_ sweep: PageRefreshSweepView?, from overlay: UIView) {
+        guard let sweep else { return }
+        overlay.mask = nil
+        sweep.ghostView.removeFromSuperview()
       }
 
       private func layoutSession(offset: CGFloat) {
         guard let session, let container = containerViewController else { return }
         let width = container.view.bounds.width
+        if let sweep = session.refreshSweep {
+          layoutRefreshSweep(
+            sweep,
+            direction: session.direction,
+            size: container.view.bounds.size,
+            progress: refreshProgress(forOffset: offset, width: width)
+          )
+          return
+        }
         switch session.direction {
         case .forward:
           session.overlay.frame = container.view.bounds.offsetBy(dx: offset, dy: 0)
@@ -684,6 +785,26 @@
         guard let session, let container = containerViewController else { return }
         isAnimating = true
         let width = container.view.bounds.width
+
+        if let sweep = session.refreshSweep {
+          let size = container.view.bounds.size
+          let progress: CGFloat = commit ? 1 : 0
+          guard animated else {
+            layoutRefreshSweep(sweep, direction: session.direction, size: size, progress: progress)
+            finishSlideSession(commit: commit)
+            return
+          }
+          UIView.animate(
+            withDuration: Metrics.animationDuration,
+            delay: 0,
+            options: [.curveEaseInOut]
+          ) {
+            self.layoutRefreshSweep(sweep, direction: session.direction, size: size, progress: progress)
+          } completion: { _ in
+            self.finishSlideSession(commit: commit)
+          }
+          return
+        }
 
         let targetFrame: CGRect
         let shadowedView: UIView
@@ -733,6 +854,7 @@
         let target = session.target
 
         if commit {
+          detachRefreshSweep(session.refreshSweep, from: session.overlay)
           session.overlay.removeFromSuperview()
           self.session = nil
           if target.isCrossChapter {
@@ -768,6 +890,7 @@
               self.configureSlot(current.view, isFront: true)
               self.updateShadow(for: current.view, isElevated: true, offset: 0)
             }
+            self.detachRefreshSweep(session.refreshSweep, from: overlay)
             overlay.removeFromSuperview()
             if self.parent.viewModel.navigationID != session.navigationID {
               self.navigateToPendingTarget()
