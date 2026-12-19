@@ -20,7 +20,7 @@
 
     @AppStorage("currentAccount") private var current: Current = .init()
     @AppStorage("epubPreferences") private var globalThemePreferences: EpubThemePreferences = .init()
-    @AppStorage("epubRenderingEngine") private var renderingEngine: EpubRenderingEngine = .webView
+    @AppStorage("epubRenderingEngine") private var renderingEngine: EpubRenderingEngine = .coreText
     @AppStorage("epubFlowStyle") private var epubFlowStyle: EpubFlowStyle = .paged
     @AppStorage("epubTapScrollPercentage") private var epubTapScrollPercentage: Double = AppConfig
       .epubTapScrollPercentage
@@ -331,7 +331,11 @@
             ReaderLiveActivityManager.shared.updateReadingProgress(1)
           #endif
         }
-        .onChange(of: renderingEngine) { _, _ in viewModel.restoreSearchLocation() }
+        .onChange(of: renderingEngine) { _, _ in
+          viewModel.clearRenderingEngineOverride()
+          viewModel.restoreSearchLocation()
+        }
+        .onChange(of: viewModel.renderingEngineOverride) { _, _ in viewModel.restoreSearchLocation() }
         .onChange(of: epubFlowStyle) { _, _ in viewModel.restoreSearchLocation() }
         .onChange(of: epubPageTransitionStyle) { _, _ in viewModel.restoreSearchLocation() }
         .onChange(of: activeThemePreferences) { _, newPrefs in
@@ -852,7 +856,7 @@
           )
         }
       #else
-        if renderingEngine == .coreText {
+        if (viewModel.renderingEngineOverride ?? renderingEngine) == .coreText {
           switch epubFlowStyle {
           case .paged:
             switch epubPageTransitionStyle {

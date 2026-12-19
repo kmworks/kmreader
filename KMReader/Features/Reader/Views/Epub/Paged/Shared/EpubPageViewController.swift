@@ -55,6 +55,7 @@
     var onPaginationReady: (() -> Void)?
     var onDocumentLoadFailed: ((Error, Int, URL?) -> Void)?
     var onChapterLoadFailed: (() -> Void)?
+    var onUseWebView: (() -> Void)?
     // Fires when pagination re-runs on changed geometry (appearance or viewport
     // size), so page-index-keyed snapshots cached by the coordinator go stale.
     var onRepagination: (() -> Void)?

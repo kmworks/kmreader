@@ -150,7 +150,9 @@
       anchorOffsets = [:]
       displayLists = []
       linkRegions = []
-      let errorView = CoreTextChapterErrorView(message: message, theme: configuration.theme)
+      let errorView = CoreTextChapterErrorView(
+        message: message, theme: configuration.theme,
+        onUseWebView: { [weak host] in host?.onUseWebView?() })
       errorView.translatesAutoresizingMaskIntoConstraints = false
       displayView.addSubview(errorView)
       NSLayoutConstraint.activate([

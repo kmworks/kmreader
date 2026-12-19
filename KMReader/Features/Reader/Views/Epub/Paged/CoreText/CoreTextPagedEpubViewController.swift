@@ -303,7 +303,9 @@
       viewModel.markChapterLoadFailed(currentChapterIndex)
       refreshRunningLabels()
       pageViewController.dataSource = self
-      let controller = CoreTextErrorPageViewController(message: message, theme: theme)
+      let controller = CoreTextErrorPageViewController(
+        message: message, theme: theme,
+        onUseWebView: { [weak viewModel] in viewModel?.useWebViewForSession() })
       pageViewController.setViewControllers([controller], direction: .forward, animated: false)
       commitPage(at: 0, notify: true)
       showContent()
