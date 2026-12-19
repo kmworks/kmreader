@@ -109,7 +109,8 @@ nonisolated final class APIClient: Sendable {
     authMethod: AuthenticationMethod = .basicAuth,
     queryItems: [URLQueryItem]? = nil,
     headers: [String: String]? = nil,
-    timeout: TimeInterval? = nil
+    timeout: TimeInterval? = nil,
+    maxRetryCount: Int? = nil
   ) async throws -> User {
     let request = try buildLoginRequest(
       serverURL: serverURL,
@@ -123,8 +124,11 @@ nonisolated final class APIClient: Sendable {
       timeout: timeout
     )
 
+    // Explicit credentials: a 401 rejects them, so never re-login with the
+    // stored token (which may belong to the outgoing server).
     let (data, httpResponse) = try await executeRequest(
-      request, session: currentSession(), isTemporary: false, requestCategory: .auth)
+      request, session: currentSession(), isTemporary: false, requestCategory: .auth,
+      maxRetryCount: maxRetryCount, allowsSessionRefresh: false)
     return try decodeResponse(data: data, httpResponse: httpResponse, request: request)
   }
 
@@ -453,6 +457,7 @@ nonisolated final class APIClient: Sendable {
     requestCategory: RequestCategory = .general,
     retryCount: Int = 0,
     maxRetryCount: Int? = nil,
+    allowsSessionRefresh: Bool = true,
     onProgress: ProgressHandler? = nil
   ) async throws -> (data: Data, response: HTTPURLResponse) {
     let method = request.httpMethod ?? "GET"
@@ -653,7 +658,7 @@ nonisolated final class APIClient: Sendable {
       )
 
       guard (200...299).contains(httpResponse.statusCode) else {
-        if httpResponse.statusCode == 401 && retryCount == 0 && !isTemporary
+        if httpResponse.statusCode == 401 && retryCount == 0 && !isTemporary && allowsSessionRefresh
           && AppConfig.current.authMethod != .apiKey && Self.targetsCurrentServer(request.url)
         {
           let token = AppConfig.current.authToken

@@ -245,9 +245,13 @@ class AuthViewModel {
     return await switchTo(instance: instance, preferredEndpoint: endpoint)
   }
 
-  func switchTo(instance: ServerDisplayItem, preferredEndpoint: ServerEndpoint? = nil) async -> Bool {
+  func switchTo(
+    instance: ServerDisplayItem,
+    preferredEndpoint: ServerEndpoint? = nil,
+    policy: InstanceSwitchPolicy = .interactive
+  ) async -> Bool {
     if instance.instanceId == LocalInstance.instanceId {
-      return await switchToLocalInstance(instance: instance)
+      return await switchToLocalInstance(instance: instance, policy: policy)
     }
     if instance.protected {
       let authenticated = await LocalDeviceAuthenticationService.shared.authenticateProtectedAccess(
@@ -287,10 +291,12 @@ class AuthViewModel {
           serverURL: targetURL,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
-          timeout: AppConfig.authTimeout
+          timeout: policy.timeout,
+          maxRetryCount: policy.maxRetryCount
         )
       } catch let apiError as APIError {
         guard case .networkError = apiError,
+          policy.triesAlternateEndpoints,
           let alternate = await ServerEndpointSwitchService.firstReachableAlternate(
             for: instance, excluding: targetURL)
         else {
@@ -301,7 +307,8 @@ class AuthViewModel {
           serverURL: targetURL,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
-          timeout: AppConfig.authTimeout
+          timeout: policy.timeout,
+          maxRetryCount: policy.maxRetryCount
         )
       }
 
@@ -323,7 +330,7 @@ class AuthViewModel {
         instanceId: instance.instanceId,
         shouldPersistInstance: false,
         protected: instance.protected,
-        successMessage: String(localized: "Switched to \(instance.name)")
+        successMessage: policy.isQuiet ? nil : String(localized: "Switched to \(instance.name)")
       )
 
       return true
@@ -362,22 +369,31 @@ class AuthViewModel {
           ExternalContentSurfaceService.clearAll()
         }
 
-        ErrorManager.shared.notify(
-          message: String(localized: "Server unreachable, switched to offline mode")
-        )
+        if !policy.isQuiet {
+          ErrorManager.shared.notify(
+            message: String(localized: "Server unreachable, switched to offline mode")
+          )
+        }
         return true
       }
 
       // Non-network errors: show alert and fail
-      ErrorManager.shared.alert(error: apiError)
+      if !policy.isQuiet {
+        ErrorManager.shared.alert(error: apiError)
+      }
       return false
     } catch {
-      ErrorManager.shared.alert(error: error)
+      if !policy.isQuiet {
+        ErrorManager.shared.alert(error: error)
+      }
       return false
     }
   }
 
-  private func switchToLocalInstance(instance: ServerDisplayItem) async -> Bool {
+  private func switchToLocalInstance(
+    instance: ServerDisplayItem,
+    policy: InstanceSwitchPolicy
+  ) async -> Bool {
     isSwitching = true
     switchingInstanceId = instance.instanceId
     ServerEndpointSwitchService.shared.beginInstanceSwitch()
@@ -413,7 +429,9 @@ class AuthViewModel {
 
     await DashboardLibrarySelectionStore.loadSelection(for: LocalInstance.instanceId)
     bootstrapState = .ready
-    ErrorManager.shared.notify(message: String(localized: "Switched to \(instance.name)"))
+    if !policy.isQuiet {
+      ErrorManager.shared.notify(message: String(localized: "Switched to \(instance.name)"))
+    }
     return true
   }
 
@@ -428,7 +446,7 @@ class AuthViewModel {
     instanceId: String? = nil,
     shouldPersistInstance: Bool,
     protected: Bool = false,
-    successMessage: String
+    successMessage: String?
   ) async throws {
     // Normalize before persisting anywhere (AppConfig AND the instance
     // row). Login validation succeeds even with a trailing slash because
@@ -506,7 +524,9 @@ class AuthViewModel {
     AppConfig.current = current
 
     // Show success message
-    ErrorManager.shared.notify(message: successMessage)
+    if let successMessage {
+      ErrorManager.shared.notify(message: successMessage)
+    }
     bootstrapState = .ready
 
     // Reconnect SSE with new instance if enabled

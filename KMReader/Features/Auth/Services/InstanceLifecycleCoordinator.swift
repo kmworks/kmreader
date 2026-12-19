@@ -92,11 +92,35 @@ final class InstanceLifecycleCoordinator {
   }
 
   #if os(iOS)
-    /// Leaves a locked protected server for the local library, and logs out
-    /// only when that fails.
+    /// Leaves a locked protected server. With automatic leaving it tries the
+    /// selected server first; a network failure there lands in that server's
+    /// offline mode. Any other failure ends in the local library, and logs out
+    /// only when that fails too.
     func leaveProtectedServer(authViewModel: AuthViewModel) async {
-      if await LocalInstanceService.enterLocalLibrary(authViewModel: authViewModel) { return }
+      let policy: InstanceSwitchPolicy =
+        AppConfig.leavesProtectedServerAutomatically ? .automatic : .interactive
+
+      if policy.isQuiet,
+        let target = await automaticLeaveTarget(),
+        await authViewModel.switchTo(instance: target, policy: policy)
+      {
+        return
+      }
+      if await LocalInstanceService.enterLocalLibrary(authViewModel: authViewModel, policy: policy) {
+        return
+      }
       authViewModel.logout(clearCurrent: true)
+    }
+
+    /// The selected server, if it still exists and is not protected.
+    private func automaticLeaveTarget() async -> ServerDisplayItem? {
+      let instanceId = AppConfig.protectedServerLeaveInstanceId
+      guard !instanceId.isEmpty, instanceId != LocalInstance.instanceId,
+        let database = await DatabaseOperator.databaseIfConfigured(),
+        let instance = try? await database.fetchServerDisplayItem(instanceId: instanceId),
+        !instance.protected
+      else { return nil }
+      return instance
     }
   #endif
 

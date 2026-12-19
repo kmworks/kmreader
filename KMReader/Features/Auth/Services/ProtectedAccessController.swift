@@ -74,8 +74,10 @@ final class ProtectedAccessController {
 
     #if os(iOS)
       if case .locked(_, let promptsOnReturn) = gate {
-        // Prompt once: the system authentication UI itself reactivates the scene.
-        if promptsOnReturn {
+        if AppConfig.leavesProtectedServerAutomatically {
+          leaveLockedServer()
+        } else if promptsOnReturn {
+          // Prompt once: the system authentication UI itself reactivates the scene.
           unlockLockedServer()
         }
         return
@@ -203,7 +205,15 @@ final class ProtectedAccessController {
     }
 
     var coverShowsProgress: Bool {
-      gate == .switching
+      switch gate {
+      case .switching:
+        return true
+      case .locked(_, let promptsOnReturn):
+        // Returning will switch at once, so the cover never offers buttons.
+        return promptsOnReturn && AppConfig.leavesProtectedServerAutomatically
+      case .checking, .unlocked, .unlocking:
+        return false
+      }
     }
 
     /// True when the app switcher snapshot must not show the current server.
