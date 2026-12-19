@@ -41,7 +41,7 @@
     let readingDirection: ReadingDirection
     let splitWidePageMode: SplitWidePageMode
     let tapNavigationAnimationDuration: Double
-    let usesFadeTransition: Bool
+    let transitionKind: CoverTransitionKind
     let renderConfig: ReaderRenderConfig
     @Bindable var viewModel: ReaderViewModel
     let readListContext: ReaderReadListContext?

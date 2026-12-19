@@ -10,11 +10,12 @@ enum PageTransitionStyle: String, CaseIterable, Hashable, Sendable {
   case cover = "cover"
   case fade = "fade"
   case pageCurl = "pageCurl"
+  case refresh = "refresh"
 
   /// Platform-specific available cases
   static var availableCases: [PageTransitionStyle] {
     #if os(iOS)
-      return [.scroll, .cover, .fade, .pageCurl]
+      return [.scroll, .cover, .fade, .refresh, .pageCurl]
     #else
       return [.scroll, .cover, .fade]
     #endif
@@ -22,7 +23,7 @@ enum PageTransitionStyle: String, CaseIterable, Hashable, Sendable {
 
   static var epubAvailableCases: [PageTransitionStyle] {
     #if os(iOS)
-      return [.scroll, .cover, .pageCurl]
+      return [.scroll, .cover, .refresh, .pageCurl]
     #else
       return [.scroll, .cover]
     #endif
@@ -34,6 +35,7 @@ enum PageTransitionStyle: String, CaseIterable, Hashable, Sendable {
     case .cover: return String(localized: "reader.page_transition.cover")
     case .fade: return String(localized: "reader.page_transition.fade")
     case .pageCurl: return String(localized: "reader.page_transition.page_curl")
+    case .refresh: return String(localized: "reader.page_transition.refresh")
     }
   }
 
@@ -43,6 +45,7 @@ enum PageTransitionStyle: String, CaseIterable, Hashable, Sendable {
     case .cover: return String(localized: "reader.page_transition.cover.description")
     case .fade: return String(localized: "reader.page_transition.fade.description")
     case .pageCurl: return String(localized: "reader.page_transition.page_curl.description")
+    case .refresh: return String(localized: "reader.page_transition.refresh.description")
     }
   }
 }

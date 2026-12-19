@@ -28,6 +28,7 @@
       static let commitDistanceRatio: CGFloat = 0.18
       static let commitVelocityThreshold: CGFloat = 700
       static let fadeFullDragRatio: CGFloat = 0.5
+      static let refreshFullDragRatio: CGFloat = 0.9
       static let gestureAnimationDuration: Double = 0.3
       static let boundaryFeedbackMinimumOffset: CGFloat = 8
       static let movingShadowOpacity: Double = 0.12
@@ -42,7 +43,7 @@
     let readingDirection: ReadingDirection
     let splitWidePageMode: SplitWidePageMode
     let tapNavigationAnimationDuration: Double
-    let usesFadeTransition: Bool
+    let transitionKind: CoverTransitionKind
     let renderConfig: ReaderRenderConfig
     @Bindable var viewModel: ReaderViewModel
     let readListContext: ReaderReadListContext?

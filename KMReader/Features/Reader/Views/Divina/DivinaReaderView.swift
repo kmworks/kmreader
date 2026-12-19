@@ -27,6 +27,7 @@ struct DivinaReaderView: View {
   @AppStorage("webtoonPageWidthPercentage") private var webtoonPageWidthPercentage: Double = 100.0
   @AppStorage("pageTransitionStyle") private var pageTransitionStyle: PageTransitionStyle = .cover
   @AppStorage("animateTapTurns") private var animateTapTurns: Bool = AppConfig.animateTapTurns
+  @AppStorage("refreshPageGhosting") private var refreshPageGhosting: Bool = true
   @AppStorage("showTapZoneHints") private var showTapZoneHints: Bool = true
   @AppStorage("tapZoneMode") private var tapZoneMode: TapZoneMode = .defaultLayout
   @AppStorage("tapZoneInversionMode") private var tapZoneInversionMode: TapZoneInversionMode = .auto
@@ -1200,14 +1201,17 @@ struct DivinaReaderView: View {
           #endif
         case .scroll:
           standardScrollPageView(useDualPage: useDualPage, screenSize: screenSize)
-        case .cover, .fade:
+        case .cover, .fade, .refresh:
           #if os(macOS)
             NativeCoverPageView(
               mode: PageViewMode(direction: readingDirection, useDualPage: useDualPage),
               readingDirection: readingDirection,
               splitWidePageMode: splitWidePageMode,
               tapNavigationAnimationDuration: pageTurnAnimationDuration,
-              usesFadeTransition: effectiveTransitionStyle == .fade,
+              transitionKind: CoverTransitionKind(
+                style: effectiveTransitionStyle,
+                refreshGhosting: refreshPageGhosting
+              ),
               renderConfig: renderConfig,
               viewModel: viewModel,
               readListContext: readListContext,
@@ -1220,7 +1224,10 @@ struct DivinaReaderView: View {
               readingDirection: readingDirection,
               splitWidePageMode: splitWidePageMode,
               tapNavigationAnimationDuration: pageTurnAnimationDuration,
-              usesFadeTransition: effectiveTransitionStyle == .fade,
+              transitionKind: CoverTransitionKind(
+                style: effectiveTransitionStyle,
+                refreshGhosting: refreshPageGhosting
+              ),
               renderConfig: renderConfig,
               viewModel: viewModel,
               readListContext: readListContext,

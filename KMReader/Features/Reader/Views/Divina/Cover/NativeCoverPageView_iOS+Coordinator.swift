@@ -19,7 +19,9 @@
       private var deckState = NativeCoverDeckState()
       private var transitionDirection: Int?
       private var dragOffset: CGFloat = 0
-      private var fadeProgress: CGFloat = 0
+      /// Fade alpha or refresh sweep position of the incoming page, 0...1.
+      private var blendProgress: CGFloat = 0
+      private let refreshMaskView = PageRefreshSweepView()
       private var isAnimatingTransition = false
       private var transitionToken = 0
       private var lastViewportSize: CGSize = .zero
@@ -259,8 +261,16 @@
         deckState.currentItem
       }
 
-      private var isFadeTransition: Bool {
-        parent.usesFadeTransition
+      private var isBlendTransition: Bool {
+        parent.transitionKind.blendsInPlace
+      }
+
+      private var isRefreshTransition: Bool {
+        parent.transitionKind.isRefresh
+      }
+
+      private var blendFullDragRatio: CGFloat {
+        isRefreshTransition ? TransitionMetrics.refreshFullDragRatio : TransitionMetrics.fadeFullDragRatio
       }
 
       private var isUserPanning: Bool {
@@ -316,7 +326,7 @@
           deckState.updateAdjacentSlots(around: resolved, viewModel: parent.viewModel)
           transitionDirection = nil
           dragOffset = 0
-          fadeProgress = 0
+          blendProgress = 0
           syncSlotContent()
           updateSlotLayout()
           if force {
@@ -329,7 +339,7 @@
           deckState.reset()
           transitionDirection = nil
           dragOffset = 0
-          fadeProgress = 0
+          blendProgress = 0
           syncSlotContent()
           updateSlotLayout()
           postTransitionTask?.cancel()
@@ -340,7 +350,7 @@
         deckState.rebuild(around: resolved, viewModel: parent.viewModel)
         transitionDirection = nil
         dragOffset = 0
-        fadeProgress = 0
+        blendProgress = 0
         syncSlotContent()
         updateSlotLayout()
         applyCurrentItem(resolved)
@@ -387,7 +397,7 @@
 
         if abs(targetIndex - currentIndex) == 1 {
           dragOffset = 0
-          fadeProgress = 0
+          blendProgress = 0
           commitTransition(
             to: targetItem,
             positionAnchor: targetAnchor,
@@ -398,7 +408,7 @@
           deckState.rebuild(around: targetItem, viewModel: parent.viewModel)
           transitionDirection = nil
           dragOffset = 0
-          fadeProgress = 0
+          blendProgress = 0
           syncSlotContent()
           updateSlotLayout()
           applyCurrentPosition(targetAnchor)
@@ -418,7 +428,7 @@
         let directionOffset = adjacentOffset(for: primary)
         guard let targetItem = parent.viewModel.adjacentViewItem(from: currentItem, offset: directionOffset) else {
           dragOffset = primary * TransitionMetrics.overscrollResistance
-          fadeProgress = 0
+          blendProgress = 0
           transitionDirection = nil
           updateSlotLayout()
           return
@@ -427,14 +437,14 @@
         transitionDirection = directionOffset
         deckState.prepareTransitionTarget(targetItem, direction: directionOffset)
         syncSlotContent()
-        if isFadeTransition {
+        if isBlendTransition {
           dragOffset = 0
-          fadeProgress = min(
-            max(abs(primary) / (primaryExtent * TransitionMetrics.fadeFullDragRatio), 0),
+          blendProgress = min(
+            max(abs(primary) / (primaryExtent * blendFullDragRatio), 0),
             1
           )
         } else {
-          fadeProgress = 0
+          blendProgress = 0
           if directionOffset == 1 {
             dragOffset = primary
           } else {
@@ -522,10 +532,10 @@
         let token = transitionToken
         let duration = transitionDuration(for: animation)
 
-        if isFadeTransition {
+        if isBlendTransition {
           dragOffset = 0
-          prepareFadeStartIfNeeded()
-          animateFadeProgress(to: 1, duration: duration, token: token) {
+          prepareBlendStartIfNeeded()
+          animateBlendProgress(to: 1, duration: duration, token: token) {
             self.completeTransition(
               to: targetItem,
               positionAnchor: positionAnchor,
@@ -579,7 +589,7 @@
         )
         transitionDirection = nil
         dragOffset = 0
-        fadeProgress = 0
+        blendProgress = 0
         isAnimatingTransition = false
         syncSlotContent()
         updateSlotLayout()
@@ -628,8 +638,8 @@
         let token = transitionToken
         isAnimatingTransition = true
 
-        if isFadeTransition, transitionDirection != nil {
-          animateFadeProgress(to: 0, duration: gestureTransitionDuration, token: token) {
+        if isBlendTransition, transitionDirection != nil {
+          animateBlendProgress(to: 0, duration: gestureTransitionDuration, token: token) {
             self.resetDragStateImmediately()
           }
           return
@@ -656,7 +666,7 @@
       private func resetDragStateImmediately() {
         transitionDirection = nil
         dragOffset = 0
-        fadeProgress = 0
+        blendProgress = 0
         isAnimatingTransition = false
         UIView.performWithoutAnimation {
           syncSlotContent()
@@ -665,8 +675,8 @@
         applyPanRecognizerState()
       }
 
-      private func prepareFadeStartIfNeeded() {
-        guard fadeProgress <= 0 else { return }
+      private func prepareBlendStartIfNeeded() {
+        guard blendProgress <= 0 else { return }
         UIView.performWithoutAnimation {
           updateSlotLayout()
           containerView?.layoutIfNeeded()
@@ -674,20 +684,20 @@
         CATransaction.flush()
       }
 
-      private func animateFadeProgress(
+      private func animateBlendProgress(
         to targetProgress: CGFloat,
         duration: Double,
         token: Int,
         completion: @escaping () -> Void
       ) {
         guard containerView != nil else {
-          fadeProgress = targetProgress
+          blendProgress = targetProgress
           completion()
           return
         }
 
-        if duration <= 0 || fadeProgress == targetProgress {
-          fadeProgress = targetProgress
+        if duration <= 0 || blendProgress == targetProgress {
+          blendProgress = targetProgress
           updateSlotLayout()
           guard token == transitionToken else { return }
           completion()
@@ -699,7 +709,7 @@
           delay: 0,
           options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]
         ) {
-          self.fadeProgress = targetProgress
+          self.blendProgress = targetProgress
           self.updateSlotLayout()
         } completion: { _ in
           guard token == self.transitionToken else { return }
@@ -852,6 +862,68 @@
           slotView.layer.shadowPath = UIBezierPath(rect: slotView.bounds).cgPath
           slotView.isUserInteractionEnabled = renderState.isVisible && renderState.isActive
         }
+        updateRefreshMask(in: containerView)
+      }
+
+      private var blendTargetSlotIndex: Int? {
+        guard let transitionDirection else { return nil }
+        return transitionDirection == 1 ? deckState.middleSlotIndex : deckState.backSlotIndex
+      }
+
+      private func updateRefreshMask(in containerView: NativeCoverContainerView) {
+        let slots = containerView.slotViews
+        let targetIndex = isRefreshTransition ? blendTargetSlotIndex : nil
+        // Detach first so the mask is never owned by two slots during a hand-off.
+        for (slotIndex, slotView) in slots.enumerated()
+        where slotIndex != targetIndex && slotView.mask === refreshMaskView {
+          slotView.mask = nil
+        }
+        guard let targetIndex, slots.indices.contains(targetIndex), let transitionDirection else {
+          refreshMaskView.ghostView.removeFromSuperview()
+          return
+        }
+        let slotView = slots[targetIndex]
+        if slotView.mask !== refreshMaskView {
+          UIView.performWithoutAnimation {
+            refreshMaskView.update(
+              size: slotView.bounds.size,
+              edge: refreshEdge(isForward: transitionDirection == 1),
+              progress: 0
+            )
+          }
+          slotView.mask = refreshMaskView
+        }
+        refreshMaskView.update(
+          size: slotView.bounds.size,
+          edge: refreshEdge(isForward: transitionDirection == 1),
+          progress: blendProgress
+        )
+        updateRefreshGhost(in: containerView, over: slotView)
+      }
+
+      /// The ghost sits above both pages; the mask view lays it out in slot coordinates,
+      /// which match the container while blend slots stay in place.
+      private func updateRefreshGhost(in containerView: NativeCoverContainerView, over slotView: UIView) {
+        let ghostView = refreshMaskView.ghostView
+        guard parent.transitionKind.showsRefreshGhost else {
+          ghostView.removeFromSuperview()
+          return
+        }
+        if ghostView.superview !== containerView {
+          UIView.performWithoutAnimation {
+            containerView.addSubview(ghostView)
+          }
+        }
+        ghostView.layer.zPosition = slotView.layer.zPosition + 1
+      }
+
+      /// The sweep enters from the edge the incoming page would slide in from.
+      private func refreshEdge(isForward: Bool) -> PageRefreshSweepView.Edge {
+        let sign = directionSign(isForward: isForward)
+        if parent.mode.isVertical {
+          return sign < 0 ? .bottom : .top
+        }
+        return sign < 0 ? .right : .left
       }
 
       private func shiftedFrame(for bounds: CGRect, offset: CGFloat) -> CGRect {
@@ -865,9 +937,7 @@
       }
 
       private func slotRenderState(for slotIndex: Int) -> SlotRenderState {
-        if isFadeTransition, let transitionDirection {
-          let targetSlotIndex =
-            transitionDirection == 1 ? deckState.middleSlotIndex : deckState.backSlotIndex
+        if isBlendTransition, let targetSlotIndex = blendTargetSlotIndex {
           if slotIndex == targetSlotIndex {
             return SlotRenderState(
               isVisible: true,
@@ -875,7 +945,7 @@
               isElevated: false,
               isActive: false,
               zIndex: 2,
-              alpha: fadeProgress
+              alpha: isRefreshTransition ? 1 : blendProgress
             )
           }
           if slotIndex == deckState.frontSlotIndex {
@@ -928,7 +998,7 @@
           return SlotRenderState(
             isVisible: true,
             isMoving: false,
-            isElevated: !isFadeTransition,
+            isElevated: !isBlendTransition,
             isActive: true,
             zIndex: 2
           )
@@ -942,7 +1012,7 @@
       private func pageShadow(for offset: CGFloat, isElevated: Bool) -> (
         opacity: Double, radius: CGFloat, x: CGFloat, y: CGFloat
       ) {
-        guard !isFadeTransition, isElevated else {
+        guard !isBlendTransition, isElevated else {
           return (0, 0, 0, 0)
         }
 
@@ -993,7 +1063,10 @@
       }
 
       private func transitionDirectionSign(from currentIndex: Int, to targetIndex: Int) -> CGFloat {
-        let isForward = targetIndex > currentIndex
+        directionSign(isForward: targetIndex > currentIndex)
+      }
+
+      private func directionSign(isForward: Bool) -> CGFloat {
         if parent.mode.isVertical {
           return isForward ? -1 : 1
         }
