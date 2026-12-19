@@ -79598,61 +79598,61 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Welle"
+            "value" : "Aktualisieren"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ripple"
+            "value" : "Refresh"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Onda"
+            "value" : "Refresco"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vague"
+            "value" : "Rafraîchissement"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Onda"
+            "value" : "Aggiornamento"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ウェーブ"
+            "value" : "リフレッシュ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "물결"
+            "value" : "새로고침"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Волна"
+            "value" : "Обновление"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "水波纹"
+            "value" : "刷新"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "水波紋"
+            "value" : "刷新"
           }
         }
       }
