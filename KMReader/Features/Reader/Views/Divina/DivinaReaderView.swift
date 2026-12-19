@@ -1923,11 +1923,11 @@ struct DivinaReaderView: View {
 
     private func sharePageFromCommand(_ pageID: ReaderPageID) {
       Task {
-        let image =
-          await viewModel.originalPageImage(for: pageID)
-          ?? viewModel.preloadedImage(for: pageID)
-        guard let image else { return }
-        await ImageShareHelper.share(image: image, fileName: viewModel.page(for: pageID)?.fileName)
+        await ImageShareHelper.sharePage(
+          fileURL: await viewModel.getPageImageFileURL(pageID: pageID),
+          fileName: viewModel.page(for: pageID)?.fileName,
+          fallbackImage: viewModel.preloadedImage(for: pageID)
+        )
       }
     }
 

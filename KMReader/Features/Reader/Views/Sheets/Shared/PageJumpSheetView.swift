@@ -156,9 +156,8 @@ struct PageJumpSheetView: View {
 
       // Use viewModel's method to get page image (checks cache, offline, downloads if needed)
       guard let fileURL = await viewModel.getPageImageFileURL(pageID: preview.pageID) else { return }
-      guard let image = PlatformImage(contentsOfFile: fileURL.path) else { return }
-
-      await ImageShareHelper.shareMultiple(images: [image], fileNames: [readerPage.page.fileName])
+      await ImageShareHelper.sharePage(
+        fileURL: fileURL, fileName: readerPage.page.fileName, fallbackImage: nil)
     }
   #endif
 

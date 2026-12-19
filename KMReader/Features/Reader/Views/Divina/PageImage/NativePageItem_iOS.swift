@@ -714,11 +714,11 @@
         // bitmap may be downsampled, so it is only the fallback.
         Task { [weak self] in
           guard let self else { return }
-          let image =
-            await viewModel?.originalPageImage(for: pageID)
-            ?? viewModel?.preloadedImage(for: pageID) ?? imageView.image
-          guard let image else { return }
-          await ImageShareHelper.share(image: image, fileName: viewModel?.page(for: pageID)?.fileName)
+          await ImageShareHelper.sharePage(
+            fileURL: await viewModel?.getPageImageFileURL(pageID: pageID),
+            fileName: viewModel?.page(for: pageID)?.fileName,
+            fallbackImage: viewModel?.preloadedImage(for: pageID) ?? imageView.image
+          )
         }
       }
 
