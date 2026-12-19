@@ -748,8 +748,7 @@
         return min(abs(offset) / (width * Metrics.refreshFullDragRatio), 1)
       }
 
-      private func detachRefreshSweep(_ sweep: PageRefreshSweepView?, from overlay: UIView) {
-        guard let sweep else { return }
+      private func detachRefreshSweep(from overlay: UIView) {
         overlay.mask = nil
       }
 
@@ -849,7 +848,7 @@
         let target = session.target
 
         if commit {
-          detachRefreshSweep(session.refreshSweep, from: session.overlay)
+          detachRefreshSweep(from: session.overlay)
           session.overlay.removeFromSuperview()
           self.session = nil
           if target.isCrossChapter {
@@ -885,7 +884,7 @@
               self.configureSlot(current.view, isFront: true)
               self.updateShadow(for: current.view, isElevated: true, offset: 0)
             }
-            self.detachRefreshSweep(session.refreshSweep, from: overlay)
+            self.detachRefreshSweep(from: overlay)
             overlay.removeFromSuperview()
             if self.parent.viewModel.navigationID != session.navigationID {
               self.navigateToPendingTarget()
