@@ -63,11 +63,14 @@ import SwiftUI
           preparePageFile(fileURL, fileName: fileName)
         }.value
         if let prepared {
-          let title = prepared.fileURL.lastPathComponent
-          ShareHelper.share(items: [
-            PageFileActivityItemSource(
-              fileURL: prepared.fileURL, photosFileURL: prepared.photosFileURL, title: title)
-          ])
+          let item = PageFileActivityItemSource(
+            fileURL: prepared.fileURL,
+            compatibleFileURL: prepared.compatibleFileURL,
+            title: prepared.fileURL.lastPathComponent
+          )
+          ShareHelper.share(items: [item]) {
+            try? FileManager.default.removeItem(at: prepared.directory)
+          }
           return
         }
       }
@@ -75,21 +78,20 @@ import SwiftUI
       ShareHelper.share(items: [ImageActivityItemSource(image: fallbackImage, fileName: fileName)])
     }
 
-    /// Copies the page under its original file name and, for formats Photos rejects,
-    /// writes a lossless PNG next to it for "Save Image".
+    /// Copies the page under its original file name into a directory owned by this
+    /// share and, for formats Photos rejects, writes a lossless PNG next to it.
     nonisolated private static func preparePageFile(
       _ sourceURL: URL, fileName: String?
-    ) -> (fileURL: URL, photosFileURL: URL?)? {
+    ) -> (directory: URL, fileURL: URL, compatibleFileURL: URL?)? {
       guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
         let typeIdentifier = CGImageSourceGetType(source) as String?,
         let type = UTType(typeIdentifier)
       else { return nil }
 
       let fileManager = FileManager.default
-      let root = fileManager.temporaryDirectory.appendingPathComponent("SharedPages", isDirectory: true)
-      // Only one share sheet is presented at a time, so earlier exports are stale.
-      try? fileManager.removeItem(at: root)
-      let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+      let directory = fileManager.temporaryDirectory
+        .appendingPathComponent("SharedPages", isDirectory: true)
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
 
       let fileURL = directory.appendingPathComponent(sharedFileName(fileName, type: type))
       do {
@@ -97,23 +99,24 @@ import SwiftUI
         try fileManager.copyItem(at: sourceURL, to: fileURL)
       } catch {
         logger.error("Failed to prepare page file for sharing: \(error.localizedDescription)")
+        try? fileManager.removeItem(at: directory)
         return nil
       }
 
       guard !photosCompatibleTypes.contains(where: { type.conforms(to: $0) }) else {
-        return (fileURL, nil)
+        return (directory, fileURL, nil)
       }
       let pngURL = fileURL.deletingPathExtension().appendingPathExtension("png")
       guard
         let destination = CGImageDestinationCreateWithURL(
           pngURL as CFURL, UTType.png.identifier as CFString, 1, nil)
-      else { return (fileURL, nil) }
+      else { return (directory, fileURL, nil) }
       CGImageDestinationAddImageFromSource(destination, source, 0, nil)
       guard CGImageDestinationFinalize(destination) else {
         logger.error("Failed to transcode \(type.identifier) page to PNG for Photos")
-        return (fileURL, nil)
+        return (directory, fileURL, nil)
       }
-      return (fileURL, pngURL)
+      return (directory, fileURL, pngURL)
     }
 
     /// The page's archive file name with an extension matching its actual content.

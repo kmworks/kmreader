@@ -10,10 +10,15 @@ import SwiftUI
 
   /// Presents the system share sheet over the top-most controller.
   enum ShareHelper {
-    static func share(items: [Any]) {
+    /// `onDismiss` runs once the sheet is done with `items` (or immediately when it
+    /// cannot be presented), so callers can release resources such as temp files.
+    static func share(items: [Any], onDismiss: (() -> Void)? = nil) {
       guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
         let rootVC = windowScene.windows.first?.rootViewController
-      else { return }
+      else {
+        onDismiss?()
+        return
+      }
 
       var topVC = rootVC
       while let presented = topVC.presentedViewController {
@@ -21,6 +26,9 @@ import SwiftUI
       }
 
       let activityVC = UIActivityViewController(activityItems: items, applicationActivities: nil)
+      if let onDismiss {
+        activityVC.completionWithItemsHandler = { _, _, _, _ in onDismiss() }
+      }
       if let popover = activityVC.popoverPresentationController {
         popover.sourceView = topVC.view
         popover.sourceRect = CGRect(
