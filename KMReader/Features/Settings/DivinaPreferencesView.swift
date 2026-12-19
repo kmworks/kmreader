@@ -21,7 +21,6 @@ struct DivinaPreferencesView: View {
   @AppStorage("showPageShadow") private var showPageShadow: Bool = AppConfig.showPageShadow
   @AppStorage("animateTapTurns") private var animateTapTurns: Bool = AppConfig.animateTapTurns
   @AppStorage("pageTransitionStyle") private var pageTransitionStyle: PageTransitionStyle = .cover
-  @AppStorage("refreshPageGhosting") private var refreshPageGhosting: Bool = true
   @AppStorage("doubleTapZoomScale") private var doubleTapZoomScale: Double = 3.0
   @AppStorage("doubleTapZoomMode") private var doubleTapZoomMode: DoubleTapZoomMode = .enabled
   @AppStorage("imageUpscalingMode") private var imageUpscalingMode: ReaderImageUpscalingMode =
@@ -266,17 +265,6 @@ struct DivinaPreferencesView: View {
             Text(pageTransitionStyle.description)
               .font(.caption)
               .foregroundColor(.secondary)
-          }
-
-          if pageTransitionStyle == .refresh {
-            Toggle(isOn: $refreshPageGhosting) {
-              VStack(alignment: .leading, spacing: 4) {
-                Text("Ripple Ghosting")
-                Text("Tint the sweeping edge gray, like the residue left while the page refreshes")
-                  .font(.caption)
-                  .foregroundColor(.secondary)
-              }
-            }
           }
         }
 

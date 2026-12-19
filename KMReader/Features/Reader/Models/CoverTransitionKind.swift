@@ -6,14 +6,13 @@ enum CoverTransitionKind: Equatable, Sendable {
   case slide
   /// The incoming page cross-fades in place.
   case fade
-  /// The incoming page is swept in from one edge behind a soft, Kindle-style refresh band,
-  /// optionally trailing a faint gray ghost.
-  case refresh(ghosting: Bool)
+  /// The incoming page is swept in from one edge behind a soft, Kindle-style refresh band.
+  case refresh
 
-  init(style: PageTransitionStyle, refreshGhosting: Bool) {
+  init(style: PageTransitionStyle) {
     switch style {
     case .fade: self = .fade
-    case .refresh: self = .refresh(ghosting: refreshGhosting)
+    case .refresh: self = .refresh
     case .scroll, .cover, .pageCurl: self = .slide
     }
   }
@@ -24,12 +23,6 @@ enum CoverTransitionKind: Equatable, Sendable {
   }
 
   var isRefresh: Bool {
-    if case .refresh = self { return true }
-    return false
-  }
-
-  var showsRefreshGhost: Bool {
-    if case .refresh(let ghosting) = self { return ghosting }
-    return false
+    self == .refresh
   }
 }

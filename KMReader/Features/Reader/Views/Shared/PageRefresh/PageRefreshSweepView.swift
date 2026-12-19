@@ -5,10 +5,9 @@
   /// one edge, either revealing the incoming page (masking it) or concealing the outgoing one
   /// (masking a snapshot that sits above the already-turned live page).
   ///
-  /// The band and ghost are one-dimensional ramps generated once per edge/polarity and
-  /// stretched; progress only moves frames, so the sweep is animatable through
-  /// `UIView.animate` and costs nothing per frame. `ghostView` is a companion overlay the host
-  /// places above both pages; it tracks the band and tints the mid-transition region gray.
+  /// The band is a one-dimensional ramp generated once per edge/polarity and stretched;
+  /// progress only moves frames, so the sweep is animatable through `UIView.animate` and
+  /// costs nothing per frame.
   @MainActor
   final class PageRefreshSweepView: UIView {
     enum Edge: Equatable {
@@ -40,11 +39,8 @@
       static let minimumBandLength: CGFloat = 48
       /// Ramp samples along the band; linear filtering smooths between them.
       static let rampSamples = 64
-      static let ghostPeakAlpha: Float = 0.1
-      static let ghostWhite: Float = 0.45
     }
 
-    let ghostView = UIImageView()
     private let solidView = UIView()
     private let bandView = UIImageView()
     private var textureKey: TextureKey?
@@ -57,8 +53,6 @@
       isUserInteractionEnabled = false
       solidView.backgroundColor = .black
       bandView.contentMode = .scaleToFill
-      ghostView.contentMode = .scaleToFill
-      ghostView.isUserInteractionEnabled = false
       addSubview(solidView)
       addSubview(bandView)
     }
@@ -76,10 +70,9 @@
       let key = TextureKey(edge: edge, polarity: polarity)
       if key != textureKey {
         textureKey = key
-        let textures = Self.makeTextures(edge: edge, polarity: polarity)
+        let texture = Self.makeBandTexture(edge: edge, polarity: polarity)
         UIView.performWithoutAnimation {
-          bandView.image = textures.band
-          ghostView.image = textures.ghost
+          bandView.image = texture
         }
       }
       layoutSweep()
@@ -99,7 +92,6 @@
         solidView.frame = sweepRect(start: start, length: max(extent - start, 0), extent: extent, in: size)
       }
       bandView.frame = sweepRect(start: front - band, length: band, extent: extent, in: size)
-      ghostView.frame = bandView.frame
     }
 
     private func sweepRect(start: CGFloat, length: CGFloat, extent: CGFloat, in size: CGSize) -> CGRect {
@@ -119,36 +111,25 @@
       max(extent * Metrics.bandRatio, Metrics.minimumBandLength)
     }
 
-    /// Builds the band mask ramp and the matching ghost tint, which peaks where the mask is
-    /// half-way. Revealing ramps are opaque toward the reveal edge; concealing ramps invert.
-    private static func makeTextures(edge: Edge, polarity: Polarity) -> (band: UIImage?, ghost: UIImage?) {
+    /// Builds the band mask ramp. Revealing ramps are opaque toward the reveal edge;
+    /// concealing ramps invert.
+    private static func makeBandTexture(edge: Edge, polarity: Polarity) -> UIImage? {
       let count = Metrics.rampSamples
       let width = edge.isVertical ? 1 : count
       let height = edge.isVertical ? count : 1
       var bandPixels = [UInt8](repeating: 0, count: count * 4)
-      var ghostPixels = [UInt8](repeating: 0, count: count * 4)
 
       for index in 0..<count {
         // 0 at the revealed side of the band, 1 at the unrevealed side.
         let t = Float(index) / Float(count - 1)
         let revealAlpha = 1 - smoothstep(t)
         let alpha = polarity == .revealIncoming ? revealAlpha : 1 - revealAlpha
-        let ghostAlpha = Metrics.ghostPeakAlpha * 4 * alpha * (1 - alpha)
         let pixel = (edge == .right || edge == .bottom) ? count - 1 - index : index
-        let offset = pixel * 4
         // Premultiplied black: only alpha matters for masking.
-        bandPixels[offset + 3] = byte(alpha)
-        let premultipliedGray = byte(Metrics.ghostWhite * ghostAlpha)
-        ghostPixels[offset] = premultipliedGray
-        ghostPixels[offset + 1] = premultipliedGray
-        ghostPixels[offset + 2] = premultipliedGray
-        ghostPixels[offset + 3] = byte(ghostAlpha)
+        bandPixels[pixel * 4 + 3] = byte(alpha)
       }
 
-      return (
-        image(from: bandPixels, width: width, height: height),
-        image(from: ghostPixels, width: width, height: height)
-      )
+      return image(from: bandPixels, width: width, height: height)
     }
 
     private static func image(from pixels: [UInt8], width: Int, height: Int) -> UIImage? {
