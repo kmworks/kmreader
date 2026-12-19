@@ -6,8 +6,10 @@
 import SwiftUI
 
 #if os(iOS)
+  import ImageIO
   import LinkPresentation
   import UIKit
+  import UniformTypeIdentifiers
 
   // Custom activity item source to provide image preview in share sheet
   final class ImageActivityItemSource: NSObject, UIActivityItemSource {
@@ -45,18 +47,87 @@ import SwiftUI
   }
 
   enum ImageShareHelper {
-    @MainActor
-    static func share(image: UIImage, fileName: String? = nil) async {
-      await shareMultiple(images: [image], fileNames: fileName.map { [$0] } ?? [])
+    /// Formats the Photos library saves as-is; "Save Image" silently fails for others
+    /// (e.g. WebP, AVIF, JPEG XL).
+    nonisolated private static let photosCompatibleTypes: [UTType] = [
+      .jpeg, .png, .heic, .heif, .gif, .tiff,
+    ]
+
+    nonisolated private static let logger = AppLogger(.reader)
+
+    /// Shares a reader page as its original file, falling back to the given bitmap when
+    /// the file is unavailable.
+    static func sharePage(fileURL: URL?, fileName: String?, fallbackImage: UIImage?) async {
+      if let fileURL {
+        let prepared = await Task.detached(priority: .userInitiated) {
+          preparePageFile(fileURL, fileName: fileName)
+        }.value
+        if let prepared {
+          let title = prepared.fileURL.lastPathComponent
+          ShareHelper.share(items: [
+            PageFileActivityItemSource(
+              fileURL: prepared.fileURL, photosFileURL: prepared.photosFileURL, title: title)
+          ])
+          return
+        }
+      }
+      guard let fallbackImage else { return }
+      ShareHelper.share(items: [ImageActivityItemSource(image: fallbackImage, fileName: fileName)])
     }
 
-    @MainActor
-    static func shareMultiple(images: [UIImage], fileNames: [String]) async {
-      let items: [Any] = images.enumerated().map { index, image in
-        let name = index < fileNames.count ? fileNames[index] : nil
-        return ImageActivityItemSource(image: image, fileName: name)
+    /// Copies the page under its original file name and, for formats Photos rejects,
+    /// writes a lossless PNG next to it for "Save Image".
+    nonisolated private static func preparePageFile(
+      _ sourceURL: URL, fileName: String?
+    ) -> (fileURL: URL, photosFileURL: URL?)? {
+      guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
+        let typeIdentifier = CGImageSourceGetType(source) as String?,
+        let type = UTType(typeIdentifier)
+      else { return nil }
+
+      let fileManager = FileManager.default
+      let root = fileManager.temporaryDirectory.appendingPathComponent("SharedPages", isDirectory: true)
+      // Only one share sheet is presented at a time, so earlier exports are stale.
+      try? fileManager.removeItem(at: root)
+      let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+
+      let fileURL = directory.appendingPathComponent(sharedFileName(fileName, type: type))
+      do {
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fileManager.copyItem(at: sourceURL, to: fileURL)
+      } catch {
+        logger.error("Failed to prepare page file for sharing: \(error.localizedDescription)")
+        return nil
       }
-      ShareHelper.share(items: items)
+
+      guard !photosCompatibleTypes.contains(where: { type.conforms(to: $0) }) else {
+        return (fileURL, nil)
+      }
+      let pngURL = fileURL.deletingPathExtension().appendingPathExtension("png")
+      guard
+        let destination = CGImageDestinationCreateWithURL(
+          pngURL as CFURL, UTType.png.identifier as CFString, 1, nil)
+      else { return (fileURL, nil) }
+      CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+      guard CGImageDestinationFinalize(destination) else {
+        logger.error("Failed to transcode \(type.identifier) page to PNG for Photos")
+        return (fileURL, nil)
+      }
+      return (fileURL, pngURL)
+    }
+
+    /// The page's archive file name with an extension matching its actual content.
+    nonisolated private static func sharedFileName(_ fileName: String?, type: UTType) -> String {
+      let name = fileName.map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty ? nil : $0 } ?? "page"
+      let pathExtension = (name as NSString).pathExtension
+      if let existingType = UTType(filenameExtension: pathExtension), existingType == type {
+        return name
+      }
+      guard let preferredExtension = type.preferredFilenameExtension else { return name }
+      let baseName =
+        UTType(filenameExtension: pathExtension)?.conforms(to: .image) == true
+        ? (name as NSString).deletingPathExtension : name
+      return "\(baseName).\(preferredExtension)"
     }
   }
 
@@ -64,13 +135,21 @@ import SwiftUI
   import AppKit
 
   enum ImageShareHelper {
-    @MainActor
-    static func share(image: NSImage, fileName: String? = nil) async {
+    /// Shares a reader page; pages are re-encoded to PNG temp files, so any decodable
+    /// format works.
+    static func sharePage(fileURL: URL?, fileName: String?, fallbackImage: NSImage?) async {
+      var image: NSImage?
+      if let fileURL {
+        image = await Task.detached(priority: .userInitiated) {
+          NSImage(contentsOfFile: fileURL.path)
+        }.value
+      }
+      guard let image = image ?? fallbackImage else { return }
       await shareMultiple(images: [image], fileNames: fileName.map { [$0] } ?? [])
     }
 
     @MainActor
-    static func shareMultiple(images: [NSImage], fileNames: [String]) async {
+    private static func shareMultiple(images: [NSImage], fileNames: [String]) async {
       var items: [Any] = []
       for (index, image) in images.enumerated() {
         let name = index < fileNames.count ? fileNames[index] : nil

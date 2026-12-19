@@ -26,11 +26,12 @@ extension DivinaControlsOverlayView {
   #if os(iOS) || os(macOS)
     private func sharePage(id: ReaderPageID) {
       Task {
-        let image =
-          await viewModel.originalPageImage(for: id)
-          ?? viewModel.preloadedImage(for: id)
-        guard let image, let page = viewModel.page(for: id) else { return }
-        await ImageShareHelper.share(image: image, fileName: page.fileName)
+        guard let page = viewModel.page(for: id) else { return }
+        await ImageShareHelper.sharePage(
+          fileURL: await viewModel.getPageImageFileURL(pageID: id),
+          fileName: page.fileName,
+          fallbackImage: viewModel.preloadedImage(for: id)
+        )
       }
     }
 
