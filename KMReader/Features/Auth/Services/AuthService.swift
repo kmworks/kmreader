@@ -62,7 +62,7 @@ nonisolated enum AuthService {
 
   static func establishSession(
     serverURL: String, authToken: String, authMethod: AuthenticationMethod = .basicAuth,
-    rememberMe: Bool = true, timeout: TimeInterval? = nil
+    rememberMe: Bool = true, timeout: TimeInterval? = nil, maxRetryCount: Int? = nil
   ) async throws
     -> User
   {
@@ -82,7 +82,8 @@ nonisolated enum AuthService {
       authMethod: authMethod,
       queryItems: queryItems,
       headers: headers,
-      timeout: timeout
+      timeout: timeout,
+      maxRetryCount: maxRetryCount
     )
   }
 

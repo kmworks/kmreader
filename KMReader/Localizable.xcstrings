@@ -45,198 +45,6 @@
     " · " : {
       "shouldTranslate" : false
     },
-    "Leaving the app always leaves a protected server. When you return, or after a restart, the app switches to the server chosen here without asking. If that fails, it opens On My Device." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Beim Verlassen der App wird ein geschützter Server immer verlassen. Bei der Rückkehr oder nach einem Neustart wechselt die App ohne Nachfrage zum hier gewählten Server. Falls das fehlschlägt, öffnet sie „Auf meinem Gerät“."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Leaving the app always leaves a protected server. When you return, or after a restart, the app switches to the server chosen here without asking. If that fails, it opens On My Device."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Al salir de la app siempre se abandona un servidor protegido. Al volver, o tras un reinicio, la app cambia sin preguntar al servidor elegido aquí. Si falla, abre En mi dispositivo."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quitter l’app quitte toujours un serveur protégé. À votre retour, ou après un redémarrage, l’app bascule sans demander vers le serveur choisi ici. En cas d’échec, elle ouvre Sur mon appareil."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Uscendo dall’app si lascia sempre un server protetto. Al ritorno, o dopo un riavvio, l’app passa senza chiedere al server scelto qui. Se non riesce, apre Sul mio dispositivo."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "アプリを離れると、保護されたサーバーから必ず離れます。戻ったとき、または再起動後に、確認なしでここで選んだサーバーに切り替わります。失敗した場合は「このデバイス上」を開きます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "앱을 나가면 항상 보호된 서버에서 나갑니다. 돌아오거나 다시 시작하면 묻지 않고 여기에서 선택한 서버로 전환합니다. 실패하면 ‘내 기기’를 엽니다."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "При выходе из приложения защищенный сервер всегда покидается. При возвращении или после перезапуска приложение без запроса переключается на выбранный здесь сервер. Если не получится, откроется «На моём устройстве»."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "离开应用时总会离开受保护的服务器。返回时或重新启动后，应用会直接切换到此处选择的服务器。如果失败，会打开“我的设备”。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "離開 App 時一律會離開受保護的伺服器。返回時或重新啟動後，App 會直接切換到此處選擇的伺服器。如果失敗，會開啟「我的裝置」。"
-          }
-        }
-      }
-    },
-    "Switch Automatically" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Automatisch wechseln"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Switch Automatically"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cambiar automáticamente"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Basculer automatiquement"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Passa automaticamente"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自動的に切り替える"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "자동으로 전환"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Переключаться автоматически"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自动切换"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自動切換"
-          }
-        }
-      }
-    },
-    "Switch To" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wechseln zu"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Switch To"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cambiar a"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Basculer vers"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Passa a"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切り替え先"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "전환할 서버"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Переключаться на"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切换到"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "切換到"
-          }
-        }
-      }
-    },
     "·" : {
       "localizations" : {
         "fr" : {
@@ -47898,6 +47706,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "密碼留空以保留現有憑證。"
+          }
+        }
+      }
+    },
+    "Leaving the app always leaves a protected server. When you return, or after a restart, the app switches to the server chosen here without asking, or opens it offline if unreachable. Any other failure opens On My Device." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beim Verlassen der App wird ein geschützter Server immer verlassen. Bei der Rückkehr oder nach einem Neustart wechselt die App ohne Nachfrage zum hier gewählten Server oder öffnet ihn im Offline-Modus, falls er nicht erreichbar ist. Bei jedem anderen Fehler öffnet sie „Auf meinem Gerät“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leaving the app always leaves a protected server. When you return, or after a restart, the app switches to the server chosen here without asking, or opens it offline if unreachable. Any other failure opens On My Device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al salir de la app siempre se abandona un servidor protegido. Al volver, o tras un reinicio, la app cambia sin preguntar al servidor elegido aquí, o lo abre en modo offline si no está disponible. Cualquier otro fallo abre En mi dispositivo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitter l’app quitte toujours un serveur protégé. À votre retour, ou après un redémarrage, l’app bascule sans demander vers le serveur choisi ici, ou l’ouvre en mode hors ligne s’il est injoignable. Tout autre échec ouvre Sur mon appareil."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uscendo dall’app si lascia sempre un server protetto. Al ritorno, o dopo un riavvio, l’app passa senza chiedere al server scelto qui, oppure lo apre in modalità offline se non è raggiungibile. Qualsiasi altro errore apre Sul mio dispositivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリを離れると、保護されたサーバーから必ず離れます。戻ったとき、または再起動後に、確認なしでここで選んだサーバーに切り替わります。接続できない場合はオフラインモードで開きます。その他のエラー時は「このデバイス上」を開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 나가면 항상 보호된 서버에서 나갑니다. 돌아오거나 다시 시작하면 묻지 않고 여기에서 선택한 서버로 전환하며, 연결할 수 없으면 오프라인 모드로 엽니다. 그 외의 오류가 발생하면 ‘내 기기’를 엽니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При выходе из приложения защищенный сервер всегда покидается. При возвращении или после перезапуска приложение без запроса переключается на выбранный здесь сервер или открывает его в офлайн-режиме, если он недоступен. При любой другой ошибке откроется «На моём устройстве»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "离开应用时总会离开受保护的服务器。返回时或重新启动后，应用会直接切换到此处选择的服务器；如果无法连接，则以离线模式打开。其他失败情况会打开“我的设备”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離開 App 時一律會離開受保護的伺服器。返回時或重新啟動後，App 會直接切換到此處選擇的伺服器；若無法連線，則以離線模式開啟。其他失敗情況會開啟「我的裝置」。"
           }
         }
       }
@@ -103661,6 +103533,70 @@
         }
       }
     },
+    "Switch Automatically" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch wechseln"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch Automatically"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambiar automáticamente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Basculer automatiquement"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passa automaticamente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動的に切り替える"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동으로 전환"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переключаться автоматически"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动切换"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動切換"
+          }
+        }
+      }
+    },
     "Switch KMReader to a Komga server to download books." : {
       "localizations" : {
         "de" : {
@@ -103721,6 +103657,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請將 KMReader 切換到 Komga 伺服器以下載書籍。"
+          }
+        }
+      }
+    },
+    "Switch To" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wechseln zu"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch To"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambiar a"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Basculer vers"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passa a"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切り替え先"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전환할 서버"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переключаться на"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换到"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切換到"
           }
         }
       }

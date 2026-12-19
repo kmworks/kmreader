@@ -291,7 +291,8 @@ class AuthViewModel {
           serverURL: targetURL,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
-          timeout: policy.timeout
+          timeout: policy.timeout,
+          maxRetryCount: policy.maxRetryCount
         )
       } catch let apiError as APIError {
         guard case .networkError = apiError,
@@ -306,7 +307,8 @@ class AuthViewModel {
           serverURL: targetURL,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
-          timeout: policy.timeout
+          timeout: policy.timeout,
+          maxRetryCount: policy.maxRetryCount
         )
       }
 

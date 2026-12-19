@@ -42,7 +42,7 @@
         Text(
           String(
             localized:
-              "Leaving the app always leaves a protected server. When you return, or after a restart, the app switches to the server chosen here without asking. If that fails, it opens On My Device."
+              "Leaving the app always leaves a protected server. When you return, or after a restart, the app switches to the server chosen here without asking, or opens it offline if unreachable. Any other failure opens On My Device."
           )
         )
         .foregroundStyle(.secondary)
