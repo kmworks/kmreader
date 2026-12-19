@@ -81,10 +81,13 @@ nonisolated enum LocalInstanceService {
   /// Ensures the local instance exists, switches the active session to it,
   /// and reconciles managed files in the background.
   @MainActor
-  static func enterLocalLibrary(authViewModel: AuthViewModel) async -> Bool {
+  static func enterLocalLibrary(
+    authViewModel: AuthViewModel,
+    policy: InstanceSwitchPolicy = .interactive
+  ) async -> Bool {
     do {
       let item = try await ensureLocalInstance()
-      let switched = await authViewModel.switchTo(instance: item)
+      let switched = await authViewModel.switchTo(instance: item, policy: policy)
       if switched {
         Task {
           await LocalLibraryReconciler.shared.reconcileIfNeeded(force: true)
@@ -92,7 +95,9 @@ nonisolated enum LocalInstanceService {
       }
       return switched
     } catch {
-      ErrorManager.shared.alert(error: error)
+      if !policy.isQuiet {
+        ErrorManager.shared.alert(error: error)
+      }
       return false
     }
   }

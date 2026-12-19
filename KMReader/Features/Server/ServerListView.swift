@@ -23,6 +23,10 @@ struct ServerListView: View {
   @AppStorage("currentAccount") private var current: Current = .init()
   @AppStorage("isLoggedInV2") private var isLoggedIn: Bool = false
   @AppStorage("showProtectedServers") private var showProtectedServers: Bool = false
+  #if os(iOS)
+    @AppStorage("lockProtectedServersInBackground") private var lockInBackground: Bool = false
+    @AppStorage("leaveProtectedServerAutomatically") private var leavesAutomatically: Bool = false
+  #endif
 
   @State private var allInstances: [ServerDisplayItem] = []
   @State private var instancePendingDeletion: ServerDisplayItem?
@@ -54,6 +58,10 @@ struct ServerListView: View {
     showProtectedServers && LocalDeviceAuthenticationService.shared.hasProtectedAccess
   }
 
+  private var leaveTargets: [ServerDisplayItem] {
+    allInstances.filter { $0.id != LocalInstance.id && !$0.protected }
+  }
+
   private var visibleInstances: [ServerDisplayItem] {
     let komgaInstances = allInstances.filter { $0.id != LocalInstance.id }
     return canShowProtectedServers ? komgaInstances : komgaInstances.filter { !$0.protected }
@@ -73,7 +81,7 @@ struct ServerListView: View {
         }
 
         #if os(iOS)
-          ProtectedServerLockSection()
+          ProtectedServerLockSection(servers: leaveTargets)
         #endif
       }
 
@@ -199,6 +207,10 @@ struct ServerListView: View {
       }
     }
     .formStyle(.grouped)
+    #if os(iOS)
+      .animation(.appCurve(0.2), value: lockInBackground)
+      .animation(.appCurve(0.2), value: leavesAutomatically)
+    #endif
     #if os(iOS) || os(macOS)
       .scrollContentBackground(.hidden)
       .refreshable {

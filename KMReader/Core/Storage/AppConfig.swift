@@ -645,6 +645,24 @@ enum AppConfig {
     }
   }
 
+  static nonisolated var leavesProtectedServerAutomatically: Bool {
+    get {
+      UserDefaults.standard.bool(forKey: "leaveProtectedServerAutomatically")
+    }
+    set {
+      UserDefaults.standard.set(newValue, forKey: "leaveProtectedServerAutomatically")
+    }
+  }
+
+  static nonisolated var protectedServerLeaveInstanceId: String {
+    get {
+      UserDefaults.standard.string(forKey: "protectedServerLeaveInstanceId") ?? ""
+    }
+    set {
+      UserDefaults.standard.set(newValue, forKey: "protectedServerLeaveInstanceId")
+    }
+  }
+
   static nonisolated var searchIgnoreFilters: Bool {
     get {
       if UserDefaults.standard.object(forKey: "searchIgnoreFilters") != nil {
