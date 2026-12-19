@@ -58,8 +58,23 @@
     private var instanceId: String = ""
     private var resumeBaseline: R2Progression?
     private var resumeSyncState: EpubResumeSyncState = .ready
-    var remoteProgressionOffer: R2Progression? { resumeSyncState.offeredProgression }
-    var remoteProgressionCheckFailed: Bool { resumeSyncState.isUnavailable }
+    var remoteProgressOffer: EpubRemoteProgressOffer? {
+      guard let progression = resumeSyncState.offeredProgression,
+        let chapterIndex = chapterIndexForHref(progression.locator.href)
+      else { return nil }
+      let deviceName = progression.device.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      let chapterProgress = progression.locator.locations?.progression.map(Double.init)
+      let total =
+        progression.locator.locations?.totalProgression.map(Double.init)
+        ?? (hasFullTextWeights
+          ? totalProgression(chapterIndex: chapterIndex, pageIndex: 0, chapterProgress: chapterProgress) : nil)
+      return EpubRemoteProgressOffer(
+        deviceName: deviceName.isEmpty ? nil : deviceName,
+        modified: progression.modified,
+        chapterTitle: chapterDisplayTitle(at: chapterIndex),
+        totalProgression: total.map { min(max($0, 0), 1) }
+      )
+    }
     private var downloadInfo: DownloadInfo? = nil
     private var seriesReadingDirection: String? = nil
     private var readingOrder: [WebPubLink] = []
@@ -82,7 +97,7 @@
     private var tocTitleByHref: [String: String] = [:]
     private var textLengthTask: Task<Void, Never>?
     // Local positions are always saved; uploads wait while a remote choice is unresolved.
-    private var progressionRetryTask: Task<Void, Never>?
+    private var progressionCheckTask: Task<Void, Never>?
     private var progressionPersistenceTask: Task<Void, Never>?
     /// Page-based read progress from the book DTO. Komga reports page-based
     /// progress (written by KOReader/Kindle sync, paged readers, or the web UI)
@@ -236,8 +251,8 @@
       textLengthTask?.cancel()
       textLengthTask = nil
       resumeSyncState = .ready
-      progressionRetryTask?.cancel()
-      progressionRetryTask = nil
+      progressionCheckTask?.cancel()
+      progressionCheckTask = nil
       bookmarkReconcileTask?.cancel()
       bookmarkReconcileTask = nil
       bookmarkReloadID += 1
@@ -331,20 +346,18 @@
             await ReaderProgressDispatchService.shared.resumeEpubSynchronization(instanceId: instanceId, bookId: bookId)
           } else if savedProgression != nil {
             resumeSyncState = .checking
-            scheduleProgressionFetchRetry(bookId: bookId, instanceId: instanceId, initialDelay: 0)
+            checkRemoteProgression(bookId: bookId, instanceId: instanceId)
           } else {
             let result = await syncRemoteProgressionToLocal(bookId: bookId, instanceId: instanceId)
+            guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else { return }
             switch result {
             case .available(let progression) where canRestore(progression):
               savedProgression = progression
               resumeBaseline = progression
-            case .missing:
+            case .available, .missing:
               break
-            case .retryableFailure:
-              resumeSyncState = .unavailable
-              scheduleProgressionFetchRetry(bookId: bookId, instanceId: instanceId)
-            default:
-              resumeSyncState = .unavailable
+            case .failed:
+              notifyRemoteProgressionCheckFailed()
             }
           }
         }
@@ -2103,17 +2116,17 @@
     }
 
     private func syncRemoteProgressionToLocal(bookId: String, instanceId: String) async -> EpubProgressionSyncResult {
-      guard let database = await DatabaseOperator.databaseIfConfigured() else { return .unavailable }
+      guard let database = await DatabaseOperator.databaseIfConfigured() else { return .failed }
       guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else {
-        return .unavailable
+        return .failed
       }
       await ProgressSyncService.shared.syncPendingProgress(instanceId: instanceId, showsNotifications: false)
       guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else {
-        return .unavailable
+        return .failed
       }
       let remoteState = await BookService.fetchRemoteWebPubProgression(bookId: bookId)
       guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else {
-        return .unavailable
+        return .failed
       }
 
       switch remoteState {
@@ -2125,14 +2138,12 @@
           guard
             let mapped = await restoreProgressionFromServerPage(
               bookId: bookId, instanceId: instanceId, page: page, database: database)
-          else { return .unavailable }
+          else { return .failed }
           return .available(mapped)
         }
         return .missing
-      case .retryableFailure:
-        return .retryableFailure
-      case .invalidPayload:
-        return .unavailable
+      case .retryableFailure, .invalidPayload:
+        return .failed
       }
     }
 
@@ -2151,67 +2162,52 @@
       return abs(left - right) < 0.000_001
     }
 
-    private func scheduleProgressionFetchRetry(
-      bookId: String, instanceId: String, initialDelay: TimeInterval = 2
-    ) {
-      progressionRetryTask?.cancel()
-      progressionRetryTask = Task { [weak self] in
-        var delay = initialDelay
-        while !Task.isCancelled {
-          if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-          guard !Task.isCancelled, let self, self.bookId == bookId,
-            self.instanceId == instanceId, AppConfig.current.instanceId == instanceId
-          else { return }
-          let result = await self.syncRemoteProgressionToLocal(bookId: bookId, instanceId: instanceId)
-          guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else { return }
-          if case .retryableFailure = result {
-            self.resumeSyncState = .unavailable
-            delay = min(max(2, delay * 2), 60)
-            continue
-          }
-          self.applyRetriedRemoteProgression(result)
+    /// One remote check per open. A newer remote position is offered; any
+    /// other outcome, including failure, resumes uploads exactly like an
+    /// offline open.
+    private func checkRemoteProgression(bookId: String, instanceId: String) {
+      progressionCheckTask?.cancel()
+      progressionCheckTask = Task { [weak self] in
+        guard let self else { return }
+        let result = await self.syncRemoteProgressionToLocal(bookId: bookId, instanceId: instanceId)
+        guard !Task.isCancelled, self.bookId == bookId, self.instanceId == instanceId,
+          AppConfig.current.instanceId == instanceId
+        else { return }
+        switch result {
+        case .available(let progression)
+        where canRestore(progression)
+          && progression.modified > (resumeBaseline?.modified ?? .distantPast)
+          && !sameResumePosition(progression, resumeBaseline):
+          resumeSyncState = .offered(progression)
           return
+        case .failed:
+          notifyRemoteProgressionCheckFailed()
+        case .available, .missing:
+          break
         }
-      }
-    }
-
-    private func applyRetriedRemoteProgression(_ result: EpubProgressionSyncResult) {
-      switch result {
-      case .unavailable:
-        resumeSyncState = .unavailable
-        return
-      case .available(let progression) where !canRestore(progression):
-        resumeSyncState = .unavailable
-        return
-      default: break
-      }
-      if case .available(let progression) = result, canRestore(progression),
-        progression.modified > (resumeBaseline?.modified ?? .distantPast),
-        !sameResumePosition(progression, resumeBaseline)
-      {
-        resumeSyncState = .offered(progression)
-        return
-      }
-      resumeSyncState = .ready
-      let resumedInstanceId = instanceId
-      let resumedBookId = bookId
-      let persistenceTask = progressionPersistenceTask
-      Task {
+        resumeSyncState = .ready
+        let persistenceTask = progressionPersistenceTask
         await persistenceTask?.value
         await ReaderProgressDispatchService.shared.resumeEpubSynchronization(
-          instanceId: resumedInstanceId, bookId: resumedBookId)
+          instanceId: instanceId, bookId: bookId)
       }
     }
 
-    func keepLocalProgression() {
-      progressionRetryTask?.cancel()
-      progressionRetryTask = nil
+    /// Automatic offline mode already announces the outage with its own toast.
+    private func notifyRemoteProgressionCheckFailed() {
+      guard !AppConfig.isOffline else { return }
+      ErrorManager.shared.notify(message: String(localized: "Couldn't check server progress"))
+    }
+
+    func ignoreRemoteProgression() {
+      progressionCheckTask?.cancel()
+      progressionCheckTask = nil
       resumeSyncState = .ready
       persistChosenPosition()
     }
 
     func acceptRemoteProgression() {
-      guard let progression = remoteProgressionOffer,
+      guard let progression = resumeSyncState.offeredProgression,
         let chapter = chapterIndexForHref(progression.locator.href), canRestore(progression)
       else { return }
       resumeBaseline = progression
