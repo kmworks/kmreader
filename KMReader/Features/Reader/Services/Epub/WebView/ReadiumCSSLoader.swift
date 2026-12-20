@@ -42,7 +42,7 @@ struct ReadiumCSSLoader {
     return assets
   }
 
-  static func resolveVariantSubdirectory(
+  nonisolated static func resolveVariantSubdirectory(
     language: String?,
     readingProgression: WebPubReadingProgression?,
     forceVertical: Bool = false
@@ -78,7 +78,7 @@ struct ReadiumCSSLoader {
     return nil
   }
 
-  private static func normalizedLanguageCode(_ language: String?) -> String? {
+  nonisolated private static func normalizedLanguageCode(_ language: String?) -> String? {
     guard let language, !language.isEmpty else { return nil }
     let normalized =
       language

@@ -4,7 +4,7 @@
 
   /// Pairs single-column CoreText pages into full-viewport spreads so paged
   /// hosts keep one DisplayList per turn while YueduCoreText stays single-column.
-  struct CoreTextEpubSpreadBuilder {
+  nonisolated struct CoreTextEpubSpreadBuilder: Sendable {
     let isTwoColumn: Bool
     let columnWidth: CGFloat
     let isRightToLeft: Bool
