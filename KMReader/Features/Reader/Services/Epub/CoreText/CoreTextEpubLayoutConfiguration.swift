@@ -152,10 +152,15 @@
         styles.append(rule)
       }
       if theme.isDark {
+        // Uncolored text inherits the theme ink from `body`. Explicit publisher
+        // colors are adapted before the cascade (`CoreTextDarkModeAdapter`), so
+        // readable ones survive and decorations/markers follow adapted ones.
         styles.append(
           """
-          body, body * {
+          body {
           color: \(theme.textColorHex) !important;
+          }
+          body, body * {
           background-color: transparent !important;
           border-color: currentColor !important;
           }

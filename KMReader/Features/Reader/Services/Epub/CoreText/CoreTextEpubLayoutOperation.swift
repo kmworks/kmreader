@@ -157,7 +157,8 @@
       let resourceLoader = CoreTextEpubResourceLoader(
         rootURL: input.rootURL,
         chapterURL: input.chapterURL,
-        customFontPath: input.customFontPath
+        customFontPath: input.customFontPath,
+        darkPalette: CoreTextDarkModeAdapter.Palette(theme: input.theme)
       )
       let frontendInput = try resourceLoader.makeInput(
         userStylesheet: CoreTextEpubLayoutConfiguration.makeUserStylesheet(
@@ -166,10 +167,12 @@
         ),
         baseStylesheet: CoreTextEpubLayoutConfiguration.baseStylesheet(preferences: input.preferences)
       )
-      let imageLoader = resourceLoader.imageLoader
-      for source in try HTMLResourceReferences.imageSources(in: frontendInput.html, includingFallbackPictures: false) {
+      let imageSources = try HTMLResourceReferences.imageSources(
+        in: frontendInput.html, includingFallbackPictures: false)
+      let rawImageLoader = resourceLoader.rawImageLoader
+      for source in imageSources {
         try Task.checkCancellation()
-        guard imageLoader(source) != nil else {
+        guard rawImageLoader(source) != nil else {
           throw HTMLLayoutError.resourceFailure(source)
         }
       }
@@ -193,6 +196,9 @@
         publicationReadingProgression: input.publicationReadingProgression,
         writingMode: writingMode
       )
+      let resourceRootURL = resourceLoader.rootURL
+      let resourceChapterURL = resourceLoader.chapterURL
+      let darkPalette = resourceLoader.darkPalette
       let spreadBuilder = layout.spreadBuilder
       var configuration = layout.configuration
       configuration.fontResolver = resourceLoader.fontResolver
@@ -204,6 +210,18 @@
       guard evaluation.capabilities.supported else {
         throw HTMLLayoutError.unsupported(evaluation.capabilities.unsupportedFeatures)
       }
+      let adaptedImages = CoreTextEpubResourceLoader.prepareDarkLineArt(
+        sources: imageSources,
+        excluding: Set(evaluation.backgroundImageSources),
+        palette: darkPalette,
+        rootURL: resourceRootURL,
+        chapterURL: resourceChapterURL
+      )
+      let imageLoader = CoreTextEpubResourceLoader.makeImageLoader(
+        adaptedImages: adaptedImages,
+        rootURL: resourceRootURL,
+        chapterURL: resourceChapterURL
+      )
       return (evaluation, imageLoader, spreadBuilder, writingMode)
     }
   }
