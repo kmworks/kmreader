@@ -379,7 +379,8 @@ actor BookContentStore {
           .fileSizeKey, .contentModificationDateKey,
         ])
         if let size = values?.fileSize, let mtime = values?.contentModificationDate {
-          sourceStamp = "\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
+          // v2: re-extract once so IDPF/Adobe-obfuscated fonts get revealed.
+          sourceStamp = "v2:\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
         }
         if let sourceStamp,
           let existingStamp = try? String(contentsOf: stampURL, encoding: .utf8),
@@ -595,42 +596,60 @@ actor BookContentStore {
     in epubFile: URL,
     extracted: [ArchiveExtractionService.ExtractedFile]
   ) {
-    guard
-      let entries = try? ArchiveExtractionService.regularArchivePaths(
-        in: epubFile,
-        normalizePath: BookStorageLayout.normalizeArchivePath
-      ),
-      let encryptionPath = entries["META-INF/encryption.xml"],
-      let encryptionData = try? ArchiveExtractionService.fileData(from: epubFile, entryPath: encryptionPath)
-    else { return }
+    let logger = AppLogger(.offline)
+    // `META-INF/*` sit at the front of the archive, so one pass usually stops after a few KB.
+    var encryptionData: Data?
+    var containerData: Data?
+    try? ArchiveExtractionService.readEntries(
+      from: epubFile,
+      entryPaths: ["META-INF/encryption.xml", "META-INF/container.xml"],
+      normalizePath: BookStorageLayout.normalizeArchivePath
+    ) { path, data in
+      switch path {
+      case "META-INF/encryption.xml": encryptionData = data
+      case "META-INF/container.xml": containerData = data
+      default: break
+      }
+      return encryptionData == nil || containerData == nil
+    }
+    guard let encryptionData else { return }
     let obfuscated = EpubFontObfuscation.obfuscatedPaths(
       in: encryptionData,
       normalizePath: BookStorageLayout.normalizeArchivePath
     )
     guard !obfuscated.isEmpty else { return }
     let matched = extracted.filter { obfuscated[$0.archivePath] != nil }
-    guard !matched.isEmpty,
-      let containerPath = entries["META-INF/container.xml"],
-      let containerData = try? ArchiveExtractionService.fileData(from: epubFile, entryPath: containerPath)
-    else { return }
+    guard !matched.isEmpty, let containerData else { return }
 
+    var packageCache: [String: Data?] = [:]
     let identifiers = EpubFontObfuscation.publicationIdentifiers(containerXML: containerData) { packagePath in
-      guard let normalized = BookStorageLayout.normalizeArchivePath(packagePath),
-        let entryPath = entries[normalized]
-      else { return nil }
-      return try? ArchiveExtractionService.fileData(from: epubFile, entryPath: entryPath)
+      guard let normalized = BookStorageLayout.normalizeArchivePath(packagePath) else { return nil }
+      if let cached = packageCache[normalized] { return cached }
+      let data = try? ArchiveExtractionService.fileData(from: epubFile, entryPath: normalized)
+      packageCache[normalized] = data
+      return data
     }
     let keys = EpubFontObfuscation.makeKeys(identifiers: identifiers)
-    guard !keys.isEmpty else { return }
+    guard !keys.isEmpty else {
+      logger.debug("EPUB font obfuscation found but no usable dc:identifier keys")
+      return
+    }
 
     for file in matched {
-      guard let algorithm = obfuscated[file.archivePath],
-        let values = try? file.destination.resourceValues(forKeys: [.fileSizeKey]),
-        let size = values.fileSize, size >= 4, size <= EpubWebFontUnpacker.maximumFontBytes,
-        let data = try? Data(contentsOf: file.destination),
-        let revealed = EpubFontObfuscation.reveal(data, algorithm: algorithm, keys: keys)
-      else { continue }
-      try? revealed.write(to: file.destination, options: .atomic)
+      guard let algorithm = obfuscated[file.archivePath] else { continue }
+      do {
+        let handle = try FileHandle(forUpdating: file.destination)
+        defer { try? handle.close() }
+        let header = try handle.read(upToCount: algorithm.obfuscatedSpan) ?? Data()
+        guard let revealed = EpubFontObfuscation.revealHeader(header, algorithm: algorithm, keys: keys) else {
+          logger.debug("No EPUB font obfuscation key matched \(file.archivePath)")
+          continue
+        }
+        try handle.seek(toOffset: 0)
+        try handle.write(contentsOf: revealed)
+      } catch {
+        logger.debug("Failed to reveal EPUB font \(file.archivePath): \(error.localizedDescription)")
+      }
     }
   }
 

@@ -5,9 +5,22 @@ import Foundation
 /// `http://www.idpf.org/2008/embedding`) or legacy Adobe
 /// (`http://ns.adobe.com/pdf/enc#RC`) schemes.
 nonisolated enum EpubFontObfuscation {
-  enum Algorithm: String, Sendable {
+  enum Algorithm: String, CaseIterable, Sendable {
     case idpf = "http://www.idpf.org/2008/embedding"
     case adobe = "http://ns.adobe.com/pdf/enc#RC"
+
+    init?(uri: String) {
+      let normalized = uri.lowercased()
+      guard let match = Algorithm.allCases.first(where: { $0.rawValue.lowercased() == normalized }) else { return nil }
+      self = match
+    }
+
+    var obfuscatedSpan: Int {
+      switch self {
+      case .idpf: return EpubFontObfuscation.idpfSpan
+      case .adobe: return EpubFontObfuscation.adobeSpan
+      }
+    }
   }
 
   struct KeySet: Sendable {
@@ -34,16 +47,15 @@ nonisolated enum EpubFontObfuscation {
     normalizePath: (String) -> String?
   ) -> [String: Algorithm] {
     let delegate = EncryptionXMLDelegate()
-    let parser = XMLParser(data: encryptionXML)
+    let parser = XMLParser(data: LocalEpubXMLSupport.sanitizeXMLData(encryptionXML))
     parser.delegate = delegate
-    guard parser.parse() else { return [:] }
+    // Keep whatever was collected before a malformed trailing section.
+    _ = parser.parse()
     var result: [String: Algorithm] = [:]
     for entry in delegate.entries {
-      guard let algorithm = entry.algorithm,
-        let uri = entry.uri,
-        let decoded = uri.removingPercentEncoding,
-        let path = normalizePath(decoded)
-      else { continue }
+      guard let algorithm = entry.algorithm, let uri = entry.uri else { continue }
+      let decoded = uri.removingPercentEncoding ?? uri
+      guard let path = normalizePath(decoded) else { continue }
       result[path] = algorithm
     }
     return result
@@ -52,16 +64,17 @@ nonisolated enum EpubFontObfuscation {
   /// `dc:identifier` values from the OPF named by `container.xml`, unique identifier first.
   static func publicationIdentifiers(containerXML: Data, readPackage: (String) -> Data?) -> [String] {
     let containerDelegate = ContainerXMLDelegate()
-    let containerParser = XMLParser(data: containerXML)
+    let containerParser = XMLParser(data: LocalEpubXMLSupport.sanitizeXMLData(containerXML))
     containerParser.delegate = containerDelegate
-    guard containerParser.parse(), let packagePath = containerDelegate.rootfilePaths.first,
+    _ = containerParser.parse()
+    guard let packagePath = containerDelegate.rootfilePaths.first,
       let packageData = readPackage(packagePath)
     else { return [] }
 
     let packageDelegate = PackageIdentifierDelegate()
-    let packageParser = XMLParser(data: packageData)
+    let packageParser = XMLParser(data: LocalEpubXMLSupport.sanitizeXMLData(packageData))
     packageParser.delegate = packageDelegate
-    guard packageParser.parse() else { return [] }
+    _ = packageParser.parse()
     return packageDelegate.orderedIdentifiers
   }
 
@@ -80,21 +93,20 @@ nonisolated enum EpubFontObfuscation {
     return KeySet(idpf: idpf, adobe: adobe)
   }
 
-  /// Returns the revealed font bytes for the first key whose unmasked header is
-  /// a font signature, or `nil` when no key fits.
-  static func reveal(_ data: Data, algorithm: Algorithm, keys: KeySet) -> Data? {
-    guard data.count >= 4 else { return nil }
+  /// Returns the revealed leading bytes (at most `algorithm.obfuscatedSpan`) for
+  /// the first key whose unmasked header is a font signature, or `nil` when no
+  /// key fits. Only these leading bytes differ from the obfuscated file.
+  static func revealHeader(_ header: Data, algorithm: Algorithm, keys: KeySet) -> Data? {
+    guard header.count >= 4 else { return nil }
     let candidates = algorithm == .idpf ? keys.idpf : keys.adobe
-    let span = algorithm == .idpf ? idpfSpan : adobeSpan
-    var bytes = [UInt8](data)
+    var bytes = [UInt8](header)
     for key in candidates where !key.isEmpty {
-      var header = Array(bytes[0..<4])
+      var signature = Array(bytes[0..<4])
       for index in 0..<4 {
-        header[index] ^= key[index % key.count]
+        signature[index] ^= key[index % key.count]
       }
-      guard fontSignatures.contains(header) else { continue }
-      let limit = min(span, bytes.count)
-      for index in 0..<limit {
+      guard fontSignatures.contains(signature) else { continue }
+      for index in 0..<bytes.count {
         bytes[index] ^= key[index % key.count]
       }
       return Data(bytes)
@@ -154,7 +166,7 @@ nonisolated enum EpubFontObfuscation {
         current = Entry()
       case "encryptionmethod":
         if let raw = attributes["algorithm"]?.trimmingCharacters(in: .whitespacesAndNewlines) {
-          current?.algorithm = Algorithm(rawValue: raw)
+          current?.algorithm = Algorithm(uri: raw)
         }
       case "cipherreference":
         current?.uri = attributes["uri"]

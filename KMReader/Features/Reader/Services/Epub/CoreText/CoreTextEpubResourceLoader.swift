@@ -164,6 +164,7 @@
           continue
         }
         let family = String(block[familyRange])
+        // CSS uses the first `src` that loads; CoreText reads TTF/OTF/WOFF/WOFF2 directly.
         for urlMatch in Self.cssURLExpression.matches(in: block, range: NSRange(block.startIndex..., in: block)) {
           guard urlMatch.numberOfRanges > 1, let range = urlMatch.range(at: 1) as NSRange?,
             let sourceRange = Range(range, in: block)
@@ -172,20 +173,18 @@
           }
           let source = String(block[sourceRange]).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
           guard let fileURL = resourceURL(for: source, relativeTo: baseURL) else { continue }
-          prepareFont(at: fileURL, aliases: [family])
+          if prepareFont(at: fileURL, aliases: [family]) { break }
         }
       }
     }
 
-    private func prepareFont(at fileURL: URL, aliases: [String] = []) {
-      guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
-        let size = values.fileSize, size >= 4, size <= EpubWebFontUnpacker.maximumFontBytes,
-        let data = try? Data(contentsOf: fileURL),
-        let sfnt = EpubWebFontUnpacker.sfntData(from: data),
-        let provider = CGDataProvider(data: sfnt as CFData),
+    @discardableResult
+    private func prepareFont(at fileURL: URL, aliases: [String] = []) -> Bool {
+      // File-backed providers page lazily, so large CJK custom fonts are never copied into memory.
+      guard let provider = CGDataProvider(url: fileURL as CFURL),
         let cgFont = CGFont(provider)
       else {
-        return
+        return false
       }
       let ctFont = CTFontCreateWithGraphicsFont(cgFont, 12, nil, nil)
       // Direct CTFont instances keep embedded fonts scoped to this publication.
@@ -200,6 +199,7 @@
         guard !name.isEmpty else { continue }
         fonts[Self.normalizedFamily(name)] = font
       }
+      return true
     }
 
     private static func resolveFont(
