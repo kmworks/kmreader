@@ -110,7 +110,7 @@
 
     private var contentExtent: CGFloat {
       guard let document else { return 0 }
-      return isHorizontalScrollAxis ? document.contentSize.width : document.contentSize.height
+      return isHorizontalScrollAxis ? max(document.contentSize.width, viewportWidth) : document.contentSize.height
     }
 
     private var maximumOffset: CGFloat {
@@ -352,6 +352,8 @@
       errorView.frame = CGRect(origin: .zero, size: viewportSize)
       scrollView.addSubview(errorView)
       scrollView.contentSize = viewportSize
+      scrollView.alwaysBounceVertical = true
+      scrollView.alwaysBounceHorizontal = false
       self.errorView = errorView
       viewModel.markChapterLoadFailed(currentChapterIndex)
       refreshRunningLabels()
@@ -645,13 +647,18 @@
           sourceText: document.sourceText,
           scrollView: scrollView
         )
-        documentView.frame = CGRect(origin: .zero, size: document.contentSize)
-        scrollView.contentSize = document.contentSize
+        let originX = isHorizontalScrollAxis ? max(0, viewportWidth - document.contentSize.width) : 0
+        documentView.frame = CGRect(
+          x: originX, y: 0, width: document.contentSize.width, height: document.contentSize.height)
+        scrollView.contentSize = CGSize(
+          width: isHorizontalScrollAxis ? contentExtent : document.contentSize.width,
+          height: document.contentSize.height
+        )
         scrollView.contentOffset = .zero
-        scrollView.alwaysBounceVertical = !isHorizontalScrollAxis
-        scrollView.alwaysBounceHorizontal = isHorizontalScrollAxis
         viewModel.updateChapterPageCount(currentPageCount, for: currentChapterIndex)
       }
+      scrollView.alwaysBounceVertical = !isHorizontalScrollAxis
+      scrollView.alwaysBounceHorizontal = isHorizontalScrollAxis
 
       let viewportLanding = initialViewportLanding
       let preservedOffset = preservedSourceOffset
@@ -754,7 +761,7 @@
       if isHorizontalScrollAxis {
         // Right-align the column that holds the anchor.
         let columnRight = anchorRect?.maxX ?? document?.documentPoint(forCharOffset: range?.location ?? 0)?.x
-        offset = (columnRight ?? viewportWidth) - viewportWidth
+        offset = (columnRight ?? contentExtent) - viewportWidth
       } else {
         let snapshotY = range.flatMap { viewportSnapshot?.documentY(for: $0.location) }
         offset = anchorRect?.minY ?? snapshotY ?? 0

@@ -116,7 +116,7 @@
       if writingMode == .horizontal {
         return try makeViewportLayout(evaluation: evaluation, imageLoader: imageLoader)
       }
-      return try makeContinuousLayout(evaluation: evaluation, imageLoader: imageLoader)
+      return try makeContinuousLayout(evaluation: evaluation, imageLoader: imageLoader, writingMode: writingMode)
     }
 
     nonisolated private static func makeViewportLayout(
@@ -133,11 +133,12 @@
     /// out as one continuous document, off the main thread.
     nonisolated private static func makeContinuousLayout(
       evaluation: sending BrowserChapterEvaluation,
-      imageLoader: @escaping @Sendable (String) -> UIImage?
+      imageLoader: @escaping @Sendable (String) -> UIImage?,
+      writingMode: ReaderWritingMode
     ) throws -> CoreTextScrolledLayout {
       let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: imageLoader)
       let scrollDocument = try document.prepareContinuous(validateCapabilities: false).makeDocument()
-      return .continuous(document: scrollDocument, writingMode: .verticalRTL)
+      return .continuous(document: scrollDocument, writingMode: writingMode)
     }
 
     /// Mirrors `HTMLLayoutDocument`'s validation (image resources + admission)
