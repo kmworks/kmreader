@@ -133,7 +133,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Panel Mode entry is only the bottom-bar leading capsule (no long-press or menu entry); Double Tap and Long Press actions never trigger it, and zoom guards check `engaged`, never `isZoomed`. Button-driven exit awaits zoom-out completion before restoring the saved layout and transition.
 - Panel Mode keeps walk state in `PanelModeController` without host callbacks, disables double-tap recognizers while engaged, and uses `PanelZoomController` (clearing its target also clears pending zoom).
 - Panel detection runs on the original unrotated, unsplit page; page generations reject stale results, transient failures are never cached, and enabling Panel Mode never downloads a model implicitly (an uninstalled model opens the management view). The provider is replaced on active model version changes, keeping the old model usable until the replacement is prepared.
-- The Manga Tools settings page sits directly below DIVINA Reader and owns translation config plus Panel Mode model management and zoom fill (also shown in compact in-reader Reader Settings when the direction supports Panel Mode). The catalog and packages carry Manga109-s attribution.
+- The Manga Tools settings page sits directly below DIVINA Reader and owns translation config plus Panel Mode model management and zoom fill (also shown in compact in-reader Reader Settings when the direction supports Panel Mode). The catalog and packages carry the attribution required by each model's training data (Manga109-s for the panel detector, Manga109 for Koharu Layout HighRes).
 
 ## Sync, Offline & Caching
 
@@ -234,10 +234,11 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 
 ### Manga Translation Persistence & Inference
 
-- Manga translation caches and models are isolated per instance, model signature, and displayed geometry; cancelled attempts never publish or overwrite newer results. The downloaded-model registry is independent of the catalog, and unknown engines fail before any download.
+- Manga translation caches and models are isolated per instance, model signature, and displayed geometry; cancelled attempts never publish or overwrite newer results. The downloaded-model registry is independent of the catalog; catalog entries with unknown engines are hidden from selection and fail before any download, so new engines can be published to the shared catalog without affecting older app versions.
 - Manga models are downloaded explicitly (never bundled), verified, stored outside backups, and released from memory on reader close or memory warning. Model selection is per role, and `MangaModelSet.supports(_:for:)` tolerates unknown components.
 - Provider configurations and API keys live in GRDB; custom provider requests enforce a 30-second timeout. Translation uses a configured custom provider, otherwise the on-device system provider on OS 26+, and reports missing configuration before OCR on older OS versions. Live Text and local LLMs are not used.
-- Manga inference runs off-main; detectors use `.cpuAndGPU` except YOLO11n-seg, which runs `.cpuAndNeuralEngine` (GPU on Intel Macs, which lack an ANE) because its MPSGraph GPU specialization aborts the process, while recognizers run `.cpuOnly` with fp32 mobile encoders to avoid ANE memory growth, and vertical text is never de-rotated before recognition.
+- Manga inference runs off-main; detectors use `.cpuAndGPU` except YOLO11n-seg, which runs `.cpuAndNeuralEngine` (GPU on Intel Macs, which lack an ANE) because its MPSGraph GPU specialization aborts the process, and any detector whose preferred load fails retries `.cpuOnly`. Recognizers (including Hayai's prefill/decode pair) run `.cpuOnly` to avoid ANE specialization memory growth, and vertical text is never de-rotated before recognition.
+- Detector label entries may carry an optional per-class `threshold`; `rf_detr_seg` detectors take a LongestMaxSize top-left white letterbox input, read their input edge from the model description, rank all query/class pairs before applying per-class thresholds with one label per query, and serve `manga_ocr` only (Panel Mode still requires `body` boxes from `rf_detr`).
 - Vertical overlay text applies only to Chinese/Japanese targets (`MangaTranslationLanguage.supportsVerticalLayout`; `textDirection` can override the gate).
 
 ### Read List Reading State

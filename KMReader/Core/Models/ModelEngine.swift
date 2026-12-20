@@ -26,4 +26,6 @@ nonisolated struct ModelEngine: RawRepresentable, Hashable, Codable, Sendable {
   static let yolo11nSeg = ModelEngine(rawValue: "yolo11n_seg")
   static let mangaOCRMobile = ModelEngine(rawValue: "manga_ocr_mobile")
   static let rfDetr = ModelEngine(rawValue: "rf_detr")
+  static let rfDetrSeg = ModelEngine(rawValue: "rf_detr_seg")
+  static let hayaiOCR = ModelEngine(rawValue: "hayai_ocr")
 }
