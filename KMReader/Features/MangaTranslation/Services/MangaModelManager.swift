@@ -115,7 +115,11 @@ nonisolated struct MangaModelManager {
         if relativePath.hasSuffix(".mlpackage") {
           let compiledURL = paths.compiledModelURL(component: componentName, file: fileName)
           do {
-            models[key] = try MLModel(contentsOf: compiledURL, configuration: configuration)
+            models[key] = try loadCompiledModel(
+              at: compiledURL,
+              configuration: configuration,
+              allowsCPUFallback: componentName == "detector"
+            )
           } catch let error as NSError {
             if error.domain == MLModelErrorDomain && error.code == MLModelError.io.rawValue {
               try? FileManager.default.removeItem(at: compiledURL)
@@ -133,15 +137,35 @@ nonisolated struct MangaModelManager {
     return MangaModelSet(manifest: paths.manifest, models: models, resources: resources)
   }
 
+  // Older GPUs/ANEs can reject detector graphs at load time (e.g. RF-DETR on A12);
+  // falling back to CPU keeps detection working instead of failing every page.
+  nonisolated private static func loadCompiledModel(
+    at compiledURL: URL,
+    configuration: MLModelConfiguration,
+    allowsCPUFallback: Bool
+  ) throws -> MLModel {
+    do {
+      return try MLModel(contentsOf: compiledURL, configuration: configuration)
+    } catch {
+      guard allowsCPUFallback, configuration.computeUnits != .cpuOnly else { throw error }
+      AppLogger(.reader).warning(
+        "Core ML load failed with computeUnits=\(configuration.computeUnits.rawValue), retrying on CPU: \(error.localizedDescription)"
+      )
+      let cpuConfiguration = MLModelConfiguration()
+      cpuConfiguration.computeUnits = .cpuOnly
+      return try MLModel(contentsOf: compiledURL, configuration: cpuConfiguration)
+    }
+  }
+
   nonisolated private static func computeUnits(
     componentName: String,
     component: ModelPackageComponent
   ) -> MLComputeUnits {
     guard componentName == "detector" else {
-      // GPU/ANE specialize the decoder graph per sequence bucket and each
-      // specialization adds gigabytes of compile state, which kills
-      // memory-constrained devices on long decodes; the CPU runs the small
-      // recognizer at the same speed with flat memory.
+      // GPU/ANE specialize decoder graphs per sequence bucket (or dynamic
+      // shape) and each specialization adds gigabytes of compile state, which
+      // kills memory-constrained devices on long decodes; the CPU runs the
+      // recognizers at the same speed with flat memory.
       return .cpuOnly
     }
     switch component.engine {

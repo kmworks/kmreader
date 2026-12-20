@@ -43,6 +43,8 @@ nonisolated final class MangaModelSet: Sendable {
       return RTDetrDetector(models: self)
     case (.yolo11nSeg, 1):
       return YOLOSegDetector(models: self)
+    case (.rfDetrSeg, 1):
+      return try RFDetrSegDetector(models: self)
     default:
       throw MangaTranslationFailure.unsupportedModel
     }
@@ -57,6 +59,8 @@ nonisolated final class MangaModelSet: Sendable {
       return try MangaOCRRecognizer(models: self, preprocessing: .stretch)
     case (.mangaOCRMobile, 1):
       return try MangaOCRRecognizer(models: self, preprocessing: .letterbox)
+    case (.hayaiOCR, 1):
+      return try HayaiOCRRecognizer(models: self)
     default:
       throw MangaTranslationFailure.unsupportedModel
     }
@@ -69,8 +73,8 @@ nonisolated final class MangaModelSet: Sendable {
   static func supports(_ archive: ModelArchive, for role: MangaModelRole) -> Bool {
     guard let component = archive.components[role.componentName] else { return false }
     switch (role, component.engine, component.engineVersion) {
-    case (.detector, .rtDetrV2, 1), (.detector, .yolo11nSeg, 1),
-      (.recognizer, .mangaOCRTransformer, 1), (.recognizer, .mangaOCRMobile, 1):
+    case (.detector, .rtDetrV2, 1), (.detector, .yolo11nSeg, 1), (.detector, .rfDetrSeg, 1),
+      (.recognizer, .mangaOCRTransformer, 1), (.recognizer, .mangaOCRMobile, 1), (.recognizer, .hayaiOCR, 1):
       return true
     default:
       return false
