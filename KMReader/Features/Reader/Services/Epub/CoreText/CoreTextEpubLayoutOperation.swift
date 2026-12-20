@@ -137,7 +137,7 @@
     ) throws -> CoreTextScrolledLayout {
       let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: imageLoader)
       let scrollDocument = try document.prepareContinuous(validateCapabilities: false).makeDocument()
-      return .continuous(scrollDocument)
+      return .continuous(document: scrollDocument, writingMode: .verticalRTL)
     }
 
     /// Mirrors `HTMLLayoutDocument`'s validation (image resources + admission)

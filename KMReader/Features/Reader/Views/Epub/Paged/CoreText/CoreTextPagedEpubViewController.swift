@@ -27,7 +27,7 @@
     private var layoutGeneration = 0
     private var sourceText = ""
     private var anchorOffsets: [String: Int] = [:]
-    private var detectedVerticalLayout = false
+    private var chapterIsVertical = false
     private var searchRange: NSRange?
     private var displayLists: [DisplayList] = []
     private var linkRegions: [LinkInteractionRegionSet] = []
@@ -84,7 +84,7 @@
       WebPubPaginationLayout.resolve(
         language: viewModel.publicationLanguage,
         readingProgression: viewModel.publicationReadingProgression,
-        forceVertical: detectedVerticalLayout
+        forceVertical: chapterIsVertical
       )
     }
 
@@ -333,7 +333,7 @@
       searchRange = nil
       sourceText = ""
       anchorOffsets = [:]
-      detectedVerticalLayout = false
+      chapterIsVertical = false
       displayLists = []
       linkRegions = []
       chapterLoadFailed = false
@@ -389,7 +389,7 @@
           }
           self.sourceText = chapter.sourceText
           self.anchorOffsets = chapter.anchorOffsets
-          self.detectedVerticalLayout = chapter.writingMode == .verticalRTL
+          self.chapterIsVertical = chapter.writingMode == .verticalRTL
           self.displayLists = chapter.pages
           self.linkRegions = chapter.linkRegions
           self.layoutOperation = nil
@@ -592,16 +592,9 @@
     }
 
     private var readingDirection: ReadingDirection {
-      switch viewModel.publicationReadingProgression {
-      case .rtl:
-        return .rtl
-      case .ttb, .btt:
-        return .vertical
-      case .ltr, .auto, .none:
-        // A CSS-declared vertical chapter turns pages right to left; keep auto
-        // tap-zone inversion aligned with that swipe direction.
-        return detectedVerticalLayout ? .rtl : .ltr
-      }
+      // Paged CoreText always turns horizontally; align auto tap-zone inversion
+      // with the chapter's actual turn direction (RTL, vertical, or TTB).
+      paginationLayout.reversesHorizontalGestureDirection ? .rtl : .ltr
     }
 
     private func navigateStep(offset: Int) {
@@ -667,25 +660,32 @@
       _ pageViewController: UIPageViewController,
       viewControllerBefore viewController: UIViewController
     ) -> UIViewController? {
-      guard let pageController = viewController as? CoreTextPageViewController,
-        pageController.layoutGeneration == layoutGeneration,
-        pageController.pageIndex > 0
-      else {
-        return nil
-      }
-      return makePageController(at: pageController.pageIndex - 1)
+      // In right-to-left and vertical chapters the next page sits to the left,
+      // so UIPageViewController's "before" (swipe right) advances and "after"
+      // (swipe left) goes back — matching `showPage` and the boundary pan.
+      adjacentPageController(
+        for: viewController,
+        delta: paginationLayout.reversesHorizontalGestureDirection ? 1 : -1
+      )
     }
 
     func pageViewController(
       _ pageViewController: UIPageViewController,
       viewControllerAfter viewController: UIViewController
     ) -> UIViewController? {
+      adjacentPageController(
+        for: viewController,
+        delta: paginationLayout.reversesHorizontalGestureDirection ? -1 : 1
+      )
+    }
+
+    private func adjacentPageController(for viewController: UIViewController, delta: Int) -> UIViewController? {
       guard let pageController = viewController as? CoreTextPageViewController,
         pageController.layoutGeneration == layoutGeneration
       else {
         return nil
       }
-      return makePageController(at: pageController.pageIndex + 1)
+      return makePageController(at: pageController.pageIndex + delta)
     }
 
     func pageViewController(

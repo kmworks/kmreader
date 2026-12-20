@@ -10,8 +10,6 @@
     ]
 
     var configuration: BrowserLayoutConfig
-    let userStylesheet: String
-    let baseStylesheet: String
     let spreadBuilder: CoreTextEpubSpreadBuilder
 
     init(
@@ -60,8 +58,6 @@
         writingMode: writingMode,
         cjkTypographyStyle: CJKTypographyStyle.declared(publicationLanguage)
       )
-      userStylesheet = Self.makeUserStylesheet(preferences: preferences, theme: theme)
-      baseStylesheet = Self.baseStylesheet(preferences: preferences)
     }
 
     /// Fallback when a chapter's CSS leaves `writing-mode` undeclared on `<html>`/`<body>`.

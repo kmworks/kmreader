@@ -9,6 +9,7 @@
     /// `pageBackgroundImage` is the resolved `owner.facts.pageBackground` image,
     /// which viewport snapshots leave for the scroll host to paint.
     case viewport(owner: BrowserViewportLayoutOwner, snapshot: BrowserViewportSnapshot, pageBackgroundImage: UIImage?)
-    case continuous(BrowserScrollDocument)
+    /// Vertical-rl continuous documents extend along x from the right edge.
+    case continuous(document: BrowserScrollDocument, writingMode: ReaderWritingMode)
   }
 #endif
