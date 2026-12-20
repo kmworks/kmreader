@@ -23,7 +23,7 @@ extension Color {
   import UIKit
 
   extension UIColor {
-    convenience init?(hex: String) {
+    nonisolated convenience init?(hex: String) {
       var trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
       if trimmed.hasPrefix("#") {
         trimmed.removeFirst()
@@ -35,7 +35,7 @@ extension Color {
       self.init(red: red, green: green, blue: blue, alpha: 1.0)
     }
 
-    var brightness: CGFloat {
+    nonisolated var brightness: CGFloat {
       var red: CGFloat = 0
       var green: CGFloat = 0
       var blue: CGFloat = 0

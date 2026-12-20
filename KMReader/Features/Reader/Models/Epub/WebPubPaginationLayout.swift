@@ -1,7 +1,7 @@
 #if os(iOS) || os(macOS)
   import Foundation
 
-  enum WebPubPaginationLayout: String, Sendable {
+  nonisolated enum WebPubPaginationLayout: String, Sendable {
     case horizontal
     case reverseHorizontal
 

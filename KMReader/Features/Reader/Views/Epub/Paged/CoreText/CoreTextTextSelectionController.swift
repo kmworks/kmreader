@@ -39,6 +39,8 @@
 
     /// Notifies the host when a selection becomes active or is cleared.
     var onActiveChange: ((Bool) -> Void)?
+    /// Notifies the host when a long-press or handle-drag selection gesture ends.
+    var onGestureEnd: (() -> Void)?
 
     var hasSelection: Bool {
       selection.hasSelection
@@ -153,6 +155,7 @@
       if hasSelection, let contentView {
         presentMenu(at: endHandleCenter(in: contentView))
       }
+      onGestureEnd?()
     }
 
     /// Consumes taps while a selection is active so dismissing the selection
@@ -365,6 +368,7 @@
         if hasSelection {
           presentMenu(at: edge == .start ? startHandleCenter(in: contentView) : endHandleCenter(in: contentView))
         }
+        onGestureEnd?()
       default:
         break
       }

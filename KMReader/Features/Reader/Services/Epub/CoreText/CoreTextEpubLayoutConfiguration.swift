@@ -3,7 +3,7 @@
   import YueduCoreText
   import YueduCoreTextTypography
 
-  struct CoreTextEpubLayoutConfiguration {
+  nonisolated struct CoreTextEpubLayoutConfiguration {
     private static let rootFontSize: CGFloat = 16
     private static let publisherFontFamilies = [
       "Iowan Old Style", "Sitka", "Sitka Text", "Palatino", "Book Antiqua", "URW Palladio L", "P052", "serif",

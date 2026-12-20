@@ -5,8 +5,7 @@
   import UIKit
   import YueduCoreText
 
-  @MainActor
-  final class CoreTextEpubResourceLoader {
+  nonisolated final class CoreTextEpubResourceLoader {
     private let rootURL: URL
     private let chapterURL: URL
     private var fonts: [String: UIFont] = [:]
@@ -19,15 +18,20 @@
       }
     }
 
-    var imageLoader: (String) -> UIImage? {
-      { [weak self] source in
-        self?.loadImage(source: source)
+    var imageLoader: @Sendable (String) -> UIImage? {
+      let rootURL = rootURL
+      let chapterURL = chapterURL
+      return { source in
+        Self.loadImage(source: source, chapterURL: chapterURL, rootURL: rootURL)
       }
     }
 
-    var fontResolver: (([String], Int, Bool, CGFloat) -> UIFont?)? {
-      { [weak self] families, weight, italic, size in
-        self?.resolveFont(families: families, weight: weight, italic: italic, size: size)
+    /// Captures the resolved font table by value; call after `makeInput` so all
+    /// `@font-face` declarations have been registered.
+    var fontResolver: ([String], Int, Bool, CGFloat) -> UIFont? {
+      let fonts = fonts
+      return { families, weight, _, size in
+        Self.resolveFont(fonts: fonts, families: families, weight: weight, size: size)
       }
     }
 
@@ -77,7 +81,7 @@
 
     private func loadStylesheet(href: String, relativeTo baseURL: URL, visited: inout Set<URL>) throws -> [String] {
       guard let fileURL = resourceURL(for: href, relativeTo: baseURL) else {
-        throw AppErrorType.missingRequiredData(message: "Missing EPUB stylesheet: \(href)")
+        throw HTMLLayoutError.resourceFailure(href)
       }
       guard visited.insert(fileURL).inserted else { return [] }
 
@@ -100,21 +104,18 @@
     }
 
     private func loadText(from fileURL: URL) throws -> String {
-      let data: Data
-      do {
-        data = try Data(contentsOf: fileURL)
-      } catch {
-        throw AppErrorType.fileReadError(path: fileURL.path, reason: error.localizedDescription)
+      guard let data = try? Data(contentsOf: fileURL) else {
+        throw HTMLLayoutError.resourceFailure(fileURL.lastPathComponent)
       }
       for encoding in Self.textEncodings {
         if let text = String(data: data, encoding: encoding) {
           return text
         }
       }
-      throw AppErrorType.dataCorrupted(message: "Unable to decode EPUB resource: \(fileURL.lastPathComponent)")
+      throw HTMLLayoutError.layoutFailure("Unable to decode EPUB resource: \(fileURL.lastPathComponent)")
     }
 
-    private func loadImage(source: String) -> UIImage? {
+    private static func loadImage(source: String, chapterURL: URL, rootURL: URL) -> UIImage? {
       if source.hasPrefix("data:") {
         guard let separator = source.firstIndex(of: ",") else { return nil }
         let metadata = source[..<separator]
@@ -127,7 +128,7 @@
         return UIImage(data: data)
       }
 
-      guard let fileURL = resourceURL(for: source, relativeTo: chapterURL),
+      guard let fileURL = EpubResourceFileLocator.fileURL(forSource: source, chapterURL: chapterURL, rootURL: rootURL),
         let data = try? Data(contentsOf: fileURL)
       else {
         return nil
@@ -197,10 +198,10 @@
       }
     }
 
-    private func resolveFont(
+    private static func resolveFont(
+      fonts: [String: UIFont],
       families: [String],
       weight: Int,
-      italic _: Bool,
       size: CGFloat
     ) -> UIFont? {
       let uiWeight = Self.uiFontWeight(weight)

@@ -106,7 +106,7 @@
       layoutTask = Task { [weak self] in
         guard let self else { return }
         do {
-          let operation = try CoreTextEpubLayoutOperation(
+          let operation = CoreTextEpubLayoutOperation(
             rootURL: rootURL,
             chapterURL: chapterURL,
             preferences: configuration.preferences,
@@ -118,19 +118,16 @@
             generation: generation
           )
           self.layoutOperation = operation
-          let session = try operation.makePageSession()
-          try await session.finish()
+          let chapter = try await operation.makePagedChapter(spineIndex: configuration.chapterIndex)
           guard generation == self.layoutGeneration else { return }
-          let (pages, regions) = operation.makePagedPages(
-            from: session, spineIndex: configuration.chapterIndex)
-          guard !pages.isEmpty else {
+          guard !chapter.pages.isEmpty else {
             throw AppErrorType.noRenderablePages
           }
-          self.sourceText = session.sourceText
-          self.anchorOffsets = session.anchorOffsets
+          self.sourceText = chapter.sourceText
+          self.anchorOffsets = chapter.anchorOffsets
           self.layoutTask = nil
           self.layoutOperation = nil
-          self.installPages(pages, linkRegions: regions)
+          self.installPages(chapter.pages, linkRegions: chapter.linkRegions)
         } catch {
           guard generation == self.layoutGeneration else { return }
           if case HTMLLayoutError.cancelled = error { return }

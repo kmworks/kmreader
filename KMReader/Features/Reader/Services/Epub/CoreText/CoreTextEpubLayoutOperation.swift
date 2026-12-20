@@ -2,14 +2,14 @@
   import UIKit
   import YueduCoreText
 
+  /// Owns one reload's CoreText layout. Resource I/O, parsing, cascade, and
+  /// pagination run on the concurrent executor and YueduCoreText's layout
+  /// actors; only the measured result returns to the main actor.
   @MainActor
   final class CoreTextEpubLayoutOperation {
-    private let generation: Int
-    private let document: HTMLLayoutDocument
-    // YueduCoreText's loader closures are weak, so retain the loader through layout.
-    private let resourceLoader: CoreTextEpubResourceLoader
-    private let spreadBuilder: CoreTextEpubSpreadBuilder
-    private var pageSession: BrowserLayoutSession?
+    private let input: CoreTextChapterLayoutInput
+    private var pageOwner: BrowserPageLayoutOwner?
+    private var isCancelled = false
 
     init(
       rootURL: URL,
@@ -21,61 +21,174 @@
       publicationLanguage: String?,
       publicationReadingProgression: WebPubReadingProgression?,
       generation: Int
-    ) throws {
-      self.generation = generation
+    ) {
       let fontPath = preferences.fontFamily.fontName.flatMap { CustomFontStore.shared.getFontPath(for: $0) }
-      resourceLoader = CoreTextEpubResourceLoader(
+      input = CoreTextChapterLayoutInput(
         rootURL: rootURL,
         chapterURL: chapterURL,
-        customFontPath: fontPath
-      )
-      var layout = CoreTextEpubLayoutConfiguration(
+        customFontPath: fontPath,
         preferences: preferences,
         theme: theme,
         flowStyle: flowStyle,
         viewportSize: viewportSize,
         publicationLanguage: publicationLanguage,
-        publicationReadingProgression: publicationReadingProgression
-      )
-      spreadBuilder = layout.spreadBuilder
-      layout.configuration.fontResolver = resourceLoader.fontResolver
-      let input = try resourceLoader.makeInput(
-        userStylesheet: layout.userStylesheet, baseStylesheet: layout.baseStylesheet)
-      document = HTMLLayoutDocument(
-        input: input,
-        configuration: layout.configuration,
-        imageLoader: resourceLoader.imageLoader
+        publicationReadingProgression: publicationReadingProgression,
+        generation: generation
       )
     }
 
-    func makePageSession() throws -> BrowserLayoutSession {
-      let session = try document.makePageSession(generation: generation)
-      pageSession = session
-      return session
+    func makePagedChapter(spineIndex: Int) async throws -> sending CoreTextPagedChapter {
+      let (owner, spreadBuilder) = try await Self.makePageOwner(input: input)
+      guard !isCancelled, !Task.isCancelled else {
+        owner.cancel()
+        throw HTMLLayoutError.cancelled
+      }
+      pageOwner = owner
+      defer { pageOwner = nil }
+      return try await Self.finishPagedChapter(
+        owner: owner,
+        spreadBuilder: spreadBuilder,
+        spineIndex: spineIndex
+      )
     }
 
-    func makePagedPages(
-      from session: BrowserLayoutSession,
-      spineIndex: Int
-    ) -> (pages: [DisplayList], linkRegions: [LinkInteractionRegionSet]) {
-      let sourceText = session.sourceText
-      let columns = session.completedPages.map {
-        DisplayListBuilder.build(for: $0, sourceText: sourceText)
+    func makeScrolledLayout() async throws -> sending CoreTextScrolledLayout {
+      let layout = try await Self.loadScrolledLayout(input: input)
+      guard !isCancelled, !Task.isCancelled else {
+        throw HTMLLayoutError.cancelled
       }
-      let pages = spreadBuilder.makeSpreads(from: columns)
-      let anchors = session.pipelineLinkAnchors
-      let regions = pages.map {
-        LinkInteractionRegionSet.build(from: $0, spineIndex: spineIndex, anchors: anchors)
-      }
-      return (pages, regions)
-    }
-
-    func makeContinuousDocument() throws -> BrowserScrollDocument {
-      try document.prepareContinuous().makeDocument()
+      return layout
     }
 
     func cancel() {
-      pageSession?.cancel()
+      isCancelled = true
+      pageOwner?.cancel()
+      pageOwner = nil
+    }
+
+    // MARK: - Background pipeline
+
+    @concurrent
+    nonisolated private static func makePageOwner(
+      input: CoreTextChapterLayoutInput
+    ) async throws -> (BrowserPageLayoutOwner, CoreTextEpubSpreadBuilder) {
+      let (evaluation, imageLoader, spreadBuilder, _) = try await prepareEvaluation(input: input)
+      let owner = try BrowserPageLayoutOwner(
+        evaluation: evaluation,
+        imageLoader: imageLoader,
+        generation: input.generation
+      )
+      return (owner, spreadBuilder)
+    }
+
+    @concurrent
+    nonisolated private static func finishPagedChapter(
+      owner: BrowserPageLayoutOwner,
+      spreadBuilder: CoreTextEpubSpreadBuilder,
+      spineIndex: Int
+    ) async throws -> sending CoreTextPagedChapter {
+      let facts = try await owner.prepare()
+      let fragments = try await owner.finish()
+      try Task.checkCancellation()
+      let columns = fragments.map {
+        DisplayListBuilder.build(for: $0, sourceText: facts.sourceText)
+      }
+      let pages = spreadBuilder.makeSpreads(from: columns)
+      let regions = pages.map {
+        LinkInteractionRegionSet.build(from: $0, spineIndex: spineIndex, anchors: facts.linkAnchors)
+      }
+      return CoreTextPagedChapter(
+        sourceText: facts.sourceText,
+        anchorOffsets: facts.anchorOffsets,
+        pages: pages,
+        linkRegions: regions
+      )
+    }
+
+    @concurrent
+    nonisolated private static func loadScrolledLayout(
+      input: CoreTextChapterLayoutInput
+    ) async throws -> sending CoreTextScrolledLayout {
+      let (evaluation, imageLoader, _, writingMode) = try await prepareEvaluation(input: input)
+      if writingMode == .horizontal {
+        return try makeViewportLayout(evaluation: evaluation, imageLoader: imageLoader)
+      }
+      return try makeContinuousLayout(evaluation: evaluation, imageLoader: imageLoader)
+    }
+
+    nonisolated private static func makeViewportLayout(
+      evaluation: sending BrowserChapterEvaluation,
+      imageLoader: @escaping @Sendable (String) -> UIImage?
+    ) throws -> CoreTextScrolledLayout {
+      let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: imageLoader)
+      let owner = try BrowserViewportLayoutOwner(document: document, validateCapabilities: false)
+      let backgroundImage = owner.facts.pageBackground?.imageSource.flatMap { imageLoader($0) }
+      return .viewport(owner: owner, snapshot: owner.initialSnapshot, pageBackgroundImage: backgroundImage)
+    }
+
+    /// BrowserViewportSession is horizontal-only; vertical chapters still lay
+    /// out as one continuous document, off the main thread.
+    nonisolated private static func makeContinuousLayout(
+      evaluation: sending BrowserChapterEvaluation,
+      imageLoader: @escaping @Sendable (String) -> UIImage?
+    ) throws -> CoreTextScrolledLayout {
+      let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: imageLoader)
+      let scrollDocument = try document.prepareContinuous(validateCapabilities: false).makeDocument()
+      return .continuous(scrollDocument)
+    }
+
+    /// Mirrors `HTMLLayoutDocument`'s validation (image resources + admission)
+    /// while keeping the parsed style tree for the layout that follows.
+    @concurrent
+    nonisolated private static func prepareEvaluation(
+      input: CoreTextChapterLayoutInput
+    ) async throws
+      -> sending (
+        evaluation: BrowserChapterEvaluation,
+        imageLoader: @Sendable (String) -> UIImage?,
+        spreadBuilder: CoreTextEpubSpreadBuilder,
+        writingMode: ReaderWritingMode
+      )
+    {
+      let resourceLoader = CoreTextEpubResourceLoader(
+        rootURL: input.rootURL,
+        chapterURL: input.chapterURL,
+        customFontPath: input.customFontPath
+      )
+      let layout = CoreTextEpubLayoutConfiguration(
+        preferences: input.preferences,
+        theme: input.theme,
+        flowStyle: input.flowStyle,
+        viewportSize: input.viewportSize,
+        publicationLanguage: input.publicationLanguage,
+        publicationReadingProgression: input.publicationReadingProgression
+      )
+      let frontendInput = try resourceLoader.makeInput(
+        userStylesheet: layout.userStylesheet,
+        baseStylesheet: layout.baseStylesheet
+      )
+      let imageLoader = resourceLoader.imageLoader
+      for source in try HTMLResourceReferences.imageSources(in: frontendInput.html, includingFallbackPictures: false) {
+        try Task.checkCancellation()
+        guard imageLoader(source) != nil else {
+          throw HTMLLayoutError.resourceFailure(source)
+        }
+      }
+      let spreadBuilder = layout.spreadBuilder
+      var configuration = layout.configuration
+      configuration.fontResolver = resourceLoader.fontResolver
+      let writingMode = configuration.writingMode
+      let parsed = try await BrowserChapterDocument.parse(input: frontendInput)
+      try Task.checkCancellation()
+      let evaluation = await BrowserChapterDocument.evaluate(
+        parsed,
+        configuration: configuration,
+        writingMode: writingMode
+      )
+      guard evaluation.capabilities.supported else {
+        throw HTMLLayoutError.unsupported(evaluation.capabilities.unsupportedFeatures)
+      }
+      return (evaluation, imageLoader, spreadBuilder, writingMode)
     }
   }
 #endif

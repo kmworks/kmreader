@@ -367,7 +367,7 @@
             measuredViewportSize.width > 0 && measuredViewportSize.height > 0
             ? measuredViewportSize
             : self.viewModel.resolvedViewportSize ?? self.view.bounds.size
-          let operation = try CoreTextEpubLayoutOperation(
+          let operation = CoreTextEpubLayoutOperation(
             rootURL: rootURL,
             chapterURL: chapterURL,
             preferences: self.preferences,
@@ -379,20 +379,17 @@
             generation: generation
           )
           self.layoutOperation = operation
-          let session = try operation.makePageSession()
-          try await session.finish()
+          let chapter = try await operation.makePagedChapter(spineIndex: chapterIndex)
           guard generation == self.layoutGeneration else { return }
-
-          let (pages, regions) = operation.makePagedPages(from: session, spineIndex: chapterIndex)
-          guard !pages.isEmpty else {
+          guard !chapter.pages.isEmpty else {
             throw AppErrorType.noRenderablePages
           }
-          self.sourceText = session.sourceText
-          self.anchorOffsets = session.anchorOffsets
-          self.displayLists = pages
-          self.linkRegions = regions
+          self.sourceText = chapter.sourceText
+          self.anchorOffsets = chapter.anchorOffsets
+          self.displayLists = chapter.pages
+          self.linkRegions = chapter.linkRegions
           self.layoutOperation = nil
-          self.viewModel.updateChapterPageCount(pages.count, for: chapterIndex)
+          self.viewModel.updateChapterPageCount(chapter.pages.count, for: chapterIndex)
           self.installInitialPage()
         } catch {
           guard generation == self.layoutGeneration else { return }
