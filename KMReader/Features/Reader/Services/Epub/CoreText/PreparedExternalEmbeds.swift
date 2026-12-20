@@ -1,0 +1,11 @@
+#if os(iOS)
+  import CoreGraphics
+  import YueduCoreText
+
+  /// Sendable embed work handed from background evaluation to the main-actor renderer.
+  nonisolated struct PreparedExternalEmbeds: Sendable {
+    let requests: [BrowserExternalRenderRequest]
+    /// The line width (excluding reader margins) the cascade laid the chapter out in.
+    let renderWidth: CGFloat
+  }
+#endif
