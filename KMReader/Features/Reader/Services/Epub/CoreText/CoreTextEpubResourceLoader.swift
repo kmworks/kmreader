@@ -6,32 +6,73 @@
   import YueduCoreText
 
   nonisolated final class CoreTextEpubResourceLoader {
-    private let rootURL: URL
-    private let chapterURL: URL
-    private let darkThemeInk: CoreTextDarkModeAdapter.InkColor?
+    let rootURL: URL
+    let chapterURL: URL
+    let darkPalette: CoreTextDarkModeAdapter.Palette?
     private var fonts: [String: UIFont] = [:]
 
     init(
       rootURL: URL,
       chapterURL: URL,
       customFontPath: String?,
-      darkThemeInk: CoreTextDarkModeAdapter.InkColor?
+      darkPalette: CoreTextDarkModeAdapter.Palette?
     ) {
       self.rootURL = rootURL.standardizedFileURL.resolvingSymlinksInPath()
       self.chapterURL = chapterURL.standardizedFileURL.resolvingSymlinksInPath()
-      self.darkThemeInk = darkThemeInk
+      self.darkPalette = darkPalette
       if let customFontPath {
         prepareFont(at: URL(fileURLWithPath: customFontPath))
       }
     }
 
-    var imageLoader: @Sendable (String) -> UIImage? {
+    /// Lazy raw image lookup (header-only until drawn), used for validation and light themes.
+    var rawImageLoader: @Sendable (String) -> UIImage? {
       let rootURL = rootURL
       let chapterURL = chapterURL
-      let darkThemeInk = darkThemeInk
       return { source in
-        Self.loadImage(source: source, chapterURL: chapterURL, rootURL: rootURL, darkThemeInk: darkThemeInk)
+        Self.loadImage(source: source, chapterURL: chapterURL, rootURL: rootURL)
       }
+    }
+
+    static func makeImageLoader(
+      adaptedImages: [String: CoreTextAdaptedImage],
+      rootURL: URL,
+      chapterURL: URL
+    ) -> @Sendable (String) -> UIImage? {
+      return { source in
+        if let adapted = adaptedImages[source], let image = adapted.makeImage() {
+          return image
+        }
+        return loadImage(source: source, chapterURL: chapterURL, rootURL: rootURL)
+      }
+    }
+
+    /// Adapts qualifying content images once per chapter; CSS background images
+    /// (textures, ornaments on the canvas) are left as authored.
+    static func prepareDarkLineArt(
+      sources: Set<String>,
+      excluding backgrounds: Set<String>,
+      palette: CoreTextDarkModeAdapter.Palette?,
+      rootURL: URL,
+      chapterURL: URL
+    ) -> [String: CoreTextAdaptedImage] {
+      guard let palette else { return [:] }
+      var adapted: [String: CoreTextAdaptedImage] = [:]
+      for source in sources where !backgrounds.contains(source) {
+        if Task.isCancelled { break }
+        if source.hasPrefix("data:") {
+          guard let data = decodeDataURL(source),
+            let image = CoreTextDarkModeAdapter.adaptLineArtImage(data: data, palette: palette)
+          else { continue }
+          adapted[source] = image
+        } else if let fileURL = EpubResourceFileLocator.fileURL(
+          forSource: source, chapterURL: chapterURL, rootURL: rootURL),
+          let image = CoreTextDarkModeAdapter.adaptLineArtImage(at: fileURL, palette: palette)
+        {
+          adapted[source] = image
+        }
+      }
+      return adapted
     }
 
     /// Captures the resolved font table by value; call after `makeInput` so all
@@ -44,8 +85,8 @@
     }
 
     func makeInput(userStylesheet: String, baseStylesheet: String = "") throws -> CSSFrontendInput {
-      let html = try loadText(from: chapterURL)
-      let document = try SwiftSoup.parse(html, chapterURL.absoluteString)
+      let rawHTML = try loadText(from: chapterURL)
+      let document = try SwiftSoup.parse(rawHTML, chapterURL.absoluteString)
       // Reader defaults use the CSS user origin (ReadiumCSS-before's cascade level):
       // they beat the UA sheet, while presentational hints and any author rule win.
       // Match Readium's default link color before publication rules take precedence.
@@ -61,7 +102,36 @@
         stylesheets.append(contentsOf: try loadStylesheet(href: href, relativeTo: chapterURL, visited: &visited))
       }
       for style in try document.select("style") {
-        prepareFonts(in: try style.html(), relativeTo: chapterURL)
+        let css = try style.html()
+        prepareFonts(in: css, relativeTo: chapterURL)
+        if let darkPalette {
+          let adapted = CoreTextDarkModeAdapter.adaptStylesheet(css, palette: darkPalette)
+          if adapted != css { try style.html(adapted) }
+        }
+      }
+      let html: String
+      if let darkPalette {
+        // Adapt author colors before the cascade so decorations, ruby, markers,
+        // generated text, and `currentColor` borders inherit the adapted color.
+        for element in try document.select("[style]") {
+          let inline = try element.attr("style")
+          let adapted = CoreTextDarkModeAdapter.adaptDeclarations(inline, palette: darkPalette)
+          if adapted != inline { try element.attr("style", adapted) }
+        }
+        for element in try document.select("font[color]") {
+          let color = try element.attr("color")
+          let adapted = CoreTextDarkModeAdapter.adaptColorAttribute(color, palette: darkPalette)
+          if adapted != color { try element.attr("color", adapted) }
+        }
+        if let body = document.body(), body.hasAttr("text") {
+          let color = try body.attr("text")
+          let adapted = CoreTextDarkModeAdapter.adaptColorAttribute(color, palette: darkPalette)
+          if adapted != color { try body.attr("text", adapted) }
+        }
+        document.outputSettings().prettyPrint(pretty: false)
+        html = try document.outerHtml()
+      } else {
+        html = rawHTML
       }
       if !userStylesheet.isEmpty {
         // Override sheet carries !important declarations, which the engine's user
@@ -106,8 +176,12 @@
           contentsOf: try loadStylesheet(href: importedHref, relativeTo: fileURL, visited: &visited)
         )
       }
-      stylesheets.append(css)
       prepareFonts(in: css, relativeTo: fileURL)
+      if let darkPalette {
+        stylesheets.append(CoreTextDarkModeAdapter.adaptStylesheet(css, palette: darkPalette))
+      } else {
+        stylesheets.append(css)
+      }
       return stylesheets
     }
 
@@ -123,40 +197,27 @@
       throw HTMLLayoutError.layoutFailure("Unable to decode EPUB resource: \(fileURL.lastPathComponent)")
     }
 
-    private static func loadImage(
-      source: String,
-      chapterURL: URL,
-      rootURL: URL,
-      darkThemeInk: CoreTextDarkModeAdapter.InkColor?
-    ) -> UIImage? {
-      let decoded: UIImage?
+    private static func loadImage(source: String, chapterURL: URL, rootURL: URL) -> UIImage? {
       if source.hasPrefix("data:") {
-        guard let separator = source.firstIndex(of: ",") else { return nil }
-        let metadata = source[..<separator]
-        let payload = String(source[source.index(after: separator)...])
-        if metadata.contains(";base64") {
-          guard let data = Data(base64Encoded: payload) else { return nil }
-          decoded = UIImage(data: data)
-        } else {
-          guard let unescaped = payload.removingPercentEncoding, let data = unescaped.data(using: .utf8) else {
-            return nil
-          }
-          decoded = UIImage(data: data)
-        }
-      } else {
-        guard
-          let fileURL = EpubResourceFileLocator.fileURL(forSource: source, chapterURL: chapterURL, rootURL: rootURL),
-          let data = try? Data(contentsOf: fileURL)
-        else {
-          return nil
-        }
-        decoded = UIImage(data: data)
+        guard let data = decodeDataURL(source) else { return nil }
+        return UIImage(data: data)
       }
-      guard let decoded else { return nil }
-      if let darkThemeInk {
-        return CoreTextDarkModeAdapter.adaptLineArtImage(decoded, ink: darkThemeInk)
+      guard let fileURL = EpubResourceFileLocator.fileURL(forSource: source, chapterURL: chapterURL, rootURL: rootURL),
+        let data = try? Data(contentsOf: fileURL)
+      else {
+        return nil
       }
-      return decoded
+      return UIImage(data: data)
+    }
+
+    private static func decodeDataURL(_ source: String) -> Data? {
+      guard let separator = source.firstIndex(of: ",") else { return nil }
+      let metadata = source[..<separator]
+      let payload = String(source[source.index(after: separator)...])
+      if metadata.contains(";base64") {
+        return Data(base64Encoded: payload)
+      }
+      return payload.removingPercentEncoding?.data(using: .utf8)
     }
 
     private func resourceURL(for source: String, relativeTo baseURL: URL) -> URL? {
