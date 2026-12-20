@@ -38,11 +38,21 @@
     }
 
     func makePagedChapter(spineIndex: Int) async throws -> sending CoreTextPagedChapter {
-      let (owner, spreadBuilder, writingMode) = try await Self.makePageOwner(input: input)
+      let (evaluation, baseImageLoader, spreadBuilder, writingMode, embedRequests) = try await Self.prepareEvaluation(
+        input: input)
+      let imageLoader = await resolveImageLoader(
+        base: baseImageLoader,
+        requests: embedRequests,
+        maximumWidth: spreadBuilder.isTwoColumn ? spreadBuilder.columnWidth : input.viewportSize.width
+      )
       guard !isCancelled, !Task.isCancelled else {
-        owner.cancel()
         throw HTMLLayoutError.cancelled
       }
+      let owner = try BrowserPageLayoutOwner(
+        evaluation: evaluation,
+        imageLoader: imageLoader,
+        generation: input.generation
+      )
       pageOwner = owner
       defer { pageOwner = nil }
       return try await Self.finishPagedChapter(
@@ -54,11 +64,20 @@
     }
 
     func makeScrolledLayout() async throws -> sending CoreTextScrolledLayout {
-      let layout = try await Self.loadScrolledLayout(input: input)
+      let (evaluation, baseImageLoader, _, writingMode, embedRequests) = try await Self.prepareEvaluation(input: input)
+      let imageLoader = await resolveImageLoader(
+        base: baseImageLoader,
+        requests: embedRequests,
+        maximumWidth: input.viewportSize.width
+      )
       guard !isCancelled, !Task.isCancelled else {
         throw HTMLLayoutError.cancelled
       }
-      return layout
+      if writingMode == .horizontal {
+        return try await Self.makeViewportLayout(evaluation: evaluation, imageLoader: imageLoader)
+      }
+      return try await Self.makeContinuousLayout(
+        evaluation: evaluation, imageLoader: imageLoader, writingMode: writingMode)
     }
 
     func cancel() {
@@ -67,20 +86,31 @@
       pageOwner = nil
     }
 
-    // MARK: - Background pipeline
-
-    @concurrent
-    nonisolated private static func makePageOwner(
-      input: CoreTextChapterLayoutInput
-    ) async throws -> (BrowserPageLayoutOwner, CoreTextEpubSpreadBuilder, ReaderWritingMode) {
-      let (evaluation, imageLoader, spreadBuilder, writingMode) = try await prepareEvaluation(input: input)
-      let owner = try BrowserPageLayoutOwner(
-        evaluation: evaluation,
-        imageLoader: imageLoader,
-        generation: input.generation
+    /// Draws MathML and vector SVG elements requested by the evaluation on the
+    /// main actor, then serves them ahead of chapter resources.
+    private func resolveImageLoader(
+      base: @escaping @Sendable (String) -> UIImage?,
+      requests: [BrowserExternalRenderRequest],
+      maximumWidth: CGFloat
+    ) async -> @Sendable (String) -> UIImage? {
+      guard !requests.isEmpty else { return base }
+      let rendered = await CoreTextExternalEmbedRenderer.shared.render(
+        requests: requests,
+        chapterURL: input.chapterURL,
+        rootURL: input.rootURL,
+        theme: input.theme,
+        maximumWidth: maximumWidth
       )
-      return (owner, spreadBuilder, writingMode)
+      guard !rendered.isEmpty else { return base }
+      return { source in
+        if let image = rendered[source]?.makeImage() {
+          return image
+        }
+        return base(source)
+      }
     }
+
+    // MARK: - Background pipeline
 
     @concurrent
     nonisolated private static func finishPagedChapter(
@@ -109,20 +139,10 @@
     }
 
     @concurrent
-    nonisolated private static func loadScrolledLayout(
-      input: CoreTextChapterLayoutInput
-    ) async throws -> sending CoreTextScrolledLayout {
-      let (evaluation, imageLoader, _, writingMode) = try await prepareEvaluation(input: input)
-      if writingMode == .horizontal {
-        return try makeViewportLayout(evaluation: evaluation, imageLoader: imageLoader)
-      }
-      return try makeContinuousLayout(evaluation: evaluation, imageLoader: imageLoader, writingMode: writingMode)
-    }
-
     nonisolated private static func makeViewportLayout(
       evaluation: sending BrowserChapterEvaluation,
       imageLoader: @escaping @Sendable (String) -> UIImage?
-    ) throws -> CoreTextScrolledLayout {
+    ) async throws -> CoreTextScrolledLayout {
       let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: imageLoader)
       let owner = try BrowserViewportLayoutOwner(document: document, validateCapabilities: false)
       let backgroundImage = owner.facts.pageBackground?.imageSource.flatMap { imageLoader($0) }
@@ -131,11 +151,12 @@
 
     /// BrowserViewportSession is horizontal-only; vertical chapters still lay
     /// out as one continuous document, off the main thread.
+    @concurrent
     nonisolated private static func makeContinuousLayout(
       evaluation: sending BrowserChapterEvaluation,
       imageLoader: @escaping @Sendable (String) -> UIImage?,
       writingMode: ReaderWritingMode
-    ) throws -> CoreTextScrolledLayout {
+    ) async throws -> CoreTextScrolledLayout {
       let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: imageLoader)
       let scrollDocument = try document.prepareContinuous(validateCapabilities: false).makeDocument()
       return .continuous(document: scrollDocument, writingMode: writingMode)
@@ -151,7 +172,8 @@
         evaluation: BrowserChapterEvaluation,
         imageLoader: @Sendable (String) -> UIImage?,
         spreadBuilder: CoreTextEpubSpreadBuilder,
-        writingMode: ReaderWritingMode
+        writingMode: ReaderWritingMode,
+        embedRequests: [BrowserExternalRenderRequest]
       )
     {
       let resourceLoader = CoreTextEpubResourceLoader(
@@ -202,6 +224,7 @@
       let spreadBuilder = layout.spreadBuilder
       var configuration = layout.configuration
       configuration.fontResolver = resourceLoader.fontResolver
+      configuration.supportedExternalEmbeds = [.mathML, .vectorSVG]
       let evaluation = await BrowserChapterDocument.evaluate(
         parsed,
         configuration: configuration,
@@ -222,7 +245,7 @@
         rootURL: resourceRootURL,
         chapterURL: resourceChapterURL
       )
-      return (evaluation, imageLoader, spreadBuilder, writingMode)
+      return (evaluation, imageLoader, spreadBuilder, writingMode, evaluation.externalRenderRequests)
     }
   }
 #endif
