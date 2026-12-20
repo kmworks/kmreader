@@ -77,7 +77,7 @@
           visibleMin: visibleRect.minY, visibleLength: visibleRect.height,
           contentLength: bounds.height, paintedMin: current.minY, paintedMax: current.maxY)
       if covered {
-        if forceRedraw || pageBackground?.isFixed == true { canvasView.setNeedsDisplay() }
+        if forceRedraw { canvasView.setNeedsDisplay() }
         return
       }
 
@@ -143,24 +143,21 @@
       context.restoreGState()
     }
 
+    /// Paints a scrolling (non-fixed) authored background image in document
+    /// coordinates, anchored at the document origin and sized to the viewport so
+    /// tile phase never jumps when the canvas recenters. The background color and
+    /// fixed images are drawn by the host behind the scroll view.
     private func drawPageBackground(in context: CGContext, dirtyDocumentRect: CGRect) {
-      guard let pageBackground else { return }
-      let viewport = visibleDocumentRect.isEmpty ? paintedDocumentRect : visibleDocumentRect
-      let anchorRect = pageBackground.isFixed ? viewport : paintedDocumentRect
-      if let color = pageBackground.color {
-        context.saveGState()
-        context.setFillColor(color.cgColor)
-        context.fill(dirtyDocumentRect)
-        context.restoreGState()
-      }
-      guard let image = pageBackgroundImage,
-        let tiling = pageBackground.imageTiling(for: image.size, onPageOf: anchorRect.size)
+      guard let pageBackground, !pageBackground.isFixed,
+        let image = pageBackgroundImage
       else { return }
-      let offsetTiling = tiling.offsetBy(dx: anchorRect.minX, dy: anchorRect.minY)
+      let viewportSize = visibleDocumentRect.isEmpty ? paintedDocumentRect.size : visibleDocumentRect.size
+      guard let tiling = pageBackground.imageTiling(for: image.size, onPageOf: viewportSize) else { return }
       context.saveGState()
-      context.clip(to: dirtyDocumentRect.intersection(offsetTiling.clip))
-      tiling.forEachTile(in: dirtyDocumentRect.offsetBy(dx: -anchorRect.minX, dy: -anchorRect.minY)) { tile in
-        image.draw(in: tile.offsetBy(dx: anchorRect.minX, dy: anchorRect.minY))
+      context.translateBy(x: -paintedDocumentRect.minX, y: -paintedDocumentRect.minY)
+      context.clip(to: dirtyDocumentRect.intersection(tiling.clip))
+      tiling.forEachTile(in: dirtyDocumentRect) { tile in
+        image.draw(in: tile)
       }
       context.restoreGState()
     }
