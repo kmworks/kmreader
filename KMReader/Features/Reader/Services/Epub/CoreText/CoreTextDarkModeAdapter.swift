@@ -113,7 +113,7 @@
           return
         }
         let text = String(decoding: bytes[segmentStart..<end], as: UTF8.self)
-        output.append(contentsOf: adaptDeclarations(text, palette: palette).utf8)
+        output.append(contentsOf: adaptDeclarations(text, palette: palette, strippingComments: true).utf8)
       }
 
       while index < bytes.count {
@@ -191,10 +191,15 @@
     }
 
     /// Rewrites color declarations in a declaration list (inline `style` or one rule body).
-    static func adaptDeclarations(_ declarations: String, palette: Palette) -> String {
-      // The engine strips comments before parsing, so a comment may sit before
-      // the property name or inside the value (`/* note */ color: #333`).
-      let parts = splitTopLevel(strippingComments(declarations), separator: UInt8(ascii: ";"))
+    /// Stylesheet rule bodies strip comments first, matching the engine's rule parser;
+    /// inline `style` attributes do not, because the engine parses those verbatim.
+    static func adaptDeclarations(
+      _ declarations: String,
+      palette: Palette,
+      strippingComments shouldStripComments: Bool = false
+    ) -> String {
+      let source = shouldStripComments ? strippingComments(declarations) : declarations
+      let parts = splitTopLevel(source, separator: UInt8(ascii: ";"))
       var changed = false
       let adapted = parts.map { part -> String in
         guard let rewritten = adaptDeclaration(part, palette: palette) else { return part }
