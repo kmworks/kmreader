@@ -237,7 +237,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Manga translation caches and models are isolated per instance, model signature, and displayed geometry; cancelled attempts never publish or overwrite newer results. The downloaded-model registry is independent of the catalog, and unknown engines fail before any download.
 - Manga models are downloaded explicitly (never bundled), verified, stored outside backups, and released from memory on reader close or memory warning. Model selection is per role, and `MangaModelSet.supports(_:for:)` tolerates unknown components.
 - Provider configurations and API keys live in GRDB; custom provider requests enforce a 30-second timeout. Translation uses a configured custom provider, otherwise the on-device system provider on OS 26+, and reports missing configuration before OCR on older OS versions. Live Text and local LLMs are not used.
-- Manga inference runs off-main; detectors use `.cpuAndGPU` while recognizers run `.cpuOnly` with fp32 mobile encoders to avoid ANE memory growth, and vertical text is never de-rotated before recognition.
+- Manga inference runs off-main; detectors use `.cpuAndGPU` except YOLO11n-seg, which runs `.cpuAndNeuralEngine` (GPU on Intel Macs, which lack an ANE) because its MPSGraph GPU specialization aborts the process, while recognizers run `.cpuOnly` with fp32 mobile encoders to avoid ANE memory growth, and vertical text is never de-rotated before recognition.
 - Vertical overlay text applies only to Chinese/Japanese targets (`MangaTranslationLanguage.supportsVerticalLayout`; `textDirection` can override the gate).
 
 ### Read List Reading State

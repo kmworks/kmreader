@@ -108,11 +108,7 @@ nonisolated struct MangaModelManager {
         // Simulator GPU inference can corrupt detection and OCR outputs.
         configuration.computeUnits = .cpuOnly
       #else
-        // GPU/ANE specialize the decoder graph per sequence bucket and each
-        // specialization adds gigabytes of compile state, which kills
-        // memory-constrained devices on long decodes; the CPU runs the small
-        // recognizer at the same speed with flat memory.
-        configuration.computeUnits = componentName == "detector" ? .cpuAndGPU : .cpuOnly
+        configuration.computeUnits = computeUnits(componentName: componentName, component: component)
       #endif
       for (fileName, relativePath) in component.files {
         let key = "\(componentName).\(fileName)"
@@ -135,6 +131,34 @@ nonisolated struct MangaModelManager {
       }
     }
     return MangaModelSet(manifest: paths.manifest, models: models, resources: resources)
+  }
+
+  nonisolated private static func computeUnits(
+    componentName: String,
+    component: ModelPackageComponent
+  ) -> MLComputeUnits {
+    guard componentName == "detector" else {
+      // GPU/ANE specialize the decoder graph per sequence bucket and each
+      // specialization adds gigabytes of compile state, which kills
+      // memory-constrained devices on long decodes; the CPU runs the small
+      // recognizer at the same speed with flat memory.
+      return .cpuOnly
+    }
+    switch component.engine {
+    case .yolo11nSeg:
+      // The MPSGraph GPU backend aborts the process with a Metal assertion
+      // while specializing this graph on first prediction (iOS 26). The ANE
+      // compiles at load time, where failures surface as errors and
+      // unsupported ops fall back to the CPU. Intel Macs have no ANE, so they
+      // keep the GPU instead of dropping to CPU-only.
+      #if os(macOS) && arch(x86_64)
+        return .cpuAndGPU
+      #else
+        return .cpuAndNeuralEngine
+      #endif
+    default:
+      return .cpuAndGPU
+    }
   }
 
   nonisolated static func status(storage: ModelStorage, archive: ModelArchive) -> MangaModelStorageStatus {
