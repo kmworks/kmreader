@@ -178,7 +178,11 @@
     }
 
     private func prepareFont(at fileURL: URL, aliases: [String] = []) {
-      guard let provider = CGDataProvider(url: fileURL as CFURL),
+      guard let values = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
+        let size = values.fileSize, size >= 4, size <= EpubWebFontUnpacker.maximumFontBytes,
+        let data = try? Data(contentsOf: fileURL),
+        let sfnt = EpubWebFontUnpacker.sfntData(from: data),
+        let provider = CGDataProvider(data: sfnt as CFData),
         let cgFont = CGFont(provider)
       else {
         return

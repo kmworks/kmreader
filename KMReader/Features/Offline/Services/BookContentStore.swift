@@ -565,6 +565,7 @@ actor BookContentStore {
       destinationsByArchivePath: archivePathToDestination,
       normalizePath: BookStorageLayout.normalizeArchivePath
     )
+    revealObfuscatedFonts(in: epubFile, extracted: extracted)
 
     let extractedPaths = Set(extracted.map(\.archivePath))
     for link in manifest.readingOrder {
@@ -584,6 +585,52 @@ actor BookContentStore {
       }
       BookStorageLayout.excludeFromBackupIfNeeded(at: file.destination.deletingLastPathComponent())
       BookStorageLayout.excludeFromBackupIfNeeded(at: file.destination)
+    }
+  }
+
+  /// IDPF / Adobe font obfuscation is part of the EPUB container format, not
+  /// DRM: reveal those fonts in the disposable WebPub tree so both WebView and
+  /// CoreText can load embedded fonts. Source EPUB files are never modified.
+  private static func revealObfuscatedFonts(
+    in epubFile: URL,
+    extracted: [ArchiveExtractionService.ExtractedFile]
+  ) {
+    guard
+      let entries = try? ArchiveExtractionService.regularArchivePaths(
+        in: epubFile,
+        normalizePath: BookStorageLayout.normalizeArchivePath
+      ),
+      let encryptionPath = entries["META-INF/encryption.xml"],
+      let encryptionData = try? ArchiveExtractionService.fileData(from: epubFile, entryPath: encryptionPath)
+    else { return }
+    let obfuscated = EpubFontObfuscation.obfuscatedPaths(
+      in: encryptionData,
+      normalizePath: BookStorageLayout.normalizeArchivePath
+    )
+    guard !obfuscated.isEmpty else { return }
+    let matched = extracted.filter { obfuscated[$0.archivePath] != nil }
+    guard !matched.isEmpty,
+      let containerPath = entries["META-INF/container.xml"],
+      let containerData = try? ArchiveExtractionService.fileData(from: epubFile, entryPath: containerPath)
+    else { return }
+
+    let identifiers = EpubFontObfuscation.publicationIdentifiers(containerXML: containerData) { packagePath in
+      guard let normalized = BookStorageLayout.normalizeArchivePath(packagePath),
+        let entryPath = entries[normalized]
+      else { return nil }
+      return try? ArchiveExtractionService.fileData(from: epubFile, entryPath: entryPath)
+    }
+    let keys = EpubFontObfuscation.makeKeys(identifiers: identifiers)
+    guard !keys.isEmpty else { return }
+
+    for file in matched {
+      guard let algorithm = obfuscated[file.archivePath],
+        let values = try? file.destination.resourceValues(forKeys: [.fileSizeKey]),
+        let size = values.fileSize, size >= 4, size <= EpubWebFontUnpacker.maximumFontBytes,
+        let data = try? Data(contentsOf: file.destination),
+        let revealed = EpubFontObfuscation.reveal(data, algorithm: algorithm, keys: keys)
+      else { continue }
+      try? revealed.write(to: file.destination, options: .atomic)
     }
   }
 
