@@ -9,6 +9,7 @@
     private var continuation: CheckedContinuation<Bool, Never>?
     private var timeoutTask: Task<Void, Never>?
     private var expectedNavigation: WKNavigation?
+    private var loadToken: UUID?
     private var allowsNextLoad = false
 
     func load(
@@ -18,20 +19,22 @@
       timeout: Duration
     ) async -> Bool {
       finish(false)
+      let token = UUID()
       return await withTaskCancellationHandler {
         await withCheckedContinuation { continuation in
           self.continuation = continuation
+          loadToken = token
           allowsNextLoad = true
           expectedNavigation = webView.loadHTMLString(html, baseURL: baseURL)
           timeoutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: timeout)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self?.loadToken == token else { return }
             self?.finish(false)
           }
         }
       } onCancel: {
         Task { @MainActor [weak self, weak webView] in
-          guard let self, self.continuation != nil else { return }
+          guard let self, self.loadToken == token, self.continuation != nil else { return }
           self.finish(false)
           webView?.stopLoading()
         }
@@ -46,6 +49,7 @@
       timeoutTask?.cancel()
       timeoutTask = nil
       expectedNavigation = nil
+      loadToken = nil
       let pending = continuation
       continuation = nil
       pending?.resume(returning: loaded)

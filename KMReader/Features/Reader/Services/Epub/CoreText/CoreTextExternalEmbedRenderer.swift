@@ -22,6 +22,15 @@
     private struct CacheKey: Hashable {
       let sourceKey: String
       let stageWidth: Int
+      /// Dark adaptation changes the output for the same `sourceKey`, so key by theme too.
+      let themeKey: String
+    }
+
+    private enum RenderOutcome {
+      case rendered(CoreTextRenderedEmbedImage)
+      /// Measured empty (e.g. `<math></math>` or a defs-only SVG): no picture, not a failure.
+      case empty
+      case failed
     }
 
     private static let maximumEmbedsPerChapter = 512
@@ -53,7 +62,7 @@
         queue: .main
       ) { _ in
         Task { @MainActor in
-          CoreTextExternalEmbedRenderer.shared.releaseWebViewIfIdle()
+          CoreTextExternalEmbedRenderer.shared.handleMemoryWarning()
         }
       }
     }
@@ -76,7 +85,7 @@
         }
       }
       if failedKinds.isEmpty == false {
-        logger.debug(
+        logger.warning(
           "CoreText embed limit (\(Self.maximumEmbedsPerChapter)) exceeded in \(chapterURL.lastPathComponent)")
       }
       guard !unique.isEmpty else { return RenderResult(images: [:], failedKinds: failedKinds) }
@@ -84,11 +93,15 @@
       let stageWidth = min(Self.maximumSnapshotExtent, max(1, renderWidth))
       let widthKey = Int(stageWidth.rounded())
       let darkPalette = CoreTextDarkModeAdapter.Palette(theme: theme)
+      let themeKey =
+        darkPalette.map {
+          "\($0.ink.red),\($0.ink.green),\($0.ink.blue)|\($0.paper.red),\($0.paper.green),\($0.paper.blue)"
+        } ?? "light"
 
       var rendered: [String: CoreTextRenderedEmbedImage] = [:]
       var pending: [BrowserExternalRenderRequest] = []
       for request in unique {
-        let key = CacheKey(sourceKey: request.sourceKey, stageWidth: widthKey)
+        let key = CacheKey(sourceKey: request.sourceKey, stageWidth: widthKey, themeKey: themeKey)
         if let cached = cachedImage(for: key) {
           rendered[request.sourceKey] = cached
         } else {
@@ -106,7 +119,12 @@
         scheduleIdleTeardown()
       }
 
-      await installContentRulesIfNeeded()
+      // Fail closed: never render untrusted markup without the network-blocking rules.
+      guard await installContentRulesIfNeeded() else {
+        logger.warning("CoreText embed content rules unavailable; skipping embed rendering")
+        for request in pending { failedKinds.insert(request.kind) }
+        return RenderResult(images: rendered, failedKinds: failedKinds)
+      }
       let webView = preparedWebView(rootURL: rootURL, stageWidth: stageWidth)
       let baseURL = EpubResourceScheme.url(for: chapterURL, rootURL: rootURL)
       defer {
@@ -115,20 +133,25 @@
 
       for request in pending {
         if Task.isCancelled { break }
-        let key = CacheKey(sourceKey: request.sourceKey, stageWidth: widthKey)
-        if let image = await renderOne(
+        let key = CacheKey(sourceKey: request.sourceKey, stageWidth: widthKey, themeKey: themeKey)
+        switch await renderOne(
           request,
           in: webView,
           baseURL: baseURL,
           stageWidth: stageWidth,
           darkPalette: darkPalette
         ) {
+        case .rendered(let image):
           store(image, for: key)
           rendered[request.sourceKey] = image
-        } else if !Task.isCancelled {
-          logger.debug(
-            "Failed to render CoreText embed kind=\(request.kind.rawValue) in \(chapterURL.lastPathComponent)")
-          failedKinds.insert(request.kind)
+        case .empty:
+          break
+        case .failed:
+          if !Task.isCancelled {
+            logger.warning(
+              "Failed to render CoreText embed kind=\(request.kind.rawValue) in \(chapterURL.lastPathComponent)")
+            failedKinds.insert(request.kind)
+          }
         }
       }
       return RenderResult(images: Task.isCancelled ? [:] : rendered, failedKinds: failedKinds)
@@ -198,12 +221,12 @@
 
     // MARK: - Web view lifecycle
 
-    private func installContentRulesIfNeeded() async {
+    private func installContentRulesIfNeeded() async -> Bool {
       if let contentRuleList {
         webView?.configuration.userContentController.add(contentRuleList)
-        return
+        return true
       }
-      guard !isCompilingRules else { return }
+      guard !isCompilingRules else { return false }
       isCompilingRules = true
       defer { isCompilingRules = false }
       // Block network and local-file loads from untrusted SVG/MathML; only the
@@ -221,7 +244,15 @@
       contentRuleList = list
       if let list {
         webView?.configuration.userContentController.add(list)
+        return true
       }
+      return false
+    }
+
+    private func handleMemoryWarning() {
+      cache.removeAll()
+      cacheOrder.removeAll()
+      releaseWebViewIfIdle()
     }
 
     private func preparedWebView(rootURL: URL, stageWidth: CGFloat) -> WKWebView {
@@ -288,12 +319,12 @@
       baseURL: URL?,
       stageWidth: CGFloat,
       darkPalette: CoreTextDarkModeAdapter.Palette?
-    ) async -> CoreTextRenderedEmbedImage? {
+    ) async -> RenderOutcome {
       let isInlineMath = request.kind == .mathML && !request.isBlock
       let html = Self.documentHTML(for: request, stageWidth: stageWidth, darkPalette: darkPalette)
       guard await navigationWaiter.load(html: html, baseURL: baseURL, in: webView, timeout: Self.navigationTimeout),
         !Task.isCancelled
-      else { return nil }
+      else { return .failed }
 
       // Wait for fonts (`evaluateJavaScript` does not await promises, and offscreen
       // web views may never fire requestAnimationFrame). Network fonts are blocked
@@ -304,18 +335,18 @@
         in: nil,
         contentWorld: .page
       )
-      guard !Task.isCancelled, var metrics = await measure(in: webView, isInlineMath: isInlineMath),
-        metrics.width >= 1, metrics.height >= 1
-      else { return nil }
+      guard !Task.isCancelled, var metrics = await measure(in: webView, isInlineMath: isInlineMath) else {
+        return .failed
+      }
+      if metrics.width < 1 || metrics.height < 1 { return .empty }
 
       // Oversized formulas/figures are scaled down to fit instead of clipped or dropped.
       let overflow = max(metrics.width, metrics.height) / Self.maximumSnapshotExtent
       if overflow > 1 {
         let zoom = String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), 1 / overflow)
         _ = try? await webView.evaluateJavaScript("document.getElementById('stage').style.zoom = '\(zoom)';")
-        guard let rescaled = await measure(in: webView, isInlineMath: isInlineMath),
-          rescaled.width >= 1, rescaled.height >= 1
-        else { return nil }
+        guard let rescaled = await measure(in: webView, isInlineMath: isInlineMath) else { return .failed }
+        if rescaled.width < 1 || rescaled.height < 1 { return .empty }
         metrics = rescaled
       }
 
@@ -339,7 +370,7 @@
       guard let snapshot = try? await webView.takeSnapshot(configuration: snapshotConfiguration),
         snapshot.size.width > 0, snapshot.size.height > 0,
         var pngData = snapshot.pngData()
-      else { return nil }
+      else { return .failed }
 
       var scale = snapshot.scale
       // Exported SVG diagrams often hard-code black strokes/fills; adapt them like
@@ -353,10 +384,12 @@
       }
 
       let baseline: CGFloat? = metrics.descentBelowBaseline.map { max(0, $0 + (maxY - (metrics.y + metrics.height))) }
-      return CoreTextRenderedEmbedImage(
-        pngData: pngData,
-        scale: scale,
-        baselineOffsetFromBottom: baseline
+      return .rendered(
+        CoreTextRenderedEmbedImage(
+          pngData: pngData,
+          scale: scale,
+          baselineOffsetFromBottom: baseline
+        )
       )
     }
 

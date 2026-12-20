@@ -100,6 +100,7 @@
         theme: input.theme,
         renderWidth: preparedEmbeds.renderWidth
       )
+      if isCancelled || Task.isCancelled { throw HTMLLayoutError.cancelled }
       guard result.failedKinds.isEmpty else {
         let features = result.failedKinds.map { kind -> UnsupportedFeature in
           switch kind {
