@@ -8,11 +8,18 @@
   nonisolated final class CoreTextEpubResourceLoader {
     private let rootURL: URL
     private let chapterURL: URL
+    private let darkThemeInk: CoreTextDarkModeAdapter.InkColor?
     private var fonts: [String: UIFont] = [:]
 
-    init(rootURL: URL, chapterURL: URL, customFontPath: String?) {
+    init(
+      rootURL: URL,
+      chapterURL: URL,
+      customFontPath: String?,
+      darkThemeInk: CoreTextDarkModeAdapter.InkColor?
+    ) {
       self.rootURL = rootURL.standardizedFileURL.resolvingSymlinksInPath()
       self.chapterURL = chapterURL.standardizedFileURL.resolvingSymlinksInPath()
+      self.darkThemeInk = darkThemeInk
       if let customFontPath {
         prepareFont(at: URL(fileURLWithPath: customFontPath))
       }
@@ -21,8 +28,9 @@
     var imageLoader: @Sendable (String) -> UIImage? {
       let rootURL = rootURL
       let chapterURL = chapterURL
+      let darkThemeInk = darkThemeInk
       return { source in
-        Self.loadImage(source: source, chapterURL: chapterURL, rootURL: rootURL)
+        Self.loadImage(source: source, chapterURL: chapterURL, rootURL: rootURL, darkThemeInk: darkThemeInk)
       }
     }
 
@@ -115,25 +123,40 @@
       throw HTMLLayoutError.layoutFailure("Unable to decode EPUB resource: \(fileURL.lastPathComponent)")
     }
 
-    private static func loadImage(source: String, chapterURL: URL, rootURL: URL) -> UIImage? {
+    private static func loadImage(
+      source: String,
+      chapterURL: URL,
+      rootURL: URL,
+      darkThemeInk: CoreTextDarkModeAdapter.InkColor?
+    ) -> UIImage? {
+      let decoded: UIImage?
       if source.hasPrefix("data:") {
         guard let separator = source.firstIndex(of: ",") else { return nil }
         let metadata = source[..<separator]
         let payload = String(source[source.index(after: separator)...])
         if metadata.contains(";base64") {
           guard let data = Data(base64Encoded: payload) else { return nil }
-          return UIImage(data: data)
+          decoded = UIImage(data: data)
+        } else {
+          guard let unescaped = payload.removingPercentEncoding, let data = unescaped.data(using: .utf8) else {
+            return nil
+          }
+          decoded = UIImage(data: data)
         }
-        guard let decoded = payload.removingPercentEncoding, let data = decoded.data(using: .utf8) else { return nil }
-        return UIImage(data: data)
+      } else {
+        guard
+          let fileURL = EpubResourceFileLocator.fileURL(forSource: source, chapterURL: chapterURL, rootURL: rootURL),
+          let data = try? Data(contentsOf: fileURL)
+        else {
+          return nil
+        }
+        decoded = UIImage(data: data)
       }
-
-      guard let fileURL = EpubResourceFileLocator.fileURL(forSource: source, chapterURL: chapterURL, rootURL: rootURL),
-        let data = try? Data(contentsOf: fileURL)
-      else {
-        return nil
+      guard let decoded else { return nil }
+      if let darkThemeInk {
+        return CoreTextDarkModeAdapter.adaptLineArtImage(decoded, ink: darkThemeInk)
       }
-      return UIImage(data: data)
+      return decoded
     }
 
     private func resourceURL(for source: String, relativeTo baseURL: URL) -> URL? {

@@ -157,7 +157,8 @@
       let resourceLoader = CoreTextEpubResourceLoader(
         rootURL: input.rootURL,
         chapterURL: input.chapterURL,
-        customFontPath: input.customFontPath
+        customFontPath: input.customFontPath,
+        darkThemeInk: input.theme.isDark ? CoreTextDarkModeAdapter.InkColor(hex: input.theme.textColorHex) : nil
       )
       let frontendInput = try resourceLoader.makeInput(
         userStylesheet: CoreTextEpubLayoutConfiguration.makeUserStylesheet(

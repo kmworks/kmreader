@@ -54,7 +54,7 @@
         lineHeight: preferences.advancedLayout ? max(0.1, preferences.lineHeight) : nil,
         letterSpacing: preferences.advancedLayout ? max(0, preferences.letterSpacing) * Self.rootFontSize : 0,
         defaultTextAlignment: Self.defaultTextAlignment(for: preferences),
-        textTransform: Self.makeWordSpacingTransform(preferences: preferences),
+        textTransform: Self.makeTextTransform(preferences: preferences, theme: theme),
         writingMode: writingMode,
         cjkTypographyStyle: CJKTypographyStyle.declared(publicationLanguage)
       )
@@ -152,10 +152,15 @@
         styles.append(rule)
       }
       if theme.isDark {
+        // Uncolored text inherits the theme ink from `body`; explicit publisher
+        // colors reach `makeTextTransform`, which keeps readable ones and adapts
+        // low-contrast ones instead of flattening every span.
         styles.append(
           """
-          body, body * {
+          body {
           color: \(theme.textColorHex) !important;
+          }
+          body, body * {
           background-color: transparent !important;
           border-color: currentColor !important;
           }
@@ -171,21 +176,40 @@
       return styles.joined(separator: "\n\n")
     }
 
-    private static func makeWordSpacingTransform(
-      preferences: EpubThemePreferences
+    private static func makeTextTransform(
+      preferences: EpubThemePreferences,
+      theme: ReaderTheme
     ) -> ((NSMutableAttributedString) -> Void)? {
-      guard preferences.advancedLayout else { return nil }
-      let spacing = max(0, preferences.wordSpacing) * Self.rootFontSize
-      guard spacing > 0 else { return nil }
+      let spacing: CGFloat = {
+        guard preferences.advancedLayout else { return 0 }
+        return max(0, preferences.wordSpacing) * Self.rootFontSize
+      }()
+      let darkColors: (ink: CoreTextDarkModeAdapter.InkColor, background: CoreTextDarkModeAdapter.InkColor)? = {
+        guard theme.isDark,
+          let ink = CoreTextDarkModeAdapter.InkColor(hex: theme.textColorHex),
+          let background = CoreTextDarkModeAdapter.InkColor(hex: theme.backgroundColorHex)
+        else { return nil }
+        return (ink, background)
+      }()
+      guard spacing > 0 || darkColors != nil else { return nil }
       return { attributed in
-        let text = attributed.string as NSString
-        for match in Self.whitespaceExpression.matches(
-          in: text as String, range: NSRange(location: 0, length: text.length))
-        {
-          let current =
-            (attributed.attribute(.kern, at: match.range.location, effectiveRange: nil) as? NSNumber)?
-            .doubleValue ?? 0
-          attributed.addAttribute(.kern, value: current + spacing, range: match.range)
+        if spacing > 0 {
+          let text = attributed.string as NSString
+          for match in Self.whitespaceExpression.matches(
+            in: text as String, range: NSRange(location: 0, length: text.length))
+          {
+            let current =
+              (attributed.attribute(.kern, at: match.range.location, effectiveRange: nil) as? NSNumber)?
+              .doubleValue ?? 0
+            attributed.addAttribute(.kern, value: current + spacing, range: match.range)
+          }
+        }
+        if let darkColors {
+          CoreTextDarkModeAdapter.adaptForegroundColors(
+            in: attributed,
+            themeInk: darkColors.ink,
+            themeBackground: darkColors.background
+          )
         }
       }
     }
