@@ -34,13 +34,14 @@
     func makeInput(userStylesheet: String, baseStylesheet: String = "") throws -> CSSFrontendInput {
       let html = try loadText(from: chapterURL)
       let document = try SwiftSoup.parse(html, chapterURL.absoluteString)
+      // Reader defaults use the CSS user origin (ReadiumCSS-before's cascade level):
+      // they beat the UA sheet, while presentational hints and any author rule win.
       // Match Readium's default link color before publication rules take precedence.
-      var stylesheets = ["a { color: #0000EE; }"]
+      var readerDefaults = ["a { color: #0000EE; }"]
       if !baseStylesheet.isEmpty {
-        // Reader defaults sit at ReadiumCSS-before's cascade level: publication
-        // stylesheets still override them.
-        stylesheets.append(baseStylesheet)
+        readerDefaults.append(baseStylesheet)
       }
+      var stylesheets: [String] = []
       var visited: Set<URL> = []
       for link in try document.select("link[rel~=stylesheet]") {
         let href = try link.attr("href").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -51,9 +52,27 @@
         prepareFonts(in: try style.html(), relativeTo: chapterURL)
       }
       if !userStylesheet.isEmpty {
+        // Override sheet carries !important declarations, which the engine's user
+        // origin rejects, so it stays last in author order.
         stylesheets.append(userStylesheet)
       }
-      return .currentCompatibility(html: html, cssTexts: stylesheets)
+      let authorStylesheets = stylesheets.enumerated().map { index, text in
+        AuthorStylesheet(
+          source: .linked(href: "kmreader://stylesheet/\(index)"),
+          text: text,
+          sourceOrder: index,
+          currentCompatibilityOrder: index,
+          currentCompatibilityOnly: false,
+          media: nil,
+          isAlternate: false
+        )
+      }
+      return CSSFrontendInput(
+        html: html,
+        stylesheets: authorStylesheets,
+        diagnostics: [],
+        userStylesheet: readerDefaults.joined(separator: "\n")
+      )
     }
 
     private func loadStylesheet(href: String, relativeTo baseURL: URL, visited: inout Set<URL>) throws -> [String] {
