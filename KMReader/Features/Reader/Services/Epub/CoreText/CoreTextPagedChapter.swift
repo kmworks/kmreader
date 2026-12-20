@@ -6,6 +6,7 @@
   nonisolated struct CoreTextPagedChapter {
     let sourceText: String
     let anchorOffsets: [String: Int]
+    let writingMode: ReaderWritingMode
     let pages: [DisplayList]
     let linkRegions: [LinkInteractionRegionSet]
   }

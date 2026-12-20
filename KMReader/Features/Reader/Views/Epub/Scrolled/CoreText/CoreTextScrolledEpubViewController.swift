@@ -43,6 +43,7 @@
     private var currentChapterIndex: Int
     private var currentPageIndex: Int
     private var restoreProgression: Double?
+    private var continuousWritingMode: ReaderWritingMode = .horizontal
     private var isContentReady = false
     private var lastLayoutSize: CGSize = .zero
     private var runningLabelsView: EpubRunningLabelsView?
@@ -93,9 +94,37 @@
       max(1, scrollView?.bounds.height ?? 1)
     }
 
-    private var maximumOffset: CGFloat {
+    private var viewportWidth: CGFloat {
+      max(1, scrollView?.bounds.width ?? 1)
+    }
+
+    /// Vertical-rl continuous chapters extend along x from the right edge;
+    /// viewport-laid-out horizontal chapters always scroll along y.
+    private var isHorizontalScrollAxis: Bool {
+      viewportOwner == nil && continuousWritingMode == .verticalRTL
+    }
+
+    private var scrollExtent: CGFloat {
+      isHorizontalScrollAxis ? viewportWidth : viewportHeight
+    }
+
+    private var contentExtent: CGFloat {
       guard let document else { return 0 }
-      return max(0, document.contentSize.height - viewportHeight)
+      return isHorizontalScrollAxis ? max(document.contentSize.width, viewportWidth) : document.contentSize.height
+    }
+
+    private var maximumOffset: CGFloat {
+      max(0, contentExtent - scrollExtent)
+    }
+
+    private var currentScrollOffset: CGFloat {
+      isHorizontalScrollAxis ? scrollView.contentOffset.x : scrollView.contentOffset.y
+    }
+
+    private func setScrollOffset(_ offset: CGFloat, animated: Bool) {
+      let target = min(maximumOffset, max(0, offset))
+      let point = isHorizontalScrollAxis ? CGPoint(x: target, y: 0) : CGPoint(x: 0, y: target)
+      scrollView.setContentOffset(point, animated: animated)
     }
 
     override func viewDidLoad() {
@@ -310,6 +339,7 @@
       viewportPagination = nil
       initialViewportLanding = nil
       preservedSourceOffset = nil
+      continuousWritingMode = .horizontal
       applyPageBackground(nil, image: nil)
       document = nil
       linkRegions = nil
@@ -322,6 +352,8 @@
       errorView.frame = CGRect(origin: .zero, size: viewportSize)
       scrollView.addSubview(errorView)
       scrollView.contentSize = viewportSize
+      scrollView.alwaysBounceVertical = true
+      scrollView.alwaysBounceHorizontal = false
       self.errorView = errorView
       viewModel.markChapterLoadFailed(currentChapterIndex)
       refreshRunningLabels()
@@ -362,6 +394,7 @@
         ? topSourceOffset()
         : nil
       initialViewportLanding = nil
+      continuousWritingMode = .horizontal
       viewportOwner = nil
       viewportSnapshot = nil
       viewportPagination = nil
@@ -416,12 +449,13 @@
           let layout = try await operation.makeScrolledLayout()
           guard generation == self.layoutGeneration else { return }
           switch layout {
-          case .continuous(let scrollDocument):
-            guard scrollDocument.contentSize.height > 0 else {
+          case .continuous(let scrollDocument, let writingMode):
+            guard scrollDocument.contentSize.height > 0, scrollDocument.contentSize.width > 0 else {
               throw AppErrorType.noRenderablePages
             }
             self.viewportOwner = nil
             self.viewportSnapshot = nil
+            self.continuousWritingMode = writingMode
             self.document = scrollDocument
             self.linkRegions = scrollDocument.interactionRegions(spineIndex: chapterIndex)
             self.layoutOperation = nil
@@ -613,11 +647,18 @@
           sourceText: document.sourceText,
           scrollView: scrollView
         )
-        documentView.frame = CGRect(origin: .zero, size: document.contentSize)
-        scrollView.contentSize = document.contentSize
+        let originX = isHorizontalScrollAxis ? max(0, viewportWidth - document.contentSize.width) : 0
+        documentView.frame = CGRect(
+          x: originX, y: 0, width: document.contentSize.width, height: document.contentSize.height)
+        scrollView.contentSize = CGSize(
+          width: isHorizontalScrollAxis ? contentExtent : document.contentSize.width,
+          height: document.contentSize.height
+        )
         scrollView.contentOffset = .zero
         viewModel.updateChapterPageCount(currentPageCount, for: currentChapterIndex)
       }
+      scrollView.alwaysBounceVertical = !isHorizontalScrollAxis
+      scrollView.alwaysBounceHorizontal = isHorizontalScrollAxis
 
       let viewportLanding = initialViewportLanding
       let preservedOffset = preservedSourceOffset
@@ -647,7 +688,19 @@
     }
 
     private var scrollPagination: EpubScrollPagination {
-      EpubScrollPagination(contentHeight: document?.contentSize.height ?? 0, viewportHeight: viewportHeight)
+      EpubScrollPagination(contentHeight: contentExtent, viewportHeight: scrollExtent)
+    }
+
+    /// Scroll offset of a measured continuous page; vertical-rl reads from the
+    /// right edge, so page 0 sits at `maximumOffset` and the last page at 0.
+    private func continuousOffset(forPage pageIndex: Int) -> CGFloat {
+      let forwardOffset = scrollPagination.offset(for: pageIndex)
+      return isHorizontalScrollAxis ? maximumOffset - forwardOffset : forwardOffset
+    }
+
+    private func continuousPageIndex(atOffset offset: CGFloat) -> Int {
+      let forwardOffset = isHorizontalScrollAxis ? maximumOffset - offset : offset
+      return scrollPagination.pageIndex(at: forwardOffset)
     }
 
     private var currentPageCount: Int {
@@ -703,10 +756,17 @@
 
     private func applyAnchorLanding(_ anchor: EpubContentAnchor, range: NSRange?) {
       if case .text = anchor { documentView.searchRange = range } else { documentView.searchRange = nil }
-      let measuredY = range.flatMap { document?.displayList.selectionRects(for: $0).first?.minY }
-      let snapshotY = range.flatMap { viewportSnapshot?.documentY(for: $0.location) }
-      let offset = measuredY ?? snapshotY ?? 0
-      scrollView.setContentOffset(CGPoint(x: 0, y: min(maximumOffset, max(0, offset))), animated: false)
+      let anchorRect = range.flatMap { document?.displayList.selectionRects(for: $0).first }
+      let offset: CGFloat
+      if isHorizontalScrollAxis {
+        // Right-align the column that holds the anchor.
+        let columnRight = anchorRect?.maxX ?? document?.documentPoint(forCharOffset: range?.location ?? 0)?.x
+        offset = (columnRight ?? contentExtent) - viewportWidth
+      } else {
+        let snapshotY = range.flatMap { viewportSnapshot?.documentY(for: $0.location) }
+        offset = anchorRect?.minY ?? snapshotY ?? 0
+      }
+      setScrollOffset(offset, animated: false)
       updateDocumentVisibleRect(forceRedraw: true)
       updatePageFromScroll(resolvedAnchor: anchor, anchorWasFound: range != nil)
     }
@@ -874,7 +934,7 @@
         // `sourceOffset(at:)` would snap back to the line's first character.
         landingPageIndex = clampedPage
       } else {
-        targetOffset = scrollPagination.offset(for: clampedPage)
+        targetOffset = continuousOffset(forPage: clampedPage)
         landingPageIndex = nil
       }
       scrollToOffset(targetOffset, animated: animated, landingPageIndex: landingPageIndex)
@@ -888,7 +948,7 @@
         let generation = layoutGeneration
         isAnimatingTapTurn = true
         UIView.animate(withDuration: 0.3, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-          self.scrollView.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+          self.setScrollOffset(target, animated: false)
         } completion: { [weak self] _ in
           guard let self, generation == self.layoutGeneration, token == self.tapTurnAnimationToken else { return }
           self.isAnimatingTapTurn = false
@@ -900,7 +960,7 @@
           self.requestViewportLayoutIfNeeded()
         }
       } else {
-        scrollView.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+        setScrollOffset(target, animated: false)
         updatePageFromScroll(landingPageIndex: landingPageIndex)
       }
     }
@@ -932,7 +992,7 @@
           }
         }
       } else {
-        pageIndex = scrollPagination.pageIndex(at: scrollView.contentOffset.y)
+        pageIndex = continuousPageIndex(atOffset: currentScrollOffset)
       }
       currentPageIndex = pageIndex
       refreshRunningLabels()
@@ -985,24 +1045,28 @@
         normalizedY: tapLocation.y / size.height,
         tapZoneMode: tapZoneMode,
         tapZoneInversionMode: tapZoneInversionMode,
-        readingDirection: .vertical
+        readingDirection: isHorizontalScrollAxis ? .rtl : .vertical
       )
       guard let step = viewModel.pageTurnStep(for: action) else { return }
       navigateStep(offset: step)
     }
 
     private func navigateStep(offset: Int) {
-      let step = viewportHeight * CGFloat(tapScrollPercentage / 100)
-      let currentOffset = scrollView.contentOffset.y
-      if offset > 0, currentOffset >= maximumOffset - 1 {
+      let step = scrollExtent * CGFloat(tapScrollPercentage / 100)
+      let currentOffset = currentScrollOffset
+      // Vertical-rl advances toward smaller x (leftward).
+      let forwardAtEnd = isHorizontalScrollAxis ? currentOffset <= 1 : currentOffset >= maximumOffset - 1
+      let backwardAtStart = isHorizontalScrollAxis ? currentOffset >= maximumOffset - 1 : currentOffset <= 1
+      if offset > 0, forwardAtEnd {
         navigateChapter(offset: 1)
         return
       }
-      if offset < 0, currentOffset <= 1 {
+      if offset < 0, backwardAtStart {
         navigateChapter(offset: -1)
         return
       }
-      scrollToOffset(currentOffset + step * CGFloat(offset), animated: animateTapTurns)
+      let axisSign: CGFloat = isHorizontalScrollAxis ? -1 : 1
+      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns)
     }
 
     private func navigateChapter(offset: Int) {
@@ -1035,12 +1099,22 @@
       targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
       guard isContentReady else { return }
-      let currentOffset = scrollView.contentOffset.y
-      let topOverscroll = max(0, -currentOffset)
-      let bottomOverscroll = max(0, currentOffset - maximumOffset)
-      if topOverscroll >= 48 || (currentOffset <= 0 && velocity.y > 0.8) {
+      let currentOffset = currentScrollOffset
+      let axisVelocity = isHorizontalScrollAxis ? velocity.x : velocity.y
+      let startOverscroll = max(0, -currentOffset)
+      let endOverscroll = max(0, currentOffset - maximumOffset)
+      let pulledPastStart = startOverscroll >= 48 || (currentOffset <= 0 && axisVelocity > 0.8)
+      let pulledPastEnd = endOverscroll >= 48 || (currentOffset >= maximumOffset - 1 && axisVelocity < -0.8)
+      if isHorizontalScrollAxis {
+        // Vertical-rl starts at the right edge (x = maximumOffset) and ends at x = 0.
+        if pulledPastEnd {
+          navigateChapter(offset: -1)
+        } else if pulledPastStart {
+          navigateChapter(offset: 1)
+        }
+      } else if pulledPastStart {
         navigateChapter(offset: -1)
-      } else if bottomOverscroll >= 48 || (currentOffset >= maximumOffset - 1 && velocity.y < -0.8) {
+      } else if pulledPastEnd {
         navigateChapter(offset: 1)
       }
     }
