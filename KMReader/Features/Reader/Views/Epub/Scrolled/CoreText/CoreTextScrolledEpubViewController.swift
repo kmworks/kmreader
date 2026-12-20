@@ -27,7 +27,15 @@
     private var layoutOperation: CoreTextEpubLayoutOperation?
     private var viewportOwner: BrowserViewportLayoutOwner?
     private var viewportSnapshot: BrowserViewportSnapshot?
+    private var viewportPagination: CoreTextViewportPagination?
     private var viewportTask: Task<Void, Never>?
+    private var viewportTaskToken = 0
+    private var materializingNavigationID: UUID?
+    private var isAnimatingTapTurn = false
+    private var pendingViewportSnapshot:
+      (snapshot: BrowserViewportSnapshot, anchorOffset: Int, previousAnchorY: CGFloat)?
+    private var preservedSourceOffset: Int?
+    private var initialViewportLanding: (sourceOffset: Int, isLastPage: Bool)?
     private var layoutGeneration = 0
     private var navigationID = UUID()
     private var currentChapterIndex: Int
@@ -93,6 +101,9 @@
       view.backgroundColor = theme.uiColorBackground
       selectionController.onActiveChange = { [weak self] active in
         if active { self?.viewModel.setControlsVisible(false) }
+      }
+      selectionController.onGestureEnd = { [weak self] in
+        self?.requestViewportLayoutIfNeeded()
       }
       setupScrollView()
       setupGestures()
@@ -272,10 +283,17 @@
 
     private func showChapterError(_ error: Error) {
       selectionController.clearSelection()
+      viewportTaskToken += 1
       viewportTask?.cancel()
       viewportTask = nil
+      materializingNavigationID = nil
+      pendingViewportSnapshot = nil
+      isAnimatingTapTurn = false
       viewportOwner = nil
       viewportSnapshot = nil
+      viewportPagination = nil
+      initialViewportLanding = nil
+      preservedSourceOffset = nil
       document = nil
       linkRegions = nil
       documentView.document = nil
@@ -305,24 +323,41 @@
       layoutGeneration += 1
       let generation = layoutGeneration
       layoutTask?.cancel()
+      viewportTaskToken += 1
       viewportTask?.cancel()
       viewportTask = nil
+      materializingNavigationID = nil
+      pendingViewportSnapshot = nil
+      isAnimatingTapTurn = false
       layoutOperation?.cancel()
       layoutTask = nil
       layoutOperation = nil
+
+      let chapterIndex = max(
+        0, min(viewModel.targetChapterIndex ?? viewModel.currentChapterIndex, viewModel.chapterCount - 1))
+      let requestedProgression = viewModel.requestedProgression(for: chapterIndex)
+      // Incremental layouts restore the exact source character across geometry
+      // or appearance changes instead of re-applying a height-based fraction.
+      preservedSourceOffset =
+        preservePosition && chapterIndex == currentChapterIndex
+          && viewModel.targetPageIndex == nil && requestedProgression == nil
+        ? viewportSnapshot.map { $0.sourceOffset(at: max(0, scrollView.contentOffset.y)) }
+        : nil
+      initialViewportLanding = nil
       viewportOwner = nil
       viewportSnapshot = nil
+      viewportPagination = nil
       documentView?.searchRange = nil
+      documentView?.pageBackground = nil
+      documentView?.pageBackgroundImage = nil
       document = nil
       linkRegions = nil
       showLoading()
 
-      let chapterIndex = max(
-        0, min(viewModel.targetChapterIndex ?? viewModel.currentChapterIndex, viewModel.chapterCount - 1))
       navigationID = viewModel.navigationID
       currentChapterIndex = chapterIndex
       currentPageIndex = max(0, viewModel.targetPageIndex ?? viewModel.currentPageIndex)
-      restoreProgression = viewModel.requestedProgression(for: chapterIndex)
+      restoreProgression = requestedProgression
       if restoreProgression == nil && preservePosition && viewModel.targetPageIndex == nil {
         let pageCount = viewModel.chapterPageCount(at: chapterIndex) ?? 0
         if pageCount > 0 {
@@ -372,12 +407,14 @@
             self.linkRegions = scrollDocument.interactionRegions(spineIndex: chapterIndex)
             self.layoutOperation = nil
             self.installInitialDocument()
-          case .viewport(let owner, let initialSnapshot):
+          case .viewport(let owner, let initialSnapshot, let pageBackgroundImage):
             self.viewportOwner = owner
+            self.documentView.pageBackground = owner.facts.pageBackground
+            self.documentView.pageBackgroundImage = pageBackgroundImage
             let snapshot = try await self.materializeInitialViewport(
               owner: owner,
               initialSnapshot: initialSnapshot,
-              viewportHeight: viewportSize.height
+              viewportSize: viewportSize
             )
             guard generation == self.layoutGeneration else { return }
             guard snapshot.document.contentSize.height > 0 else {
@@ -399,7 +436,7 @@
     private func materializeInitialViewport(
       owner: BrowserViewportLayoutOwner,
       initialSnapshot: BrowserViewportSnapshot,
-      viewportHeight: CGFloat
+      viewportSize: CGSize
     ) async throws -> BrowserViewportSnapshot {
       let estimatedHeight = initialSnapshot.document.contentHeight
       if let anchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor {
@@ -411,20 +448,36 @@
           around: estimatedY,
           contentWidth: initialSnapshot.document.contentWidth,
           contentHeight: estimatedHeight,
-          viewportHeight: viewportHeight
+          viewportHeight: viewportSize.height
         )
         return try await owner.layout(in: demand, anchorOffset: anchorOffset)
       }
-      let pagination = EpubScrollPagination(contentHeight: estimatedHeight, viewportHeight: viewportHeight)
-      let requestedPage = max(0, min(pagination.pageCount - 1, requestedInitialPage(pageCount: pagination.pageCount)))
-      let targetOffset = pagination.offset(for: requestedPage)
+      let pagination = CoreTextViewportPagination(
+        sourceLength: (owner.facts.sourceText as NSString).length,
+        viewportSize: viewportSize
+      )
+      viewportPagination = pagination
+      let targetOffset: Int
+      let isLastPage: Bool
+      if let preservedSourceOffset {
+        targetOffset = preservedSourceOffset
+        isLastPage = false
+      } else {
+        let requestedPage = max(0, min(pagination.pageCount - 1, requestedInitialPage(pageCount: pagination.pageCount)))
+        isLastPage = requestedPage >= pagination.pageCount - 1
+        // Anchor the last page to the chapter's end so the session measures the real tail.
+        targetOffset = isLastPage ? pagination.sourceLength : pagination.sourceOffset(for: requestedPage)
+      }
+      initialViewportLanding = (targetOffset, isLastPage)
+      let estimatedY =
+        isLastPage ? max(0, estimatedHeight - viewportSize.height) : initialSnapshot.documentY(for: targetOffset)
       let demand = Self.viewportDemandRect(
-        around: targetOffset,
+        around: estimatedY,
         contentWidth: initialSnapshot.document.contentWidth,
         contentHeight: estimatedHeight,
-        viewportHeight: viewportHeight
+        viewportHeight: viewportSize.height
       )
-      return try await owner.layout(in: demand, anchorOffset: initialSnapshot.sourceOffset(at: targetOffset))
+      return try await owner.layout(in: demand, anchorOffset: targetOffset)
     }
 
     private func requestedInitialPage(pageCount: Int) -> Int {
@@ -446,6 +499,12 @@
       anchorOffset: Int? = nil,
       previousAnchorY: CGFloat? = nil
     ) {
+      // Defer estimate corrections until an animated tap turn lands so the
+      // target never jumps mid-animation.
+      if isAnimatingTapTurn, let anchorOffset, let previousAnchorY {
+        pendingViewportSnapshot = (snapshot, anchorOffset, previousAnchorY)
+        return
+      }
       let scrollDocument = snapshot.document
       viewportSnapshot = snapshot
       document = scrollDocument
@@ -453,12 +512,18 @@
       documentView.document = scrollDocument
       documentView.frame = CGRect(origin: .zero, size: scrollDocument.contentSize)
       scrollView.contentSize = scrollDocument.contentSize
+      var adjustedY = scrollView.contentOffset.y
       if let anchorOffset, let previousAnchorY {
         let delta = snapshot.documentY(for: anchorOffset) - previousAnchorY
         if abs(delta) > 0.5 {
-          let adjustedY = min(maximumOffset, max(0, scrollView.contentOffset.y + delta))
-          scrollView.setContentOffset(CGPoint(x: 0, y: adjustedY), animated: false)
+          // Adjust the property directly: `setContentOffset(_:animated:)` would
+          // interrupt an in-flight deceleration.
+          adjustedY += delta
         }
+      }
+      let clampedY = min(maximumOffset, max(0, adjustedY))
+      if abs(clampedY - scrollView.contentOffset.y) > 0.01 {
+        scrollView.contentOffset.y = clampedY
       }
       selectionController.bind(
         contentView: documentView,
@@ -482,17 +547,34 @@
         documentView.frame = CGRect(origin: .zero, size: document.contentSize)
         scrollView.contentSize = document.contentSize
         scrollView.contentOffset = .zero
+        viewModel.updateChapterPageCount(currentPageCount, for: currentChapterIndex)
       }
 
-      let pageCount = currentPageCount
-      viewModel.updateChapterPageCount(pageCount, for: currentChapterIndex)
-      let requestedPage = requestedInitialPage(pageCount: pageCount)
+      let requestedPage = requestedInitialPage(pageCount: currentPageCount)
+      let viewportLanding = initialViewportLanding
+      let preservedOffset = preservedSourceOffset
       restoreProgression = nil
+      preservedSourceOffset = nil
+      initialViewportLanding = nil
       if !navigateToPendingAnchor() {
-        scrollToPage(at: max(0, min(pageCount - 1, requestedPage)), animated: false)
+        if let viewportLanding {
+          // Land on the source character the first transaction laid out, which
+          // is always inside `materializedBounds`.
+          let offset =
+            viewportLanding.isLastPage
+            ? maximumOffset : (viewportSnapshot?.documentY(for: viewportLanding.sourceOffset) ?? 0)
+          let landingPage = viewportPagination.map {
+            viewportLanding.isLastPage ? $0.pageCount - 1 : $0.pageIndex(forSourceOffset: viewportLanding.sourceOffset)
+          }
+          scrollToOffset(offset, animated: false, landingPageIndex: landingPage)
+        } else {
+          let pageIndex = preservedOffset != nil ? currentPageIndex : requestedPage
+          scrollToPage(at: max(0, min(currentPageCount - 1, pageIndex)), animated: false)
+        }
       }
       updateDocumentVisibleRect(forceRedraw: true)
       showContent()
+      requestViewportLayoutIfNeeded()
     }
 
     private var scrollPagination: EpubScrollPagination {
@@ -500,7 +582,7 @@
     }
 
     private var currentPageCount: Int {
-      scrollPagination.pageCount
+      viewportPagination?.pageCount ?? scrollPagination.pageCount
     }
 
     private func navigateToTargetIfNeeded() {
@@ -533,6 +615,7 @@
 
     private func navigateToAnchor(_ anchor: EpubContentAnchor) {
       guard let document else { return }
+      if materializingNavigationID == viewModel.navigationID { return }
       let range = CoreTextEpubAnchorResolver.range(
         for: anchor, sourceText: document.sourceText, anchors: document.anchorOffsets)
       if let owner = viewportOwner, let snapshot = viewportSnapshot {
@@ -560,12 +643,15 @@
     }
 
     private func navigateToTargetPage(_ targetPage: Int) {
+      if materializingNavigationID == viewModel.navigationID { return }
       let pageIndex = targetPage < 0 ? currentPageCount - 1 : max(0, min(targetPage, currentPageCount - 1))
-      if let owner = viewportOwner, let snapshot = viewportSnapshot {
-        let targetOffset = scrollPagination.offset(for: pageIndex)
-        if !isMaterialized(offsetY: targetOffset, in: snapshot) {
-          let anchorOffset = snapshot.sourceOffset(at: targetOffset)
-          materializeForNavigation(owner: owner, snapshot: snapshot, around: targetOffset, anchorOffset: anchorOffset) {
+      if let owner = viewportOwner, let snapshot = viewportSnapshot, let pagination = viewportPagination {
+        let isLastPage = pageIndex >= pagination.pageCount - 1
+        let targetSourceOffset = isLastPage ? pagination.sourceLength : pagination.sourceOffset(for: pageIndex)
+        let targetY = isLastPage ? maximumOffset : snapshot.documentY(for: targetSourceOffset)
+        if !isMaterialized(offsetY: targetY, in: snapshot) {
+          materializeForNavigation(owner: owner, snapshot: snapshot, around: targetY, anchorOffset: targetSourceOffset)
+          {
             [weak self] in
             guard let self else { return }
             let updatedPage =
@@ -593,8 +679,12 @@
       anchorOffset: Int?,
       completion: @escaping () -> Void
     ) {
+      viewportTaskToken += 1
+      let token = viewportTaskToken
       viewportTask?.cancel()
       let generation = layoutGeneration
+      let requestID = viewModel.navigationID
+      materializingNavigationID = requestID
       let demand = Self.viewportDemandRect(
         around: offsetY,
         contentWidth: snapshot.document.contentWidth,
@@ -604,13 +694,17 @@
       viewportTask = Task { [weak self] in
         do {
           let newSnapshot = try await owner.layout(in: demand, anchorOffset: anchorOffset)
-          guard let self, generation == self.layoutGeneration else { return }
+          guard let self, generation == self.layoutGeneration, token == self.viewportTaskToken,
+            !Task.isCancelled
+          else { return }
           self.viewportTask = nil
+          self.materializingNavigationID = nil
           self.installViewportSnapshot(newSnapshot)
           completion()
         } catch {
-          guard let self, generation == self.layoutGeneration else { return }
+          guard let self, generation == self.layoutGeneration, token == self.viewportTaskToken else { return }
           self.viewportTask = nil
+          self.materializingNavigationID = nil
           if case HTMLLayoutError.cancelled = error { return }
           if error is CancellationError { return }
           self.showChapterError(error)
@@ -652,16 +746,20 @@
         overscanScreens: 2.5
       )
       let generation = layoutGeneration
+      viewportTaskToken += 1
+      let token = viewportTaskToken
       viewportTask = Task { [weak self] in
         do {
           let newSnapshot = try await owner.layout(in: demand, anchorOffset: anchorOffset)
-          guard let self, generation == self.layoutGeneration else { return }
+          guard let self, generation == self.layoutGeneration, token == self.viewportTaskToken,
+            !Task.isCancelled
+          else { return }
           self.viewportTask = nil
           self.installViewportSnapshot(newSnapshot, anchorOffset: anchorOffset, previousAnchorY: previousAnchorY)
           self.updatePageFromScroll()
           self.requestViewportLayoutIfNeeded()
         } catch {
-          guard let self, generation == self.layoutGeneration else { return }
+          guard let self, generation == self.layoutGeneration, token == self.viewportTaskToken else { return }
           self.viewportTask = nil
           if case HTMLLayoutError.cancelled = error { return }
           if error is CancellationError { return }
@@ -692,34 +790,73 @@
     }
 
     private func scrollToPage(at pageIndex: Int, animated: Bool) {
-      let targetOffset = scrollPagination.offset(for: pageIndex)
-      scrollToOffset(targetOffset, animated: animated)
+      let clampedPage = max(0, min(currentPageCount - 1, pageIndex))
+      let targetOffset: CGFloat
+      let landingPageIndex: Int?
+      if let pagination = viewportPagination, let snapshot = viewportSnapshot {
+        if clampedPage >= pagination.pageCount - 1 {
+          targetOffset = maximumOffset
+        } else {
+          targetOffset = snapshot.documentY(for: pagination.sourceOffset(for: clampedPage))
+        }
+        // The page's start character is at the viewport top; line-level
+        // `sourceOffset(at:)` would snap back to the line's first character.
+        landingPageIndex = clampedPage
+      } else {
+        targetOffset = scrollPagination.offset(for: clampedPage)
+        landingPageIndex = nil
+      }
+      scrollToOffset(targetOffset, animated: animated, landingPageIndex: landingPageIndex)
     }
 
-    private func scrollToOffset(_ offset: CGFloat, animated: Bool) {
+    private func scrollToOffset(_ offset: CGFloat, animated: Bool, landingPageIndex: Int? = nil) {
       let target = min(maximumOffset, max(0, offset))
       if animated {
+        isAnimatingTapTurn = true
         UIView.animate(withDuration: 0.3, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
           self.scrollView.setContentOffset(CGPoint(x: 0, y: target), animated: false)
         } completion: { [weak self] _ in
-          self?.updatePageFromScroll()
+          guard let self else { return }
+          self.isAnimatingTapTurn = false
+          if let pending = self.pendingViewportSnapshot {
+            self.pendingViewportSnapshot = nil
+            self.installViewportSnapshot(
+              pending.snapshot, anchorOffset: pending.anchorOffset, previousAnchorY: pending.previousAnchorY)
+          }
+          self.updatePageFromScroll(landingPageIndex: landingPageIndex)
+          self.requestViewportLayoutIfNeeded()
         }
       } else {
         scrollView.setContentOffset(CGPoint(x: 0, y: target), animated: false)
-        updatePageFromScroll()
+        updatePageFromScroll(landingPageIndex: landingPageIndex)
       }
     }
 
-    private func updatePageFromScroll(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
+    private func updatePageFromScroll(
+      resolvedAnchor: EpubContentAnchor? = nil,
+      anchorWasFound: Bool = true,
+      landingPageIndex: Int? = nil
+    ) {
       guard navigationID == viewModel.navigationID else { return }
-      let pageIndex = scrollPagination.pageIndex(at: scrollView.contentOffset.y)
+      let pageIndex: Int
+      if let landingPageIndex {
+        pageIndex = max(0, min(currentPageCount - 1, landingPageIndex))
+      } else if let pagination = viewportPagination, let snapshot = viewportSnapshot {
+        let atEnd = scrollView.contentOffset.y >= maximumOffset - 1
+        let topOffset =
+          atEnd ? pagination.sourceLength : snapshot.sourceOffset(at: max(0, scrollView.contentOffset.y))
+        pageIndex = pagination.pageIndex(forSourceOffset: topOffset)
+      } else {
+        pageIndex = scrollPagination.pageIndex(at: scrollView.contentOffset.y)
+      }
       currentPageIndex = pageIndex
       refreshRunningLabels()
       viewModel.commitPosition(
         EpubPageLanding(
           chapterIndex: currentChapterIndex, pageIndex: pageIndex,
           layout: errorView != nil ? .failed : .content(pageCount: currentPageCount), navigationID: navigationID,
-          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
+          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor,
+          persistsPageCount: viewportPagination == nil
         ))
     }
 

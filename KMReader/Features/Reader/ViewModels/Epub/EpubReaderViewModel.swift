@@ -1209,7 +1209,7 @@
       return value
     }
 
-    func updateChapterPageCount(_ pageCount: Int, for chapterIndex: Int) {
+    func updateChapterPageCount(_ pageCount: Int, for chapterIndex: Int, persists: Bool = true) {
       guard chapterIndex >= 0, chapterIndex < readingOrder.count else { return }
       // A produced page count means the chapter laid out successfully.
       failedChapterIndexes.remove(chapterIndex)
@@ -1220,7 +1220,9 @@
       normalizeCurrentPosition(adjustPageCount: false)
       updateLocation(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex)
 
-      // Store in memory cache only (no file persistence)
+      // Only fully measured layouts feed the persisted page-count cache; virtual
+      // counts from incrementally laid-out scrolled chapters stay in memory.
+      guard persists else { return }
       let effectiveViewport = viewportSize.width > 0 ? viewportSize : Self.defaultViewportSize
       guard let href = readingOrder[chapterIndex].href else { return }
       let cacheKey = pageCountCacheKey(for: href, viewport: effectiveViewport)
@@ -1409,7 +1411,7 @@
         readingOrder.indices.contains(landing.chapterIndex), let pageCount = landing.layout.pageCount
       else { return }
       if landing.layout.isContent {
-        updateChapterPageCount(pageCount, for: landing.chapterIndex)
+        updateChapterPageCount(pageCount, for: landing.chapterIndex, persists: landing.persistsPageCount)
       } else {
         markChapterLoadFailed(landing.chapterIndex)
       }

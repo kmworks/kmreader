@@ -2,37 +2,6 @@
   import UIKit
   import YueduCoreText
 
-  /// Fully measured pages of one chapter, built off the main thread.
-  nonisolated struct CoreTextPagedChapter {
-    let generation: Int
-    let sourceText: String
-    let anchorOffsets: [String: Int]
-    let pages: [DisplayList]
-    let linkRegions: [LinkInteractionRegionSet]
-  }
-
-  /// One scrollable chapter session: horizontal chapters lay out incrementally
-  /// per viewport on `BrowserViewportLayoutOwner`; vertical chapters fall back
-  /// to a continuous document built off the main thread.
-  nonisolated enum CoreTextScrolledLayout {
-    case viewport(owner: BrowserViewportLayoutOwner, snapshot: BrowserViewportSnapshot)
-    case continuous(BrowserScrollDocument)
-  }
-
-  /// Value inputs for one reload's CoreText layout pipeline.
-  nonisolated struct CoreTextChapterLayoutInput: Sendable {
-    let rootURL: URL
-    let chapterURL: URL
-    let customFontPath: String?
-    let preferences: EpubThemePreferences
-    let theme: ReaderTheme
-    let flowStyle: EpubFlowStyle
-    let viewportSize: CGSize
-    let publicationLanguage: String?
-    let publicationReadingProgression: WebPubReadingProgression?
-    let generation: Int
-  }
-
   /// Owns one reload's CoreText layout. Resource I/O, parsing, cascade, and
   /// pagination run on the concurrent executor and YueduCoreText's layout
   /// actors; only the measured result returns to the main actor.
@@ -79,8 +48,7 @@
       return try await Self.finishPagedChapter(
         owner: owner,
         spreadBuilder: spreadBuilder,
-        spineIndex: spineIndex,
-        generation: input.generation
+        spineIndex: spineIndex
       )
     }
 
@@ -117,8 +85,7 @@
     nonisolated private static func finishPagedChapter(
       owner: BrowserPageLayoutOwner,
       spreadBuilder: CoreTextEpubSpreadBuilder,
-      spineIndex: Int,
-      generation: Int
+      spineIndex: Int
     ) async throws -> sending CoreTextPagedChapter {
       let facts = try await owner.prepare()
       let fragments = try await owner.finish()
@@ -131,7 +98,6 @@
         LinkInteractionRegionSet.build(from: $0, spineIndex: spineIndex, anchors: facts.linkAnchors)
       }
       return CoreTextPagedChapter(
-        generation: generation,
         sourceText: facts.sourceText,
         anchorOffsets: facts.anchorOffsets,
         pages: pages,
@@ -156,7 +122,8 @@
     ) throws -> CoreTextScrolledLayout {
       let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: imageLoader)
       let owner = try BrowserViewportLayoutOwner(document: document, validateCapabilities: false)
-      return .viewport(owner: owner, snapshot: owner.initialSnapshot)
+      let backgroundImage = owner.facts.pageBackground?.imageSource.flatMap { imageLoader($0) }
+      return .viewport(owner: owner, snapshot: owner.initialSnapshot, pageBackgroundImage: backgroundImage)
     }
 
     /// BrowserViewportSession is horizontal-only; vertical chapters still lay

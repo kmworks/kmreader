@@ -7,4 +7,7 @@ struct EpubPageLanding {
   let navigationID: UUID
   var anchorWasFound = true
   var resolvedAnchor: EpubContentAnchor? = nil
+  /// False when `layout.pageCount` is a logical/virtual count rather than a
+  /// fully measured layout, so it is never persisted to `page-counts.json`.
+  var persistsPageCount = true
 }

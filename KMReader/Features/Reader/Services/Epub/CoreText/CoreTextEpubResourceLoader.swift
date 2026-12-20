@@ -112,7 +112,7 @@
           return text
         }
       }
-      throw HTMLLayoutError.resourceFailure(fileURL.lastPathComponent)
+      throw HTMLLayoutError.layoutFailure("Unable to decode EPUB resource: \(fileURL.lastPathComponent)")
     }
 
     private static func loadImage(source: String, chapterURL: URL, rootURL: URL) -> UIImage? {
