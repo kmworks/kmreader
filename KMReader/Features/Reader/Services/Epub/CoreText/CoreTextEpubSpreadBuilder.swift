@@ -59,9 +59,13 @@
           nodeID: fill.nodeID,
           writingMode: fill.writingMode,
           fragmentPosition: fill.fragmentPosition,
-          isBackgroundPaint: fill.isBackgroundPaint
+          isBackgroundPaint: fill.isBackgroundPaint,
+          followsTextColor: fill.followsTextColor
         )
         moved.paintTransform = fill.paintTransform?.offsetBy(dx: dx, dy: 0)
+        moved.backgroundImage = fill.backgroundImage
+        moved.backgroundTiling = fill.backgroundTiling?.offsetBy(dx: dx, dy: 0)
+        moved.hostDecoration = fill.hostDecoration
         return .fill(moved)
       case .image(let image):
         var moved = DisplayImageItem(
@@ -76,6 +80,7 @@
           isBackgroundPaint: image.isBackgroundPaint
         )
         moved.paintTransform = image.paintTransform?.offsetBy(dx: dx, dy: 0)
+        moved.tiling = image.tiling?.offsetBy(dx: dx, dy: 0)
         return .image(moved)
       }
     }
