@@ -379,8 +379,8 @@ actor BookContentStore {
           .fileSizeKey, .contentModificationDateKey,
         ])
         if let size = values?.fileSize, let mtime = values?.contentModificationDate {
-          // v2: re-extract once so IDPF/Adobe-obfuscated fonts get revealed.
-          sourceStamp = "v2:\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
+          sourceStamp =
+            "\(Self.webPubSourceStampVersion):\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
         }
         if let sourceStamp,
           let existingStamp = try? String(contentsOf: stampURL, encoding: .utf8),
@@ -592,6 +592,10 @@ actor BookContentStore {
   /// IDPF / Adobe font obfuscation is part of the EPUB container format, not
   /// DRM: reveal those fonts in the disposable WebPub tree so both WebView and
   /// CoreText can load embedded fonts. Source EPUB files are never modified.
+  /// Bump when extraction output changes so local originals re-extract once
+  /// (v2: reveal IDPF/Adobe-obfuscated fonts).
+  private static let webPubSourceStampVersion = "v2"
+
   private static func revealObfuscatedFonts(
     in epubFile: URL,
     extracted: [ArchiveExtractionService.ExtractedFile]
@@ -621,13 +625,18 @@ actor BookContentStore {
     let matched = extracted.filter { obfuscated[$0.archivePath] != nil }
     guard !matched.isEmpty, let containerData else { return }
 
-    var packageCache: [String: Data?] = [:]
     let identifiers = EpubFontObfuscation.publicationIdentifiers(containerXML: containerData) { packagePath in
-      guard let normalized = BookStorageLayout.normalizeArchivePath(packagePath) else { return nil }
-      if let cached = packageCache[normalized] { return cached }
-      let data = try? ArchiveExtractionService.fileData(from: epubFile, entryPath: normalized)
-      packageCache[normalized] = data
-      return data
+      // `readEntries` normalizes archive paths, so `./OEBPS/content.opf` spellings still match.
+      var packageData: Data?
+      try? ArchiveExtractionService.readEntries(
+        from: epubFile,
+        entryPaths: [packagePath],
+        normalizePath: BookStorageLayout.normalizeArchivePath
+      ) { _, data in
+        packageData = data
+        return false
+      }
+      return packageData
     }
     let keys = EpubFontObfuscation.makeKeys(identifiers: identifiers)
     guard !keys.isEmpty else {

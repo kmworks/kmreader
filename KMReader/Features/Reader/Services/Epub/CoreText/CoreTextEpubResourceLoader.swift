@@ -180,7 +180,7 @@
 
     @discardableResult
     private func prepareFont(at fileURL: URL, aliases: [String] = []) -> Bool {
-      // File-backed providers page lazily, so large CJK custom fonts are never copied into memory.
+      // File-backed providers avoid copying SFNT fonts (e.g. large CJK custom fonts) into memory per chapter.
       guard let provider = CGDataProvider(url: fileURL as CFURL),
         let cgFont = CGFont(provider)
       else {
