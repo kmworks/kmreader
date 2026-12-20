@@ -152,7 +152,18 @@
         let image = pageBackgroundImage
       else { return }
       let viewportSize = visibleDocumentRect.isEmpty ? paintedDocumentRect.size : visibleDocumentRect.size
-      guard let tiling = pageBackground.imageTiling(for: image.size, onPageOf: viewportSize) else { return }
+      guard let pageTiling = pageBackground.imageTiling(for: image.size, onPageOf: viewportSize) else { return }
+      // `imageTiling` clips to one viewport; a repeating background spans the
+      // whole document along each axis it repeats on.
+      let baseClip = pageTiling.clip
+      let clip = CGRect(
+        x: pageTiling.repeatsX ? 0 : baseClip.minX,
+        y: pageTiling.repeatsY ? 0 : baseClip.minY,
+        width: pageTiling.repeatsX ? max(bounds.width, baseClip.maxX) : baseClip.width,
+        height: pageTiling.repeatsY ? max(bounds.height, baseClip.maxY) : baseClip.height
+      )
+      let tiling = BackgroundTiling(
+        tile: pageTiling.tile, repeatsX: pageTiling.repeatsX, repeatsY: pageTiling.repeatsY, clip: clip)
       context.saveGState()
       context.translateBy(x: -paintedDocumentRect.minX, y: -paintedDocumentRect.minY)
       context.clip(to: dirtyDocumentRect.intersection(tiling.clip))

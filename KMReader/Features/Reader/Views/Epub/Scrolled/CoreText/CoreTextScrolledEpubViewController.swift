@@ -154,7 +154,7 @@
       self.tapZoneInversionMode = tapZoneInversionMode
 
       view.backgroundColor = theme.uiColorBackground
-      scrollView.backgroundColor = theme.uiColorBackground
+      applyPageBackground(pageBackgroundView?.pageBackground, image: pageBackgroundView?.backgroundImage)
       applyContainerInsets()
       refreshRunningLabels()
 
@@ -481,11 +481,13 @@
           continue
         }
         guard rect.maxY > topY + 0.5 else { continue }
-        if best == nil || rect.minY < best!.minY - 0.5
-          || (abs(rect.minY - best!.minY) <= 0.5 && range.location < best!.offset)
-        {
-          best = (rect.minY, range.location)
+        if let current = best {
+          guard
+            rect.minY < current.minY - 0.5
+              || (abs(rect.minY - current.minY) <= 0.5 && range.location < current.offset)
+          else { continue }
         }
+        best = (rect.minY, range.location)
       }
       return best?.offset ?? snapshot.sourceOffset(at: topY)
     }
