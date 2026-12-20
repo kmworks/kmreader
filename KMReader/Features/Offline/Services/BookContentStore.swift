@@ -379,7 +379,8 @@ actor BookContentStore {
           .fileSizeKey, .contentModificationDateKey,
         ])
         if let size = values?.fileSize, let mtime = values?.contentModificationDate {
-          sourceStamp = "\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
+          sourceStamp =
+            "\(Self.webPubSourceStampVersion):\(size):\(Int64((mtime.timeIntervalSince1970 * 1000).rounded()))"
         }
         if let sourceStamp,
           let existingStamp = try? String(contentsOf: stampURL, encoding: .utf8),
@@ -565,6 +566,7 @@ actor BookContentStore {
       destinationsByArchivePath: archivePathToDestination,
       normalizePath: BookStorageLayout.normalizeArchivePath
     )
+    revealObfuscatedFonts(in: epubFile, extracted: extracted)
 
     let extractedPaths = Set(extracted.map(\.archivePath))
     for link in manifest.readingOrder {
@@ -584,6 +586,79 @@ actor BookContentStore {
       }
       BookStorageLayout.excludeFromBackupIfNeeded(at: file.destination.deletingLastPathComponent())
       BookStorageLayout.excludeFromBackupIfNeeded(at: file.destination)
+    }
+  }
+
+  /// IDPF / Adobe font obfuscation is part of the EPUB container format, not
+  /// DRM: reveal those fonts in the disposable WebPub tree so both WebView and
+  /// CoreText can load embedded fonts. Source EPUB files are never modified.
+  /// Bump when extraction output changes so local originals re-extract once
+  /// (v2: reveal IDPF/Adobe-obfuscated fonts).
+  private static let webPubSourceStampVersion = "v2"
+
+  private static func revealObfuscatedFonts(
+    in epubFile: URL,
+    extracted: [ArchiveExtractionService.ExtractedFile]
+  ) {
+    let logger = AppLogger(.offline)
+    // `META-INF/*` sit at the front of the archive, so one pass usually stops after a few KB.
+    var encryptionData: Data?
+    var containerData: Data?
+    try? ArchiveExtractionService.readEntries(
+      from: epubFile,
+      entryPaths: ["META-INF/encryption.xml", "META-INF/container.xml"],
+      normalizePath: BookStorageLayout.normalizeArchivePath
+    ) { path, data in
+      switch path {
+      case "META-INF/encryption.xml": encryptionData = data
+      case "META-INF/container.xml": containerData = data
+      default: break
+      }
+      return encryptionData == nil || containerData == nil
+    }
+    guard let encryptionData else { return }
+    let obfuscated = EpubFontObfuscation.obfuscatedPaths(
+      in: encryptionData,
+      normalizePath: BookStorageLayout.normalizeArchivePath
+    )
+    guard !obfuscated.isEmpty else { return }
+    let matched = extracted.filter { obfuscated[$0.archivePath] != nil }
+    guard !matched.isEmpty, let containerData else { return }
+
+    let identifiers = EpubFontObfuscation.publicationIdentifiers(containerXML: containerData) { packagePath in
+      // `readEntries` normalizes archive paths, so `./OEBPS/content.opf` spellings still match.
+      var packageData: Data?
+      try? ArchiveExtractionService.readEntries(
+        from: epubFile,
+        entryPaths: [packagePath],
+        normalizePath: BookStorageLayout.normalizeArchivePath
+      ) { _, data in
+        packageData = data
+        return false
+      }
+      return packageData
+    }
+    let keys = EpubFontObfuscation.makeKeys(identifiers: identifiers)
+    guard !keys.isEmpty else {
+      logger.debug("EPUB font obfuscation found but no usable dc:identifier keys")
+      return
+    }
+
+    for file in matched {
+      guard let algorithm = obfuscated[file.archivePath] else { continue }
+      do {
+        let handle = try FileHandle(forUpdating: file.destination)
+        defer { try? handle.close() }
+        let header = try handle.read(upToCount: algorithm.obfuscatedSpan) ?? Data()
+        guard let revealed = EpubFontObfuscation.revealHeader(header, algorithm: algorithm, keys: keys) else {
+          logger.debug("No EPUB font obfuscation key matched \(file.archivePath)")
+          continue
+        }
+        try handle.seek(toOffset: 0)
+        try handle.write(contentsOf: revealed)
+      } catch {
+        logger.debug("Failed to reveal EPUB font \(file.archivePath): \(error.localizedDescription)")
+      }
     }
   }
 
