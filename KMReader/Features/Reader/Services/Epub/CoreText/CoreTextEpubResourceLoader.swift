@@ -59,7 +59,7 @@
       guard let palette else { return [:] }
       var adapted: [String: CoreTextAdaptedImage] = [:]
       for source in sources where !backgrounds.contains(source) {
-        if Task.isCancelled { break }
+        if Task.isCancelled { return [:] }
         if source.hasPrefix("data:") {
           guard let data = decodeDataURL(source),
             let image = CoreTextDarkModeAdapter.adaptLineArtImage(data: data, palette: palette)
@@ -104,9 +104,19 @@
       for style in try document.select("style") {
         let css = try style.html()
         prepareFonts(in: css, relativeTo: chapterURL)
-        if let darkPalette {
-          let adapted = CoreTextDarkModeAdapter.adaptStylesheet(css, palette: darkPalette)
-          if adapted != css { try style.html(adapted) }
+        guard let darkPalette else { continue }
+        // Keep `<style>` content raw: `style.html(_:)` or an XML-prolog `TextNode`
+        // serializes escaped (`>` → `&gt;`), which drops child selectors once
+        // YueduCoreText re-parses the document in HTML mode.
+        for node in style.getChildNodes() {
+          if let dataNode = node as? DataNode {
+            let original = dataNode.getWholeData()
+            let adapted = CoreTextDarkModeAdapter.adaptStylesheet(original, palette: darkPalette)
+            if adapted != original { dataNode.setWholeData(adapted) }
+          } else if let textNode = node as? TextNode {
+            let adapted = CoreTextDarkModeAdapter.adaptStylesheet(textNode.getWholeText(), palette: darkPalette)
+            try textNode.replaceWith(DataNode(Array(adapted.utf8), Array(chapterURL.absoluteString.utf8)))
+          }
         }
       }
       let html: String

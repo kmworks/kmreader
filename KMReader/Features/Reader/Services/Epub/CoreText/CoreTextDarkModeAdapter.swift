@@ -138,13 +138,23 @@
           index = min(bytes.count, index + 1)
           continue
         }
-        // Parenthesized values (url(...), rgb(...), calc(...))
+        // Parenthesized values (url(...), rgb(...), calc(...)), skipping quoted strings
         if byte == UInt8(ascii: "(") {
           var depth = 1
           index += 1
           while index < bytes.count, depth > 0 {
-            if bytes[index] == UInt8(ascii: "(") { depth += 1 }
-            if bytes[index] == UInt8(ascii: ")") { depth -= 1 }
+            let inner = bytes[index]
+            if inner == UInt8(ascii: "\"") || inner == UInt8(ascii: "'") {
+              index += 1
+              while index < bytes.count, bytes[index] != inner {
+                if bytes[index] == UInt8(ascii: "\\") { index += 1 }
+                index += 1
+              }
+            } else if inner == UInt8(ascii: "(") {
+              depth += 1
+            } else if inner == UInt8(ascii: ")") {
+              depth -= 1
+            }
             index += 1
           }
           continue
@@ -182,7 +192,9 @@
 
     /// Rewrites color declarations in a declaration list (inline `style` or one rule body).
     static func adaptDeclarations(_ declarations: String, palette: Palette) -> String {
-      let parts = splitTopLevel(declarations, separator: UInt8(ascii: ";"))
+      // The engine strips comments before parsing, so a comment may sit before
+      // the property name or inside the value (`/* note */ color: #333`).
+      let parts = splitTopLevel(strippingComments(declarations), separator: UInt8(ascii: ";"))
       var changed = false
       let adapted = parts.map { part -> String in
         guard let rewritten = adaptDeclaration(part, palette: palette) else { return part }
@@ -190,6 +202,42 @@
         return rewritten
       }
       return changed ? adapted.joined(separator: ";") : declarations
+    }
+
+    private static func strippingComments(_ text: String) -> String {
+      guard text.contains("/*") else { return text }
+      let bytes = Array(text.utf8)
+      var output: [UInt8] = []
+      output.reserveCapacity(bytes.count)
+      var index = 0
+      var quote: UInt8?
+      while index < bytes.count {
+        let byte = bytes[index]
+        if let active = quote {
+          output.append(byte)
+          if byte == UInt8(ascii: "\\"), index + 1 < bytes.count {
+            index += 1
+            output.append(bytes[index])
+          } else if byte == active {
+            quote = nil
+          }
+          index += 1
+        } else if byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "'") {
+          quote = byte
+          output.append(byte)
+          index += 1
+        } else if byte == UInt8(ascii: "/"), index + 1 < bytes.count, bytes[index + 1] == UInt8(ascii: "*") {
+          index += 2
+          while index + 1 < bytes.count, !(bytes[index] == UInt8(ascii: "*") && bytes[index + 1] == UInt8(ascii: "/")) {
+            index += 1
+          }
+          index = min(bytes.count, index + 2)
+        } else {
+          output.append(byte)
+          index += 1
+        }
+      }
+      return String(decoding: output, as: UTF8.self)
     }
 
     /// Rewrites a presentational color attribute (`<font color>`, `<body text>`).
@@ -232,6 +280,7 @@
       guard adaptedProperties.contains(property) else { return nil }
 
       let rawValue = String(decoding: bytes[(colon + 1)...], as: UTF8.self)
+      let trailingWhitespace = String(rawValue.reversed().prefix(while: { $0.isWhitespace }).reversed())
       var value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
       var importantSuffix = ""
       if let bang = value.range(of: #"!\s*important\s*$"#, options: [.regularExpression, .caseInsensitive]) {
@@ -243,7 +292,7 @@
           red: rgba.red, green: rgba.green, blue: rgba.blue, alpha: rgba.alpha, palette: palette)
       else { return nil }
       let leading = String(decoding: bytes[0...colon], as: UTF8.self)
-      return "\(leading) \(cssColorString(adapted))\(importantSuffix)"
+      return "\(leading) \(cssColorString(adapted))\(importantSuffix)\(trailingWhitespace)"
     }
 
     private static func cssColorString(_ color: (red: Double, green: Double, blue: Double, alpha: Double)) -> String {
@@ -289,6 +338,9 @@
 
     // MARK: - CSS color parsing
 
+    /// Parses only the color syntaxes YueduCoreText's cascade accepts (`#rgb`,
+    /// `#rrggbb`, comma `rgb()`/`rgba()`, named colors), so dark themes never
+    /// start applying declarations that light themes ignore.
     static func parseCSSColor(_ raw: String) -> (red: Double, green: Double, blue: Double, alpha: Double)? {
       let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       if value.hasPrefix("#") {
@@ -305,8 +357,6 @@
         switch nibbles.count {
         case 3:
           return (nibbles[0] / 15, nibbles[1] / 15, nibbles[2] / 15, 1)
-        case 4:
-          return (nibbles[0] / 15, nibbles[1] / 15, nibbles[2] / 15, nibbles[3] / 15)
         case 6:
           return (
             (nibbles[0] * 16 + nibbles[1]) / 255,
@@ -314,56 +364,28 @@
             (nibbles[4] * 16 + nibbles[5]) / 255,
             1
           )
-        case 8:
-          return (
-            (nibbles[0] * 16 + nibbles[1]) / 255,
-            (nibbles[2] * 16 + nibbles[3]) / 255,
-            (nibbles[4] * 16 + nibbles[5]) / 255,
-            (nibbles[6] * 16 + nibbles[7]) / 255
-          )
         default:
           return nil
         }
       }
-      if let open = value.firstIndex(of: "("), value.hasSuffix(")") {
-        let function = String(value[..<open]).trimmingCharacters(in: .whitespaces)
-        let body = value[value.index(after: open)..<value.index(before: value.endIndex)]
-        let tokens = body.split { $0 == "," || $0 == "/" || $0.isWhitespace }.map(String.init)
-        switch function {
-        case "rgb", "rgba":
-          guard tokens.count == 3 || tokens.count == 4 else { return nil }
-          func channel(_ token: String) -> Double? {
-            if token.hasSuffix("%") { return Double(token.dropLast()).map { min(1, max(0, $0 / 100)) } }
-            return Double(token).map { min(1, max(0, $0 / 255)) }
-          }
-          guard let r = channel(tokens[0]), let g = channel(tokens[1]), let b = channel(tokens[2]) else { return nil }
-          let a = tokens.count == 4 ? alphaValue(tokens[3]) : 1
-          guard let a else { return nil }
-          return (r, g, b, a)
-        case "hsl", "hsla":
-          guard tokens.count == 3 || tokens.count == 4 else { return nil }
-          var hueToken = tokens[0]
-          for unit in ["deg", "rad", "grad", "turn"] where hueToken.hasSuffix(unit) {
-            hueToken = String(hueToken.dropLast(unit.count))
-            break
-          }
-          guard let hue = Double(hueToken),
-            tokens[1].hasSuffix("%"), let saturation = Double(tokens[1].dropLast()),
-            tokens[2].hasSuffix("%"), let lightness = Double(tokens[2].dropLast())
-          else { return nil }
-          let normalizedHue =
-            ((hue.truncatingRemainder(dividingBy: 360)) + 360).truncatingRemainder(dividingBy: 360) / 360
-          let rgb = hslToRGB(
-            hue: normalizedHue,
-            saturation: min(1, max(0, saturation / 100)),
-            lightness: min(1, max(0, lightness / 100))
-          )
-          let a = tokens.count == 4 ? alphaValue(tokens[3]) : 1
-          guard let a else { return nil }
-          return (rgb.red, rgb.green, rgb.blue, a)
-        default:
-          return nil
+      if value.hasPrefix("rgb("), value.hasSuffix(")") {
+        let comps = value.dropFirst(4).dropLast().split(separator: ",").compactMap {
+          Double($0.trimmingCharacters(in: .whitespaces))
         }
+        guard comps.count == 3 else { return nil }
+        return (min(1, max(0, comps[0] / 255)), min(1, max(0, comps[1] / 255)), min(1, max(0, comps[2] / 255)), 1)
+      }
+      if value.hasPrefix("rgba("), value.hasSuffix(")") {
+        let comps = value.dropFirst(5).dropLast().split(separator: ",").compactMap {
+          Double($0.trimmingCharacters(in: .whitespaces))
+        }
+        guard comps.count == 4 else { return nil }
+        return (
+          min(1, max(0, comps[0] / 255)),
+          min(1, max(0, comps[1] / 255)),
+          min(1, max(0, comps[2] / 255)),
+          min(1, max(0, comps[3]))
+        )
       }
       if let hex = namedColors[value] {
         return (
@@ -374,11 +396,6 @@
         )
       }
       return nil
-    }
-
-    private static func alphaValue(_ token: String) -> Double? {
-      if token.hasSuffix("%") { return Double(token.dropLast()).map { min(1, max(0, $0 / 100)) } }
-      return Double(token).map { min(1, max(0, $0)) }
     }
 
     /// Standard CSS Color 4 named colors (`0xRRGGBB`).
@@ -473,20 +490,15 @@
       guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, fullOptions as CFDictionary) else { return nil }
       let width = image.width
       let height = image.height
-      var pixels = [UInt8](repeating: 0, count: width * height * 4)
       guard
         let context = CGContext(
-          data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+          data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+        let buffer = context.data
       else { return nil }
       context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-      remapToThemeInk(&pixels, palette: palette)
-      guard
-        let outputContext = CGContext(
-          data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-        let remapped = outputContext.makeImage()
-      else { return nil }
+      remapToThemeInk(buffer, pixelCount: width * height, palette: palette)
+      guard let remapped = context.makeImage() else { return nil }
 
       let pngData = NSMutableData()
       guard let destination = CGImageDestinationCreateWithData(pngData, UTType.png.identifier as CFString, 1, nil)
@@ -500,20 +512,21 @@
     private static func isDarkLineArt(_ cgImage: CGImage) -> Bool {
       let width = cgImage.width
       let height = cgImage.height
-      var pixels = [UInt8](repeating: 0, count: width * height * 4)
       guard
         let context = CGContext(
-          data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+          data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+        let buffer = context.data
       else { return false }
       context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+      let pixels = buffer.bindMemory(to: UInt8.self, capacity: width * height * 4)
 
       let total = width * height
       var transparent = 0
       var opaque = 0
       var dark = 0
       var chromatic = 0
-      for index in stride(from: 0, to: pixels.count, by: 4) {
+      for index in stride(from: 0, to: total * 4, by: 4) {
         let alpha = Int(pixels[index + 3])
         if alpha < 40 {
           transparent += 1
@@ -536,8 +549,9 @@
 
     /// Maps each pixel's luminance from ink (dark marks) to paper (light fills),
     /// preserving alpha so outlined white-filled art keeps its interior detail.
-    private static func remapToThemeInk(_ pixels: inout [UInt8], palette: Palette) {
-      for index in stride(from: 0, to: pixels.count, by: 4) {
+    private static func remapToThemeInk(_ buffer: UnsafeMutableRawPointer, pixelCount: Int, palette: Palette) {
+      let pixels = buffer.bindMemory(to: UInt8.self, capacity: pixelCount * 4)
+      for index in stride(from: 0, to: pixelCount * 4, by: 4) {
         let alphaByte = pixels[index + 3]
         guard alphaByte > 0 else { continue }
         let alpha = Double(alphaByte) / 255
