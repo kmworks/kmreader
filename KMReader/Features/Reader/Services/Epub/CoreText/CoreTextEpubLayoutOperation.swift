@@ -38,12 +38,11 @@
     }
 
     func makePagedChapter(spineIndex: Int) async throws -> sending CoreTextPagedChapter {
-      let (evaluation, baseImageLoader, spreadBuilder, writingMode, embedRequests) = try await Self.prepareEvaluation(
+      let (evaluation, baseImageLoader, spreadBuilder, writingMode, preparedEmbeds) = try await Self.prepareEvaluation(
         input: input)
-      let imageLoader = await resolveImageLoader(
+      let imageLoader = try await resolveImageLoader(
         base: baseImageLoader,
-        requests: embedRequests,
-        maximumWidth: spreadBuilder.isTwoColumn ? spreadBuilder.columnWidth : input.viewportSize.width
+        preparedEmbeds: preparedEmbeds
       )
       guard !isCancelled, !Task.isCancelled else {
         throw HTMLLayoutError.cancelled
@@ -64,11 +63,10 @@
     }
 
     func makeScrolledLayout() async throws -> sending CoreTextScrolledLayout {
-      let (evaluation, baseImageLoader, _, writingMode, embedRequests) = try await Self.prepareEvaluation(input: input)
-      let imageLoader = await resolveImageLoader(
+      let (evaluation, baseImageLoader, _, writingMode, preparedEmbeds) = try await Self.prepareEvaluation(input: input)
+      let imageLoader = try await resolveImageLoader(
         base: baseImageLoader,
-        requests: embedRequests,
-        maximumWidth: input.viewportSize.width
+        preparedEmbeds: preparedEmbeds
       )
       guard !isCancelled, !Task.isCancelled else {
         throw HTMLLayoutError.cancelled
@@ -87,20 +85,31 @@
     }
 
     /// Draws MathML and vector SVG elements requested by the evaluation on the
-    /// main actor, then serves them ahead of chapter resources.
+    /// main actor, then serves them ahead of chapter resources. If any embed
+    /// cannot be drawn, the chapter surfaces the unsupported error (with the
+    /// explicit WebView opt-in) instead of silently showing blanks.
     private func resolveImageLoader(
       base: @escaping @Sendable (String) -> UIImage?,
-      requests: [BrowserExternalRenderRequest],
-      maximumWidth: CGFloat
-    ) async -> @Sendable (String) -> UIImage? {
-      guard !requests.isEmpty else { return base }
-      let rendered = await CoreTextExternalEmbedRenderer.shared.render(
-        requests: requests,
+      preparedEmbeds: PreparedExternalEmbeds
+    ) async throws -> @Sendable (String) -> UIImage? {
+      guard !preparedEmbeds.requests.isEmpty else { return base }
+      let result = await CoreTextExternalEmbedRenderer.shared.render(
+        requests: preparedEmbeds.requests,
         chapterURL: input.chapterURL,
         rootURL: input.rootURL,
         theme: input.theme,
-        maximumWidth: maximumWidth
+        renderWidth: preparedEmbeds.renderWidth
       )
+      guard result.failedKinds.isEmpty else {
+        let features = result.failedKinds.map { kind -> UnsupportedFeature in
+          switch kind {
+          case .mathML: return .mathML
+          case .vectorSVG: return .unsupportedSVG
+          }
+        }
+        throw HTMLLayoutError.unsupported(features)
+      }
+      let rendered = result.images
       guard !rendered.isEmpty else { return base }
       return { source in
         if let image = rendered[source]?.makeImage() {
@@ -173,7 +182,7 @@
         imageLoader: @Sendable (String) -> UIImage?,
         spreadBuilder: CoreTextEpubSpreadBuilder,
         writingMode: ReaderWritingMode,
-        embedRequests: [BrowserExternalRenderRequest]
+        preparedEmbeds: PreparedExternalEmbeds
       )
     {
       let resourceLoader = CoreTextEpubResourceLoader(
@@ -225,6 +234,7 @@
       var configuration = layout.configuration
       configuration.fontResolver = resourceLoader.fontResolver
       configuration.supportedExternalEmbeds = [.mathML, .vectorSVG]
+      let configurationRenderWidth = configuration.renderWidth
       let evaluation = await BrowserChapterDocument.evaluate(
         parsed,
         configuration: configuration,
@@ -245,7 +255,13 @@
         rootURL: resourceRootURL,
         chapterURL: resourceChapterURL
       )
-      return (evaluation, imageLoader, spreadBuilder, writingMode, evaluation.externalRenderRequests)
+      return (
+        evaluation, imageLoader, spreadBuilder, writingMode,
+        PreparedExternalEmbeds(
+          requests: evaluation.externalRenderRequests,
+          renderWidth: configurationRenderWidth
+        )
+      )
     }
   }
 #endif

@@ -6,21 +6,56 @@
   /// Rasterizes MathML and vector SVG elements for the CoreText engine using an
   /// offscreen `WKWebView` (WebKit renders SVG and MathML Core natively), so
   /// chapters with formulas or vector figures stay on CoreText.
+  ///
+  /// Render jobs run strictly one at a time (concurrent chapter layouts and
+  /// neighbor preloads queue), book scripts and network loads are blocked, and
+  /// results are cached process-wide by `sourceKey` + stage width.
   @MainActor
-  final class CoreTextExternalEmbedRenderer: NSObject {
+  final class CoreTextExternalEmbedRenderer {
     static let shared = CoreTextExternalEmbedRenderer()
 
-    /// Upper bound on unique formulas/figures drawn for one chapter.
-    private static let maximumEmbedsPerChapter = 128
+    struct RenderResult {
+      let images: [String: CoreTextRenderedEmbedImage]
+      let failedKinds: Set<BrowserExternalEmbedKind>
+    }
+
+    private struct CacheKey: Hashable {
+      let sourceKey: String
+      let stageWidth: Int
+    }
+
+    private static let maximumEmbedsPerChapter = 512
+    private static let maximumCacheEntries = 256
     private static let maximumSnapshotExtent: CGFloat = 2048
     private static let navigationTimeout: Duration = .seconds(5)
+    private static let idleTeardownDelay: Duration = .seconds(60)
 
+    private let logger = AppLogger(.reader)
     private var webView: WKWebView?
     private var schemeHandler: EpubResourceSchemeHandler?
-    private var navigationWaiter: NavigationWaiter?
+    private let navigationWaiter = CoreTextEmbedNavigationWaiter()
+    private var contentRuleList: WKContentRuleList?
+    private var isCompilingRules = false
+    private var idleTeardownTask: Task<Void, Never>?
+    private var memoryWarningObserver: NSObjectProtocol?
 
-    private override init() {
-      super.init()
+    // Single-owner FIFO queue so concurrent chapter layouts never share the web view mid-job.
+    private var activeJobID: UUID?
+    private var jobQueue: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+
+    private var cache: [CacheKey: CoreTextRenderedEmbedImage] = [:]
+    private var cacheOrder: [CacheKey] = []
+
+    private init() {
+      memoryWarningObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didReceiveMemoryWarningNotification,
+        object: nil,
+        queue: .main
+      ) { _ in
+        Task { @MainActor in
+          CoreTextExternalEmbedRenderer.shared.releaseWebViewIfIdle()
+        }
+      }
     }
 
     func render(
@@ -28,40 +63,181 @@
       chapterURL: URL,
       rootURL: URL,
       theme: ReaderTheme,
-      maximumWidth: CGFloat
-    ) async -> [String: CoreTextRenderedEmbedImage] {
+      renderWidth: CGFloat
+    ) async -> RenderResult {
       var unique: [BrowserExternalRenderRequest] = []
       var seen: Set<String> = []
+      var failedKinds: Set<BrowserExternalEmbedKind> = []
       for request in requests where seen.insert(request.sourceKey).inserted {
-        unique.append(request)
-        if unique.count >= Self.maximumEmbedsPerChapter { break }
+        if unique.count < Self.maximumEmbedsPerChapter {
+          unique.append(request)
+        } else {
+          failedKinds.insert(request.kind)
+        }
       }
-      guard !unique.isEmpty else { return [:] }
+      if failedKinds.isEmpty == false {
+        logger.debug(
+          "CoreText embed limit (\(Self.maximumEmbedsPerChapter)) exceeded in \(chapterURL.lastPathComponent)")
+      }
+      guard !unique.isEmpty else { return RenderResult(images: [:], failedKinds: failedKinds) }
 
-      let stageWidth = min(Self.maximumSnapshotExtent, max(1, maximumWidth))
-      let webView = preparedWebView(rootURL: rootURL, stageWidth: stageWidth)
-      let baseURL = EpubResourceScheme.url(for: chapterURL, rootURL: rootURL)
+      let stageWidth = min(Self.maximumSnapshotExtent, max(1, renderWidth))
+      let widthKey = Int(stageWidth.rounded())
       let darkPalette = CoreTextDarkModeAdapter.Palette(theme: theme)
 
       var rendered: [String: CoreTextRenderedEmbedImage] = [:]
+      var pending: [BrowserExternalRenderRequest] = []
       for request in unique {
-        if Task.isCancelled { break }
-        if let image = await renderOne(
-          request, in: webView, baseURL: baseURL, stageWidth: stageWidth, darkPalette: darkPalette)
-        {
-          rendered[request.sourceKey] = image
+        let key = CacheKey(sourceKey: request.sourceKey, stageWidth: widthKey)
+        if let cached = cachedImage(for: key) {
+          rendered[request.sourceKey] = cached
+        } else {
+          pending.append(request)
         }
       }
-      return rendered
+      guard !pending.isEmpty else { return RenderResult(images: rendered, failedKinds: failedKinds) }
+
+      let jobID = UUID()
+      guard await acquire(jobID) else {
+        return RenderResult(images: [:], failedKinds: failedKinds)
+      }
+      defer {
+        release(jobID)
+        scheduleIdleTeardown()
+      }
+
+      await installContentRulesIfNeeded()
+      let webView = preparedWebView(rootURL: rootURL, stageWidth: stageWidth)
+      let baseURL = EpubResourceScheme.url(for: chapterURL, rootURL: rootURL)
+      defer {
+        webView.frame = CGRect(x: 0, y: 0, width: stageWidth, height: Self.maximumSnapshotExtent)
+      }
+
+      for request in pending {
+        if Task.isCancelled { break }
+        let key = CacheKey(sourceKey: request.sourceKey, stageWidth: widthKey)
+        if let image = await renderOne(
+          request,
+          in: webView,
+          baseURL: baseURL,
+          stageWidth: stageWidth,
+          darkPalette: darkPalette
+        ) {
+          store(image, for: key)
+          rendered[request.sourceKey] = image
+        } else if !Task.isCancelled {
+          logger.debug(
+            "Failed to render CoreText embed kind=\(request.kind.rawValue) in \(chapterURL.lastPathComponent)")
+          failedKinds.insert(request.kind)
+        }
+      }
+      return RenderResult(images: Task.isCancelled ? [:] : rendered, failedKinds: failedKinds)
+    }
+
+    // MARK: - Job queue
+
+    private func acquire(_ id: UUID) async -> Bool {
+      if activeJobID == nil {
+        activeJobID = id
+        idleTeardownTask?.cancel()
+        idleTeardownTask = nil
+        return true
+      }
+      return await withTaskCancellationHandler {
+        await withCheckedContinuation { continuation in
+          if Task.isCancelled {
+            continuation.resume(returning: false)
+          } else {
+            jobQueue.append((id, continuation))
+          }
+        }
+      } onCancel: {
+        Task { @MainActor [weak self] in
+          self?.cancelQueuedJob(id)
+        }
+      }
+    }
+
+    private func cancelQueuedJob(_ id: UUID) {
+      if let index = jobQueue.firstIndex(where: { $0.id == id }) {
+        let removed = jobQueue.remove(at: index)
+        removed.continuation.resume(returning: false)
+      } else if activeJobID == id {
+        navigationWaiter.cancel()
+      }
+    }
+
+    private func release(_ id: UUID) {
+      guard activeJobID == id else { return }
+      if jobQueue.isEmpty {
+        activeJobID = nil
+      } else {
+        let next = jobQueue.removeFirst()
+        activeJobID = next.id
+        next.continuation.resume(returning: true)
+      }
+    }
+
+    // MARK: - Cache
+
+    private func cachedImage(for key: CacheKey) -> CoreTextRenderedEmbedImage? {
+      guard let image = cache[key] else { return nil }
+      cacheOrder.removeAll { $0 == key }
+      cacheOrder.append(key)
+      return image
+    }
+
+    private func store(_ image: CoreTextRenderedEmbedImage, for key: CacheKey) {
+      cache[key] = image
+      cacheOrder.removeAll { $0 == key }
+      cacheOrder.append(key)
+      while cacheOrder.count > Self.maximumCacheEntries {
+        cache.removeValue(forKey: cacheOrder.removeFirst())
+      }
+    }
+
+    // MARK: - Web view lifecycle
+
+    private func installContentRulesIfNeeded() async {
+      if let contentRuleList {
+        webView?.configuration.userContentController.add(contentRuleList)
+        return
+      }
+      guard !isCompilingRules else { return }
+      isCompilingRules = true
+      defer { isCompilingRules = false }
+      // Block network and local-file loads from untrusted SVG/MathML; only the
+      // publication's own scheme, data:, and about:blank are allowed.
+      let rules = """
+        [
+          {"trigger": {"url-filter": "^https?://"}, "action": {"type": "block"}},
+          {"trigger": {"url-filter": "^file://"}, "action": {"type": "block"}}
+        ]
+        """
+      let list = try? await WKContentRuleListStore.default().compileContentRuleList(
+        forIdentifier: "kmreader-coretext-embed-offline",
+        encodedContentRuleList: rules
+      )
+      contentRuleList = list
+      if let list {
+        webView?.configuration.userContentController.add(list)
+      }
     }
 
     private func preparedWebView(rootURL: URL, stageWidth: CGFloat) -> WKWebView {
+      idleTeardownTask?.cancel()
+      idleTeardownTask = nil
       if let webView, let schemeHandler {
         schemeHandler.configure(rootURL: rootURL, mediaTypesByRelativePath: [:])
         webView.frame = CGRect(x: 0, y: 0, width: stageWidth, height: Self.maximumSnapshotExtent)
         return webView
       }
       let configuration = WKWebViewConfiguration()
+      configuration.websiteDataStore = .nonPersistent()
+      configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+      if let contentRuleList {
+        configuration.userContentController.add(contentRuleList)
+      }
       let handler = EpubResourceSchemeHandler()
       handler.configure(rootURL: rootURL, mediaTypesByRelativePath: [:])
       configuration.registerEpubResourceSchemeHandler(handler)
@@ -73,9 +249,37 @@
       webView.backgroundColor = .clear
       webView.scrollView.backgroundColor = .clear
       webView.scrollView.isScrollEnabled = false
+      webView.navigationDelegate = navigationWaiter
       self.schemeHandler = handler
       self.webView = webView
       return webView
+    }
+
+    private func scheduleIdleTeardown() {
+      guard activeJobID == nil else { return }
+      idleTeardownTask?.cancel()
+      idleTeardownTask = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: Self.idleTeardownDelay)
+        guard !Task.isCancelled else { return }
+        self?.releaseWebViewIfIdle()
+      }
+    }
+
+    private func releaseWebViewIfIdle() {
+      guard activeJobID == nil, jobQueue.isEmpty else { return }
+      webView?.navigationDelegate = nil
+      webView = nil
+      schemeHandler = nil
+    }
+
+    // MARK: - Single embed
+
+    private struct Metrics {
+      let x: CGFloat
+      let y: CGFloat
+      let width: CGFloat
+      let height: CGFloat
+      let descentBelowBaseline: CGFloat?
     }
 
     private func renderOne(
@@ -85,70 +289,75 @@
       stageWidth: CGFloat,
       darkPalette: CoreTextDarkModeAdapter.Palette?
     ) async -> CoreTextRenderedEmbedImage? {
-      let html = Self.documentHTML(
-        for: request, stageWidth: stageWidth, darkPalette: darkPalette)
-      guard await load(html: html, baseURL: baseURL, in: webView) else { return nil }
-      // Let SVG images, web fonts, and layout settle before measuring.
-      _ = try? await webView.evaluateJavaScript(
-        "new Promise(resolve => { const done = () => requestAnimationFrame(() => requestAnimationFrame(resolve));"
-          + " if (document.fonts && document.fonts.ready) { document.fonts.ready.then(done, done); } else { done(); } })"
-      )
-      guard !Task.isCancelled,
-        let metrics = await measure(in: webView, isInlineMath: request.kind == .mathML && !request.isBlock),
-        metrics.width >= 1, metrics.height >= 1,
-        metrics.width <= Self.maximumSnapshotExtent, metrics.height <= Self.maximumSnapshotExtent
+      let isInlineMath = request.kind == .mathML && !request.isBlock
+      let html = Self.documentHTML(for: request, stageWidth: stageWidth, darkPalette: darkPalette)
+      guard await navigationWaiter.load(html: html, baseURL: baseURL, in: webView, timeout: Self.navigationTimeout),
+        !Task.isCancelled
       else { return nil }
 
-      // Snap outward to whole points so antialiased edges are never clipped.
+      // Wait for fonts (`evaluateJavaScript` does not await promises, and offscreen
+      // web views may never fire requestAnimationFrame). Network fonts are blocked
+      // by the content rules, so `document.fonts.ready` cannot stall on the network.
+      _ = try? await webView.callAsyncJavaScript(
+        "if (document.fonts && document.fonts.ready) { await document.fonts.ready; } return true;",
+        arguments: [:],
+        in: nil,
+        contentWorld: .page
+      )
+      guard !Task.isCancelled, var metrics = await measure(in: webView, isInlineMath: isInlineMath),
+        metrics.width >= 1, metrics.height >= 1
+      else { return nil }
+
+      // Oversized formulas/figures are scaled down to fit instead of clipped or dropped.
+      let overflow = max(metrics.width, metrics.height) / Self.maximumSnapshotExtent
+      if overflow > 1 {
+        let zoom = String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), 1 / overflow)
+        _ = try? await webView.evaluateJavaScript("document.getElementById('stage').style.zoom = '\(zoom)';")
+        guard let rescaled = await measure(in: webView, isInlineMath: isInlineMath),
+          rescaled.width >= 1, rescaled.height >= 1
+        else { return nil }
+        metrics = rescaled
+      }
+
+      // Grow the offscreen frame so snapshots never clip wide formulas or tall boxes.
       let minX = floor(metrics.x)
       let minY = floor(metrics.y)
       let maxX = ceil(metrics.x + metrics.width)
       let maxY = ceil(metrics.y + metrics.height)
+      let neededWidth = max(webView.frame.width, maxX + 16)
+      let neededHeight = max(webView.frame.height, maxY + 16)
+      if neededWidth > webView.frame.width || neededHeight > webView.frame.height {
+        webView.frame = CGRect(
+          x: 0, y: 0,
+          width: min(neededWidth, Self.maximumSnapshotExtent + 64),
+          height: min(neededHeight, Self.maximumSnapshotExtent + 64)
+        )
+      }
+
       let snapshotConfiguration = WKSnapshotConfiguration()
       snapshotConfiguration.rect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
       guard let snapshot = try? await webView.takeSnapshot(configuration: snapshotConfiguration),
         snapshot.size.width > 0, snapshot.size.height > 0,
-        let pngData = snapshot.pngData()
+        var pngData = snapshot.pngData()
       else { return nil }
+
+      var scale = snapshot.scale
+      // Exported SVG diagrams often hard-code black strokes/fills; adapt them like
+      // raster line art on dark paper.
+      if request.kind == .vectorSVG, let darkPalette,
+        let adapted = CoreTextDarkModeAdapter.adaptLineArtImage(data: pngData, palette: darkPalette),
+        let adaptedImage = UIImage(data: adapted.pngData, scale: 1)
+      {
+        pngData = adapted.pngData
+        scale = adaptedImage.size.width / snapshot.size.width
+      }
 
       let baseline: CGFloat? = metrics.descentBelowBaseline.map { max(0, $0 + (maxY - (metrics.y + metrics.height))) }
       return CoreTextRenderedEmbedImage(
         pngData: pngData,
-        scale: snapshot.scale,
+        scale: scale,
         baselineOffsetFromBottom: baseline
       )
-    }
-
-    private func load(html: String, baseURL: URL?, in webView: WKWebView) async -> Bool {
-      let waiter = NavigationWaiter()
-      navigationWaiter = waiter
-      webView.navigationDelegate = waiter
-      defer {
-        if navigationWaiter === waiter {
-          webView.navigationDelegate = nil
-          navigationWaiter = nil
-        }
-      }
-      return await withTaskCancellationHandler {
-        await withCheckedContinuation { continuation in
-          waiter.start(continuation: continuation, timeout: Self.navigationTimeout) {
-            webView.loadHTMLString(html, baseURL: baseURL)
-          }
-        }
-      } onCancel: {
-        Task { @MainActor in
-          waiter.cancel()
-          webView.stopLoading()
-        }
-      }
-    }
-
-    private struct Metrics {
-      let x: CGFloat
-      let y: CGFloat
-      let width: CGFloat
-      let height: CGFloat
-      let descentBelowBaseline: CGFloat?
     }
 
     private func measure(in webView: WKWebView, isInlineMath: Bool) async -> Metrics? {
@@ -191,8 +400,14 @@
       let width = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), stageWidth)
       // Without a viewport meta tag iOS WebKit lays out at 980 CSS px and scales
       // down to the view, breaking the 1 CSS px == 1 view point snapshot mapping.
+      // MathML sizes to its content so wide formulas are measured whole; SVG uses
+      // a column-width block stage so percentage widths resolve against the line.
       // Inline embeds keep a zero-size baseline probe; block embeds omit it so no
       // empty anonymous line sits above them.
+      let stageLayout =
+        request.kind == .mathML
+        ? "display: inline-block; width: max-content;"
+        : "display: block; width: \(width)px;"
       let probe = request.isBlock ? "" : "<span id=\"probe\"></span>"
       return """
         <!DOCTYPE html>
@@ -202,7 +417,7 @@
         <meta name="viewport" content="width=\(width), initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
         <style>
         html, body { margin: 0; padding: 0; background: transparent; -webkit-text-size-adjust: 100%; }
-        #stage { display: inline-block; max-width: \(width)px; font-size: \(fontSize)px; color: \(color); line-height: normal; }
+        #stage { \(stageLayout) font-size: \(fontSize)px; color: \(color); line-height: normal; }
         #probe { display: inline-block; width: 0; height: 0; vertical-align: baseline; }
         #stage > svg { vertical-align: baseline; }
         </style>
@@ -265,50 +480,6 @@
         }
       }
       return result
-    }
-
-    private final class NavigationWaiter: NSObject, WKNavigationDelegate {
-      private var continuation: CheckedContinuation<Bool, Never>?
-      private var timeoutTask: Task<Void, Never>?
-
-      func start(
-        continuation: CheckedContinuation<Bool, Never>,
-        timeout: Duration,
-        load: () -> Void
-      ) {
-        self.continuation = continuation
-        timeoutTask = Task { @MainActor [weak self] in
-          try? await Task.sleep(for: timeout)
-          guard !Task.isCancelled else { return }
-          self?.finish(false)
-        }
-        load()
-      }
-
-      func cancel() {
-        finish(false)
-      }
-
-      private func finish(_ loaded: Bool) {
-        timeoutTask?.cancel()
-        timeoutTask = nil
-        let pending = continuation
-        continuation = nil
-        pending?.resume(returning: loaded)
-      }
-
-      func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        finish(true)
-      }
-
-      func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        finish(false)
-      }
-
-      func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error)
-      {
-        finish(false)
-      }
     }
   }
 #endif
