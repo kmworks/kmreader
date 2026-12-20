@@ -27,6 +27,7 @@
     private var layoutGeneration = 0
     private var sourceText = ""
     private var anchorOffsets: [String: Int] = [:]
+    private var detectedVerticalLayout = false
     private var searchRange: NSRange?
     private var displayLists: [DisplayList] = []
     private var linkRegions: [LinkInteractionRegionSet] = []
@@ -82,7 +83,8 @@
     private var paginationLayout: WebPubPaginationLayout {
       WebPubPaginationLayout.resolve(
         language: viewModel.publicationLanguage,
-        readingProgression: viewModel.publicationReadingProgression
+        readingProgression: viewModel.publicationReadingProgression,
+        forceVertical: detectedVerticalLayout
       )
     }
 
@@ -331,6 +333,7 @@
       searchRange = nil
       sourceText = ""
       anchorOffsets = [:]
+      detectedVerticalLayout = false
       displayLists = []
       linkRegions = []
       chapterLoadFailed = false
@@ -386,6 +389,7 @@
           }
           self.sourceText = chapter.sourceText
           self.anchorOffsets = chapter.anchorOffsets
+          self.detectedVerticalLayout = chapter.writingMode == .verticalRTL
           self.displayLists = chapter.pages
           self.linkRegions = chapter.linkRegions
           self.layoutOperation = nil
@@ -594,7 +598,9 @@
       case .ttb, .btt:
         return .vertical
       case .ltr, .auto, .none:
-        return .ltr
+        // A CSS-declared vertical chapter turns pages right to left; keep auto
+        // tap-zone inversion aligned with that swipe direction.
+        return detectedVerticalLayout ? .rtl : .ltr
       }
     }
 

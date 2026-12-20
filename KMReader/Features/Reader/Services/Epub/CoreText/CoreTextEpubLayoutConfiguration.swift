@@ -20,16 +20,11 @@
       flowStyle: EpubFlowStyle,
       viewportSize: CGSize,
       publicationLanguage: String?,
-      publicationReadingProgression: WebPubReadingProgression?
+      publicationReadingProgression: WebPubReadingProgression?,
+      writingMode: ReaderWritingMode
     ) {
       let pageMargin = max(0, preferences.pageMargins) * 20
-      let isVertical =
-        ReadiumCSSLoader.resolveVariantSubdirectory(
-          language: publicationLanguage,
-          readingProgression: publicationReadingProgression
-        ) == "cjk-vertical"
-        || publicationReadingProgression == .ttb
-        || publicationReadingProgression == .btt
+      let isVertical = writingMode == .verticalRTL
 
       let isTwoColumn =
         flowStyle == .paged && !isVertical
@@ -62,16 +57,33 @@
         letterSpacing: preferences.advancedLayout ? max(0, preferences.letterSpacing) * Self.rootFontSize : 0,
         defaultTextAlignment: Self.defaultTextAlignment(for: preferences),
         textTransform: Self.makeWordSpacingTransform(preferences: preferences),
-        writingMode: isVertical ? .verticalRTL : .horizontal,
+        writingMode: writingMode,
         cjkTypographyStyle: CJKTypographyStyle.declared(publicationLanguage)
       )
       userStylesheet = Self.makeUserStylesheet(preferences: preferences, theme: theme)
+      baseStylesheet = Self.baseStylesheet(preferences: preferences)
+    }
+
+    /// Fallback when a chapter's CSS leaves `writing-mode` undeclared on `<html>`/`<body>`.
+    static func metadataWritingMode(
+      language: String?,
+      readingProgression: WebPubReadingProgression?
+    ) -> ReaderWritingMode {
+      let isVertical =
+        ReadiumCSSLoader.resolveVariantSubdirectory(
+          language: language,
+          readingProgression: readingProgression
+        ) == "cjk-vertical"
+        || readingProgression == .ttb
+        || readingProgression == .btt
+      return isVertical ? .verticalRTL : .horizontal
+    }
+
+    static func baseStylesheet(preferences: EpubThemePreferences) -> String {
       // Mirrors the WebView engine's ReadiumCSS base (KMReadiumCSS-before.css):
       // everything inherits 1.5, headings stay normal. The advanced-layout mode
       // drives line-height through the engine configuration instead.
-      baseStylesheet =
-        preferences.advancedLayout
-        ? "" : "body { line-height: 1.5; }\nh1, h2, h3 { line-height: normal; }"
+      preferences.advancedLayout ? "" : "body { line-height: 1.5; }\nh1, h2, h3 { line-height: normal; }"
     }
 
     private static func defaultTextAlignment(for preferences: EpubThemePreferences) -> NSTextAlignment {
@@ -86,7 +98,7 @@
       }
     }
 
-    private static func makeUserStylesheet(
+    static func makeUserStylesheet(
       preferences: EpubThemePreferences,
       theme: ReaderTheme
     ) -> String {

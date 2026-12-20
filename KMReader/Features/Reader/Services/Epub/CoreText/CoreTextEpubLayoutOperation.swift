@@ -38,7 +38,7 @@
     }
 
     func makePagedChapter(spineIndex: Int) async throws -> sending CoreTextPagedChapter {
-      let (owner, spreadBuilder) = try await Self.makePageOwner(input: input)
+      let (owner, spreadBuilder, writingMode) = try await Self.makePageOwner(input: input)
       guard !isCancelled, !Task.isCancelled else {
         owner.cancel()
         throw HTMLLayoutError.cancelled
@@ -48,6 +48,7 @@
       return try await Self.finishPagedChapter(
         owner: owner,
         spreadBuilder: spreadBuilder,
+        writingMode: writingMode,
         spineIndex: spineIndex
       )
     }
@@ -71,20 +72,21 @@
     @concurrent
     nonisolated private static func makePageOwner(
       input: CoreTextChapterLayoutInput
-    ) async throws -> (BrowserPageLayoutOwner, CoreTextEpubSpreadBuilder) {
-      let (evaluation, imageLoader, spreadBuilder, _) = try await prepareEvaluation(input: input)
+    ) async throws -> (BrowserPageLayoutOwner, CoreTextEpubSpreadBuilder, ReaderWritingMode) {
+      let (evaluation, imageLoader, spreadBuilder, writingMode) = try await prepareEvaluation(input: input)
       let owner = try BrowserPageLayoutOwner(
         evaluation: evaluation,
         imageLoader: imageLoader,
         generation: input.generation
       )
-      return (owner, spreadBuilder)
+      return (owner, spreadBuilder, writingMode)
     }
 
     @concurrent
     nonisolated private static func finishPagedChapter(
       owner: BrowserPageLayoutOwner,
       spreadBuilder: CoreTextEpubSpreadBuilder,
+      writingMode: ReaderWritingMode,
       spineIndex: Int
     ) async throws -> sending CoreTextPagedChapter {
       let facts = try await owner.prepare()
@@ -100,6 +102,7 @@
       return CoreTextPagedChapter(
         sourceText: facts.sourceText,
         anchorOffsets: facts.anchorOffsets,
+        writingMode: writingMode,
         pages: pages,
         linkRegions: regions
       )
@@ -155,17 +158,12 @@
         chapterURL: input.chapterURL,
         customFontPath: input.customFontPath
       )
-      let layout = CoreTextEpubLayoutConfiguration(
-        preferences: input.preferences,
-        theme: input.theme,
-        flowStyle: input.flowStyle,
-        viewportSize: input.viewportSize,
-        publicationLanguage: input.publicationLanguage,
-        publicationReadingProgression: input.publicationReadingProgression
-      )
       let frontendInput = try resourceLoader.makeInput(
-        userStylesheet: layout.userStylesheet,
-        baseStylesheet: layout.baseStylesheet
+        userStylesheet: CoreTextEpubLayoutConfiguration.makeUserStylesheet(
+          preferences: input.preferences,
+          theme: input.theme
+        ),
+        baseStylesheet: CoreTextEpubLayoutConfiguration.baseStylesheet(preferences: input.preferences)
       )
       let imageLoader = resourceLoader.imageLoader
       for source in try HTMLResourceReferences.imageSources(in: frontendInput.html, includingFallbackPictures: false) {
@@ -174,12 +172,29 @@
           throw HTMLLayoutError.resourceFailure(source)
         }
       }
+      let parsed = try await BrowserChapterDocument.parse(input: frontendInput)
+      try Task.checkCancellation()
+      // The chapter's own principal writing mode (`<html>`/`<body>` cascade)
+      // decides first, so CSS-vertical books without RTL/vertical metadata and
+      // horizontal colophons in vertical books both lay out as authored.
+      let writingMode =
+        parsed.principalWritingMode
+        ?? CoreTextEpubLayoutConfiguration.metadataWritingMode(
+          language: input.publicationLanguage,
+          readingProgression: input.publicationReadingProgression
+        )
+      let layout = CoreTextEpubLayoutConfiguration(
+        preferences: input.preferences,
+        theme: input.theme,
+        flowStyle: input.flowStyle,
+        viewportSize: input.viewportSize,
+        publicationLanguage: input.publicationLanguage,
+        publicationReadingProgression: input.publicationReadingProgression,
+        writingMode: writingMode
+      )
       let spreadBuilder = layout.spreadBuilder
       var configuration = layout.configuration
       configuration.fontResolver = resourceLoader.fontResolver
-      let writingMode = configuration.writingMode
-      let parsed = try await BrowserChapterDocument.parse(input: frontendInput)
-      try Task.checkCancellation()
       let evaluation = await BrowserChapterDocument.evaluate(
         parsed,
         configuration: configuration,
