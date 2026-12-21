@@ -20,6 +20,8 @@
     var onDidEndLiveResize: (() -> Void)?
     /// Presents the system translation popover for the current selection (macOS 14.4+).
     weak var translationPresenter: CoreTextTranslationPresenter?
+    /// View whose coordinate space hosts `.translationPresentation` (the controller's root view).
+    weak var translationAnchorView: NSView?
     /// BCP-47 publication language used to pick the speech voice when available.
     var speechLanguage: String?
 
@@ -156,10 +158,10 @@
       guard let text = selectionController.selectedPlainText, let range = selectionController.selectedRange else {
         return
       }
-      let style = selectionController.lookupStyle(for: range, visibleIn: visibleRect, offset: selectionOriginOffset)
+      let anchor = selectionAnchorRect()
+      let style = selectionController.lookupStyle(for: range, anchorRect: anchor, offset: selectionOriginOffset)
       let font = style?.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
       let attributed = NSAttributedString(string: text, attributes: [.font: font])
-      let anchor = selectionAnchorRect()
       let baselineOrigin = style?.baselineOrigin ?? CGPoint(x: anchor.minX, y: anchor.maxY)
       showDefinition(
         for: attributed,
@@ -210,23 +212,21 @@
       picker.show(relativeTo: selectionAnchorRect(), of: self, preferredEdge: .minY)
     }
 
+    /// First visible selection rect in view coordinates, clipped to `visibleRect`.
     private func selectionAnchorRect() -> CGRect {
       let visible = visibleRect
       let offset = selectionOriginOffset
-      return selectionController.selectionRects()
-        .map { $0.offsetBy(dx: offset.x, dy: offset.y) }
-        .first { $0.intersects(visible) }
-        ?? CGRect(x: visible.midX, y: visible.midY, width: 1, height: 1)
+      let clipped = selectionController.selectionRects()
+        .lazy
+        .map { $0.offsetBy(dx: offset.x, dy: offset.y).intersection(visible) }
+        .first { !$0.isNull && !$0.isEmpty }
+      return clipped ?? CGRect(x: visible.midX, y: visible.midY, width: 1, height: 1)
     }
 
-    /// Selection anchor in the enclosing view controller's root view, in SwiftUI's
-    /// top-left origin so `.translationPresentation` points at the selected text.
+    /// Selection anchor in `translationAnchorView`, in SwiftUI's top-left origin
+    /// so `.translationPresentation` points at the selected text.
     private func selectionAnchorInRootView() -> CGRect? {
-      var responder = nextResponder
-      while let current = responder, !(current is NSViewController) {
-        responder = current.nextResponder
-      }
-      guard let rootView = (responder as? NSViewController)?.view else { return nil }
+      guard let rootView = translationAnchorView else { return nil }
       var rect = convert(selectionAnchorRect(), to: rootView)
       if !rootView.isFlipped {
         rect.origin.y = rootView.bounds.height - rect.maxY
@@ -239,16 +239,12 @@
         selectionController.clearSelection()
         return
       }
-      if isSpeakingSelection {
-        speechSynthesizer.stopSpeaking(at: .immediate)
-        return
-      }
       super.cancelOperation(sender)
     }
 
     override func keyDown(with event: NSEvent) {
-      if event.keyCode == 53 {
-        cancelOperation(nil)
+      if event.keyCode == 53, selectionController.hasSelection {
+        selectionController.clearSelection()
         return
       }
       super.keyDown(with: event)

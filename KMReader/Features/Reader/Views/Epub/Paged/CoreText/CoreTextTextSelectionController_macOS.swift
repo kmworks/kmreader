@@ -190,19 +190,21 @@
       return menu
     }
 
-    /// Font and baseline origin (in view coordinates) of the first selected text
-    /// run, preferring one inside `visibleRect`, so the Look Up overlay aligns.
+    /// Font and baseline origin (in view coordinates) for the Look Up overlay:
+    /// x comes from `anchorRect` (runs can start before the selection) and y from
+    /// the horizontal run on that line. Returns `nil` for vertical writing.
     func lookupStyle(
       for range: NSRange,
-      visibleIn visibleRect: CGRect,
+      anchorRect: CGRect,
       offset: CGPoint
     ) -> (font: NSFont, baselineOrigin: CGPoint)? {
       guard let displayList else { return nil }
       var firstMatch: (font: NSFont, baselineOrigin: CGPoint)?
       for case .text(let item) in displayList.items
-      where NSIntersectionRange(item.sourceRange, range).length > 0 {
-        let match = (item.font, CGPoint(x: item.rect.minX + offset.x, y: item.baselineY + offset.y))
-        if item.rect.rawValue.offsetBy(dx: offset.x, dy: offset.y).intersects(visibleRect) {
+      where item.writingMode == .horizontal && NSIntersectionRange(item.sourceRange, range).length > 0 {
+        // For horizontal text, `baselineY` is measured downward from the line top.
+        let match = (item.font, CGPoint(x: anchorRect.minX, y: item.baselineY + offset.y))
+        if item.rect.rawValue.offsetBy(dx: offset.x, dy: offset.y).intersects(anchorRect) {
           return match
         }
         if firstMatch == nil { firstMatch = match }

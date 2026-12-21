@@ -5,11 +5,10 @@
   /// Hosts the system translation popover (macOS 14.4+) anchored to the CoreText
   /// selection, scoping observation of `presenter` away from the reader view.
   struct CoreTextTranslationModifier_macOS: ViewModifier {
-    let presenter: CoreTextTranslationPresenter
+    @Bindable var presenter: CoreTextTranslationPresenter
 
     func body(content: Content) -> some View {
-      @Bindable var presenter = presenter
-      return Group {
+      Group {
         if #available(macOS 14.4, *) {
           content.translationPresentation(
             isPresented: $presenter.isPresented,

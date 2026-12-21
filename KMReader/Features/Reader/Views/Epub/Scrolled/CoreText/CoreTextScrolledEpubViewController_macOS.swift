@@ -170,6 +170,7 @@
       documentView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
       documentView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
       documentView.translationPresenter = translationPresenter
+      documentView.translationAnchorView = view
       documentView.speechLanguage = viewModel.publicationLanguage
 
       NotificationCenter.default.addObserver(
