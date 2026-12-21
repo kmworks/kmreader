@@ -1,12 +1,15 @@
 #if os(macOS)
   import AppKit
+  import AVFoundation
+  import NaturalLanguage
   import YueduCoreText
 
   /// Base AppKit surface for macOS CoreText EPUB content: mouse selection,
-  /// standard Edit menu actions (Copy / Select All), Escape to clear selection,
-  /// link clicks, and tap zones (delayed on text so double-click selects words).
+  /// selection actions (Look Up / Translate / Copy / Share / Speak / Select All
+  /// plus Services), Escape to clear selection, link clicks, and tap zones
+  /// (delayed on text so double-click selects words).
   @MainActor
-  class CoreTextSurfaceView_macOS: NSView, NSUserInterfaceValidations {
+  class CoreTextSurfaceView_macOS: NSView, NSUserInterfaceValidations, NSServicesMenuRequestor {
     let selectionController = CoreTextTextSelectionController()
 
     /// Returns `true` when a plain click hit a link (handled immediately).
@@ -15,9 +18,24 @@
     var onTapZone: ((CGPoint) -> Void)?
     /// Called when this view finishes a live resize (window or split-view divider).
     var onDidEndLiveResize: (() -> Void)?
+    /// Presents the system translation popover for the current selection (macOS 14.4+).
+    weak var translationPresenter: CoreTextTranslationPresenter?
+    /// View whose coordinate space hosts `.translationPresentation` (the controller's root view).
+    weak var translationAnchorView: NSView?
+    /// BCP-47 publication language used to pick the speech voice when available.
+    var speechLanguage: String?
 
     private var searchHighlight: NSRange?
     private var pendingTapWorkItem: DispatchWorkItem?
+    private let speechSynthesizer = AVSpeechSynthesizer()
+
+    var supportsTranslation: Bool {
+      translationPresenter != nil && CoreTextTranslationPresenter.isSupported
+    }
+
+    var isSpeakingSelection: Bool {
+      speechSynthesizer.isSpeaking
+    }
 
     var searchRange: NSRange? {
       get { searchHighlight }
@@ -57,6 +75,7 @@
       // keyboard handler receives `.readerTextSelectionDidDismiss`.
       if newWindow == nil {
         cancelPendingTap()
+        speechSynthesizer.stopSpeaking(at: .immediate)
         selectionController.clearSelection()
       }
       super.viewWillMove(toWindow: newWindow)
@@ -135,6 +154,50 @@
 
     // MARK: - Responder actions
 
+    @objc func lookUpSelection(_ sender: Any?) {
+      guard let text = selectionController.selectedPlainText, let range = selectionController.selectedRange else {
+        return
+      }
+      let anchor = selectionAnchorRect()
+      let style = selectionController.lookupStyle(for: range, anchorRect: anchor, offset: selectionOriginOffset)
+      let font = style?.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+      let attributed = NSAttributedString(string: text, attributes: [.font: font])
+      let baselineOrigin = style?.baselineOrigin ?? CGPoint(x: anchor.minX, y: anchor.maxY)
+      showDefinition(
+        for: attributed,
+        range: NSRange(location: 0, length: attributed.length),
+        options: nil,
+        baselineOriginProvider: { _ in baselineOrigin }
+      )
+    }
+
+    @objc func translateSelection(_ sender: Any?) {
+      guard let text = selectionController.selectedPlainText, let anchor = selectionAnchorInRootView() else { return }
+      translationPresenter?.present(text, anchor: anchor)
+    }
+
+    @objc func startSpeaking(_ sender: Any?) {
+      guard let text = selectionController.selectedPlainText else { return }
+      speechSynthesizer.stopSpeaking(at: .immediate)
+      let utterance = AVSpeechUtterance(string: text)
+      utterance.voice = Self.speechVoice(for: text, publicationLanguage: speechLanguage)
+      speechSynthesizer.speak(utterance)
+    }
+
+    private static func speechVoice(for text: String, publicationLanguage: String?) -> AVSpeechSynthesisVoice? {
+      if let publicationLanguage, let voice = AVSpeechSynthesisVoice(language: publicationLanguage) {
+        return voice
+      }
+      let recognizer = NLLanguageRecognizer()
+      recognizer.processString(text)
+      guard let language = recognizer.dominantLanguage else { return nil }
+      return AVSpeechSynthesisVoice(language: language.rawValue)
+    }
+
+    @objc func stopSpeaking(_ sender: Any?) {
+      speechSynthesizer.stopSpeaking(at: .immediate)
+    }
+
     @objc func copy(_ sender: Any?) {
       selectionController.copySelection()
     }
@@ -146,14 +209,29 @@
     @objc func shareSelection(_ sender: Any?) {
       guard let text = selectionController.selectedPlainText else { return }
       let picker = NSSharingServicePicker(items: [text])
+      picker.show(relativeTo: selectionAnchorRect(), of: self, preferredEdge: .minY)
+    }
+
+    /// First visible selection rect in view coordinates, clipped to `visibleRect`.
+    private func selectionAnchorRect() -> CGRect {
       let visible = visibleRect
       let offset = selectionOriginOffset
-      let anchor =
-        selectionController.selectionRects()
-        .map { $0.offsetBy(dx: offset.x, dy: offset.y) }
-        .first { $0.intersects(visible) }
-        ?? CGRect(x: visible.midX, y: visible.midY, width: 1, height: 1)
-      picker.show(relativeTo: anchor, of: self, preferredEdge: .minY)
+      let clipped = selectionController.selectionRects()
+        .lazy
+        .map { $0.offsetBy(dx: offset.x, dy: offset.y).intersection(visible) }
+        .first { !$0.isNull && !$0.isEmpty }
+      return clipped ?? CGRect(x: visible.midX, y: visible.midY, width: 1, height: 1)
+    }
+
+    /// Selection anchor in `translationAnchorView`, in SwiftUI's top-left origin
+    /// so `.translationPresentation` points at the selected text.
+    private func selectionAnchorInRootView() -> CGRect? {
+      guard let rootView = translationAnchorView else { return nil }
+      var rect = convert(selectionAnchorRect(), to: rootView)
+      if !rootView.isFlipped {
+        rect.origin.y = rootView.bounds.height - rect.maxY
+      }
+      return rect
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -174,13 +252,36 @@
 
     @objc func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
       switch item.action {
-      case #selector(copy(_:)), #selector(shareSelection(_:)):
+      case #selector(copy(_:)), #selector(shareSelection(_:)), #selector(lookUpSelection(_:)),
+        #selector(startSpeaking(_:)):
         return selectionController.selectedPlainText != nil
+      case #selector(translateSelection(_:)):
+        return supportsTranslation && selectionController.selectedPlainText != nil
+      case #selector(stopSpeaking(_:)):
+        return isSpeakingSelection
       case #selector(selectAll(_:)):
         return true
       default:
         return true
       }
+    }
+
+    // MARK: - Services
+
+    override func validRequestor(
+      forSendType sendType: NSPasteboard.PasteboardType?,
+      returnType: NSPasteboard.PasteboardType?
+    ) -> Any? {
+      if returnType == nil, sendType == .string, selectionController.selectedPlainText != nil {
+        return self
+      }
+      return super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+      guard types.contains(.string), let text = selectionController.selectedPlainText else { return false }
+      pboard.declareTypes([.string], owner: nil)
+      return pboard.setString(text, forType: .string)
     }
   }
 #endif

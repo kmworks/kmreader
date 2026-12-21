@@ -68,6 +68,11 @@ struct MainApp: App {
   init() {
     SQLiteErrorLog.install()
     PlatformHelper.setup()
+    #if os(macOS)
+      // Register plain-text services explicitly so CoreText selection menus expose
+      // Services even before any NSTextView is instantiated.
+      NSApplication.shared.registerServicesMenuSendTypes([.string], returnTypes: [])
+    #endif
     #if os(iOS) || os(tvOS)
       _ = MangaModelMemoryWarningObserver.shared
     #endif

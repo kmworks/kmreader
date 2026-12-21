@@ -160,22 +160,56 @@
       apply(NSRange(location: 0, length: length))
     }
 
-    func selectionMenu(in view: NSView) -> NSMenu? {
-      guard selectedPlainText != nil else { return nil }
+    func selectionMenu(in view: CoreTextSurfaceView_macOS) -> NSMenu? {
       let menu = NSMenu()
-      let copyItem = NSMenuItem(
-        title: String(localized: "Copy"), action: #selector(CoreTextSurfaceView_macOS.copy(_:)), keyEquivalent: "")
-      let shareItem = NSMenuItem(
-        title: String(localized: "Share"), action: #selector(CoreTextSurfaceView_macOS.shareSelection(_:)),
-        keyEquivalent: "")
-      let selectAllItem = NSMenuItem(
-        title: String(localized: "Select All"), action: #selector(CoreTextSurfaceView_macOS.selectAll(_:)),
-        keyEquivalent: "")
-      for item in [copyItem, shareItem, selectAllItem] {
+      func addItem(_ title: String, action: Selector) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
         item.target = view
         menu.addItem(item)
       }
+      guard selectedPlainText != nil else {
+        // Keep a route to stop speech after the selection has been cleared.
+        guard view.isSpeakingSelection else { return nil }
+        addItem(String(localized: "Stop Speaking"), action: #selector(CoreTextSurfaceView_macOS.stopSpeaking(_:)))
+        return menu
+      }
+      addItem(String(localized: "Look Up"), action: #selector(CoreTextSurfaceView_macOS.lookUpSelection(_:)))
+      if view.supportsTranslation {
+        addItem(String(localized: "Translate"), action: #selector(CoreTextSurfaceView_macOS.translateSelection(_:)))
+      }
+      menu.addItem(.separator())
+      addItem(String(localized: "Copy"), action: #selector(CoreTextSurfaceView_macOS.copy(_:)))
+      addItem(String(localized: "Share"), action: #selector(CoreTextSurfaceView_macOS.shareSelection(_:)))
+      menu.addItem(.separator())
+      addItem(String(localized: "Speak"), action: #selector(CoreTextSurfaceView_macOS.startSpeaking(_:)))
+      if view.isSpeakingSelection {
+        addItem(String(localized: "Stop Speaking"), action: #selector(CoreTextSurfaceView_macOS.stopSpeaking(_:)))
+      }
+      menu.addItem(.separator())
+      addItem(String(localized: "Select All"), action: #selector(CoreTextSurfaceView_macOS.selectAll(_:)))
       return menu
+    }
+
+    /// Font and baseline origin (in view coordinates) for the Look Up overlay:
+    /// x comes from `anchorRect` (runs can start before the selection) and y from
+    /// the horizontal run on that line. Returns `nil` for vertical writing.
+    func lookupStyle(
+      for range: NSRange,
+      anchorRect: CGRect,
+      offset: CGPoint
+    ) -> (font: NSFont, baselineOrigin: CGPoint)? {
+      guard let displayList else { return nil }
+      var firstMatch: (font: NSFont, baselineOrigin: CGPoint)?
+      for case .text(let item) in displayList.items
+      where item.writingMode == .horizontal && NSIntersectionRange(item.sourceRange, range).length > 0 {
+        // For horizontal text, `baselineY` is measured downward from the line top.
+        let match = (item.font, CGPoint(x: anchorRect.minX, y: item.baselineY + offset.y))
+        if item.rect.rawValue.offsetBy(dx: offset.x, dy: offset.y).intersects(anchorRect) {
+          return match
+        }
+        if firstMatch == nil { firstMatch = match }
+      }
+      return firstMatch
     }
 
     func selectionRects() -> [CGRect] {
