@@ -1,7 +1,13 @@
-#if os(iOS)
-  import UIKit
+#if os(iOS) || os(macOS)
+  import Foundation
   import YueduCoreText
   import YueduCoreTextTypography
+
+  #if os(iOS)
+    import UIKit
+  #elseif os(macOS)
+    import AppKit
+  #endif
 
   nonisolated struct CoreTextEpubLayoutConfiguration {
     private static let rootFontSize: CGFloat = 16
@@ -43,9 +49,9 @@
         renderHeight: max(1, viewportSize.height - verticalMargin * 2),
         rootFontSize: Self.rootFontSize,
         fontFamilies: preferences.fontFamily.fontName.map { [$0] } ?? Self.publisherFontFamilies,
-        textColor: UIColor(hex: theme.textColorHex) ?? .black,
-        backgroundColor: UIColor(hex: theme.backgroundColorHex) ?? .white,
-        contentInsets: UIEdgeInsets(
+        textColor: PlatformColor(hex: theme.textColorHex) ?? .black,
+        backgroundColor: PlatformColor(hex: theme.backgroundColorHex) ?? .white,
+        contentInsets: PlatformEdgeInsets(
           top: verticalMargin,
           left: horizontalMargin,
           bottom: verticalMargin,

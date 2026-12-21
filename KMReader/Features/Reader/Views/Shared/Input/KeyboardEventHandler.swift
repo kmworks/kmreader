@@ -5,6 +5,13 @@
 
 import SwiftUI
 
+#if os(iOS) || os(macOS) || os(tvOS)
+  extension Notification.Name {
+    static let readerTextSelectionDidBegin = Notification.Name("readerTextSelectionDidBegin")
+    static let readerTextSelectionDidDismiss = Notification.Name("readerTextSelectionDidDismiss")
+  }
+#endif
+
 #if os(macOS)
   import AppKit
 
@@ -41,6 +48,8 @@ import SwiftUI
     var isCaptureEnabled = true
     var onKeyPress: ((ReaderKeyboardEvent) -> Bool)?
     private var keyMonitor: Any?
+    private var isTextSelectionActive = false
+    private var selectionObservers: [NSObjectProtocol] = []
 
     override var acceptsFirstResponder: Bool {
       isCaptureEnabled
@@ -64,6 +73,7 @@ import SwiftUI
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
+      updateSelectionObservers()
       ensureResponderState()
       installMonitorIfNeeded()
     }
@@ -71,6 +81,7 @@ import SwiftUI
     override func removeFromSuperview() {
       super.removeFromSuperview()
       teardownMonitor()
+      removeSelectionObservers()
     }
 
     // Don't intercept mouse events - let them pass through
@@ -81,19 +92,53 @@ import SwiftUI
     func ensureResponderState() {
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
+        // While a CoreText text selection owns focus, leave the selection surface
+        // as first responder so Escape / Copy / Select All reach it (matches iOS).
         if isCaptureEnabled {
-          window?.makeFirstResponder(self)
+          if !isTextSelectionActive {
+            window?.makeFirstResponder(self)
+          }
         } else if window?.firstResponder === self {
           window?.makeFirstResponder(nil)
         }
       }
     }
 
+    private func updateSelectionObservers() {
+      removeSelectionObservers()
+      isTextSelectionActive = false
+      guard window != nil else { return }
+      let center = NotificationCenter.default
+      selectionObservers = [
+        center.addObserver(forName: .readerTextSelectionDidBegin, object: nil, queue: .main) { [weak self] _ in
+          Task { @MainActor in
+            self?.isTextSelectionActive = true
+          }
+        },
+        center.addObserver(forName: .readerTextSelectionDidDismiss, object: nil, queue: .main) { [weak self] _ in
+          Task { @MainActor in
+            guard let self else { return }
+            self.isTextSelectionActive = false
+            self.ensureResponderState()
+          }
+        },
+      ]
+    }
+
+    private func removeSelectionObservers() {
+      for observer in selectionObservers {
+        NotificationCenter.default.removeObserver(observer)
+      }
+      selectionObservers = []
+    }
+
     private func installMonitorIfNeeded() {
       guard keyMonitor == nil else { return }
       keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
         guard let self, let window = self.window, window.isKeyWindow else { return event }
-        guard self.isCaptureEnabled, let keyboardEvent = ReaderKeyboardEvent(event: event) else {
+        guard self.isCaptureEnabled, !self.isTextSelectionActive,
+          let keyboardEvent = ReaderKeyboardEvent(event: event)
+        else {
           return event
         }
         let handled = self.onKeyPress?(keyboardEvent) ?? false
@@ -175,11 +220,6 @@ import SwiftUI
   }
 #elseif os(iOS) || os(tvOS)
   import UIKit
-
-  extension Notification.Name {
-    static let readerTextSelectionDidBegin = Notification.Name("readerTextSelectionDidBegin")
-    static let readerTextSelectionDidDismiss = Notification.Name("readerTextSelectionDidDismiss")
-  }
 
   struct KeyboardEventHandler: UIViewRepresentable {
     let isEnabled: Bool

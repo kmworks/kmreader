@@ -1,5 +1,7 @@
-#if os(iOS)
-  import UIKit
+#if os(iOS) || os(macOS)
+  import CoreGraphics
+  import Foundation
+  import YueduCoreTextTypography
 
   /// A dark-theme-adapted line-art image prepared once per chapter, stored as
   /// `Sendable` PNG bytes so the layout's `@Sendable` image loader can share it
@@ -8,9 +10,9 @@
     let pngData: Data
     let scale: CGFloat
 
-    func makeImage() -> UIImage? {
+    func makeImage() -> PlatformImage? {
       // Orientation is baked into the pixels during adaptation.
-      UIImage(data: pngData, scale: scale)
+      CoreTextPlatform.image(pngData: pngData, scale: scale)
     }
   }
 #endif

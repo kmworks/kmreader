@@ -1,4 +1,4 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
   import WebKit
 
   /// Drives one `loadHTMLString` at a time on the embed renderer's offscreen
@@ -58,7 +58,7 @@
     func webView(
       _ webView: WKWebView,
       decidePolicyFor navigationAction: WKNavigationAction,
-      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
       if allowsNextLoad, navigationAction.targetFrame?.isMainFrame != false {
         allowsNextLoad = false

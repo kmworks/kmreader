@@ -1,7 +1,7 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
   import ImageIO
-  import UIKit
   import UniformTypeIdentifiers
+  import YueduCoreTextTypography
 
   /// Adapts publisher colors and transparent dark line art to dark reader themes
   /// before CoreText layout:
@@ -17,14 +17,10 @@
       let blue: Double
 
       init?(hex: String) {
-        guard let color = UIColor(hex: hex) else { return nil }
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        guard color.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return nil }
-        self.red = Double(red)
-        self.green = Double(green)
-        self.blue = Double(blue)
+        guard let color = PlatformColor(hex: hex), let rgba = CoreTextPlatform.rgba(of: color) else { return nil }
+        red = rgba.red
+        green = rgba.green
+        blue = rgba.blue
       }
     }
 
