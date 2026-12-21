@@ -1,7 +1,6 @@
 #if os(macOS)
   import AppKit
   import AVFoundation
-  import NaturalLanguage
   import YueduCoreText
 
   /// Base AppKit surface for macOS CoreText EPUB content: mouse selection,
@@ -180,18 +179,8 @@
       guard let text = selectionController.selectedPlainText else { return }
       speechSynthesizer.stopSpeaking(at: .immediate)
       let utterance = AVSpeechUtterance(string: text)
-      utterance.voice = Self.speechVoice(for: text, publicationLanguage: speechLanguage)
+      utterance.voice = CoreTextSpeechVoice.voice(for: text, publicationLanguage: speechLanguage)
       speechSynthesizer.speak(utterance)
-    }
-
-    private static func speechVoice(for text: String, publicationLanguage: String?) -> AVSpeechSynthesisVoice? {
-      if let publicationLanguage, let voice = AVSpeechSynthesisVoice(language: publicationLanguage) {
-        return voice
-      }
-      let recognizer = NLLanguageRecognizer()
-      recognizer.processString(text)
-      guard let language = recognizer.dominantLanguage else { return nil }
-      return AVSpeechSynthesisVoice(language: language.rawValue)
     }
 
     @objc func stopSpeaking(_ sender: Any?) {

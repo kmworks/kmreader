@@ -1,4 +1,5 @@
 #if os(iOS)
+  import AVFoundation
   import UIKit
   import YueduCoreText
 
@@ -36,6 +37,14 @@
     private var autoScrollDisplayLink: CADisplayLink?
     private var autoScrollVelocity = CGPoint.zero
     private var activeTouchInWindow: CGPoint?
+
+    /// Presents the system translation popover for the current selection (iOS 17.4+).
+    weak var translationPresenter: CoreTextTranslationPresenter?
+    /// View whose coordinate space hosts `.translationPresentation` (the host controller's view).
+    weak var translationAnchorView: UIView?
+    /// BCP-47 publication language used to pick the speech voice when available.
+    var speechLanguage: String?
+    private let speechSynthesizer = AVSpeechSynthesizer()
 
     /// Notifies the host when a selection becomes active or is cleared.
     var onActiveChange: ((Bool) -> Void)?
@@ -187,6 +196,10 @@
       touchOnHandle = false
       pendingMenuSourcePoint = nil
       stopAutoScroll()
+      // Speech is tied to the active selection so it never plays without a way to stop it.
+      if speechSynthesizer.isSpeaking {
+        speechSynthesizer.stopSpeaking(at: .immediate)
+      }
       selection.clear()
       dismissMenu()
       startHandle.isHidden = true
@@ -279,6 +292,40 @@
       presenter.present(UIReferenceLibraryViewController(term: term), animated: true)
     }
 
+    func translateSelection() {
+      guard let text = selectedPlainText, let contentView, let anchorView = translationAnchorView else { return }
+      let rects = visibleSelectionRects()
+      let anchor: CGRect
+      if let first = rects.first {
+        let union = rects.dropFirst().reduce(first) { $0.union($1) }
+        anchor = contentView.convert(union, to: anchorView)
+      } else {
+        anchor = CGRect(x: anchorView.bounds.midX, y: anchorView.bounds.midY, width: 1, height: 1)
+      }
+      isKeepingSelectionForAction = true
+      dismissMenu()
+      isKeepingSelectionForAction = false
+      translationPresenter?.present(text, anchor: anchor)
+    }
+
+    func speakSelection() {
+      guard let text = selectedPlainText else { return }
+      isKeepingSelectionForAction = true
+      dismissMenu()
+      isKeepingSelectionForAction = false
+      speechSynthesizer.stopSpeaking(at: .immediate)
+      let utterance = AVSpeechUtterance(string: text)
+      utterance.voice = CoreTextSpeechVoice.voice(for: text, publicationLanguage: speechLanguage)
+      speechSynthesizer.speak(utterance)
+    }
+
+    func stopSpeaking() {
+      speechSynthesizer.stopSpeaking(at: .immediate)
+      isKeepingSelectionForAction = true
+      dismissMenu()
+      isKeepingSelectionForAction = false
+    }
+
     // MARK: - UIEditMenuInteractionDelegate
 
     func editMenuInteraction(
@@ -287,6 +334,7 @@
       suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
       var actions = suggestedActions
+      var insertionIndex = min(1, actions.count)
       if lookupTerm != nil {
         actions.insert(
           UIAction(
@@ -295,7 +343,37 @@
           ) { [weak self] _ in
             self?.lookUpSelection()
           },
-          at: min(1, actions.count)
+          at: insertionIndex
+        )
+        insertionIndex += 1
+      }
+      if translationPresenter != nil, CoreTextTranslationPresenter.isSupported {
+        actions.insert(
+          UIAction(
+            title: String(localized: "Translate"),
+            image: UIImage(systemName: "translate")
+          ) { [weak self] _ in
+            self?.translateSelection()
+          },
+          at: insertionIndex
+        )
+      }
+      actions.append(
+        UIAction(
+          title: String(localized: "Speak"),
+          image: UIImage(systemName: "speaker.wave.2")
+        ) { [weak self] _ in
+          self?.speakSelection()
+        }
+      )
+      if speechSynthesizer.isSpeaking {
+        actions.append(
+          UIAction(
+            title: String(localized: "Stop Speaking"),
+            image: UIImage(systemName: "stop.circle")
+          ) { [weak self] _ in
+            self?.stopSpeaking()
+          }
         )
       }
       return UIMenu(children: actions)
@@ -575,6 +653,7 @@
 
     private func tearDownInteraction() {
       stopAutoScroll()
+      speechSynthesizer.stopSpeaking(at: .immediate)
       dismissMenu()
       if let contentView, let editMenuInteraction {
         contentView.removeInteraction(editMenuInteraction)

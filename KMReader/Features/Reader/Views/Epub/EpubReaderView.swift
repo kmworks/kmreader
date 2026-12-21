@@ -68,9 +68,6 @@
     @State private var bottomBarHeight: CGFloat = 0
     @State private var keyboardHelpTimer: Timer?
     @State private var showKeyboardHelp = false
-    #if os(macOS)
-      @State private var coreTextTranslationPresenter = CoreTextTranslationPresenter()
-    #endif
 
     private let logger = AppLogger(.reader)
 
@@ -820,7 +817,6 @@
             overlayPreferences: epubOverlayPreferences,
             showingControls: shouldShowControls,
             bookTitle: currentBook?.metadata.title,
-            translationPresenter: coreTextTranslationPresenter,
             onCenterTap: {
               toggleControls()
             },
@@ -836,7 +832,6 @@
             overlayPreferences: epubOverlayPreferences,
             showingControls: shouldShowControls,
             bookTitle: currentBook?.metadata.title,
-            translationPresenter: coreTextTranslationPresenter,
             onCenterTap: {
               toggleControls()
             },
@@ -846,12 +841,59 @@
       }
     #endif
 
+    #if os(iOS)
+      @ViewBuilder
+      private var iOSCoreTextContent: some View {
+        switch epubFlowStyle {
+        case .paged:
+          switch epubPageTransitionStyle {
+          case .scroll, .fade:
+            CoreTextPagedEpubView(
+              viewModel: viewModel,
+              preferences: activeThemePreferences,
+              colorScheme: readerColorScheme,
+              animatePageTransitions: animateEpubTapTurns,
+              onEndReached: showEndPage
+            ).readerIgnoresSafeArea()
+          case .cover, .refresh:
+            WebPubPagedCoverView(
+              viewModel: viewModel,
+              renderingEngine: .coreText,
+              preferences: activeThemePreferences,
+              colorScheme: readerColorScheme,
+              animateTapTurns: animateEpubTapTurns,
+              transitionKind: CoverTransitionKind(style: epubPageTransitionStyle),
+              onEndReached: showEndPage
+            ).readerIgnoresSafeArea()
+          case .pageCurl:
+            WebPubPagedCurlView(
+              viewModel: viewModel,
+              renderingEngine: .coreText,
+              preferences: activeThemePreferences,
+              colorScheme: readerColorScheme,
+              animateTapTurns: animateEpubTapTurns,
+              onEndReached: showEndPage
+            ).readerIgnoresSafeArea()
+          }
+        case .scrolled:
+          CoreTextScrolledEpubView(
+            viewModel: viewModel,
+            preferences: activeThemePreferences,
+            colorScheme: readerColorScheme,
+            tapScrollPercentage: epubTapScrollPercentage,
+            animateTapTurns: animateEpubTapTurns,
+            onEndReached: showEndPage
+          ).readerIgnoresSafeArea()
+        }
+      }
+    #endif
+
     @ViewBuilder
     private var readerContent: some View {
       #if os(macOS)
         if (viewModel.renderingEngineOverride ?? renderingEngine) == .coreText {
           macOSCoreTextContent
-            .modifier(CoreTextTranslationModifier_macOS(presenter: coreTextTranslationPresenter))
+            .modifier(CoreTextTranslationModifier(presenter: viewModel.translationPresenter))
         } else {
           switch epubFlowStyle {
           case .paged:
@@ -905,47 +947,8 @@
         }
       #else
         if (viewModel.renderingEngineOverride ?? renderingEngine) == .coreText {
-          switch epubFlowStyle {
-          case .paged:
-            switch epubPageTransitionStyle {
-            case .scroll, .fade:
-              CoreTextPagedEpubView(
-                viewModel: viewModel,
-                preferences: activeThemePreferences,
-                colorScheme: readerColorScheme,
-                animatePageTransitions: animateEpubTapTurns,
-                onEndReached: showEndPage
-              ).readerIgnoresSafeArea()
-            case .cover, .refresh:
-              WebPubPagedCoverView(
-                viewModel: viewModel,
-                renderingEngine: .coreText,
-                preferences: activeThemePreferences,
-                colorScheme: readerColorScheme,
-                animateTapTurns: animateEpubTapTurns,
-                transitionKind: CoverTransitionKind(style: epubPageTransitionStyle),
-                onEndReached: showEndPage
-              ).readerIgnoresSafeArea()
-            case .pageCurl:
-              WebPubPagedCurlView(
-                viewModel: viewModel,
-                renderingEngine: .coreText,
-                preferences: activeThemePreferences,
-                colorScheme: readerColorScheme,
-                animateTapTurns: animateEpubTapTurns,
-                onEndReached: showEndPage
-              ).readerIgnoresSafeArea()
-            }
-          case .scrolled:
-            CoreTextScrolledEpubView(
-              viewModel: viewModel,
-              preferences: activeThemePreferences,
-              colorScheme: readerColorScheme,
-              tapScrollPercentage: epubTapScrollPercentage,
-              animateTapTurns: animateEpubTapTurns,
-              onEndReached: showEndPage
-            ).readerIgnoresSafeArea()
-          }
+          iOSCoreTextContent
+            .modifier(CoreTextTranslationModifier(presenter: viewModel.translationPresenter))
         } else {
           switch epubFlowStyle {
           case .paged:

@@ -94,6 +94,9 @@
 
     override func viewDidLoad() {
       super.viewDidLoad()
+      selectionController.translationPresenter = viewModel.translationPresenter
+      selectionController.translationAnchorView = view
+      selectionController.speechLanguage = viewModel.publicationLanguage
       view.backgroundColor = theme.uiColorBackground
       selectionController.onActiveChange = { [weak self] active in
         if active { self?.viewModel.setControlsVisible(false) }
@@ -321,6 +324,7 @@
     }
 
     private func reloadChapter(preservePosition: Bool = false) {
+      selectionController.speechLanguage = viewModel.publicationLanguage
       selectionController.clearSelection()
       activeChapterBoundaryStep = nil
       pendingPageCommitIndex = nil

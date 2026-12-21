@@ -56,7 +56,8 @@
         chapterIndex: chapterIndex,
         subPageIndex: subPageIndex,
         totalPages: pageCount,
-        useSafeArea: viewModel.useSafeArea
+        useSafeArea: viewModel.useSafeArea,
+        translationPresenter: viewModel.translationPresenter
       )
       let controller = EpubPageViewController(
         configuration: configuration,
@@ -119,7 +120,8 @@
         chapterIndex: chapterIndex,
         subPageIndex: controller.currentSubPageIndex,
         totalPages: controller.totalPagesInChapter,
-        useSafeArea: viewModel.useSafeArea
+        useSafeArea: viewModel.useSafeArea,
+        translationPresenter: viewModel.translationPresenter
       )
       controller.configure(
         configuration,

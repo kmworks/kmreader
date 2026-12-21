@@ -17,5 +17,6 @@
     let subPageIndex: Int
     let totalPages: Int
     let useSafeArea: Bool
+    let translationPresenter: CoreTextTranslationPresenter
   }
 #endif

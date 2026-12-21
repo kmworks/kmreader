@@ -10,7 +10,6 @@
     let overlayPreferences: EpubOverlayPreferences
     let showingControls: Bool
     let bookTitle: String?
-    let translationPresenter: CoreTextTranslationPresenter
     let onCenterTap: () -> Void
     let onEndReached: () -> Void
 
@@ -24,7 +23,6 @@
         overlayPreferences: overlayPreferences,
         showingControls: showingControls,
         bookTitle: bookTitle,
-        translationPresenter: translationPresenter,
         onCenterTap: onCenterTap,
         onEndReached: onEndReached
       )

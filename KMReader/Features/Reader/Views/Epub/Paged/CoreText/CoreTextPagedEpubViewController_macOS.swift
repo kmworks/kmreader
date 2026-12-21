@@ -11,7 +11,6 @@
   @MainActor
   final class CoreTextPagedEpubViewController_macOS: NSViewController {
     private let viewModel: EpubReaderViewModel
-    private let translationPresenter: CoreTextTranslationPresenter
     private var preferences: EpubThemePreferences
     private var colorScheme: ColorScheme
     private var animatePageTransitions: Bool
@@ -56,12 +55,10 @@
       overlayPreferences: EpubOverlayPreferences,
       showingControls: Bool,
       bookTitle: String?,
-      translationPresenter: CoreTextTranslationPresenter,
       onCenterTap: @escaping () -> Void,
       onEndReached: @escaping () -> Void
     ) {
       self.viewModel = viewModel
-      self.translationPresenter = translationPresenter
       self.preferences = preferences
       self.colorScheme = colorScheme
       self.animatePageTransitions = animatePageTransitions
@@ -116,7 +113,7 @@
       surfaceView.onLinkClick = { [weak self] point in self?.handleLinkClick(at: point) ?? false }
       surfaceView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
       surfaceView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
-      surfaceView.translationPresenter = translationPresenter
+      surfaceView.translationPresenter = viewModel.translationPresenter
       surfaceView.translationAnchorView = view
       surfaceView.speechLanguage = viewModel.publicationLanguage
       surfaceView.onHorizontalSwipe = { [weak self] deltaX in self?.handleHorizontalSwipe(deltaX: deltaX) }

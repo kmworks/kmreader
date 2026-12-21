@@ -10,7 +10,6 @@
   @MainActor
   final class CoreTextScrolledEpubViewController_macOS: NSViewController {
     private let viewModel: EpubReaderViewModel
-    private let translationPresenter: CoreTextTranslationPresenter
     private var preferences: EpubThemePreferences
     private var colorScheme: ColorScheme
     private var tapScrollPercentage: Double
@@ -68,12 +67,10 @@
       overlayPreferences: EpubOverlayPreferences,
       showingControls: Bool,
       bookTitle: String?,
-      translationPresenter: CoreTextTranslationPresenter,
       onCenterTap: @escaping () -> Void,
       onEndReached: @escaping () -> Void
     ) {
       self.viewModel = viewModel
-      self.translationPresenter = translationPresenter
       self.preferences = preferences
       self.colorScheme = colorScheme
       self.tapScrollPercentage = tapScrollPercentage
@@ -169,7 +166,7 @@
       documentView.onLinkClick = { [weak self] point in self?.handleLinkClick(at: point) ?? false }
       documentView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
       documentView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
-      documentView.translationPresenter = translationPresenter
+      documentView.translationPresenter = viewModel.translationPresenter
       documentView.translationAnchorView = view
       documentView.speechLanguage = viewModel.publicationLanguage
 
