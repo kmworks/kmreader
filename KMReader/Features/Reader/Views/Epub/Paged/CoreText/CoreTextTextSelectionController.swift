@@ -27,8 +27,8 @@
     private var dragFixedBoundary: Int?
     private var dragMovingBoundary: Int?
     private var lastDragWord: NSRange?
-    /// Consumed by the asynchronous `willDismissMenuFor` after an action dismisses the menu.
     private var keepsSelectionOnMenuDismiss = false
+    private var didPostSelectionBegin = false
     private var isClearingSelection = false
     private var isMenuPresented = false
     private var touchOnHandle = false
@@ -127,7 +127,7 @@
         return false
       }
       if !hasSelection {
-        NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: nil)
+        postSelectionDidBeginIfNeeded()
       }
       HapticFeedback.light()
       longPressAnchorWord = word
@@ -201,12 +201,15 @@
       pendingMenuSourcePoint = nil
       keepsSelectionOnMenuDismiss = false
       stopAutoScroll()
-      // Speech and translation are tied to the active selection so neither
-      // outlives a reflow, page turn, or dismissal.
-      if speechSynthesizer?.isSpeaking == true {
-        speechSynthesizer?.stopSpeaking(at: .immediate)
+      // Speech and translation are tied to this surface's active selection so
+      // neither outlives a reflow, page turn, or dismissal; neighbour pages in
+      // Cover/Curl clearing an empty selection must not dismiss them.
+      if hadSelection {
+        if speechSynthesizer?.isSpeaking == true {
+          speechSynthesizer?.stopSpeaking(at: .immediate)
+        }
+        translationPresenter?.dismiss()
       }
-      translationPresenter?.dismiss()
       selection.clear()
       dismissMenu()
       startHandle.isHidden = true
@@ -214,6 +217,9 @@
       contentView?.selectionRange = nil
       if contentView?.isFirstResponder == true {
         contentView?.resignFirstResponder()
+      }
+      if didPostSelectionBegin {
+        didPostSelectionBegin = false
         NotificationCenter.default.post(name: .readerTextSelectionDidDismiss, object: nil)
       }
       if hadSelection {
@@ -253,7 +259,7 @@
       let length = (sourceText as NSString).length
       guard length > 0, let contentView else { return }
       if !hasSelection {
-        NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: nil)
+        postSelectionDidBeginIfNeeded()
       }
       longPressAnchorWord = nil
       dragFixedBoundary = nil
@@ -297,7 +303,9 @@
       guard let text = selectedPlainText, let contentView, let anchorView = translationAnchorView else { return }
       let rects = visibleSelectionRects()
       // Anchor to the line the menu was invoked from rather than the whole selection.
-      let target = lastMenuSourcePoint.flatMap { point in rects.first { $0.contains(point) } } ?? rects.first
+      let target =
+        lastMenuSourcePoint.flatMap { point in rects.first { $0.insetBy(dx: -4, dy: -4).contains(point) } }
+        ?? rects.first
       let anchor =
         target.map { contentView.convert($0, to: anchorView) }
         ?? CGRect(x: anchorView.bounds.midX, y: anchorView.bounds.midY, width: 1, height: 1)
@@ -402,6 +410,7 @@
       isMenuPresented = false
       if let reopenPoint = pendingMenuSourcePoint {
         pendingMenuSourcePoint = nil
+        keepsSelectionOnMenuDismiss = false
         animator.addCompletion { [weak self] in
           self?.presentMenu(at: reopenPoint)
         }
@@ -638,13 +647,14 @@
     }
 
     private func presentMenu(at point: CGPoint) {
-      guard hasSelection, let editMenuInteraction else { return }
+      guard hasSelection, let editMenuInteraction, !visibleSelectionRects().isEmpty else { return }
       if isMenuPresented {
         editMenuInteraction.updateVisibleMenuPosition(animated: false)
         return
       }
       let configuration = UIEditMenuConfiguration(
         identifier: Self.menuIdentifier, sourcePoint: point)
+      keepsSelectionOnMenuDismiss = false
       isMenuPresented = true
       editMenuInteraction.presentEditMenu(with: configuration)
     }
@@ -664,9 +674,19 @@
       dismissMenu()
     }
 
+    private func postSelectionDidBeginIfNeeded() {
+      guard !didPostSelectionBegin else { return }
+      didPostSelectionBegin = true
+      NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: nil)
+    }
+
     private func tearDownInteraction() {
       stopAutoScroll()
-      speechSynthesizer?.stopSpeaking(at: .immediate)
+      if hasSelection {
+        speechSynthesizer?.stopSpeaking(at: .immediate)
+        translationPresenter?.dismiss()
+      }
+      keepsSelectionOnMenuDismiss = false
       dismissMenu()
       if let contentView, let editMenuInteraction {
         contentView.removeInteraction(editMenuInteraction)
