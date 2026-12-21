@@ -20,7 +20,7 @@
 
     @AppStorage("currentAccount") private var current: Current = .init()
     @AppStorage("epubPreferences") private var globalThemePreferences: EpubThemePreferences = .init()
-    @AppStorage("epubRenderingEngine") private var renderingEngine: EpubRenderingEngine = .coreText
+    @AppStorage("epubRenderingEngine") private var renderingEngine: EpubRenderingEngine = .platformDefault
     @AppStorage("epubFlowStyle") private var epubFlowStyle: EpubFlowStyle = .paged
     @AppStorage("epubTapScrollPercentage") private var epubTapScrollPercentage: Double = AppConfig
       .epubTapScrollPercentage
@@ -806,14 +806,29 @@
     @ViewBuilder
     private var readerContent: some View {
       #if os(macOS)
-        switch epubFlowStyle {
-        case .paged:
-          switch epubPageTransitionStyle {
-          case .cover:
-            WebPubPagedCoverView(
+        if (viewModel.renderingEngineOverride ?? renderingEngine) == .coreText {
+          switch epubFlowStyle {
+          case .paged:
+            // Cover/Fade/Refresh/Page Curl have no CoreText transition on macOS; they use CoreText paged.
+            CoreTextPagedEpubView(
               viewModel: viewModel,
               preferences: activeThemePreferences,
               colorScheme: readerColorScheme,
+              animatePageTransitions: animateEpubTapTurns,
+              overlayPreferences: epubOverlayPreferences,
+              showingControls: shouldShowControls,
+              bookTitle: currentBook?.metadata.title,
+              onCenterTap: {
+                toggleControls()
+              },
+              onEndReached: showEndPage
+            )
+          case .scrolled:
+            CoreTextScrolledEpubView(
+              viewModel: viewModel,
+              preferences: activeThemePreferences,
+              colorScheme: readerColorScheme,
+              tapScrollPercentage: epubTapScrollPercentage,
               animateTapTurns: animateEpubTapTurns,
               overlayPreferences: epubOverlayPreferences,
               showingControls: shouldShowControls,
@@ -823,13 +838,48 @@
               },
               onEndReached: showEndPage
             )
-          // Fade and refresh are DIVINA-only; EPUB falls back to its default paged scroll.
-          case .scroll, .fade, .refresh, .pageCurl:
-            WebPubPagedScrollView(
+          }
+        } else {
+          switch epubFlowStyle {
+          case .paged:
+            switch epubPageTransitionStyle {
+            case .cover:
+              WebPubPagedCoverView(
+                viewModel: viewModel,
+                preferences: activeThemePreferences,
+                colorScheme: readerColorScheme,
+                animateTapTurns: animateEpubTapTurns,
+                overlayPreferences: epubOverlayPreferences,
+                showingControls: shouldShowControls,
+                bookTitle: currentBook?.metadata.title,
+                onCenterTap: {
+                  toggleControls()
+                },
+                onEndReached: showEndPage
+              )
+            // Fade and refresh are DIVINA-only; EPUB falls back to its default paged scroll.
+            case .scroll, .fade, .refresh, .pageCurl:
+              WebPubPagedScrollView(
+                viewModel: viewModel,
+                animatePageTransitions: animateEpubTapTurns,
+                preferences: activeThemePreferences,
+                colorScheme: readerColorScheme,
+                overlayPreferences: epubOverlayPreferences,
+                showingControls: shouldShowControls,
+                bookTitle: currentBook?.metadata.title,
+                onCenterTap: {
+                  toggleControls()
+                },
+                onEndReached: showEndPage
+              )
+            }
+          case .scrolled:
+            WebPubScrolledView(
               viewModel: viewModel,
-              animatePageTransitions: animateEpubTapTurns,
               preferences: activeThemePreferences,
               colorScheme: readerColorScheme,
+              tapScrollPercentage: epubTapScrollPercentage,
+              animateTapTurns: animateEpubTapTurns,
               overlayPreferences: epubOverlayPreferences,
               showingControls: shouldShowControls,
               bookTitle: currentBook?.metadata.title,
@@ -839,21 +889,6 @@
               onEndReached: showEndPage
             )
           }
-        case .scrolled:
-          WebPubScrolledView(
-            viewModel: viewModel,
-            preferences: activeThemePreferences,
-            colorScheme: readerColorScheme,
-            tapScrollPercentage: epubTapScrollPercentage,
-            animateTapTurns: animateEpubTapTurns,
-            overlayPreferences: epubOverlayPreferences,
-            showingControls: shouldShowControls,
-            bookTitle: currentBook?.metadata.title,
-            onCenterTap: {
-              toggleControls()
-            },
-            onEndReached: showEndPage
-          )
         }
       #else
         if (viewModel.renderingEngineOverride ?? renderingEngine) == .coreText {

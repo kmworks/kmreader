@@ -1,7 +1,13 @@
-#if os(iOS)
-  import UIKit
+#if os(iOS) || os(macOS)
   import WebKit
   import YueduCoreText
+  import YueduCoreTextTypography
+
+  #if os(iOS)
+    import UIKit
+  #elseif os(macOS)
+    import AppKit
+  #endif
 
   /// Rasterizes MathML and vector SVG elements for the CoreText engine using an
   /// offscreen `WKWebView` (WebKit renders SVG and MathML Core natively), so
@@ -46,7 +52,9 @@
     private var contentRuleList: WKContentRuleList?
     private var isCompilingRules = false
     private var idleTeardownTask: Task<Void, Never>?
-    private var memoryWarningObserver: NSObjectProtocol?
+    #if os(iOS)
+      private var memoryWarningObserver: NSObjectProtocol?
+    #endif
 
     // Single-owner FIFO queue so concurrent chapter layouts never share the web view mid-job.
     private var activeJobID: UUID?
@@ -56,15 +64,17 @@
     private var cacheOrder: [CacheKey] = []
 
     private init() {
-      memoryWarningObserver = NotificationCenter.default.addObserver(
-        forName: UIApplication.didReceiveMemoryWarningNotification,
-        object: nil,
-        queue: .main
-      ) { _ in
-        Task { @MainActor in
-          CoreTextExternalEmbedRenderer.shared.handleMemoryWarning()
+      #if os(iOS)
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+          forName: UIApplication.didReceiveMemoryWarningNotification,
+          object: nil,
+          queue: .main
+        ) { _ in
+          Task { @MainActor in
+            CoreTextExternalEmbedRenderer.shared.handleMemoryWarning()
+          }
         }
-      }
+      #endif
     }
 
     func render(
@@ -276,10 +286,15 @@
         frame: CGRect(x: 0, y: 0, width: stageWidth, height: Self.maximumSnapshotExtent),
         configuration: configuration
       )
-      webView.isOpaque = false
-      webView.backgroundColor = .clear
-      webView.scrollView.backgroundColor = .clear
-      webView.scrollView.isScrollEnabled = false
+      #if os(iOS)
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+      #elseif os(macOS)
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.underPageBackgroundColor = .clear
+      #endif
       webView.navigationDelegate = navigationWaiter
       self.schemeHandler = handler
       self.webView = webView
@@ -369,15 +384,19 @@
       snapshotConfiguration.rect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
       guard let snapshot = try? await webView.takeSnapshot(configuration: snapshotConfiguration),
         snapshot.size.width > 0, snapshot.size.height > 0,
-        var pngData = snapshot.pngData()
+        var pngData = CoreTextPlatform.pngData(of: snapshot)
       else { return .failed }
 
-      var scale = snapshot.scale
+      #if os(iOS)
+        var scale = snapshot.scale
+      #elseif os(macOS)
+        var scale = CoreTextPlatform.pixelSize(of: snapshot).width / snapshot.size.width
+      #endif
       // Exported SVG diagrams often hard-code black strokes/fills; adapt them like
       // raster line art on dark paper.
       if request.kind == .vectorSVG, let darkPalette,
         let adapted = CoreTextDarkModeAdapter.adaptLineArtImage(data: pngData, palette: darkPalette),
-        let adaptedImage = UIImage(data: adapted.pngData, scale: 1)
+        let adaptedImage = CoreTextPlatform.image(pngData: adapted.pngData, scale: 1)
       {
         pngData = adapted.pngData
         scale = adaptedImage.size.width / snapshot.size.width

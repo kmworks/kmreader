@@ -48,7 +48,7 @@ extension Color {
   import AppKit
 
   extension NSColor {
-    convenience init?(hex: String) {
+    nonisolated convenience init?(hex: String) {
       var trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
       if trimmed.hasPrefix("#") {
         trimmed.removeFirst()

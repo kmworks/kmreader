@@ -1,15 +1,21 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
   import CoreText
   import Foundation
   import SwiftSoup
-  import UIKit
   import YueduCoreText
+  import YueduCoreTextTypography
+
+  #if os(iOS)
+    import UIKit
+  #elseif os(macOS)
+    import AppKit
+  #endif
 
   nonisolated final class CoreTextEpubResourceLoader {
     let rootURL: URL
     let chapterURL: URL
     let darkPalette: CoreTextDarkModeAdapter.Palette?
-    private var fonts: [String: UIFont] = [:]
+    private var fonts: [String: PlatformFont] = [:]
 
     init(
       rootURL: URL,
@@ -26,7 +32,7 @@
     }
 
     /// Lazy raw image lookup (header-only until drawn), used for validation and light themes.
-    var rawImageLoader: @Sendable (String) -> UIImage? {
+    var rawImageLoader: @Sendable (String) -> PlatformImage? {
       let rootURL = rootURL
       let chapterURL = chapterURL
       return { source in
@@ -38,7 +44,7 @@
       adaptedImages: [String: CoreTextAdaptedImage],
       rootURL: URL,
       chapterURL: URL
-    ) -> @Sendable (String) -> UIImage? {
+    ) -> @Sendable (String) -> PlatformImage? {
       return { source in
         if let adapted = adaptedImages[source], let image = adapted.makeImage() {
           return image
@@ -77,7 +83,7 @@
 
     /// Captures the resolved font table by value; call after `makeInput` so all
     /// `@font-face` declarations have been registered.
-    var fontResolver: ([String], Int, Bool, CGFloat) -> UIFont? {
+    var fontResolver: ([String], Int, Bool, CGFloat) -> PlatformFont? {
       let fonts = fonts
       return { families, weight, _, size in
         Self.resolveFont(fonts: fonts, families: families, weight: weight, size: size)
@@ -207,17 +213,17 @@
       throw HTMLLayoutError.layoutFailure("Unable to decode EPUB resource: \(fileURL.lastPathComponent)")
     }
 
-    private static func loadImage(source: String, chapterURL: URL, rootURL: URL) -> UIImage? {
+    private static func loadImage(source: String, chapterURL: URL, rootURL: URL) -> PlatformImage? {
       if source.hasPrefix("data:") {
         guard let data = decodeDataURL(source) else { return nil }
-        return UIImage(data: data)
+        return CoreTextPlatform.decodedImage(data: data)
       }
       guard let fileURL = EpubResourceFileLocator.fileURL(forSource: source, chapterURL: chapterURL, rootURL: rootURL),
         let data = try? Data(contentsOf: fileURL)
       else {
         return nil
       }
-      return UIImage(data: data)
+      return CoreTextPlatform.decodedImage(data: data)
     }
 
     private static func decodeDataURL(_ source: String) -> Data? {
@@ -282,7 +288,7 @@
       }
       let ctFont = CTFontCreateWithGraphicsFont(cgFont, 12, nil, nil)
       // Direct CTFont instances keep embedded fonts scoped to this publication.
-      let font = ctFont as UIFont
+      let font = CoreTextPlatform.font(from: ctFont)
       let internalNames = [
         CTFontCopyFullName(ctFont) as String?,
         CTFontCopyFamilyName(ctFont) as String?,
@@ -297,41 +303,47 @@
     }
 
     private static func resolveFont(
-      fonts: [String: UIFont],
+      fonts: [String: PlatformFont],
       families: [String],
       weight: Int,
       size: CGFloat
-    ) -> UIFont? {
-      let uiWeight = Self.uiFontWeight(weight)
+    ) -> PlatformFont? {
+      let fontWeight = Self.platformFontWeight(weight)
       for family in families {
         let key = Self.normalizedFamily(family)
         if let font = fonts[key] {
-          return font.withSize(size)
+          return CoreTextPlatform.resized(font, to: size)
         }
-        if let font = UIFont(name: family, size: size) {
+        if let font = CoreTextPlatform.font(named: family, size: size) {
           return font
         }
-        if let font = Self.genericFont(for: key, size: size, weight: uiWeight) {
+        if let font = Self.genericFont(for: key, size: size, weight: fontWeight) {
           return font
         }
       }
-      return .systemFont(ofSize: size, weight: uiWeight)
+      return CoreTextPlatform.systemFont(size: size, weight: fontWeight)
     }
 
-    private static func genericFont(for family: String, size: CGFloat, weight: UIFont.Weight) -> UIFont? {
+    private static func genericFont(
+      for family: String,
+      size: CGFloat,
+      weight: PlatformFont.Weight
+    ) -> PlatformFont? {
       switch family {
       case "serif":
-        return UIFont(name: "Times New Roman", size: size) ?? .systemFont(ofSize: size, weight: weight)
+        return CoreTextPlatform.font(named: "Times New Roman", size: size)
+          ?? CoreTextPlatform.systemFont(size: size, weight: weight)
       case "sans-serif", "system-ui", "-apple-system", "blinkmacsystemfont":
-        return .systemFont(ofSize: size, weight: weight)
+        return CoreTextPlatform.systemFont(size: size, weight: weight)
       case "monospace", "ui-monospace":
-        return UIFont(name: "Menlo", size: size) ?? .monospacedSystemFont(ofSize: size, weight: weight)
+        return CoreTextPlatform.font(named: "Menlo", size: size)
+          ?? CoreTextPlatform.monospacedFont(size: size, weight: weight)
       default:
         return nil
       }
     }
 
-    private static func uiFontWeight(_ weight: Int) -> UIFont.Weight {
+    private static func platformFontWeight(_ weight: Int) -> PlatformFont.Weight {
       switch weight {
       case ..<150: return .ultraLight
       case 150..<250: return .thin

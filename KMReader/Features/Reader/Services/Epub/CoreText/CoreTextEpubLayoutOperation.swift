@@ -1,6 +1,13 @@
-#if os(iOS)
-  import UIKit
+#if os(iOS) || os(macOS)
+  import Foundation
   import YueduCoreText
+  import YueduCoreTextTypography
+
+  #if os(iOS)
+    import UIKit
+  #elseif os(macOS)
+    import AppKit
+  #endif
 
   /// Owns one reload's CoreText layout. Resource I/O, parsing, cascade, and
   /// pagination run on the concurrent executor and YueduCoreText's layout
@@ -89,9 +96,9 @@
     /// cannot be drawn, the chapter surfaces the unsupported error (with the
     /// explicit WebView opt-in) instead of silently showing blanks.
     private func resolveImageLoader(
-      base: @escaping @Sendable (String) -> UIImage?,
+      base: @escaping @Sendable (String) -> PlatformImage?,
       preparedEmbeds: PreparedExternalEmbeds
-    ) async throws -> @Sendable (String) -> UIImage? {
+    ) async throws -> @Sendable (String) -> PlatformImage? {
       guard !preparedEmbeds.requests.isEmpty else { return base }
       let result = await CoreTextExternalEmbedRenderer.shared.render(
         requests: preparedEmbeds.requests,
@@ -151,7 +158,7 @@
     @concurrent
     nonisolated private static func makeViewportLayout(
       evaluation: sending BrowserChapterEvaluation,
-      imageLoader: @escaping @Sendable (String) -> UIImage?
+      imageLoader: @escaping @Sendable (String) -> PlatformImage?
     ) async throws -> CoreTextScrolledLayout {
       let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: imageLoader)
       let owner = try BrowserViewportLayoutOwner(document: document, validateCapabilities: false)
@@ -164,7 +171,7 @@
     @concurrent
     nonisolated private static func makeContinuousLayout(
       evaluation: sending BrowserChapterEvaluation,
-      imageLoader: @escaping @Sendable (String) -> UIImage?,
+      imageLoader: @escaping @Sendable (String) -> PlatformImage?,
       writingMode: ReaderWritingMode
     ) async throws -> CoreTextScrolledLayout {
       let document = try HTMLLayoutDocument(evaluation: evaluation, imageLoader: imageLoader)
@@ -180,7 +187,7 @@
     ) async throws
       -> sending (
         evaluation: BrowserChapterEvaluation,
-        imageLoader: @Sendable (String) -> UIImage?,
+        imageLoader: @Sendable (String) -> PlatformImage?,
         spreadBuilder: CoreTextEpubSpreadBuilder,
         writingMode: ReaderWritingMode,
         preparedEmbeds: PreparedExternalEmbeds

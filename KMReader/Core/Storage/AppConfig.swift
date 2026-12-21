@@ -998,7 +998,7 @@ enum AppConfig {
       {
         return engine
       }
-      return .coreText
+      return .platformDefault
     }
     set {
       UserDefaults.standard.set(newValue.rawValue, forKey: "epubRenderingEngine")

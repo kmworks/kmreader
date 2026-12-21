@@ -1,6 +1,14 @@
-#if os(iOS)
-  import UIKit
+#if os(iOS) || os(macOS)
+  import CoreGraphics
+  import Foundation
   import YueduCoreText
+  import YueduCoreTextTypography
+
+  #if os(iOS)
+    import UIKit
+  #elseif os(macOS)
+    import AppKit
+  #endif
 
   /// Paints search and selection highlights underneath glyphs so the text keeps
   /// full contrast instead of being tinted by a translucent fill over it.
@@ -30,13 +38,13 @@
       DisplayList(items: surfaceItems).draw(in: context)
 
       if let searchRange {
-        context.setFillColor(UIColor.systemYellow.withAlphaComponent(0.35).cgColor)
+        context.setFillColor(PlatformColor.systemYellow.withAlphaComponent(0.35).cgColor)
         for rect in displayList.selectionRects(for: searchRange) where rect.intersects(bounds) {
           context.fill(rect)
         }
       }
       if let selectionRange {
-        context.setFillColor(UIColor.systemBlue.withAlphaComponent(0.28).cgColor)
+        context.setFillColor(PlatformColor.systemBlue.withAlphaComponent(0.28).cgColor)
         for rect in displayList.selectionRects(for: selectionRange) where rect.intersects(bounds) {
           context.fill(rect)
         }

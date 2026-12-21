@@ -12,7 +12,7 @@
       self.inSheet = inSheet
     }
 
-    @AppStorage("epubRenderingEngine") private var renderingEngine: EpubRenderingEngine = .coreText
+    @AppStorage("epubRenderingEngine") private var renderingEngine: EpubRenderingEngine = .platformDefault
     @AppStorage("epubFlowStyle") private var flowStyle: EpubFlowStyle = .paged
     @AppStorage("epubTapScrollPercentage") private var tapScrollPercentage: Double = AppConfig.epubTapScrollPercentage
     @AppStorage("epubPageTransitionStyle") private var epubPageTransitionStyle: PageTransitionStyle = .scroll
