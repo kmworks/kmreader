@@ -5,6 +5,9 @@
 
 #if os(iOS) || os(macOS)
   import SwiftUI
+  #if os(macOS)
+    import Translation
+  #endif
 
   struct EpubReaderView: View {
     private let sessionID: UUID
@@ -68,6 +71,9 @@
     @State private var bottomBarHeight: CGFloat = 0
     @State private var keyboardHelpTimer: Timer?
     @State private var showKeyboardHelp = false
+    #if os(macOS)
+      @State private var coreTextTranslationPresenter = CoreTextTranslationPresenter()
+    #endif
 
     private let logger = AppLogger(.reader)
 
@@ -803,41 +809,58 @@
       }
     }
 
+    #if os(macOS)
+      @ViewBuilder
+      private var macOSCoreTextContent: some View {
+        switch epubFlowStyle {
+        case .paged:
+          // Cover/Fade/Refresh/Page Curl have no CoreText transition on macOS; they use CoreText paged.
+          CoreTextPagedEpubView(
+            viewModel: viewModel,
+            preferences: activeThemePreferences,
+            colorScheme: readerColorScheme,
+            animatePageTransitions: animateEpubTapTurns,
+            overlayPreferences: epubOverlayPreferences,
+            showingControls: shouldShowControls,
+            bookTitle: currentBook?.metadata.title,
+            translationPresenter: coreTextTranslationPresenter,
+            onCenterTap: {
+              toggleControls()
+            },
+            onEndReached: showEndPage
+          )
+        case .scrolled:
+          CoreTextScrolledEpubView(
+            viewModel: viewModel,
+            preferences: activeThemePreferences,
+            colorScheme: readerColorScheme,
+            tapScrollPercentage: epubTapScrollPercentage,
+            animateTapTurns: animateEpubTapTurns,
+            overlayPreferences: epubOverlayPreferences,
+            showingControls: shouldShowControls,
+            bookTitle: currentBook?.metadata.title,
+            translationPresenter: coreTextTranslationPresenter,
+            onCenterTap: {
+              toggleControls()
+            },
+            onEndReached: showEndPage
+          )
+        }
+      }
+    #endif
+
     @ViewBuilder
     private var readerContent: some View {
       #if os(macOS)
         if (viewModel.renderingEngineOverride ?? renderingEngine) == .coreText {
-          switch epubFlowStyle {
-          case .paged:
-            // Cover/Fade/Refresh/Page Curl have no CoreText transition on macOS; they use CoreText paged.
-            CoreTextPagedEpubView(
-              viewModel: viewModel,
-              preferences: activeThemePreferences,
-              colorScheme: readerColorScheme,
-              animatePageTransitions: animateEpubTapTurns,
-              overlayPreferences: epubOverlayPreferences,
-              showingControls: shouldShowControls,
-              bookTitle: currentBook?.metadata.title,
-              onCenterTap: {
-                toggleControls()
-              },
-              onEndReached: showEndPage
-            )
-          case .scrolled:
-            CoreTextScrolledEpubView(
-              viewModel: viewModel,
-              preferences: activeThemePreferences,
-              colorScheme: readerColorScheme,
-              tapScrollPercentage: epubTapScrollPercentage,
-              animateTapTurns: animateEpubTapTurns,
-              overlayPreferences: epubOverlayPreferences,
-              showingControls: shouldShowControls,
-              bookTitle: currentBook?.metadata.title,
-              onCenterTap: {
-                toggleControls()
-              },
-              onEndReached: showEndPage
-            )
+          if #available(macOS 14.4, *) {
+            macOSCoreTextContent
+              .translationPresentation(
+                isPresented: $coreTextTranslationPresenter.isPresented,
+                text: coreTextTranslationPresenter.text
+              )
+          } else {
+            macOSCoreTextContent
           }
         } else {
           switch epubFlowStyle {

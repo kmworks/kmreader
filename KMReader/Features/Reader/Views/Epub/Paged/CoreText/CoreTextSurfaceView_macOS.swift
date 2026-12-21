@@ -1,12 +1,14 @@
 #if os(macOS)
   import AppKit
+  import AVFoundation
   import YueduCoreText
 
   /// Base AppKit surface for macOS CoreText EPUB content: mouse selection,
-  /// standard Edit menu actions (Copy / Select All), Escape to clear selection,
-  /// link clicks, and tap zones (delayed on text so double-click selects words).
+  /// selection actions (Look Up / Translate / Copy / Share / Speak / Select All
+  /// plus Services), Escape to clear selection, link clicks, and tap zones
+  /// (delayed on text so double-click selects words).
   @MainActor
-  class CoreTextSurfaceView_macOS: NSView, NSUserInterfaceValidations {
+  class CoreTextSurfaceView_macOS: NSView, NSUserInterfaceValidations, NSServicesMenuRequestor {
     let selectionController = CoreTextTextSelectionController()
 
     /// Returns `true` when a plain click hit a link (handled immediately).
@@ -15,9 +17,20 @@
     var onTapZone: ((CGPoint) -> Void)?
     /// Called when this view finishes a live resize (window or split-view divider).
     var onDidEndLiveResize: (() -> Void)?
+    /// Presents the system translation popover for the current selection (macOS 14.4+).
+    weak var translationPresenter: CoreTextTranslationPresenter?
 
     private var searchHighlight: NSRange?
     private var pendingTapWorkItem: DispatchWorkItem?
+    private let speechSynthesizer = AVSpeechSynthesizer()
+
+    var supportsTranslation: Bool {
+      translationPresenter != nil && CoreTextTranslationPresenter.isSupported
+    }
+
+    var isSpeakingSelection: Bool {
+      speechSynthesizer.isSpeaking
+    }
 
     var searchRange: NSRange? {
       get { searchHighlight }
@@ -57,6 +70,7 @@
       // keyboard handler receives `.readerTextSelectionDidDismiss`.
       if newWindow == nil {
         cancelPendingTap()
+        speechSynthesizer.stopSpeaking(at: .immediate)
         selectionController.clearSelection()
       }
       super.viewWillMove(toWindow: newWindow)
@@ -135,6 +149,36 @@
 
     // MARK: - Responder actions
 
+    @objc func lookUpSelection(_ sender: Any?) {
+      guard let text = selectionController.selectedPlainText else { return }
+      let attributed = NSAttributedString(
+        string: text,
+        attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]
+      )
+      let anchor = selectionAnchorRect()
+      showDefinition(
+        for: attributed,
+        range: NSRange(location: 0, length: attributed.length),
+        options: nil,
+        baselineOriginProvider: { _ in NSPoint(x: anchor.minX, y: anchor.maxY) }
+      )
+    }
+
+    @objc func translateSelection(_ sender: Any?) {
+      guard let text = selectionController.selectedPlainText else { return }
+      translationPresenter?.present(text)
+    }
+
+    @objc func speakSelection(_ sender: Any?) {
+      guard let text = selectionController.selectedPlainText else { return }
+      speechSynthesizer.stopSpeaking(at: .immediate)
+      speechSynthesizer.speak(AVSpeechUtterance(string: text))
+    }
+
+    @objc func stopSpeaking(_ sender: Any?) {
+      speechSynthesizer.stopSpeaking(at: .immediate)
+    }
+
     @objc func copy(_ sender: Any?) {
       selectionController.copySelection()
     }
@@ -146,14 +190,16 @@
     @objc func shareSelection(_ sender: Any?) {
       guard let text = selectionController.selectedPlainText else { return }
       let picker = NSSharingServicePicker(items: [text])
+      picker.show(relativeTo: selectionAnchorRect(), of: self, preferredEdge: .minY)
+    }
+
+    private func selectionAnchorRect() -> CGRect {
       let visible = visibleRect
       let offset = selectionOriginOffset
-      let anchor =
-        selectionController.selectionRects()
+      return selectionController.selectionRects()
         .map { $0.offsetBy(dx: offset.x, dy: offset.y) }
         .first { $0.intersects(visible) }
         ?? CGRect(x: visible.midX, y: visible.midY, width: 1, height: 1)
-      picker.show(relativeTo: anchor, of: self, preferredEdge: .minY)
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -174,13 +220,36 @@
 
     @objc func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
       switch item.action {
-      case #selector(copy(_:)), #selector(shareSelection(_:)):
+      case #selector(copy(_:)), #selector(shareSelection(_:)), #selector(lookUpSelection(_:)),
+        #selector(speakSelection(_:)):
         return selectionController.selectedPlainText != nil
+      case #selector(translateSelection(_:)):
+        return supportsTranslation && selectionController.selectedPlainText != nil
+      case #selector(stopSpeaking(_:)):
+        return isSpeakingSelection
       case #selector(selectAll(_:)):
         return true
       default:
         return true
       }
+    }
+
+    // MARK: - Services
+
+    override func validRequestor(
+      forSendType sendType: NSPasteboard.PasteboardType?,
+      returnType: NSPasteboard.PasteboardType?
+    ) -> Any? {
+      if returnType == nil, sendType == .string, selectionController.selectedPlainText != nil {
+        return self
+      }
+      return super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+      guard types.contains(.string), let text = selectionController.selectedPlainText else { return false }
+      pboard.declareTypes([.string], owner: nil)
+      return pboard.setString(text, forType: .string)
     }
   }
 #endif
