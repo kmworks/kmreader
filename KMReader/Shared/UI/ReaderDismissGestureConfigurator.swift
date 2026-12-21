@@ -83,6 +83,12 @@
         }
       }
 
+      func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // CoreText selection-handle drags (including downward or edge-ward
+        // adjustments) must never start dismissing the reader.
+        !(touch.view is CoreTextSelectionHandleView)
+      }
+
       func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer

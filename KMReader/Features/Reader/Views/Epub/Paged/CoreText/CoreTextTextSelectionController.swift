@@ -110,7 +110,7 @@
     }
 
     func canBeginSelection(at point: CGPoint) -> Bool {
-      guard !isGestureActive else { return false }
+      guard !isGestureActive, !isHandlePoint(point) else { return false }
       return wordRange(at: point, nearest: false, skippingWhitespace: false) != nil
     }
 
@@ -123,7 +123,9 @@
 
     @discardableResult
     func beginSelection(at point: CGPoint) -> Bool {
-      guard let word = wordRange(at: point, nearest: false, skippingWhitespace: false) else {
+      guard !isHandlePoint(point),
+        let word = wordRange(at: point, nearest: false, skippingWhitespace: false)
+      else {
         return false
       }
       if !hasSelection {
@@ -428,8 +430,18 @@
 
     // MARK: - Handle dragging
 
+    /// Resolves a point in `contentView` coordinates to a visible selection
+    /// handle, including handle geometry that overflows `contentView.bounds`.
+    /// When padded hit areas overlap on a narrow selection, the handle whose
+    /// visible dot or stem is closer wins.
+    func handle(at point: CGPoint) -> CoreTextSelectionHandleView? {
+      let candidates = [startHandle, endHandle].filter { !$0.isHidden && $0.frame.contains(point) }
+      guard candidates.count > 1 else { return candidates.first }
+      return candidates.min { $0.visualDistance(to: point) < $1.visualDistance(to: point) }
+    }
+
     private func isHandlePoint(_ point: CGPoint) -> Bool {
-      [startHandle, endHandle].contains { !$0.isHidden && $0.frame.contains(point) }
+      handle(at: point) != nil
     }
 
     private func handleHandlePan(_ recognizer: UIPanGestureRecognizer, edge: CoreTextSelectionHandleView.Edge) {

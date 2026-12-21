@@ -24,6 +24,17 @@
       }
     }
 
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+      // Handles can overhang the text viewport (horizontal writing reserves no
+      // vertical margin for first/last lines); keep their visible dots hittable.
+      if isUserInteractionEnabled, !isHidden, alpha > 0.01,
+        let handle = selectionController?.handle(at: point)
+      {
+        return handle
+      }
+      return super.hitTest(point, with: event)
+    }
+
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
       if let selectionController {
         switch action {

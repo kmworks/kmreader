@@ -75,6 +75,11 @@
       tapRecognizer.require(toFail: longPressRecognizer)
       pageVC.view.addGestureRecognizer(longPressRecognizer)
       context.coordinator.longPressGestureRecognizer = longPressRecognizer
+      if renderingEngine == .coreText {
+        for case let panRecognizer as UIPanGestureRecognizer in pageVC.gestureRecognizers {
+          panRecognizer.require(toFail: longPressRecognizer)
+        }
+      }
       tapRecognizer.onTouchBegan = { [weak coordinator = context.coordinator] point in
         coordinator?.prefetchImageTarget(at: point)
       }
@@ -332,11 +337,6 @@
           }
           controller.onTextSelectionActiveChange = { [weak self] active in
             if active { self?.parent.viewModel.setControlsVisible(false) }
-          }
-          for pan in pageViewController?.gestureRecognizers.compactMap({ $0 as? UIPanGestureRecognizer }) ?? [] {
-            for handlePan in controller.textSelectionHandlePans {
-              pan.require(toFail: handlePan)
-            }
           }
         }
       }
@@ -1251,15 +1251,28 @@
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
       ) -> Bool {
-        true
+        if isSelectionHandlePan(gestureRecognizer) || isSelectionHandlePan(otherGestureRecognizer) {
+          return false
+        }
+        return currentChapterController?.isTextSelectionGestureActive != true
+      }
+
+      private func isSelectionHandlePan(_ recognizer: UIGestureRecognizer) -> Bool {
+        currentChapterController?.textSelectionHandlePans.contains { $0 === recognizer } == true
       }
 
       func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if let view = touch.view, view is UIControl {
           return false
         }
-        if gestureRecognizer === longPressGestureRecognizer, let current = currentChapterController {
+        if gestureRecognizer === tapGestureRecognizer, let current = currentChapterController {
           current.noteTextSelectionTouchBegan(at: touch.location(in: current.view))
+        }
+        // Handle touches belong solely to the handle's pan; declining them at
+        // touch-down keeps curl turns and new selections out of the way without
+        // depending on when each chapter host loads its renderer.
+        if gestureRecognizer !== tapGestureRecognizer, touch.view is CoreTextSelectionHandleView {
+          return false
         }
         return true
       }

@@ -17,6 +17,7 @@
 
     private var pageViewController: UIPageViewController!
     private var loadingIndicator: UIActivityIndicatorView?
+    private var tapRecognizer: UITapGestureRecognizer?
     private var longPressRecognizer: UILongPressGestureRecognizer?
     private var chapterBoundaryPanRecognizer: UIPanGestureRecognizer?
     private var activeChapterBoundaryStep: Int?
@@ -258,6 +259,7 @@
       tapRecognizer.require(toFail: longPressRecognizer)
       view.addGestureRecognizer(longPressRecognizer)
       view.addGestureRecognizer(tapRecognizer)
+      self.tapRecognizer = tapRecognizer
       self.longPressRecognizer = longPressRecognizer
     }
 
@@ -746,8 +748,13 @@
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-      if gestureRecognizer === longPressRecognizer {
+      if gestureRecognizer === tapRecognizer {
         selectionController.noteTouchBegan(at: touch.location(in: pageViewController.view))
+      }
+      // The scroll view's pan already requires the handle pans to fail; keep
+      // the long-press and chapter-boundary recognizers off handle touches too.
+      if gestureRecognizer !== tapRecognizer, touch.view is CoreTextSelectionHandleView {
+        return false
       }
       return true
     }

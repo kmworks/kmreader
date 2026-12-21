@@ -86,6 +86,23 @@
       path.fill()
     }
 
+    /// Distance from `point` (in superview coordinates) to the visible dot or
+    /// stem; `0` when the point lies on either. Arbitrates overlapping padded
+    /// hit areas between the start and end handles.
+    func visualDistance(to point: CGPoint) -> CGFloat {
+      let origin = frame.origin
+      let stem = stemRect.offsetBy(dx: origin.x, dy: origin.y)
+      let dot = dotRect.offsetBy(dx: origin.x, dy: origin.y)
+      return min(Self.distance(from: point, to: stem), Self.distance(from: point, to: dot))
+    }
+
+    private static func distance(from point: CGPoint, to rect: CGRect) -> CGFloat {
+      guard !rect.isEmpty else { return .greatestFiniteMagnitude }
+      let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
+      let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
+      return hypot(dx, dy)
+    }
+
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
       onPan?(recognizer)
     }

@@ -256,7 +256,7 @@
 
     private func setupContentContainer() -> UIView {
       view.backgroundColor = configuration.theme.uiColorBackground
-      let container = UIView()
+      let container = OverflowHitForwardingView()
       container.backgroundColor = .clear
       view.addSubview(container)
       container.translatesAutoresizingMaskIntoConstraints = false
