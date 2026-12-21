@@ -170,6 +170,7 @@
       documentView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
       documentView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
       documentView.translationPresenter = translationPresenter
+      documentView.speechLanguage = viewModel.publicationLanguage
 
       NotificationCenter.default.addObserver(
         self,
@@ -350,6 +351,7 @@
     }
 
     private func reloadChapter(preservePosition: Bool = false) {
+      documentView.speechLanguage = viewModel.publicationLanguage
       documentView.cancelPendingTap()
       documentView.selectionController.clearSelection()
       layoutGeneration += 1

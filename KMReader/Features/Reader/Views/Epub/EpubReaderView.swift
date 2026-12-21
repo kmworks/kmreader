@@ -5,9 +5,6 @@
 
 #if os(iOS) || os(macOS)
   import SwiftUI
-  #if os(macOS)
-    import Translation
-  #endif
 
   struct EpubReaderView: View {
     private let sessionID: UUID
@@ -853,15 +850,8 @@
     private var readerContent: some View {
       #if os(macOS)
         if (viewModel.renderingEngineOverride ?? renderingEngine) == .coreText {
-          if #available(macOS 14.4, *) {
-            macOSCoreTextContent
-              .translationPresentation(
-                isPresented: $coreTextTranslationPresenter.isPresented,
-                text: coreTextTranslationPresenter.text
-              )
-          } else {
-            macOSCoreTextContent
-          }
+          macOSCoreTextContent
+            .modifier(CoreTextTranslationModifier_macOS(presenter: coreTextTranslationPresenter))
         } else {
           switch epubFlowStyle {
           case .paged:

@@ -1,6 +1,7 @@
 #if os(macOS)
   import AppKit
   import AVFoundation
+  import NaturalLanguage
   import YueduCoreText
 
   /// Base AppKit surface for macOS CoreText EPUB content: mouse selection,
@@ -19,6 +20,8 @@
     var onDidEndLiveResize: (() -> Void)?
     /// Presents the system translation popover for the current selection (macOS 14.4+).
     weak var translationPresenter: CoreTextTranslationPresenter?
+    /// BCP-47 publication language used to pick the speech voice when available.
+    var speechLanguage: String?
 
     private var searchHighlight: NSRange?
     private var pendingTapWorkItem: DispatchWorkItem?
@@ -150,29 +153,43 @@
     // MARK: - Responder actions
 
     @objc func lookUpSelection(_ sender: Any?) {
-      guard let text = selectionController.selectedPlainText else { return }
-      let attributed = NSAttributedString(
-        string: text,
-        attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]
-      )
+      guard let text = selectionController.selectedPlainText, let range = selectionController.selectedRange else {
+        return
+      }
+      let style = selectionController.lookupStyle(for: range, visibleIn: visibleRect, offset: selectionOriginOffset)
+      let font = style?.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+      let attributed = NSAttributedString(string: text, attributes: [.font: font])
       let anchor = selectionAnchorRect()
+      let baselineOrigin = style?.baselineOrigin ?? CGPoint(x: anchor.minX, y: anchor.maxY)
       showDefinition(
         for: attributed,
         range: NSRange(location: 0, length: attributed.length),
         options: nil,
-        baselineOriginProvider: { _ in NSPoint(x: anchor.minX, y: anchor.maxY) }
+        baselineOriginProvider: { _ in baselineOrigin }
       )
     }
 
     @objc func translateSelection(_ sender: Any?) {
-      guard let text = selectionController.selectedPlainText else { return }
-      translationPresenter?.present(text)
+      guard let text = selectionController.selectedPlainText, let anchor = selectionAnchorInRootView() else { return }
+      translationPresenter?.present(text, anchor: anchor)
     }
 
-    @objc func speakSelection(_ sender: Any?) {
+    @objc func startSpeaking(_ sender: Any?) {
       guard let text = selectionController.selectedPlainText else { return }
       speechSynthesizer.stopSpeaking(at: .immediate)
-      speechSynthesizer.speak(AVSpeechUtterance(string: text))
+      let utterance = AVSpeechUtterance(string: text)
+      utterance.voice = Self.speechVoice(for: text, publicationLanguage: speechLanguage)
+      speechSynthesizer.speak(utterance)
+    }
+
+    private static func speechVoice(for text: String, publicationLanguage: String?) -> AVSpeechSynthesisVoice? {
+      if let publicationLanguage, let voice = AVSpeechSynthesisVoice(language: publicationLanguage) {
+        return voice
+      }
+      let recognizer = NLLanguageRecognizer()
+      recognizer.processString(text)
+      guard let language = recognizer.dominantLanguage else { return nil }
+      return AVSpeechSynthesisVoice(language: language.rawValue)
     }
 
     @objc func stopSpeaking(_ sender: Any?) {
@@ -202,17 +219,36 @@
         ?? CGRect(x: visible.midX, y: visible.midY, width: 1, height: 1)
     }
 
+    /// Selection anchor in the enclosing view controller's root view, in SwiftUI's
+    /// top-left origin so `.translationPresentation` points at the selected text.
+    private func selectionAnchorInRootView() -> CGRect? {
+      var responder = nextResponder
+      while let current = responder, !(current is NSViewController) {
+        responder = current.nextResponder
+      }
+      guard let rootView = (responder as? NSViewController)?.view else { return nil }
+      var rect = convert(selectionAnchorRect(), to: rootView)
+      if !rootView.isFlipped {
+        rect.origin.y = rootView.bounds.height - rect.maxY
+      }
+      return rect
+    }
+
     override func cancelOperation(_ sender: Any?) {
       if selectionController.hasSelection {
         selectionController.clearSelection()
+        return
+      }
+      if isSpeakingSelection {
+        speechSynthesizer.stopSpeaking(at: .immediate)
         return
       }
       super.cancelOperation(sender)
     }
 
     override func keyDown(with event: NSEvent) {
-      if event.keyCode == 53, selectionController.hasSelection {
-        selectionController.clearSelection()
+      if event.keyCode == 53 {
+        cancelOperation(nil)
         return
       }
       super.keyDown(with: event)
@@ -221,7 +257,7 @@
     @objc func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
       switch item.action {
       case #selector(copy(_:)), #selector(shareSelection(_:)), #selector(lookUpSelection(_:)),
-        #selector(speakSelection(_:)):
+        #selector(startSpeaking(_:)):
         return selectionController.selectedPlainText != nil
       case #selector(translateSelection(_:)):
         return supportsTranslation && selectionController.selectedPlainText != nil

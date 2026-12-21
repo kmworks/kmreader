@@ -117,6 +117,7 @@
       surfaceView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
       surfaceView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
       surfaceView.translationPresenter = translationPresenter
+      surfaceView.speechLanguage = viewModel.publicationLanguage
       surfaceView.onHorizontalSwipe = { [weak self] deltaX in self?.handleHorizontalSwipe(deltaX: deltaX) }
       view.addSubview(surfaceView)
 
@@ -282,6 +283,7 @@
     }
 
     private func reloadChapter(preservePosition: Bool = false) {
+      surfaceView.speechLanguage = viewModel.publicationLanguage
       surfaceView.cancelPendingTap()
       surfaceView.selectionController.clearSelection()
       layoutGeneration += 1
