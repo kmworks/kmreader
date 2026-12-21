@@ -203,11 +203,6 @@
         tap.require(toFail: longPress)
         if parent.renderingEngine == .coreText {
           pan.require(toFail: longPress)
-          for controller in [currentController, nextController, previousController].compactMap({ $0 }) {
-            for handlePan in controller.textSelectionHandlePans {
-              pan.require(toFail: handlePan)
-            }
-          }
         } else {
           longPress.require(toFail: pan)
         }
@@ -326,11 +321,6 @@
           }
           controller.onTextSelectionActiveChange = { [weak self] active in
             if active { self?.parent.viewModel.setControlsVisible(false) }
-          }
-          if let panRecognizer {
-            for handlePan in controller.textSelectionHandlePans {
-              panRecognizer.require(toFail: handlePan)
-            }
           }
         }
       }
@@ -1273,15 +1263,28 @@
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
       ) -> Bool {
-        true
+        if isSelectionHandlePan(gestureRecognizer) || isSelectionHandlePan(otherGestureRecognizer) {
+          return false
+        }
+        return currentController?.isTextSelectionGestureActive != true
+      }
+
+      private func isSelectionHandlePan(_ recognizer: UIGestureRecognizer) -> Bool {
+        currentController?.textSelectionHandlePans.contains { $0 === recognizer } == true
       }
 
       func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if let view = touch.view, view is UIControl {
           return false
         }
-        if gestureRecognizer === longPressRecognizer, let current = currentController {
+        if gestureRecognizer === tapRecognizer, let current = currentController {
           current.noteTextSelectionTouchBegan(at: touch.location(in: current.view))
+        }
+        // Handle touches belong solely to the handle's pan; declining them at
+        // touch-down keeps page turns and new selections out of the way without
+        // depending on when each chapter host loads its renderer.
+        if gestureRecognizer !== tapRecognizer, touch.view is CoreTextSelectionHandleView {
+          return false
         }
         return true
       }
