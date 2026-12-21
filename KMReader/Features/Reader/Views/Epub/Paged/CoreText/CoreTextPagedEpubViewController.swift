@@ -416,6 +416,10 @@
     }
 
     private func installInitialPage() {
+      // A newer same-chapter request may have arrived while layout ran off the main thread.
+      if (viewModel.targetChapterIndex ?? currentChapterIndex) == currentChapterIndex {
+        navigationID = viewModel.navigationID
+      }
       let pageCount = displayLists.count
       let requestedPage: Int
       if viewModel.targetPageIndex == -1 {

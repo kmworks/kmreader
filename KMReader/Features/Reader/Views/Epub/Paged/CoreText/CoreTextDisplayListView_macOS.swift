@@ -37,9 +37,10 @@
         swipeAccumulator = 0
         didTriggerSwipe = false
       }
-      // Physical finger movement regardless of the natural-scrolling setting.
-      let deltaX = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaX : event.scrollingDeltaX
-      let deltaY = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
+      // AppKit's uninverted convention is +1 = swipe left (NSEvent.h); natural scrolling
+      // already inverts the delta to follow the finger, so only uninverted deltas flip.
+      let deltaX = event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX
+      let deltaY = event.isDirectionInvertedFromDevice ? event.scrollingDeltaY : -event.scrollingDeltaY
       let isHorizontal = abs(deltaX) > abs(deltaY)
       if event.phase.contains(.changed), isHorizontal, !didTriggerSwipe {
         swipeAccumulator += deltaX

@@ -117,7 +117,10 @@
           let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
           let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue
         else { return nil }
-        return CGSize(width: width, height: height)
+        // Match `UIImage(data:)`: EXIF orientations 5–8 swap the display axes.
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        return (5...8).contains(orientation)
+          ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
       }
     #endif
   }

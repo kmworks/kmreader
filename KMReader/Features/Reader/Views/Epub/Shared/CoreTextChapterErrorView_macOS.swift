@@ -11,6 +11,8 @@
     private let webViewButton = NSButton(title: "", target: nil, action: nil)
     private let webViewHintLabel = NSTextField(wrappingLabelWithString: "")
     private let onUseWebView: () -> Void
+    /// Plain clicks outside the "Read with WebView" button (tap zones / toggling chrome).
+    var onBackgroundClick: ((CGPoint) -> Void)?
 
     init(message: String, theme: ReaderTheme, onUseWebView: @escaping () -> Void) {
       self.onUseWebView = onUseWebView
@@ -71,6 +73,12 @@
       webViewHintLabel.textColor = secondary
       iconView.contentTintColor = secondary
       webViewButton.contentTintColor = theme.platformTextColor
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func mouseUp(with event: NSEvent) {
+      onBackgroundClick?(convert(event.locationInWindow, from: nil))
     }
 
     @objc private func useWebView() {

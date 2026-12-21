@@ -41,6 +41,11 @@
     private var viewportTask: Task<Void, Never>?
     private var viewportTaskToken = 0
     private var materializingNavigationID: UUID?
+    private var tapTurnAnimationToken = 0
+    private var isAnimatingTapTurn = false
+    private var pendingViewportSnapshot:
+      (snapshot: BrowserViewportSnapshot, anchorOffset: Int, previousAnchorY: CGFloat)?
+    private var isLiveScrolling = false
     private var preservedSourceOffset: Int?
     private var initialViewportLanding: (sourceOffset: Int, isLastPage: Bool)?
     private var continuousWritingMode: ReaderWritingMode = .horizontal
@@ -140,6 +145,7 @@
 
       scrollView = NSScrollView(frame: .zero)
       scrollView.drawsBackground = false
+      scrollView.automaticallyAdjustsContentInsets = false
       scrollView.hasVerticalScroller = true
       scrollView.hasHorizontalScroller = false
       scrollView.autohidesScrollers = true
@@ -153,17 +159,30 @@
       let top = scrollView.topAnchor.constraint(equalTo: view.topAnchor, constant: insets.top)
       let leading = scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: insets.left)
       let trailing = view.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: insets.right)
-      let bottom = view.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: insets.bottom)
+      let bottom = view.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: insets.bottom)
       scrollConstraints = (top, leading, trailing, bottom)
       NSLayoutConstraint.activate([top, leading, trailing, bottom])
 
-      documentView.onClick = { [weak self] point in self?.handleClick(at: point) }
+      documentView.onLinkClick = { [weak self] point in self?.handleLinkClick(at: point) ?? false }
+      documentView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
 
       NotificationCenter.default.addObserver(
         self,
         selector: #selector(clipViewBoundsDidChange),
         name: NSView.boundsDidChangeNotification,
         object: scrollView.contentView
+      )
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(liveScrollWillStart),
+        name: NSScrollView.willStartLiveScrollNotification,
+        object: scrollView
+      )
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(liveScrollDidEnd),
+        name: NSScrollView.didEndLiveScrollNotification,
+        object: scrollView
       )
 
       infoOverlay = WebPubInfoOverlaySupport.AppKitOverlay(
@@ -189,6 +208,28 @@
 
     override func viewDidLayout() {
       super.viewDidLayout()
+      // Live window resize lays out every frame; wait for it to end before re-laying out.
+      guard !view.inLiveResize else { return }
+      reloadIfSizeChanged()
+    }
+
+    override func viewDidAppear() {
+      super.viewDidAppear()
+      NotificationCenter.default.removeObserver(self, name: NSWindow.didEndLiveResizeNotification, object: nil)
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(windowDidEndLiveResize(_:)),
+        name: NSWindow.didEndLiveResizeNotification,
+        object: view.window
+      )
+    }
+
+    @objc private func windowDidEndLiveResize(_ notification: Notification) {
+      guard (notification.object as? NSWindow) === view.window else { return }
+      reloadIfSizeChanged()
+    }
+
+    private func reloadIfSizeChanged() {
       let size = scrollView.contentSize
       guard size.width > 0, size.height > 0 else { return }
       if lastLayoutSize == .zero {
@@ -286,6 +327,9 @@
       viewportTask?.cancel()
       viewportTask = nil
       materializingNavigationID = nil
+      pendingViewportSnapshot = nil
+      tapTurnAnimationToken += 1
+      isAnimatingTapTurn = false
       viewportOwner = nil
       viewportSnapshot = nil
       viewportPagination = nil
@@ -306,6 +350,11 @@
       )
       errorView.frame = CGRect(origin: .zero, size: size)
       errorView.autoresizingMask = [.width, .height]
+      errorView.onBackgroundClick = { [weak self] _ in
+        guard let self else { return }
+        let visible = self.scrollView.contentView.bounds
+        self.handleTapZone(at: CGPoint(x: visible.midX, y: visible.midY))
+      }
       scrollView.addSubview(errorView)
       self.errorView = errorView
       updatePageFromScroll()
@@ -321,6 +370,9 @@
       viewportTask?.cancel()
       viewportTask = nil
       materializingNavigationID = nil
+      pendingViewportSnapshot = nil
+      tapTurnAnimationToken += 1
+      isAnimatingTapTurn = false
       layoutOperation?.cancel()
       layoutTask = nil
       layoutOperation = nil
@@ -488,6 +540,13 @@
       anchorOffset: Int? = nil,
       previousAnchorY: CGFloat? = nil
     ) {
+      // Defer estimate corrections until an animated tap turn lands so the
+      // target never jumps mid-animation.
+      if isAnimatingTapTurn, let anchorOffset, let previousAnchorY {
+        pendingViewportSnapshot = (snapshot, anchorOffset, previousAnchorY)
+        return
+      }
+      pendingViewportSnapshot = nil
       let scrollDocument = snapshot.document
       viewportSnapshot = snapshot
       document = scrollDocument
@@ -495,38 +554,50 @@
       documentView.document = scrollDocument
       documentView.frame = CGRect(origin: .zero, size: scrollDocument.contentSize)
       var adjustedY = scrollView.contentView.bounds.origin.y
+      var shifted = false
       if let anchorOffset, let previousAnchorY {
         let delta = snapshot.documentY(for: anchorOffset) - previousAnchorY
-        if abs(delta) > 0.5 { adjustedY += delta }
+        if abs(delta) > 0.5 {
+          adjustedY += delta
+          shifted = true
+        }
       }
-      let clampedY = min(maximumOffset, max(0, adjustedY))
-      if abs(clampedY - adjustedY) > 0.01 || abs(delta(anchorOffset, previousAnchorY, snapshot)) > 0.5 {
-        programmaticScrollTarget = clampedY
-        scrollView.contentView.setBoundsOrigin(CGPoint(x: 0, y: clampedY))
+      // Never fight a live scroll, fling, or rubber-band pull.
+      if !isLiveScrolling && NSEvent.pressedMouseButtons == 0 {
+        adjustedY = min(maximumOffset, max(0, adjustedY))
+      }
+      if shifted || abs(adjustedY - scrollView.contentView.bounds.origin.y) > 0.01 {
+        programmaticScrollTarget = adjustedY
+        scrollView.contentView.setBoundsOrigin(CGPoint(x: 0, y: adjustedY))
         scrollView.reflectScrolledClipView(scrollView.contentView)
       }
       documentView.bindSelection(displayList: scrollDocument.displayList, sourceText: scrollDocument.sourceText)
       documentView.needsDisplay = true
     }
 
-    private func delta(_ anchorOffset: Int?, _ previousAnchorY: CGFloat?, _ snapshot: BrowserViewportSnapshot)
-      -> CGFloat
-    {
-      guard let anchorOffset, let previousAnchorY else { return 0 }
-      return snapshot.documentY(for: anchorOffset) - previousAnchorY
-    }
-
     private func installInitialDocument() {
       guard let document else { return }
       scrollView.hasVerticalScroller = !isHorizontalScrollAxis
       scrollView.hasHorizontalScroller = isHorizontalScrollAxis
+      // A newer same-chapter request may have arrived while layout ran off the main thread.
+      if (viewModel.targetChapterIndex ?? currentChapterIndex) == currentChapterIndex {
+        navigationID = viewModel.navigationID
+      }
       if viewportSnapshot == nil {
         documentView.document = document
-        let originX = isHorizontalScrollAxis ? max(0, viewportSize.width - document.contentSize.width) : 0
+        // Keep the document view at least viewport-wide from x = 0 so NSClipView
+        // never snaps narrow vertical chapters to the left edge.
+        let insetX = isHorizontalScrollAxis ? max(0, viewportSize.width - document.contentSize.width) : 0
+        documentView.contentInsetX = insetX
         documentView.frame = CGRect(
-          x: originX, y: 0, width: document.contentSize.width, height: document.contentSize.height)
+          x: 0, y: 0,
+          width: isHorizontalScrollAxis ? contentExtent : document.contentSize.width,
+          height: document.contentSize.height
+        )
         documentView.bindSelection(displayList: document.displayList, sourceText: document.sourceText)
         viewModel.updateChapterPageCount(currentPageCount, for: currentChapterIndex)
+      } else {
+        documentView.contentInsetX = 0
       }
       programmaticScrollTarget = 0
       scrollView.contentView.setBoundsOrigin(.zero)
@@ -722,7 +793,9 @@
           self.viewportTask = nil
           self.installViewportSnapshot(newSnapshot, anchorOffset: anchorOffset, previousAnchorY: previousAnchorY)
           self.updatePageFromScroll()
-          self.requestViewportLayoutIfNeeded()
+          if self.pendingViewportSnapshot == nil {
+            self.requestViewportLayoutIfNeeded()
+          }
         } catch {
           guard let self, generation == self.layoutGeneration, token == self.viewportTaskToken else { return }
           self.viewportTask = nil
@@ -779,6 +852,15 @@
 
     // MARK: - Scrolling
 
+    @objc private func liveScrollWillStart() {
+      isLiveScrolling = true
+    }
+
+    @objc private func liveScrollDidEnd() {
+      isLiveScrolling = false
+      requestViewportLayoutIfNeeded()
+    }
+
     @objc private func clipViewBoundsDidChange() {
       documentView.visibleRectDidChange()
       guard isContentReady else { return }
@@ -823,6 +905,10 @@
     private func scrollToOffset(_ offset: CGFloat, animated: Bool, landingPageIndex: Int? = nil) {
       let target = min(maximumOffset, max(0, offset))
       if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        tapTurnAnimationToken += 1
+        let token = tapTurnAnimationToken
+        let generation = layoutGeneration
+        isAnimatingTapTurn = true
         programmaticScrollTarget = target
         NSAnimationContext.runAnimationGroup { context in
           context.duration = 0.25
@@ -832,8 +918,13 @@
           self.scrollView.reflectScrolledClipView(self.scrollView.contentView)
         } completionHandler: { [weak self] in
           Task { @MainActor in
-            guard let self else { return }
+            guard let self, generation == self.layoutGeneration, token == self.tapTurnAnimationToken else { return }
+            self.isAnimatingTapTurn = false
             self.programmaticScrollTarget = nil
+            if let pending = self.pendingViewportSnapshot {
+              self.installViewportSnapshot(
+                pending.snapshot, anchorOffset: pending.anchorOffset, previousAnchorY: pending.previousAnchorY)
+            }
             self.updatePageFromScroll(landingPageIndex: landingPageIndex)
             self.requestViewportLayoutIfNeeded()
           }
@@ -889,16 +980,18 @@
 
     // MARK: - Input
 
-    private func handleClick(at point: CGPoint) {
-      guard isContentReady, errorView == nil else { return }
-      if let linkRegions,
-        let region = linkRegions.hitTest(point),
+    private func handleLinkClick(at point: CGPoint) -> Bool {
+      guard isContentReady, errorView == nil, let linkRegions,
+        let region = linkRegions.hitTest(CGPoint(x: point.x - documentView.contentInsetX, y: point.y)),
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let url = URL(string: region.href, relativeTo: chapterURL)
-      {
-        viewModel.navigateToURL(url)
-        return
-      }
+      else { return false }
+      viewModel.navigateToURL(url)
+      return true
+    }
+
+    private func handleTapZone(at point: CGPoint) {
+      guard isContentReady else { return }
       let size = viewportSize
       guard size.width > 0, size.height > 0 else { return }
       let clipOrigin = scrollView.contentView.bounds.origin

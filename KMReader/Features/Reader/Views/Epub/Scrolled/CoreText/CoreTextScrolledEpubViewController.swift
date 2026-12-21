@@ -661,6 +661,10 @@
       scrollView.alwaysBounceHorizontal = isHorizontalScrollAxis
 
       let viewportLanding = initialViewportLanding
+      // A newer same-chapter request may have arrived while layout ran off the main thread.
+      if (viewModel.targetChapterIndex ?? currentChapterIndex) == currentChapterIndex {
+        navigationID = viewModel.navigationID
+      }
       let preservedOffset = preservedSourceOffset
       restoreProgression = nil
       preservedSourceOffset = nil

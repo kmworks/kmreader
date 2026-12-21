@@ -5,12 +5,10 @@
 
 import SwiftUI
 
-#if os(iOS) || os(macOS) || os(tvOS)
-  extension Notification.Name {
-    static let readerTextSelectionDidBegin = Notification.Name("readerTextSelectionDidBegin")
-    static let readerTextSelectionDidDismiss = Notification.Name("readerTextSelectionDidDismiss")
-  }
-#endif
+extension Notification.Name {
+  static let readerTextSelectionDidBegin = Notification.Name("readerTextSelectionDidBegin")
+  static let readerTextSelectionDidDismiss = Notification.Name("readerTextSelectionDidDismiss")
+}
 
 #if os(macOS)
   import AppKit
@@ -106,16 +104,19 @@ import SwiftUI
 
     private func updateSelectionObservers() {
       removeSelectionObservers()
-      isTextSelectionActive = false
-      guard window != nil else { return }
+      guard let window else {
+        isTextSelectionActive = false
+        return
+      }
       let center = NotificationCenter.default
+      // Notifications carry the selection surface's window so other reader windows keep their shortcuts.
       selectionObservers = [
-        center.addObserver(forName: .readerTextSelectionDidBegin, object: nil, queue: .main) { [weak self] _ in
+        center.addObserver(forName: .readerTextSelectionDidBegin, object: window, queue: .main) { [weak self] _ in
           Task { @MainActor in
             self?.isTextSelectionActive = true
           }
         },
-        center.addObserver(forName: .readerTextSelectionDidDismiss, object: nil, queue: .main) { [weak self] _ in
+        center.addObserver(forName: .readerTextSelectionDidDismiss, object: window, queue: .main) { [weak self] _ in
           Task { @MainActor in
             guard let self else { return }
             self.isTextSelectionActive = false

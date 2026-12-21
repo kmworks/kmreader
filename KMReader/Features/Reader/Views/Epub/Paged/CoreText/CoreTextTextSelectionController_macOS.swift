@@ -24,14 +24,17 @@
     private var dragUnit: DragUnit = .character
     private var isDragging = false
 
+    /// Window whose keyboard handler should yield while this selection is active.
+    weak var notificationWindow: NSWindow?
+
     private(set) var selectedRange: NSRange? {
       didSet {
         let hadSelection = oldValue != nil
         let hasSelection = selectedRange != nil
         if !hadSelection, hasSelection {
-          NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: nil)
+          NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: notificationWindow)
         } else if hadSelection, !hasSelection {
-          NotificationCenter.default.post(name: .readerTextSelectionDidDismiss, object: nil)
+          NotificationCenter.default.post(name: .readerTextSelectionDidDismiss, object: notificationWindow)
         }
       }
     }
@@ -178,6 +181,17 @@
     func selectionRects() -> [CGRect] {
       guard let displayList, let selectedRange else { return [] }
       return displayList.selectionRects(for: selectedRange)
+    }
+
+    /// Whether `point` lands on selectable text (used to delay tap zones for double-click).
+    func isText(at point: CGPoint) -> Bool {
+      wordRange(at: point) != nil
+    }
+
+    /// Updates the selection while the view autoscrolls during a drag.
+    func updateDragAfterAutoscroll(to point: CGPoint) {
+      guard isDragging, let focus = characterRange(at: point, nearest: true) else { return }
+      updateSelection(to: focus)
     }
 
     // MARK: - Geometry & ranges

@@ -79,6 +79,7 @@
     deinit {
       layoutTask?.cancel()
       layoutOperation = nil
+      NotificationCenter.default.removeObserver(self)
     }
 
     private var theme: ReaderTheme {
@@ -110,7 +111,8 @@
       surfaceView.wantsLayer = true
       surfaceView.layer?.backgroundColor = theme.platformBackgroundColor.cgColor
       surfaceView.translatesAutoresizingMaskIntoConstraints = false
-      surfaceView.onClick = { [weak self] point in self?.handleClick(at: point) }
+      surfaceView.onLinkClick = { [weak self] point in self?.handleLinkClick(at: point) ?? false }
+      surfaceView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
       surfaceView.onHorizontalSwipe = { [weak self] deltaX in self?.handleHorizontalSwipe(deltaX: deltaX) }
       view.addSubview(surfaceView)
 
@@ -146,6 +148,28 @@
 
     override func viewDidLayout() {
       super.viewDidLayout()
+      // Live window resize lays out every frame; wait for it to end before re-paginating.
+      guard !view.inLiveResize else { return }
+      reloadIfSizeChanged()
+    }
+
+    override func viewDidAppear() {
+      super.viewDidAppear()
+      NotificationCenter.default.removeObserver(self, name: NSWindow.didEndLiveResizeNotification, object: nil)
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(windowDidEndLiveResize(_:)),
+        name: NSWindow.didEndLiveResizeNotification,
+        object: view.window
+      )
+    }
+
+    @objc private func windowDidEndLiveResize(_ notification: Notification) {
+      guard (notification.object as? NSWindow) === view.window else { return }
+      reloadIfSizeChanged()
+    }
+
+    private func reloadIfSizeChanged() {
       let size = surfaceView.bounds.size
       guard size.width > 0, size.height > 0 else { return }
       if lastLayoutSize == .zero {
@@ -363,6 +387,10 @@
     }
 
     private func installInitialPage() {
+      // A newer same-chapter request may have arrived while layout ran off the main thread.
+      if (viewModel.targetChapterIndex ?? currentChapterIndex) == currentChapterIndex {
+        navigationID = viewModel.navigationID
+      }
       let pageCount = displayLists.count
       let requestedPage: Int
       if viewModel.targetPageIndex == -1 {
@@ -459,16 +487,19 @@
 
     // MARK: - Input
 
-    private func handleClick(at point: CGPoint) {
-      guard isContentReady, !chapterLoadFailed else { return }
-      if linkRegions.indices.contains(currentPageIndex),
+    private func handleLinkClick(at point: CGPoint) -> Bool {
+      guard isContentReady, !chapterLoadFailed,
+        linkRegions.indices.contains(currentPageIndex),
         let region = linkRegions[currentPageIndex].hitTest(point),
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let url = URL(string: region.href, relativeTo: chapterURL)
-      {
-        viewModel.navigateToURL(url)
-        return
-      }
+      else { return false }
+      viewModel.navigateToURL(url)
+      return true
+    }
+
+    private func handleTapZone(at point: CGPoint) {
+      guard isContentReady else { return }
       let size = surfaceView.bounds.size
       guard size.width > 0, size.height > 0 else { return }
       let action = TapZoneHelper.action(
@@ -489,7 +520,7 @@
     }
 
     private func handleHorizontalSwipe(deltaX: CGFloat) {
-      guard isContentReady, !chapterLoadFailed else { return }
+      guard isContentReady else { return }
       // Physical finger movement (independent of natural scrolling): negative = leftward.
       let isForward = paginationLayout.reversesHorizontalGestureDirection ? deltaX > 0 : deltaX < 0
       navigateStep(offset: isForward ? 1 : -1)

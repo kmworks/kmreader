@@ -4,15 +4,18 @@
 
   /// Base AppKit surface for macOS CoreText EPUB content: mouse selection,
   /// standard Edit menu actions (Copy / Select All), Escape to clear selection,
-  /// and plain-click forwarding for links and tap zones.
+  /// link clicks, and tap zones (delayed on text so double-click selects words).
   @MainActor
-  class CoreTextSurfaceView_macOS: NSView {
+  class CoreTextSurfaceView_macOS: NSView, NSUserInterfaceValidations {
     let selectionController = CoreTextTextSelectionController()
 
-    /// Plain click (no drag) in view coordinates (top-left origin).
-    var onClick: ((CGPoint) -> Void)?
+    /// Returns `true` when a plain click hit a link (handled immediately).
+    var onLinkClick: ((CGPoint) -> Bool)?
+    /// Tap-zone action for a plain click in view coordinates (top-left origin).
+    var onTapZone: ((CGPoint) -> Void)?
 
     private var searchHighlight: NSRange?
+    private var pendingTapWorkItem: DispatchWorkItem?
 
     var searchRange: NSRange? {
       get { searchHighlight }
@@ -21,6 +24,9 @@
         needsDisplay = true
       }
     }
+
+    /// Offset from this view's origin to the document's origin (narrow vertical chapters).
+    var selectionOriginOffset: CGPoint { .zero }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -46,46 +52,69 @@
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
-      if window == nil { selectionController.clearSelection() }
+      selectionController.notificationWindow = window
+      if window == nil {
+        cancelPendingTap()
+        selectionController.clearSelection()
+      }
     }
 
     func bindSelection(displayList: DisplayList, sourceText: String) {
+      cancelPendingTap()
       selectionController.bind(displayList: displayList, sourceText: sourceText)
       needsDisplay = true
     }
 
+    func cancelPendingTap() {
+      pendingTapWorkItem?.cancel()
+      pendingTapWorkItem = nil
+    }
+
     // MARK: - Mouse
 
-    override func mouseDown(with event: NSEvent) {
+    private func selectionPoint(for event: NSEvent) -> CGPoint {
       let point = convert(event.locationInWindow, from: nil)
+      let offset = selectionOriginOffset
+      return CGPoint(x: point.x - offset.x, y: point.y - offset.y)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+      if event.clickCount >= 2 { cancelPendingTap() }
       _ = selectionController.handleMouseDown(
-        at: point,
+        at: selectionPoint(for: event),
         clickCount: event.clickCount,
         extending: event.modifierFlags.contains(.shift)
       )
     }
 
     override func mouseDragged(with event: NSEvent) {
-      let point = convert(event.locationInWindow, from: nil)
-      _ = selectionController.handleMouseDragged(at: point)
+      _ = selectionController.handleMouseDragged(at: selectionPoint(for: event))
     }
 
     override func mouseUp(with event: NSEvent) {
       let point = convert(event.locationInWindow, from: nil)
-      if selectionController.handleMouseUp(at: point) { return }
+      if selectionController.handleMouseUp(at: selectionPoint(for: event)) { return }
       if selectionController.hasSelection {
         selectionController.clearSelection()
         return
       }
-      onClick?(point)
+      if onLinkClick?(point) == true { return }
+      if selectionController.isText(at: selectionPoint(for: event)) {
+        // Wait out a possible double/triple click on text before turning the page.
+        cancelPendingTap()
+        let work = DispatchWorkItem { [weak self] in
+          self?.pendingTapWorkItem = nil
+          self?.onTapZone?(point)
+        }
+        pendingTapWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
+      } else {
+        onTapZone?(point)
+      }
     }
 
-    override func rightMouseDown(with event: NSEvent) {
-      if let menu = selectionController.selectionMenu(in: self) {
-        NSMenu.popUpContextMenu(menu, with: event, for: self)
-        return
-      }
-      super.rightMouseDown(with: event)
+    override func menu(for event: NSEvent) -> NSMenu? {
+      selectionController.selectionMenu(in: self) ?? super.menu(for: event)
     }
 
     // MARK: - Responder actions
@@ -101,8 +130,13 @@
     @objc func shareSelection(_ sender: Any?) {
       guard let text = selectionController.selectedPlainText else { return }
       let picker = NSSharingServicePicker(items: [text])
+      let visible = visibleRect
+      let offset = selectionOriginOffset
       let anchor =
-        selectionController.selectionRects().first ?? CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
+        selectionController.selectionRects()
+        .map { $0.offsetBy(dx: offset.x, dy: offset.y) }
+        .first { $0.intersects(visible) }
+        ?? CGRect(x: visible.midX, y: visible.midY, width: 1, height: 1)
       picker.show(relativeTo: anchor, of: self, preferredEdge: .minY)
     }
 
@@ -122,7 +156,7 @@
       super.keyDown(with: event)
     }
 
-    func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+    @objc func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
       switch item.action {
       case #selector(copy(_:)), #selector(shareSelection(_:)):
         return selectionController.selectedPlainText != nil

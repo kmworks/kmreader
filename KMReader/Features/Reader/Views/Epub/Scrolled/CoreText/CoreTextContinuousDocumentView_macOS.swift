@@ -3,11 +3,19 @@
   import YueduCoreText
   import YueduCoreTextTypography
 
-  /// Full-document surface for the macOS scrolled CoreText reader. AppKit's
-  /// `NSClipView` only asks non-layer-backed document views to draw newly exposed
-  /// dirty rects while scrolling, so memory stays bounded without tiling.
+  /// Full-document surface for the macOS scrolled CoreText reader. Drawing is
+  /// clipped to the dirty rect `NSClipView` asks for, and vertical-rl chapters
+  /// narrower than the viewport are right-aligned via `contentInsetX` so the
+  /// clip view's bounds always start at zero.
   @MainActor
   final class CoreTextContinuousDocumentView_macOS: CoreTextSurfaceView_macOS {
+    /// Leading empty space before a narrow vertical-rl document's first column.
+    var contentInsetX: CGFloat = 0 {
+      didSet { needsDisplay = true }
+    }
+
+    override var selectionOriginOffset: CGPoint { CGPoint(x: contentInsetX, y: 0) }
+
     var document: BrowserScrollDocument? {
       didSet { needsDisplay = true }
     }
@@ -27,12 +35,26 @@
       }
     }
 
+    override func autoscroll(with event: NSEvent) -> Bool {
+      let scrolled = super.autoscroll(with: event)
+      if scrolled {
+        selectionController.updateDragAfterAutoscroll(to: selectionPointForAutoscroll(event))
+      }
+      return scrolled
+    }
+
+    private func selectionPointForAutoscroll(_ event: NSEvent) -> CGPoint {
+      let point = convert(event.locationInWindow, from: nil)
+      return CGPoint(x: point.x - contentInsetX, y: point.y)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
       guard let document, let context = NSGraphicsContext.current?.cgContext else { return }
       drawPageBackground(in: context, dirtyRect: dirtyRect)
-      // `items(in:)` translates into `dirtyRect`'s local space; shift the context
-      // back to `dirtyRect.origin` so document coordinates land in place.
-      let localItems = document.items(in: dirtyRect)
+      let documentDirtyRect = dirtyRect.offsetBy(dx: -contentInsetX, dy: 0)
+      // `items(in:)` translates into `documentDirtyRect`'s local space; shifting
+      // by `dirtyRect.origin` places it back at `contentInsetX` in this view.
+      let localItems = document.items(in: documentDirtyRect)
       context.saveGState()
       context.translateBy(x: dirtyRect.minX, y: dirtyRect.minY)
       CoreTextSelectionRenderer.draw(
@@ -53,9 +75,7 @@
         context.fill(dirtyRect)
         context.restoreGState()
       }
-      guard let image = pageBackgroundImage,
-        let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-      else { return }
+      guard let image = pageBackgroundImage else { return }
       let viewport = visibleRect
       let anchorOrigin = pageBackground.isFixed ? viewport.origin : .zero
       let viewportSize = viewport.isEmpty ? bounds.size : viewport.size
@@ -73,12 +93,14 @@
         repeatsY: pageTiling.repeatsY,
         clip: clip
       )
-      context.saveGState()
-      context.clip(to: dirtyRect.intersection(clip))
+      // `NSImage.draw(in:)` respects this view's flipped coordinate system (raw
+      // `CGContext.draw(_:in:)` would paint the image upside down).
+      NSGraphicsContext.saveGraphicsState()
+      NSBezierPath(rect: dirtyRect.intersection(clip)).addClip()
       tiling.forEachTile(in: dirtyRect) { tile in
-        context.draw(cgImage, in: tile)
+        image.draw(in: tile)
       }
-      context.restoreGState()
+      NSGraphicsContext.restoreGraphicsState()
     }
   }
 #endif
