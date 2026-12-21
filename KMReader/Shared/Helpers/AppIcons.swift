@@ -39,7 +39,10 @@ nonisolated enum AppIcon {
   static let markRead = "checkmark.circle"
   static let markUnread = "circle"
   static let pageJump = "arrow.right.to.line"
-  static let mangaTranslation = "translate"
+  static let translate = "translate"
+  static let mangaTranslation = translate
+  static let speak = "speaker.wave.2"
+  static let stopSpeaking = "stop.circle"
   static let gestureDisabled = "hand.tap"
   static let bookmark = "bookmark"
   static let returnToPrevious = "arrow.uturn.backward"

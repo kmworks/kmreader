@@ -28,6 +28,8 @@
     init(host: EpubPageViewController, configuration: EpubChapterConfiguration) {
       self.host = host
       self.configuration = configuration
+      selectionController.translationPresenter = configuration.translationPresenter
+      selectionController.speechLanguage = configuration.publicationLanguage
       selectionController.onActiveChange = { [weak host] active in
         host?.rendererTextSelectionDidChangeActive(active)
       }
@@ -39,6 +41,7 @@
     }
 
     func install(in container: UIView) {
+      selectionController.translationAnchorView = host?.view ?? container
       displayView.alpha = 0.01
       container.addSubview(displayView)
       displayView.translatesAutoresizingMaskIntoConstraints = false
@@ -56,6 +59,8 @@
         layoutSize = .zero
       }
       self.configuration = configuration
+      selectionController.translationPresenter = configuration.translationPresenter
+      selectionController.speechLanguage = configuration.publicationLanguage
     }
 
     func applyTheme(_ theme: ReaderTheme) {

@@ -52,6 +52,8 @@
     var resourceRootURL: URL?
     var mediaTypesByRelativePath: [String: String] = [:]
     var publicationLanguage: String?
+    /// Presents the system translation popover for CoreText text selections.
+    let translationPresenter = CoreTextTranslationPresenter()
     var publicationReadingProgression: WebPubReadingProgression?
 
     private var bookId: String = ""

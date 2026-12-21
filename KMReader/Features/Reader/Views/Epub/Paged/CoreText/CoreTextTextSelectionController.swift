@@ -1,4 +1,5 @@
 #if os(iOS)
+  import AVFoundation
   import UIKit
   import YueduCoreText
 
@@ -26,16 +27,28 @@
     private var dragFixedBoundary: Int?
     private var dragMovingBoundary: Int?
     private var lastDragWord: NSRange?
-    private var isKeepingSelectionForAction = false
+    private var keepsSelectionOnMenuDismiss = false
+    private var didPostSelectionBegin = false
     private var isClearingSelection = false
     private var isMenuPresented = false
     private var touchOnHandle = false
     private var touchBeganWithSelection = false
     private var pendingMenuSourcePoint: CGPoint?
+    private var lastMenuSourcePoint: CGPoint?
 
     private var autoScrollDisplayLink: CADisplayLink?
     private var autoScrollVelocity = CGPoint.zero
     private var activeTouchInWindow: CGPoint?
+
+    /// Presents the system translation popover for the current selection (iOS 17.4+).
+    weak var translationPresenter: CoreTextTranslationPresenter?
+    /// View whose coordinate space hosts `.translationPresentation` (the host controller's view).
+    weak var translationAnchorView: UIView?
+    /// BCP-47 publication language used to pick the speech voice when available.
+    var speechLanguage: String?
+    /// Created on first Speak; runs in its own system-managed audio session so
+    /// silent mode, other apps' audio, and volume-button capture are unaffected.
+    private var speechSynthesizer: AVSpeechSynthesizer?
 
     /// Notifies the host when a selection becomes active or is cleared.
     var onActiveChange: ((Bool) -> Void)?
@@ -114,7 +127,7 @@
         return false
       }
       if !hasSelection {
-        NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: nil)
+        postSelectionDidBeginIfNeeded()
       }
       HapticFeedback.light()
       longPressAnchorWord = word
@@ -186,7 +199,17 @@
       activeTouchInWindow = nil
       touchOnHandle = false
       pendingMenuSourcePoint = nil
+      keepsSelectionOnMenuDismiss = false
       stopAutoScroll()
+      // Speech and translation are tied to this surface's active selection so
+      // neither outlives a reflow, page turn, or dismissal; neighbour pages in
+      // Cover/Curl clearing an empty selection must not dismiss them.
+      if hadSelection {
+        if speechSynthesizer?.isSpeaking == true {
+          speechSynthesizer?.stopSpeaking(at: .immediate)
+        }
+        translationPresenter?.dismiss()
+      }
       selection.clear()
       dismissMenu()
       startHandle.isHidden = true
@@ -194,6 +217,9 @@
       contentView?.selectionRange = nil
       if contentView?.isFirstResponder == true {
         contentView?.resignFirstResponder()
+      }
+      if didPostSelectionBegin {
+        didPostSelectionBegin = false
         NotificationCenter.default.post(name: .readerTextSelectionDidDismiss, object: nil)
       }
       if hadSelection {
@@ -226,16 +252,14 @@
     func copySelection() {
       guard let text = selectedPlainText else { return }
       UIPasteboard.general.string = text
-      isKeepingSelectionForAction = true
       clearSelection()
-      isKeepingSelectionForAction = false
     }
 
     func selectAll() {
       let length = (sourceText as NSString).length
       guard length > 0, let contentView else { return }
       if !hasSelection {
-        NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: nil)
+        postSelectionDidBeginIfNeeded()
       }
       longPressAnchorWord = nil
       dragFixedBoundary = nil
@@ -255,9 +279,7 @@
 
     func shareSelection() {
       guard let text = selectedPlainText else { return }
-      isKeepingSelectionForAction = true
-      dismissMenu()
-      isKeepingSelectionForAction = false
+      dismissMenuKeepingSelection()
       ShareHelper.share(items: [text])
     }
 
@@ -273,10 +295,45 @@
 
     func lookUpSelection() {
       guard let term = lookupTerm, let presenter = topPresenter() else { return }
-      isKeepingSelectionForAction = true
-      dismissMenu()
-      isKeepingSelectionForAction = false
+      dismissMenuKeepingSelection()
       presenter.present(UIReferenceLibraryViewController(term: term), animated: true)
+    }
+
+    func translateSelection() {
+      guard let text = selectedPlainText, let contentView, let anchorView = translationAnchorView else { return }
+      let rects = visibleSelectionRects()
+      // Anchor to the line the menu was invoked from rather than the whole selection.
+      let target =
+        lastMenuSourcePoint.flatMap { point in rects.first { $0.insetBy(dx: -4, dy: -4).contains(point) } }
+        ?? rects.first
+      let anchor =
+        target.map { contentView.convert($0, to: anchorView) }
+        ?? CGRect(x: anchorView.bounds.midX, y: anchorView.bounds.midY, width: 1, height: 1)
+      dismissMenuKeepingSelection()
+      translationPresenter?.present(text, anchor: anchor)
+    }
+
+    func speakSelection() {
+      guard let text = selectedPlainText else { return }
+      dismissMenuKeepingSelection()
+      let synthesizer = ensureSpeechSynthesizer()
+      synthesizer.stopSpeaking(at: .immediate)
+      let utterance = AVSpeechUtterance(string: text)
+      utterance.voice = CoreTextSpeechVoice.voice(for: text, publicationLanguage: speechLanguage)
+      synthesizer.speak(utterance)
+    }
+
+    func stopSpeaking() {
+      speechSynthesizer?.stopSpeaking(at: .immediate)
+      dismissMenuKeepingSelection()
+    }
+
+    private func ensureSpeechSynthesizer() -> AVSpeechSynthesizer {
+      if let speechSynthesizer { return speechSynthesizer }
+      let synthesizer = AVSpeechSynthesizer()
+      synthesizer.usesApplicationAudioSession = false
+      speechSynthesizer = synthesizer
+      return synthesizer
     }
 
     // MARK: - UIEditMenuInteractionDelegate
@@ -286,7 +343,9 @@
       menuFor configuration: UIEditMenuConfiguration,
       suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
+      lastMenuSourcePoint = configuration.sourcePoint
       var actions = suggestedActions
+      var insertionIndex = min(1, actions.count)
       if lookupTerm != nil {
         actions.insert(
           UIAction(
@@ -295,7 +354,37 @@
           ) { [weak self] _ in
             self?.lookUpSelection()
           },
-          at: min(1, actions.count)
+          at: insertionIndex
+        )
+        insertionIndex += 1
+      }
+      if translationPresenter != nil, CoreTextTranslationPresenter.isSupported {
+        actions.insert(
+          UIAction(
+            title: String(localized: "Translate"),
+            image: UIImage(systemName: AppIcon.translate)
+          ) { [weak self] _ in
+            self?.translateSelection()
+          },
+          at: insertionIndex
+        )
+      }
+      actions.append(
+        UIAction(
+          title: String(localized: "Speak"),
+          image: UIImage(systemName: AppIcon.speak)
+        ) { [weak self] _ in
+          self?.speakSelection()
+        }
+      )
+      if speechSynthesizer?.isSpeaking == true {
+        actions.append(
+          UIAction(
+            title: String(localized: "Stop Speaking"),
+            image: UIImage(systemName: AppIcon.stopSpeaking)
+          ) { [weak self] _ in
+            self?.stopSpeaking()
+          }
         )
       }
       return UIMenu(children: actions)
@@ -321,14 +410,17 @@
       isMenuPresented = false
       if let reopenPoint = pendingMenuSourcePoint {
         pendingMenuSourcePoint = nil
+        keepsSelectionOnMenuDismiss = false
         animator.addCompletion { [weak self] in
           self?.presentMenu(at: reopenPoint)
         }
         return
       }
+      let keepsSelection = keepsSelectionOnMenuDismiss
+      keepsSelectionOnMenuDismiss = false
       // The edit menu dismisses on touch-down before a handle's pan recognizer
       // crosses its movement threshold; keep the selection for that drag.
-      guard !isClearingSelection, !isKeepingSelectionForAction, !isGestureActive, !touchOnHandle else {
+      guard !isClearingSelection, !keepsSelection, !isGestureActive, !touchOnHandle else {
         return
       }
       clearSelection()
@@ -350,9 +442,7 @@
         dragFixedBoundary = edge == .start ? NSMaxRange(current) : current.location
         dragMovingBoundary = edge == .start ? current.location : NSMaxRange(current)
         lastDragWord = nil
-        isKeepingSelectionForAction = true
-        dismissMenu()
-        isKeepingSelectionForAction = false
+        dismissMenuKeepingSelection()
         activeTouchInWindow = contentView.convert(point, to: contentView.window)
       case .changed:
         guard let fixed = dragFixedBoundary else { return }
@@ -557,13 +647,14 @@
     }
 
     private func presentMenu(at point: CGPoint) {
-      guard hasSelection, let editMenuInteraction else { return }
+      guard hasSelection, let editMenuInteraction, !visibleSelectionRects().isEmpty else { return }
       if isMenuPresented {
         editMenuInteraction.updateVisibleMenuPosition(animated: false)
         return
       }
       let configuration = UIEditMenuConfiguration(
         identifier: Self.menuIdentifier, sourcePoint: point)
+      keepsSelectionOnMenuDismiss = false
       isMenuPresented = true
       editMenuInteraction.presentEditMenu(with: configuration)
     }
@@ -573,8 +664,29 @@
       editMenuInteraction?.dismissMenu()
     }
 
+    /// Dismisses the menu while keeping the selection. UIKit delivers
+    /// `willDismissMenuFor` asynchronously after the action returns, so the
+    /// intent is stored until that callback consumes it.
+    private func dismissMenuKeepingSelection() {
+      if isMenuPresented {
+        keepsSelectionOnMenuDismiss = true
+      }
+      dismissMenu()
+    }
+
+    private func postSelectionDidBeginIfNeeded() {
+      guard !didPostSelectionBegin else { return }
+      didPostSelectionBegin = true
+      NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: nil)
+    }
+
     private func tearDownInteraction() {
       stopAutoScroll()
+      if hasSelection {
+        speechSynthesizer?.stopSpeaking(at: .immediate)
+        translationPresenter?.dismiss()
+      }
+      keepsSelectionOnMenuDismiss = false
       dismissMenu()
       if let contentView, let editMenuInteraction {
         contentView.removeInteraction(editMenuInteraction)

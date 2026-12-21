@@ -1,7 +1,6 @@
 #if os(macOS)
   import AppKit
   import AVFoundation
-  import NaturalLanguage
   import YueduCoreText
 
   /// Base AppKit surface for macOS CoreText EPUB content: mouse selection,
@@ -27,14 +26,14 @@
 
     private var searchHighlight: NSRange?
     private var pendingTapWorkItem: DispatchWorkItem?
-    private let speechSynthesizer = AVSpeechSynthesizer()
+    private var speechSynthesizer: AVSpeechSynthesizer?
 
     var supportsTranslation: Bool {
       translationPresenter != nil && CoreTextTranslationPresenter.isSupported
     }
 
     var isSpeakingSelection: Bool {
-      speechSynthesizer.isSpeaking
+      speechSynthesizer?.isSpeaking == true
     }
 
     var searchRange: NSRange? {
@@ -75,7 +74,7 @@
       // keyboard handler receives `.readerTextSelectionDidDismiss`.
       if newWindow == nil {
         cancelPendingTap()
-        speechSynthesizer.stopSpeaking(at: .immediate)
+        speechSynthesizer?.stopSpeaking(at: .immediate)
         selectionController.clearSelection()
       }
       super.viewWillMove(toWindow: newWindow)
@@ -178,24 +177,16 @@
 
     @objc func startSpeaking(_ sender: Any?) {
       guard let text = selectionController.selectedPlainText else { return }
-      speechSynthesizer.stopSpeaking(at: .immediate)
+      let synthesizer = speechSynthesizer ?? AVSpeechSynthesizer()
+      speechSynthesizer = synthesizer
+      synthesizer.stopSpeaking(at: .immediate)
       let utterance = AVSpeechUtterance(string: text)
-      utterance.voice = Self.speechVoice(for: text, publicationLanguage: speechLanguage)
-      speechSynthesizer.speak(utterance)
-    }
-
-    private static func speechVoice(for text: String, publicationLanguage: String?) -> AVSpeechSynthesisVoice? {
-      if let publicationLanguage, let voice = AVSpeechSynthesisVoice(language: publicationLanguage) {
-        return voice
-      }
-      let recognizer = NLLanguageRecognizer()
-      recognizer.processString(text)
-      guard let language = recognizer.dominantLanguage else { return nil }
-      return AVSpeechSynthesisVoice(language: language.rawValue)
+      utterance.voice = CoreTextSpeechVoice.voice(for: text, publicationLanguage: speechLanguage)
+      synthesizer.speak(utterance)
     }
 
     @objc func stopSpeaking(_ sender: Any?) {
-      speechSynthesizer.stopSpeaking(at: .immediate)
+      speechSynthesizer?.stopSpeaking(at: .immediate)
     }
 
     @objc func copy(_ sender: Any?) {

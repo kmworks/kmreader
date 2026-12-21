@@ -1,14 +1,14 @@
-#if os(macOS)
+#if os(iOS) || os(macOS)
   import CoreGraphics
   import Foundation
 
-  /// Bridges AppKit CoreText selection actions to SwiftUI's system translation
-  /// popover (`.translationPresentation`, macOS 14.4+).
+  /// Bridges UIKit/AppKit CoreText selection actions to SwiftUI's system
+  /// translation popover (`.translationPresentation`, iOS 17.4+ / macOS 14.4+).
   @MainActor
   @Observable
   final class CoreTextTranslationPresenter {
     static var isSupported: Bool {
-      if #available(macOS 14.4, *) { return true }
+      if #available(iOS 17.4, macOS 14.4, *) { return true }
       return false
     }
 
