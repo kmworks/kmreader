@@ -165,6 +165,7 @@
 
       documentView.onLinkClick = { [weak self] point in self?.handleLinkClick(at: point) ?? false }
       documentView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
+      documentView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
 
       NotificationCenter.default.addObserver(
         self,
@@ -210,22 +211,6 @@
       super.viewDidLayout()
       // Live window resize lays out every frame; wait for it to end before re-laying out.
       guard !view.inLiveResize else { return }
-      reloadIfSizeChanged()
-    }
-
-    override func viewDidAppear() {
-      super.viewDidAppear()
-      NotificationCenter.default.removeObserver(self, name: NSWindow.didEndLiveResizeNotification, object: nil)
-      NotificationCenter.default.addObserver(
-        self,
-        selector: #selector(windowDidEndLiveResize(_:)),
-        name: NSWindow.didEndLiveResizeNotification,
-        object: view.window
-      )
-    }
-
-    @objc private func windowDidEndLiveResize(_ notification: Notification) {
-      guard (notification.object as? NSWindow) === view.window else { return }
       reloadIfSizeChanged()
     }
 
@@ -322,6 +307,7 @@
     }
 
     private func showChapterError(_ error: Error) {
+      documentView.cancelPendingTap()
       documentView.selectionController.clearSelection()
       viewportTaskToken += 1
       viewportTask?.cancel()
@@ -350,10 +336,8 @@
       )
       errorView.frame = CGRect(origin: .zero, size: size)
       errorView.autoresizingMask = [.width, .height]
-      errorView.onBackgroundClick = { [weak self] _ in
-        guard let self else { return }
-        let visible = self.scrollView.contentView.bounds
-        self.handleTapZone(at: CGPoint(x: visible.midX, y: visible.midY))
+      errorView.onBackgroundClick = { [weak self] point in
+        self?.handleTapZone(at: point)
       }
       scrollView.addSubview(errorView)
       self.errorView = errorView
@@ -362,6 +346,7 @@
     }
 
     private func reloadChapter(preservePosition: Bool = false) {
+      documentView.cancelPendingTap()
       documentView.selectionController.clearSelection()
       layoutGeneration += 1
       let generation = layoutGeneration
@@ -990,16 +975,14 @@
       return true
     }
 
+    /// `point` is viewport-relative (captured at click time by the surface).
     private func handleTapZone(at point: CGPoint) {
       guard isContentReady else { return }
       let size = viewportSize
       guard size.width > 0, size.height > 0 else { return }
-      let clipOrigin = scrollView.contentView.bounds.origin
-      let localX = point.x - clipOrigin.x
-      let localY = point.y - clipOrigin.y
       let action = TapZoneHelper.action(
-        normalizedX: localX / size.width,
-        normalizedY: localY / size.height,
+        normalizedX: point.x / size.width,
+        normalizedY: point.y / size.height,
         tapZoneMode: AppConfig.epubTapZoneMode,
         tapZoneInversionMode: AppConfig.epubTapZoneInversionMode,
         readingDirection: isHorizontalScrollAxis ? .rtl : .vertical

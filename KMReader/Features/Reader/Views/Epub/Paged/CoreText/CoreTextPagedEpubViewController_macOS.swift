@@ -79,7 +79,6 @@
     deinit {
       layoutTask?.cancel()
       layoutOperation = nil
-      NotificationCenter.default.removeObserver(self)
     }
 
     private var theme: ReaderTheme {
@@ -113,6 +112,7 @@
       surfaceView.translatesAutoresizingMaskIntoConstraints = false
       surfaceView.onLinkClick = { [weak self] point in self?.handleLinkClick(at: point) ?? false }
       surfaceView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
+      surfaceView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
       surfaceView.onHorizontalSwipe = { [weak self] deltaX in self?.handleHorizontalSwipe(deltaX: deltaX) }
       view.addSubview(surfaceView)
 
@@ -150,22 +150,6 @@
       super.viewDidLayout()
       // Live window resize lays out every frame; wait for it to end before re-paginating.
       guard !view.inLiveResize else { return }
-      reloadIfSizeChanged()
-    }
-
-    override func viewDidAppear() {
-      super.viewDidAppear()
-      NotificationCenter.default.removeObserver(self, name: NSWindow.didEndLiveResizeNotification, object: nil)
-      NotificationCenter.default.addObserver(
-        self,
-        selector: #selector(windowDidEndLiveResize(_:)),
-        name: NSWindow.didEndLiveResizeNotification,
-        object: view.window
-      )
-    }
-
-    @objc private func windowDidEndLiveResize(_ notification: Notification) {
-      guard (notification.object as? NSWindow) === view.window else { return }
       reloadIfSizeChanged()
     }
 
@@ -261,6 +245,7 @@
     }
 
     private func showChapterError(_ error: Error) {
+      surfaceView.cancelPendingTap()
       surfaceView.selectionController.clearSelection()
       chapterLoadFailed = true
       searchRange = nil
@@ -278,6 +263,7 @@
         onUseWebView: { [weak viewModel] in viewModel?.useWebViewForSession() }
       )
       errorView.translatesAutoresizingMaskIntoConstraints = false
+      errorView.onBackgroundClick = { [weak self] point in self?.handleTapZone(at: point) }
       surfaceView.addSubview(errorView)
       NSLayoutConstraint.activate([
         errorView.leadingAnchor.constraint(equalTo: surfaceView.leadingAnchor),
@@ -286,11 +272,13 @@
         errorView.bottomAnchor.constraint(equalTo: surfaceView.bottomAnchor),
       ])
       self.errorView = errorView
+      surfaceView.bindSelection(displayList: .empty, sourceText: "")
       commitPage(at: 0)
       showContent()
     }
 
     private func reloadChapter(preservePosition: Bool = false) {
+      surfaceView.cancelPendingTap()
       surfaceView.selectionController.clearSelection()
       layoutGeneration += 1
       let generation = layoutGeneration
@@ -445,6 +433,7 @@
 
     private func presentPage(at pageIndex: Int, animated: Bool) {
       guard displayLists.indices.contains(pageIndex) else { return }
+      surfaceView.cancelPendingTap()
       let previousPage = currentPageIndex
       if animated, previousPage != pageIndex, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         let transition = CATransition()

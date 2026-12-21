@@ -11,8 +11,10 @@
 
     /// Returns `true` when a plain click hit a link (handled immediately).
     var onLinkClick: ((CGPoint) -> Bool)?
-    /// Tap-zone action for a plain click in view coordinates (top-left origin).
+    /// Tap-zone action for a plain click, in viewport-relative points captured at click time.
     var onTapZone: ((CGPoint) -> Void)?
+    /// Called when this view finishes a live resize (window or split-view divider).
+    var onDidEndLiveResize: (() -> Void)?
 
     private var searchHighlight: NSRange?
     private var pendingTapWorkItem: DispatchWorkItem?
@@ -50,17 +52,28 @@
       fatalError("init(coder:) has not been implemented")
     }
 
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      selectionController.notificationWindow = window
-      if window == nil {
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+      // Clear while `notificationWindow` still points at the old window so its
+      // keyboard handler receives `.readerTextSelectionDidDismiss`.
+      if newWindow == nil {
         cancelPendingTap()
         selectionController.clearSelection()
       }
+      super.viewWillMove(toWindow: newWindow)
     }
 
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      selectionController.notificationWindow = window
+    }
+
+    override func viewDidEndLiveResize() {
+      super.viewDidEndLiveResize()
+      onDidEndLiveResize?()
+    }
+
+    /// Rebinds selection geometry; does not cancel pending taps (snapshots rebind often).
     func bindSelection(displayList: DisplayList, sourceText: String) {
-      cancelPendingTap()
       selectionController.bind(displayList: displayList, sourceText: sourceText)
       needsDisplay = true
     }
@@ -79,7 +92,7 @@
     }
 
     override func mouseDown(with event: NSEvent) {
-      if event.clickCount >= 2 { cancelPendingTap() }
+      cancelPendingTap()
       _ = selectionController.handleMouseDown(
         at: selectionPoint(for: event),
         clickCount: event.clickCount,
@@ -88,7 +101,9 @@
     }
 
     override func mouseDragged(with event: NSEvent) {
-      _ = selectionController.handleMouseDragged(at: selectionPoint(for: event))
+      if selectionController.handleMouseDragged(at: selectionPoint(for: event)) {
+        autoscroll(with: event)
+      }
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -99,17 +114,18 @@
         return
       }
       if onLinkClick?(point) == true { return }
+      let viewportPoint = CGPoint(x: point.x - visibleRect.minX, y: point.y - visibleRect.minY)
       if selectionController.isText(at: selectionPoint(for: event)) {
         // Wait out a possible double/triple click on text before turning the page.
         cancelPendingTap()
         let work = DispatchWorkItem { [weak self] in
           self?.pendingTapWorkItem = nil
-          self?.onTapZone?(point)
+          self?.onTapZone?(viewportPoint)
         }
         pendingTapWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
       } else {
-        onTapZone?(point)
+        onTapZone?(viewportPoint)
       }
     }
 
