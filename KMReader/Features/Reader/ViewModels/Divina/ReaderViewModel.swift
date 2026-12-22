@@ -118,6 +118,8 @@ class ReaderViewModel {
   @ObservationIgnored
   private var sessionStartPagesByBookId: [String: Int] = [:]
   @ObservationIgnored
+  private var bookIdsEnteredBackwards: Set<String> = []
+  @ObservationIgnored
   private var progressRecordingGatesByBookId: [String: ReaderProgressRecordingGate] = [:]
 
   private enum SegmentFetchPurpose {
@@ -482,6 +484,13 @@ class ReaderViewModel {
     segments.firstIndex(where: { $0.currentBook.id == bookId })
   }
 
+  func isSegmentBook(_ bookId: String, before otherBookId: String) -> Bool {
+    guard let index = segmentIndex(forSegmentBookId: bookId),
+      let otherIndex = segmentIndex(forSegmentBookId: otherBookId)
+    else { return false }
+    return index < otherIndex
+  }
+
   func nextBook(forSegmentBookId bookId: String) -> Book? {
     guard let segmentIndex = segmentIndex(forSegmentBookId: bookId) else { return nil }
     return segments[segmentIndex].nextBook
@@ -788,6 +797,7 @@ class ReaderViewModel {
     cancelMangaTranslation()
     nextBookOfflineState = nil
     sessionStartPagesByBookId.removeAll()
+    bookIdsEnteredBackwards.removeAll()
     progressRecordingGatesByBookId.removeAll()
     readerPagesVersion &+= 1
   }
@@ -1336,6 +1346,11 @@ class ReaderViewModel {
     }
     if let currentSnapshot, sessionStartPagesByBookId[currentSnapshot.bookId] == nil {
       sessionStartPagesByBookId[currentSnapshot.bookId] = currentSnapshot.page
+      if let previousSnapshot,
+        isSegmentBook(currentSnapshot.bookId, before: previousSnapshot.bookId)
+      {
+        bookIdsEnteredBackwards.insert(currentSnapshot.bookId)
+      }
     }
 
     let precedingDispatch = progressDispatchTail
@@ -1353,7 +1368,8 @@ class ReaderViewModel {
     var gate =
       progressRecordingGatesByBookId[snapshot.bookId]
       ?? ReaderProgressRecordingGate(
-        wasInProgress: currentBook(forSegmentBookId: snapshot.bookId)?.isInProgress == true
+        wasInProgress: currentBook(forSegmentBookId: snapshot.bookId)?.isInProgress == true,
+        enteredBackwards: bookIdsEnteredBackwards.contains(snapshot.bookId)
       )
     guard
       gate.allowsRecording(

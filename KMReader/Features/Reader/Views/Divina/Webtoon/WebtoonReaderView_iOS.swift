@@ -924,7 +924,7 @@
       private func commitLastPageBeforeBookBoundaryIfNeeded(nextPageID: ReaderPageID) {
         let currentBookId = scrollEngine.currentPageID?.bookId ?? viewModel?.currentReaderPage?.bookId
         guard let currentBookId,
-          currentBookId != nextPageID.bookId,
+          viewModel?.isSegmentBook(currentBookId, before: nextPageID.bookId) == true,
           let lastPageID = viewModel?.lastPageID(forSegmentBookId: currentBookId),
           viewModel?.currentReaderPage?.id != lastPageID
         else { return }

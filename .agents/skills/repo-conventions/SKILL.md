@@ -165,7 +165,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 
 ### Reading Progress
 
-- Every reader applies `ReaderProgressRecordingGate` per book: unread or finished books withhold progress until the position moves at least `progressRecordingThreshold` pages from the settled session start, unless the book completes. Opening a book without turning a page never records progress, and once a book records in a session it keeps recording.
+- Every reader applies `ReaderProgressRecordingGate` per book: unread or finished books withhold progress until the position moves at least `progressRecordingThreshold` pages from the settled session start, unless the book completes. Opening a book without turning a page never records progress, and once a book records in a session it keeps recording. Going back into a book from the next one starts at its end without having read it, so completion gets no exception there and nothing records until the position moves; webtoon boundary commits of a book's last page run only when scrolling forward.
 - EPUB restoration uses page-centre chapter fractions independently of whole-book page-start progress; older captures never replace newer device positions, and clearing an instance removes its device positions.
 - `DatabaseOperator.saveLocalEpubProgression` atomically persists the device locator, browse progress, and pending intent according to `ProgressPersistenceMode` (`.localOnly` books never write `PendingProgress`).
 - EPUB writes serialize through a session-owned task chain. `ReaderPresentationManager` awaits the persistence task returned by reader flush handlers before capturing checkpoints or releasing background time; remote-check resolution awaits the same chain before releasing held uploads.
