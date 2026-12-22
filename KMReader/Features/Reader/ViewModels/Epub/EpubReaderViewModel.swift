@@ -1983,9 +1983,12 @@
       measuredDisplayPageCounts = [:]
       for (index, link) in readingOrder.enumerated() {
         let cacheKey = pageCountCacheKey(for: link.href ?? "", viewport: effectiveViewport)
-        if let cachedCount = pageCountCache[cacheKey] {
-          chapterPageCounts[index] = max(1, cachedCount)
-          measuredDisplayPageCounts[index] = max(1, cachedCount)
+        let cachedCount = pageCountCache[cacheKey].map { max(1, $0) }
+        measuredDisplayPageCounts[index] = cachedCount
+        // The current page number belongs to the layout on screen, so its chapter
+        // keeps that layout's count until the new one lands.
+        if let cachedCount, !keepingCurrent || index != currentChapterIndex {
+          chapterPageCounts[index] = cachedCount
         } else if keepingCurrent, let existing = chapterPageCounts[index] {
           // Keep the last measured count until the new geometry reports, so
           // uncached resizes (rotation, chrome insets) do not flash 1 page left.

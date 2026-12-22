@@ -393,7 +393,7 @@
       if restoreProgression == nil && preservePosition && viewModel.targetPageIndex == nil {
         let pageCount = viewModel.chapterPageCount(at: chapterIndex) ?? 0
         if pageCount > 0 {
-          restoreProgression = Double(currentPageIndex) / Double(pageCount)
+          restoreProgression = (Double(currentPageIndex) + 0.5) / Double(pageCount)
         }
       }
 
@@ -595,7 +595,6 @@
       let viewportLanding = initialViewportLanding
       let preservedOffset = preservedSourceOffset
       restoreProgression = nil
-      preservedSourceOffset = nil
       initialViewportLanding = nil
       if !navigateToPendingAnchor() {
         if let viewportLanding {
@@ -811,8 +810,11 @@
     }
 
     private func topSourceOffset() -> Int? {
-      guard let snapshot = viewportSnapshot else { return nil }
+      guard let snapshot = viewportSnapshot else { return preservedSourceOffset }
       let topY = max(0, currentScrollOffset)
+      if let preservedSourceOffset, abs(snapshot.documentY(for: preservedSourceOffset) - topY) <= 0.5 {
+        return preservedSourceOffset
+      }
       var best: (minY: CGFloat, offset: Int)?
       for item in snapshot.document.displayList.items {
         let range: NSRange

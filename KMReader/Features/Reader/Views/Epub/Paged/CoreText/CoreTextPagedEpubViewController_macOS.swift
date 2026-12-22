@@ -43,7 +43,9 @@
     private var navigationID = UUID()
     private var currentChapterIndex: Int
     private var currentPageIndex: Int
-    private var restoreProgression: Double?
+    /// Source character that marks the reader's place in the current chapter,
+    /// kept across relayouts until the reader moves to another page.
+    private var placeOffset: Int?
     private var isContentReady = false
     private var lastLayoutSize: CGSize = .zero
 
@@ -159,14 +161,9 @@
     private func reloadIfSizeChanged() {
       let size = surfaceView.bounds.size
       guard size.width > 0, size.height > 0 else { return }
-      if lastLayoutSize == .zero {
-        lastLayoutSize = size
-        reloadChapter()
-        return
-      }
       guard size != lastLayoutSize else { return }
       lastLayoutSize = size
-      reloadChapter(preservePosition: true)
+      reloadChapter()
     }
 
     func configure(
@@ -201,7 +198,7 @@
         !isContentReady && layoutTask == nil && !viewModel.isLoading && viewModel.hasContent
         && viewModel.errorMessage == nil
       if layoutAppearanceChanged || shouldLoadContent {
-        reloadChapter(preservePosition: true)
+        reloadChapter()
       } else {
         navigateToTargetIfNeeded()
       }
@@ -280,7 +277,7 @@
       showContent()
     }
 
-    private func reloadChapter(preservePosition: Bool = false) {
+    private func reloadChapter() {
       surfaceView.speechLanguage = viewModel.publicationLanguage
       surfaceView.cancelPendingTap()
       surfaceView.selectionController.clearSelection()
@@ -303,16 +300,12 @@
 
       let chapterIndex = max(
         0, min(viewModel.targetChapterIndex ?? viewModel.currentChapterIndex, viewModel.chapterCount - 1))
+      if chapterIndex != currentChapterIndex || viewModel.navigationRequest != nil {
+        placeOffset = nil
+      }
       navigationID = viewModel.navigationID
       currentChapterIndex = chapterIndex
       currentPageIndex = max(0, viewModel.targetPageIndex ?? viewModel.currentPageIndex)
-      restoreProgression = viewModel.requestedProgression(for: chapterIndex)
-      if restoreProgression == nil && preservePosition && viewModel.targetPageIndex == nil {
-        let pageCount = viewModel.chapterPageCount(at: chapterIndex) ?? 0
-        if pageCount > 0 {
-          restoreProgression = Double(currentPageIndex) / Double(pageCount)
-        }
-      }
 
       guard let chapterURL = viewModel.chapterURL(at: chapterIndex), let rootURL = viewModel.resourceRootURL else {
         if viewModel.isLoading || !viewModel.hasContent {
@@ -391,12 +384,13 @@
         requestedPage = Int(floor(Double(pageCount) * progression))
       } else if let targetPage = viewModel.targetPageIndex {
         requestedPage = targetPage
-      } else if let progression = restoreProgression {
-        requestedPage = Int(floor(Double(pageCount) * progression))
+      } else if let placeOffset,
+        let page = CoreTextEpubAnchorResolver.page(drawing: placeOffset, in: displayLists)
+      {
+        requestedPage = page
       } else {
         requestedPage = currentPageIndex
       }
-      restoreProgression = nil
       if let resolved = resolvePendingAnchor() {
         presentPage(at: resolved.page, animated: false)
         commitPage(at: resolved.page, resolvedAnchor: resolved.anchor, anchorWasFound: resolved.found)
@@ -411,7 +405,7 @@
     private func navigateToTargetIfNeeded() {
       let targetChapter = viewModel.targetChapterIndex ?? currentChapterIndex
       if targetChapter != currentChapterIndex {
-        reloadChapter(preservePosition: true)
+        reloadChapter()
         return
       }
       guard isContentReady else { return }
@@ -465,6 +459,7 @@
         surfaceView.selectionController.clearSelection()
       }
       currentPageIndex = pageIndex
+      updatePlaceOffset()
       updateOverlayLabels()
       viewModel.commitPosition(
         EpubPageLanding(
@@ -476,6 +471,12 @@
           resolvedAnchor: resolvedAnchor
         )
       )
+    }
+
+    private func updatePlaceOffset() {
+      guard displayLists.indices.contains(currentPageIndex) else { return }
+      placeOffset = CoreTextEpubAnchorResolver.placeOffset(
+        keeping: placeOffset, on: displayLists[currentPageIndex])
     }
 
     // MARK: - Input
