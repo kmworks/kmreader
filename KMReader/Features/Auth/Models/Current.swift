@@ -24,6 +24,10 @@ struct Current: Equatable, Sendable {
   var isAdmin: Bool = false
   var instanceId: String = ""
   var sessionToken: String = ""
+  /// Custom headers of the active server address. Kept in sync with the
+  /// active endpoint whenever the route changes; request builders read
+  /// them from here so every channel sends the same set.
+  var customHeaders: [CustomHTTPHeader] = []
   /// Whether the instance is a protected server. External surfaces (Live
   /// Activities, Handoff) read it synchronously to stay off protected content.
   var protected: Bool = false
@@ -58,6 +62,19 @@ struct Current: Equatable, Sendable {
 
   nonisolated var isLocal: Bool {
     instanceId == LocalInstance.instanceId
+  }
+
+  /// The active server address as one value, pairing `serverURL` with its
+  /// custom headers for requests that target an explicit endpoint.
+  nonisolated var endpoint: ServerEndpoint {
+    ServerEndpoint(url: serverURL, customHeaders: customHeaders)
+  }
+
+  /// Point the active route at `endpoint` so `serverURL` and `customHeaders`
+  /// always change together.
+  nonisolated mutating func setRoute(to endpoint: ServerEndpoint) {
+    serverURL = endpoint.normalizedURL
+    customHeaders = CustomHTTPHeader.normalized(endpoint.customHeaders)
   }
 
   nonisolated var userRoles: [UserRole] {
@@ -123,12 +140,14 @@ extension Current: RawRepresentable {
     self.instanceId = dict["instanceId"] as? String ?? ""
     self.sessionToken = dict["sessionToken"] as? String ?? ""
     self.protected = dict["protected"] as? Bool ?? false
+    self.customHeaders = CustomHTTPHeader.decode(dict["customHeaders"])
   }
 
   public nonisolated var rawValue: String {
     let dict: [String: Any] = [
       "authMethod": authMethod.rawValue,
       "authToken": authToken,
+      "customHeaders": CustomHTTPHeader.encode(customHeaders),
       "instanceId": instanceId,
       "isAdmin": isAdmin,
       "protected": protected,

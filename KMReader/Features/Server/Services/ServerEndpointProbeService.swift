@@ -28,6 +28,7 @@ nonisolated enum ServerEndpointProbeService {
     if !AppConfig.userAgent.isEmpty {
       request.setValue(AppConfig.userAgent, forHTTPHeaderField: "User-Agent")
     }
+    APIClient.applyCustomHeaders(endpoint.customHeaders, to: &request)
 
     // Mirror `APIClient.applyAuthHeaders` for API-key instances whose session
     // was created by that key: Komga skips key re-authentication (and the
@@ -52,7 +53,10 @@ nonisolated enum ServerEndpointProbeService {
     configuration.httpCookieStorage = nil
     configuration.httpShouldSetCookies = false
     configuration.urlCache = nil
-    let session = URLSession(configuration: configuration)
+    let session = URLSession(
+      configuration: configuration,
+      delegate: CustomHeaderRedirectDelegate(),
+      delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
 
     let clock = ContinuousClock()

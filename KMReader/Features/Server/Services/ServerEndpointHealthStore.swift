@@ -69,7 +69,9 @@ final class ServerEndpointHealthStore {
     statuses[endpoint.id] = .checking
     lastProbedAt[endpoint.id] = Date()
     let endpointID = endpoint.id
-    let probeTarget = ServerEndpoint(id: endpoint.id, name: endpoint.name, url: normalizedURL)
+    let probeTarget = ServerEndpoint(
+      id: endpoint.id, name: endpoint.name, url: normalizedURL,
+      customHeaders: endpoint.customHeaders)
     tasks[endpointID] = Task { [weak self] in
       let result = await ServerEndpointProbeService.probe(
         endpoint: probeTarget,

@@ -29,8 +29,12 @@ nonisolated struct ServerDisplayItem: Equatable, Identifiable, Sendable {
   }
 
   var activeEndpoint: ServerEndpoint {
-    let normalizedActive = Current.normalizeServerURL(serverURL)
-    return endpoints.first(where: { $0.normalizedURL == normalizedActive })
-      ?? ServerEndpoint(url: normalizedActive)
+    endpoint(for: serverURL)
+  }
+
+  func endpoint(for serverURL: String) -> ServerEndpoint {
+    let normalized = Current.normalizeServerURL(serverURL)
+    return endpoints.first(where: { $0.normalizedURL == normalized })
+      ?? ServerEndpoint(url: normalized)
   }
 }

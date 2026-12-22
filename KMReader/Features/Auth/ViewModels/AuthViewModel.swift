@@ -29,7 +29,7 @@ class AuthViewModel {
   func login(
     username: String,
     password: String,
-    serverURL: String,
+    endpoint: ServerEndpoint,
     displayName: String? = nil,
     autoCreateApiKey: Bool
   ) async throws {
@@ -38,7 +38,7 @@ class AuthViewModel {
 
     // Validate authentication using temporary request
     let result = try await AuthService.login(
-      username: username, password: password, serverURL: serverURL, timeout: AppConfig.authTimeout)
+      username: username, password: password, endpoint: endpoint, timeout: AppConfig.authTimeout)
 
     // When enabled, prefer an auto-created API key over storing the password
     // credential: it never expires and works for background downloads without
@@ -47,7 +47,9 @@ class AuthViewModel {
     var authToken = result.authToken
     var authMethod = AuthenticationMethod.basicAuth
     var apiKeyId: String?
-    if autoCreateApiKey, let apiKey = await createApiKeyCredential(serverURL: serverURL) {
+    if autoCreateApiKey,
+      let apiKey = await createApiKeyCredential(endpoint: endpoint)
+    {
       authToken = apiKey.key
       authMethod = .apiKey
       apiKeyId = apiKey.id
@@ -55,7 +57,7 @@ class AuthViewModel {
 
     // Apply login configuration
     try await applyLoginConfiguration(
-      serverURL: serverURL,
+      endpoint: endpoint,
       username: username,
       authToken: authToken,
       authMethod: authMethod,
@@ -70,7 +72,7 @@ class AuthViewModel {
   /// Create and verify an API key while a password-based session is still
   /// valid. Returns nil (and keeps the caller on password auth) when key
   /// creation or verification fails, e.g. on older servers.
-  private func createApiKeyCredential(serverURL: String) async -> ApiKey? {
+  private func createApiKeyCredential(endpoint: ServerEndpoint) async -> ApiKey? {
     do {
       let comment = ApiKey.appManagedComment(deviceName: PlatformHelper.deviceName)
       let apiKey = try await AuthService.createApiKey(comment: comment)
@@ -82,17 +84,17 @@ class AuthViewModel {
       // re-authenticate every request and flood the authentication activity
       // log.
       _ = try await AuthService.establishSession(
-        serverURL: serverURL,
+        endpoint: endpoint,
         authToken: apiKey.key,
         authMethod: .apiKey
       )
-      logger.info("🔑 Created API key credential for \(serverURL)")
+      logger.info("🔑 Created API key credential for \(endpoint.normalizedURL)")
       await AuthService.deleteStaleAppManagedKeys(
-        serverURL: serverURL, authToken: apiKey.key, comment: comment, keeping: apiKey.id)
+        endpoint: endpoint, authToken: apiKey.key, comment: comment, keeping: apiKey.id)
       return apiKey
     } catch {
       logger.warning(
-        "⚠️ API key creation failed, keeping password authentication for \(serverURL): \(error.diagnosticDescription)"
+        "⚠️ API key creation failed, keeping password authentication for \(endpoint.normalizedURL): \(error.diagnosticDescription)"
       )
       return nil
     }
@@ -100,7 +102,7 @@ class AuthViewModel {
 
   func loginWithAPIKey(
     apiKey: String,
-    serverURL: String,
+    endpoint: ServerEndpoint,
     displayName: String? = nil
   ) async throws {
     isLoading = true
@@ -108,11 +110,11 @@ class AuthViewModel {
 
     // Validate authentication using API Key
     let result = try await AuthService.loginWithAPIKey(
-      apiKey: apiKey, serverURL: serverURL, timeout: AppConfig.authTimeout)
+      apiKey: apiKey, endpoint: endpoint, timeout: AppConfig.authTimeout)
 
     // Apply login configuration
     try await applyLoginConfiguration(
-      serverURL: serverURL,
+      endpoint: endpoint,
       username: result.user.email,
       authToken: result.apiKey,
       authMethod: .apiKey,
@@ -143,17 +145,6 @@ class AuthViewModel {
       AppConfig.current = current
     }
     bootstrapState = .requiresValidation
-  }
-
-  func validate(serverURL: String) async throws {
-    try await AuthService.validate(serverURL: serverURL)
-  }
-
-  func testCredentials(
-    serverURL: String, authToken: String, authMethod: AuthenticationMethod = .basicAuth
-  ) async throws -> User {
-    return try await AuthService.testCredentials(
-      serverURL: serverURL, authToken: authToken, authMethod: authMethod)
   }
 
   /// Load current user from server.
@@ -283,12 +274,12 @@ class AuthViewModel {
     }
 
     // Establish stateful session before switching
-    var targetURL = preferredEndpoint?.normalizedURL ?? instance.serverURL
+    var targetEndpoint = preferredEndpoint ?? instance.activeEndpoint
     do {
       let validatedUser: User
       do {
         validatedUser = try await AuthService.establishSession(
-          serverURL: targetURL,
+          endpoint: targetEndpoint,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
           timeout: policy.timeout,
@@ -298,13 +289,13 @@ class AuthViewModel {
         guard case .networkError = apiError,
           policy.triesAlternateEndpoints,
           let alternate = await ServerEndpointSwitchService.firstReachableAlternate(
-            for: instance, excluding: targetURL)
+            for: instance, excluding: targetEndpoint.normalizedURL)
         else {
           throw apiError
         }
-        targetURL = alternate.normalizedURL
+        targetEndpoint = alternate
         validatedUser = try await AuthService.establishSession(
-          serverURL: targetURL,
+          endpoint: targetEndpoint,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
           timeout: policy.timeout,
@@ -312,16 +303,16 @@ class AuthViewModel {
         )
       }
 
-      if targetURL != instance.serverURL,
+      if targetEndpoint.normalizedURL != instance.activeEndpoint.normalizedURL,
         let database = await DatabaseOperator.databaseIfConfigured()
       {
         try? await database.updateInstanceActiveEndpoint(
-          instanceId: instance.instanceId, serverURL: targetURL)
+          instanceId: instance.instanceId, serverURL: targetEndpoint.normalizedURL)
       }
 
       // Apply switch configuration
       try await applyLoginConfiguration(
-        serverURL: targetURL,
+        endpoint: targetEndpoint,
         username: instance.username,
         authToken: instance.authToken,
         authMethod: instance.authMethod,
@@ -341,8 +332,7 @@ class AuthViewModel {
         APIClient.shared.setServer(url: instance.serverURL)
         APIClient.shared.setAuthToken(instance.authToken)
 
-        AppConfig.current = Current(
-          serverURL: instance.serverURL,
+        var offlineCurrent = Current(
           serverDisplayName: instance.displayName,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
@@ -351,6 +341,8 @@ class AuthViewModel {
           instanceId: instance.instanceId,
           protected: instance.protected
         )
+        offlineCurrent.setRoute(to: instance.activeEndpoint)
+        AppConfig.current = offlineCurrent
 
         AppConfig.isLoggedIn = true
 
@@ -436,7 +428,7 @@ class AuthViewModel {
   }
 
   private func applyLoginConfiguration(
-    serverURL: String,
+    endpoint: ServerEndpoint,
     username: String,
     authToken: String,
     authMethod: AuthenticationMethod,
@@ -448,13 +440,10 @@ class AuthViewModel {
     protected: Bool = false,
     successMessage: String?
   ) async throws {
-    // Normalize before persisting anywhere (AppConfig AND the instance
-    // row). Login validation succeeds even with a trailing slash because
-    // `buildLoginRequest` normalizes its URL seam locally — without this,
-    // the raw slashed URL would be persisted and every subsequent
-    // naively-concatenated request URL (`serverURL + "/api/..."`) would
-    // 400 against Komga's strict path firewall.
-    let serverURL = Current.normalizeServerURL(serverURL)
+    // `ServerEndpoint` normalizes trailing slashes on init; persisting the
+    // normalized form keeps naive `serverURL + "/api/..."` concatenation from
+    // producing `//api/...`, which Komga's strict path firewall rejects.
+    let serverURL = endpoint.normalizedURL
 
     // Update AppConfig only after validation succeeds
     await SSEService.shared.disconnect(notify: false, resettingCursor: true)
@@ -469,7 +458,7 @@ class AuthViewModel {
     // Persist instance if this is a new login
     if shouldPersistInstance {
       let instanceSummary = try await DatabaseOperator.database().upsertInstance(
-        serverURL: serverURL,
+        endpoint: endpoint,
         username: username,
         authToken: authToken,
         isAdmin: user.isAdmin,
@@ -492,8 +481,7 @@ class AuthViewModel {
     // authentication activity row per request for API key requests).
     let sessionToken = AppConfig.current.sessionToken
 
-    AppConfig.current = Current(
-      serverURL: serverURL,
+    var newCurrent = Current(
       serverDisplayName: finalDisplayName,
       authToken: authToken,
       authMethod: authMethod,
@@ -503,6 +491,8 @@ class AuthViewModel {
       sessionToken: sessionToken,
       protected: finalProtected
     )
+    newCurrent.setRoute(to: endpoint)
+    AppConfig.current = newCurrent
 
     AppConfig.isLoggedIn = true
 

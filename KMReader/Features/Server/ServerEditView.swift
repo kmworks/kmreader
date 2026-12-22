@@ -91,6 +91,12 @@ struct ServerEditView: View {
                   "Add multiple addresses for the same server (e.g. public URL, LAN, or Tailscale). The selected address is used first; if it becomes unreachable, KMReader automatically tries the others in order."
               )
             )
+            Text(
+              String(
+                localized:
+                  "Custom headers are sent only to the address they are set on, for example Cloudflare Access service token headers. Values are treated as secrets."
+              )
+            )
           }
           .font(.caption)
         ) {
@@ -137,6 +143,14 @@ struct ServerEditView: View {
                 #endif
                 .autocorrectionDisabled()
                 .onChange(of: endpoint.url) { _, _ in
+                  ServerEndpointHealthStore.shared.clear(endpointID: endpoint.id)
+                  if endpoint.id == activeEndpointID {
+                    resetValidation()
+                  }
+                }
+
+              CustomHeadersEditorView(headers: $endpoint.customHeaders)
+                .onChange(of: endpoint.customHeaders) { _, _ in
                   ServerEndpointHealthStore.shared.clear(endpointID: endpoint.id)
                   if endpoint.id == activeEndpointID {
                     resetValidation()
@@ -417,6 +431,10 @@ struct ServerEditView: View {
     trimmedServerURL != Current.normalizeServerURL(instance.serverURL)
   }
 
+  private var activeHeadersChanged: Bool {
+    (activeEndpoint?.customHeaders ?? []) != instance.activeEndpoint.customHeaders
+  }
+
   private var canSave: Bool {
     guard !isSaving, !isValidating else { return false }
     guard !trimmedServerURL.isEmpty, !hasIncompleteEndpoint, !hasDuplicateEndpoints else { return false }
@@ -432,7 +450,7 @@ struct ServerEditView: View {
     // Unreachable backup addresses can still be saved (e.g. adding a LAN
     // address while away from home); new credentials or a new active URL must
     // validate first.
-    if credentialsChanged || activeURLChanged {
+    if credentialsChanged || activeURLChanged || activeHeadersChanged {
       return isValidated
     }
     return true
@@ -491,7 +509,7 @@ struct ServerEditView: View {
   }
 
   private func saveChanges() {
-    guard canSave else {
+    guard canSave, let activeEndpoint else {
       return
     }
     guard !protected || LocalDeviceAuthenticationService.shared.canAuthenticate else {
@@ -546,7 +564,7 @@ struct ServerEditView: View {
           let comment = ApiKey.appManagedComment(deviceName: PlatformHelper.deviceName)
           do {
             let createdKey = try await AuthService.createApiKey(
-              serverURL: trimmedServerURL,
+              endpoint: activeEndpoint,
               authToken: resolvedAuthToken,
               comment: comment
             )
@@ -554,7 +572,7 @@ struct ServerEditView: View {
             finalAuthMethod = .apiKey
             finalApiKeyId = createdKey.id
             await AuthService.deleteStaleAppManagedKeys(
-              serverURL: trimmedServerURL,
+              endpoint: activeEndpoint,
               authToken: createdKey.key,
               comment: comment,
               keeping: createdKey.id
@@ -602,7 +620,7 @@ struct ServerEditView: View {
               // Persist the newly saved active route locally even when it is
               // unreachable right now (e.g. configuring a LAN address remotely).
               var updated = AppConfig.current
-              updated.serverURL = updatedInstance.serverURL
+              updated.setRoute(to: updatedInstance.activeEndpoint)
               updated.serverDisplayName = updatedInstance.displayName
               updated.authToken = updatedInstance.authToken
               updated.authMethod = updatedInstance.authMethod
@@ -641,7 +659,7 @@ struct ServerEditView: View {
   }
 
   private func validateConnection() {
-    guard canValidate else {
+    guard canValidate, let activeEndpoint else {
       return
     }
 
@@ -670,7 +688,6 @@ struct ServerEditView: View {
     }
 
     let endpointsToProbe = normalizedEndpoints
-    let activeURL = trimmedServerURL
     Task {
       ServerEndpointHealthStore.shared.probe(
         endpoints: endpointsToProbe,
@@ -679,8 +696,8 @@ struct ServerEditView: View {
         force: true
       )
       do {
-        let user = try await authViewModel.testCredentials(
-          serverURL: activeURL,
+        let user = try await AuthService.testCredentials(
+          endpoint: activeEndpoint,
           authToken: tokenToTest,
           authMethod: authMethod
         )

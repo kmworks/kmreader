@@ -55,7 +55,11 @@ nonisolated final class APIClient: Sendable {
       diskPath: nil
     )
     configuration.requestCachePolicy = .useProtocolCachePolicy
-    return URLSession(configuration: configuration)
+    return URLSession(
+      configuration: configuration,
+      delegate: CustomHeaderRedirectDelegate(),
+      delegateQueue: nil
+    )
   }()
 
   private init() {
@@ -76,33 +80,12 @@ nonisolated final class APIClient: Sendable {
     AppConfig.current.authToken = token ?? ""
   }
 
-  // MARK: - Temporary Request (doesn't modify global state)
+  // MARK: - Explicit-Endpoint Requests (login, validation, probes)
 
-  /// Execute a temporary request without modifying global APIClient state
-  /// This is useful for login validation where we don't want to affect the current server connection
-  func requestTemporary<T: Decodable>(
-    serverURL: String,
-    path: String,
-    method: String = "GET",
-    authToken: String? = nil,
-    body: Data? = nil,
-    queryItems: [URLQueryItem]? = nil,
-    headers: [String: String]? = nil
-  ) async throws -> T {
-    try await performLoginTemporary(
-      serverURL: serverURL,
-      path: path,
-      method: method,
-      authToken: authToken,
-      body: body,
-      queryItems: queryItems,
-      headers: headers
-    )
-  }
-
-  /// Execute a login request specifically to establish session cookies
+  /// Execute a login request against `endpoint` on the shared session to
+  /// establish session cookies and record the returned session token.
   func performLogin(
-    serverURL: String,
+    endpoint: ServerEndpoint,
     path: String,
     method: String = "GET",
     authToken: String,
@@ -113,7 +96,7 @@ nonisolated final class APIClient: Sendable {
     maxRetryCount: Int? = nil
   ) async throws -> User {
     let request = try buildLoginRequest(
-      serverURL: serverURL,
+      endpoint: endpoint,
       path: path,
       method: method,
       queryItems: queryItems,
@@ -132,9 +115,10 @@ nonisolated final class APIClient: Sendable {
     return try decodeResponse(data: data, httpResponse: httpResponse, request: request)
   }
 
-  /// Execute a stateless login request for validation
+  /// Execute a stateless request against `endpoint` on an ephemeral session,
+  /// without touching cookies, cache, or `AppConfig.current`.
   func performLoginTemporary<T: Decodable>(
-    serverURL: String,
+    endpoint: ServerEndpoint,
     path: String,
     method: String = "GET",
     authToken: String? = nil,
@@ -144,7 +128,7 @@ nonisolated final class APIClient: Sendable {
     headers: [String: String]? = nil
   ) async throws -> T {
     let request = try buildLoginRequest(
-      serverURL: serverURL,
+      endpoint: endpoint,
       path: path,
       method: method,
       body: body,
@@ -163,7 +147,10 @@ nonisolated final class APIClient: Sendable {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         return config
-      }())
+      }(),
+      delegate: CustomHeaderRedirectDelegate(),
+      delegateQueue: nil)
+    defer { tempSession.finishTasksAndInvalidate() }
 
     let (data, httpResponse) = try await executeRequest(
       request, session: tempSession, isTemporary: true, requestCategory: .auth)
@@ -277,10 +264,35 @@ nonisolated final class APIClient: Sendable {
     request.timeoutInterval = resolveTimeout(timeout, category: category)
 
     configureDefaultHeaders(&request, body: body, headers: headers)
-
+    Self.applyCustomHeaders(to: &request)
     Self.applyAuthHeaders(to: &request)
 
     return request
+  }
+
+  /// Add the active address's custom headers, but only when the request
+  /// targets that address's origin (scheme, host, and port), so secrets
+  /// never leak to another origin. Reserved names were already filtered by
+  /// `CustomHTTPHeader.normalized`; auth headers are applied afterwards
+  /// and always win.
+  nonisolated static func applyCustomHeaders(to request: inout URLRequest) {
+    guard targetsCurrentOrigin(request.url) else { return }
+    applyCustomHeaders(AppConfig.current.customHeaders, to: &request)
+  }
+
+  /// Apply headers belonging to the address the request was explicitly built
+  /// for (login, validation, endpoint probes), without consulting `Current`.
+  nonisolated static func applyCustomHeaders(
+    _ headers: [CustomHTTPHeader], to request: inout URLRequest
+  ) {
+    for header in CustomHTTPHeader.normalized(headers) {
+      request.setValue(header.value, forHTTPHeaderField: header.name)
+    }
+  }
+
+  /// Whether `url` targets the active server address's origin.
+  private nonisolated static func targetsCurrentOrigin(_ url: URL?) -> Bool {
+    HTTPOrigin.allowsScopedHeaders(from: URL(string: AppConfig.current.serverURL), to: url)
   }
 
   /// Add auth headers based on the authentication method.
@@ -330,7 +342,7 @@ nonisolated final class APIClient: Sendable {
   }
 
   private func buildLoginRequest(
-    serverURL: String? = nil,
+    endpoint: ServerEndpoint,
     path: String,
     method: String,
     body: Data? = nil,
@@ -342,8 +354,7 @@ nonisolated final class APIClient: Sendable {
     timeout: TimeInterval? = nil,
     category: RequestCategory = .auth
   ) throws -> URLRequest {
-    let baseURL = (serverURL ?? AppConfig.current.serverURL).trimmingCharacters(
-      in: .whitespacesAndNewlines)
+    let baseURL = endpoint.normalizedURL
     var urlString = baseURL
     if !urlString.hasSuffix("/") {
       urlString += "/"
@@ -369,6 +380,7 @@ nonisolated final class APIClient: Sendable {
     request.timeoutInterval = resolveTimeout(timeout, category: category)
 
     configureDefaultHeaders(&request, body: body, headers: headers)
+    Self.applyCustomHeaders(endpoint.customHeaders, to: &request)
 
     // Add auth header based on the authentication method
     if let token = authToken, !token.isEmpty {
@@ -392,6 +404,19 @@ nonisolated final class APIClient: Sendable {
     return request
   }
 
+  /// Re-login request used after a 401 to refresh the active route's session.
+  private func buildSessionRefreshRequest(token: String) throws -> URLRequest {
+    try buildLoginRequest(
+      endpoint: AppConfig.current.endpoint,
+      path: "/api/v2/users/me",
+      method: "GET",
+      queryItems: [URLQueryItem(name: "remember-me", value: "true")],
+      headers: ["X-Auth-Token": ""],
+      authToken: token,
+      useSessionToken: false
+    )
+  }
+
   private func buildRequest(
     url: URL,
     method: String,
@@ -405,6 +430,7 @@ nonisolated final class APIClient: Sendable {
     request.httpBody = body
     request.timeoutInterval = resolveTimeout(nil, category: category)
     configureDefaultHeaders(&request, body: body, headers: headers)
+    Self.applyCustomHeaders(to: &request)
     Self.applyAuthHeaders(to: &request)
     return request
   }
@@ -553,6 +579,19 @@ nonisolated final class APIClient: Sendable {
 
         func urlSession(
           _ session: URLSession,
+          task: URLSessionTask,
+          willPerformHTTPRedirection response: HTTPURLResponse,
+          newRequest request: URLRequest,
+          completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+          completionHandler(
+            CustomHeaderRedirectDelegate.strippingSensitiveHeaders(
+              from: request,
+              originalURL: task.originalRequest?.url))
+        }
+
+        func urlSession(
+          _ session: URLSession,
           dataTask: URLSessionDataTask,
           didReceive response: URLResponse,
           completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
@@ -666,14 +705,7 @@ nonisolated final class APIClient: Sendable {
             logger.info("🔒 Unauthorized, attempting re-login to refresh session...")
 
             do {
-              let loginRequest = try buildLoginRequest(
-                path: "/api/v2/users/me",
-                method: "GET",
-                queryItems: [URLQueryItem(name: "remember-me", value: "true")],
-                headers: ["X-Auth-Token": ""],
-                authToken: token,
-                useSessionToken: false
-              )
+              let loginRequest = try buildSessionRefreshRequest(token: token)
 
               _ = try await reLoginActor.getReLoginTask { [weak self] in
                 guard let self = self else {
@@ -950,6 +982,19 @@ nonisolated final class APIClient: Sendable {
 
       func urlSession(
         _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+      ) {
+        completionHandler(
+          CustomHeaderRedirectDelegate.strippingSensitiveHeaders(
+            from: request,
+            originalURL: task.originalRequest?.url))
+      }
+
+      func urlSession(
+        _ session: URLSession,
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
       ) {
@@ -1053,14 +1098,7 @@ nonisolated final class APIClient: Sendable {
           if !token.isEmpty {
             logger.info("🔒 Unauthorized, attempting re-login to refresh session...")
             do {
-              let loginRequest = try buildLoginRequest(
-                path: "/api/v2/users/me",
-                method: "GET",
-                queryItems: [URLQueryItem(name: "remember-me", value: "true")],
-                headers: ["X-Auth-Token": ""],
-                authToken: token,
-                useSessionToken: false
-              )
+              let loginRequest = try buildSessionRefreshRequest(token: token)
 
               _ = try await reLoginActor.getReLoginTask { [weak self] in
                 guard let self = self else {

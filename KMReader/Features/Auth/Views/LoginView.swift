@@ -18,6 +18,8 @@ struct LoginView: View {
   @State private var confirmPassword = ""
   @State private var apiKey = ""
   @State private var instanceName = ""
+  @State private var customHeaders: [CustomHTTPHeader] = []
+  @State private var showsCustomHeaders = false
   @State private var autoCreateApiKey = true
   @State private var loginErrorMessage: String?
   @State private var authMethod: AuthenticationMethod = .basicAuth
@@ -43,14 +45,50 @@ struct LoginView: View {
         serverURLText = stored
       }
       usernameText = current.username
+      await loadSavedCustomHeaders(for: stored)
     }
-    .task(id: serverURL) {
+    .task(id: probeKey) {
       await probeClaimStatus()
     }
   }
 
+  /// Re-probe when the address or its custom headers change; headers may
+  /// be what makes the server reachable at all (authenticating proxy).
+  private var probeKey: ProbeKey {
+    ProbeKey(url: serverURL, headers: CustomHTTPHeader.normalized(customHeaders))
+  }
+
+  /// Re-logging into a saved address keeps its stored headers so the probe can
+  /// reach an authenticating proxy and saving does not wipe them. Protected
+  /// servers stay hidden unless they have already been revealed.
+  private func loadSavedCustomHeaders(for urlString: String) async {
+    let normalized = Current.normalizeServerURL(urlString)
+    guard !normalized.isEmpty,
+      let database = await DatabaseOperator.databaseIfConfigured(),
+      let instances = try? await database.fetchServerDisplayItems(
+        includeProtected: AppConfig.showProtectedServers)
+    else { return }
+    let candidates = instances.compactMap { instance -> (username: String, headers: [CustomHTTPHeader])? in
+      guard
+        let saved = instance.endpoints.first(where: {
+          $0.normalizedURL == normalized && !$0.customHeaders.isEmpty
+        })
+      else { return nil }
+      return (instance.username, saved.customHeaders)
+    }
+    let matched = candidates.first(where: { $0.username == current.username }) ?? candidates.first
+    guard let headers = matched?.headers else { return }
+    customHeaders = headers
+    showsCustomHeaders = true
+  }
+
   private var serverURL: String {
     "\(usesHTTPS ? "https" : "http")://\(serverURLText.trimmingCharacters(in: .whitespacesAndNewlines))"
+  }
+
+  /// The address being signed in to, pairing the URL with its custom headers.
+  private var endpoint: ServerEndpoint {
+    ServerEndpoint(url: serverURL, customHeaders: customHeaders)
   }
 
   private var isFormValid: Bool {
@@ -88,8 +126,8 @@ struct LoginView: View {
   }
 
   private func probeClaimStatus() async {
-    let serverURL = serverURL
-    guard isCompleteServerURL(serverURL) else {
+    let endpoint = endpoint
+    guard isCompleteServerURL(endpoint.normalizedURL) else {
       probeState = .idle
       return
     }
@@ -97,7 +135,7 @@ struct LoginView: View {
     guard !Task.isCancelled else { return }
     probeState = .probing
     do {
-      let status = try await AuthService.probeClaimStatus(serverURL: serverURL)
+      let status = try await AuthService.probeClaimStatus(endpoint: endpoint)
       probeState = status.isClaimed ? .claimed : .unclaimed
     } catch {
       // Unreachable or non-Komga servers get no form, just the failure hint
@@ -112,6 +150,7 @@ struct LoginView: View {
   }
 
   private func login() {
+    let endpoint = endpoint
     Task {
       setLoginErrorMessage(nil)
       let trimmedName = instanceName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -120,11 +159,11 @@ struct LoginView: View {
       do {
         if probeState == .unclaimed {
           _ = try await AuthService.claimServer(
-            serverURL: serverURL, email: usernameText, password: password)
+            endpoint: endpoint, email: usernameText, password: password)
           try await authViewModel.login(
             username: usernameText,
             password: password,
-            serverURL: serverURL,
+            endpoint: endpoint,
             displayName: displayName,
             autoCreateApiKey: autoCreateApiKey
           )
@@ -134,14 +173,14 @@ struct LoginView: View {
             try await authViewModel.login(
               username: usernameText,
               password: password,
-              serverURL: serverURL,
+              endpoint: endpoint,
               displayName: displayName,
               autoCreateApiKey: autoCreateApiKey
             )
           case .apiKey:
             try await authViewModel.loginWithAPIKey(
               apiKey: apiKey,
-              serverURL: serverURL,
+              endpoint: endpoint,
               displayName: displayName
             )
           }
@@ -175,6 +214,7 @@ struct LoginView: View {
   private var formSection: some View {
     VStack(spacing: 20) {
       serverURLField
+      customHeadersSection
 
       switch probeState {
       case .idle:
@@ -242,6 +282,53 @@ struct LoginView: View {
       }
       .animation(.appCurve(0.15), value: usesHTTPS)
     }
+  }
+
+  private var customHeadersSection: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button {
+        withAnimation(.appCurve(0.2)) {
+          showsCustomHeaders.toggle()
+        }
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: showsCustomHeaders ? "chevron.down" : "chevron.right")
+            .font(.caption)
+          Text(String(localized: "Custom Headers"))
+            .font(.subheadline)
+          Spacer()
+        }
+        .foregroundStyle(.secondary)
+        .contentShape(Rectangle())
+      }
+      .adaptiveButtonStyle(.plain, hoverEffect: false)
+
+      if showsCustomHeaders {
+        VStack(alignment: .leading, spacing: 8) {
+          CustomHeadersEditorView(headers: $customHeaders, showsTitle: false)
+          Text(
+            String(
+              localized:
+                "Sent only to this address, for example Cloudflare Access service token headers. Values are treated as secrets."
+            )
+          )
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(fieldBackgroundColor)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(.primary.opacity(0.05))
+        )
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private var revealedForm: some View {
@@ -541,6 +628,11 @@ private struct FieldContainer<Content: View>: View {
         )
     }
   }
+}
+
+private struct ProbeKey: Hashable {
+  let url: String
+  let headers: [CustomHTTPHeader]
 }
 
 private enum ProbeState {
