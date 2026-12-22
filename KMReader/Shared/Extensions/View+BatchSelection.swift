@@ -17,8 +17,8 @@ private struct BatchSelectionSheetsModifier: ViewModifier {
 
   private var deleteConfirmationMessage: LocalizedStringKey {
     target.isSeries
-      ? "batch.series.deleteConfirmation \(selection.selectedIds.count)"
-      : "batch.books.deleteConfirmation \(selection.selectedIds.count)"
+      ? "batch.series.deleteConfirmation \(selection.selectedCount)"
+      : "batch.books.deleteConfirmation \(selection.selectedCount)"
   }
 
   func body(content: Content) -> some View {

@@ -46,6 +46,10 @@ nonisolated struct BookBrowseOptions: Equatable, RawRepresentable, Sendable {
     return options
   }
 
+  var hasActiveFilters: Bool {
+    self != filtersCleared
+  }
+
   var rawValue: String {
     let dict: [String: String] = [
       "includeReadStatuses": includeReadStatuses.map { $0.rawValue }.sorted().joined(

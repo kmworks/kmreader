@@ -104,6 +104,7 @@ struct BooksBrowseView: View {
       }
       .onChange(of: browseOpts) { oldValue, newValue in
         if oldValue != newValue {
+          selection.clearSelection()
           if metadataFilter == nil {
             storedBrowseOpts = newValue
           }

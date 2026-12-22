@@ -7,10 +7,11 @@ import Foundation
 
 extension BatchSelectionModel {
   func markBooks(read: Bool, instanceId: String, seriesId: String? = nil) async {
-    guard !selectedIds.isEmpty, !controller.isRunning else { return }
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, !controller.isRunning else { return }
 
     let outcome = await BookBatchActions.mark(
-      ids: Array(selectedIds),
+      ids: ids,
       read: read,
       instanceId: instanceId,
       seriesId: seriesId,
@@ -20,10 +21,11 @@ extension BatchSelectionModel {
   }
 
   func deleteBookFiles(instanceId: String) async {
-    guard !selectedIds.isEmpty, !controller.isRunning else { return }
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, !controller.isRunning else { return }
 
     let outcome = await BookBatchActions.deleteFiles(
-      ids: Array(selectedIds),
+      ids: ids,
       instanceId: instanceId,
       using: controller
     )
@@ -104,7 +106,8 @@ extension BatchSelectionModel {
   }
 
   func removeBooksFromReadList(readListId: String) async {
-    guard !selectedIds.isEmpty, !isDeletingMembers else { return }
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, !isDeletingMembers else { return }
 
     isDeletingMembers = true
     defer { isDeletingMembers = false }
@@ -112,7 +115,7 @@ extension BatchSelectionModel {
     do {
       try await ReadListService.removeBooksFromReadList(
         readListId: readListId,
-        bookIds: Array(selectedIds)
+        bookIds: ids
       )
       ErrorManager.shared.notify(
         message: String(localized: "notification.readList.booksRemoved"))

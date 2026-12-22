@@ -28,6 +28,14 @@ struct BooksListViewForReadList: View {
     readListItem?.ordered ?? true
   }
 
+  private var selectableBookIds: [String] {
+    BatchSelectionModel.candidateIds(
+      members: readListItem?.bookIds ?? [],
+      loaded: bookViewModel.pagination.items.map(\.id),
+      isFiltered: browseOpts.hasActiveFilters
+    )
+  }
+
   private var readListContext: ReaderReadListContext? {
     guard let readListItem else { return nil }
     return ReaderReadListContext(id: readListItem.readListId, name: readListItem.name)
@@ -115,9 +123,13 @@ struct BooksListViewForReadList: View {
       await refreshBooks()
     }
     .onChange(of: browseOpts) {
+      selection.clearSelection()
       Task {
         await refreshBooks()
       }
+    }
+    .onChange(of: selectableBookIds, initial: true) { _, ids in
+      selection.candidateIds = ids
     }
     .onReceive(NotificationCenter.default.publisher(for: .bookProjectionDidChange)) {
       notification in
@@ -149,14 +161,14 @@ struct BooksListViewForReadList: View {
   private func loadReadList() async {
     guard let database = try? await DatabaseOperator.database() else {
       readListItem = nil
-      selection.candidateIds = []
+      selection.memberCount = 0
       return
     }
     readListItem = try? await database.fetchReadListDisplayItem(
       readListId: readListId,
       instanceId: current.instanceId
     )
-    selection.candidateIds = readListItem?.bookIds ?? []
+    selection.memberCount = readListItem?.bookIds.count ?? 0
   }
 
   /// Pure reading-progress changes (e.g. reader closed) are applied by the

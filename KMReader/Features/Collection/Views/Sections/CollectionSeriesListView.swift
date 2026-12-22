@@ -28,6 +28,14 @@ struct CollectionSeriesListView: View {
     collectionItem?.ordered ?? true
   }
 
+  private var selectableSeriesIds: [String] {
+    BatchSelectionModel.candidateIds(
+      members: collectionItem?.seriesIds ?? [],
+      loaded: seriesViewModel.pagination.items.map(\.id),
+      isFiltered: browseOpts.hasActiveFilters
+    )
+  }
+
   init(
     collectionId: String,
     showFilterSheet: Binding<Bool>,
@@ -109,9 +117,13 @@ struct CollectionSeriesListView: View {
       await refreshSeries()
     }
     .onChange(of: browseOpts) {
+      selection.clearSelection()
       Task {
         await refreshSeries()
       }
+    }
+    .onChange(of: selectableSeriesIds, initial: true) { _, ids in
+      selection.candidateIds = ids
     }
     .onReceive(NotificationCenter.default.publisher(for: .seriesProjectionDidChange)) {
       notification in
@@ -143,14 +155,14 @@ struct CollectionSeriesListView: View {
   private func loadCollection() async {
     guard let database = try? await DatabaseOperator.database() else {
       collectionItem = nil
-      selection.candidateIds = []
+      selection.memberCount = 0
       return
     }
     collectionItem = try? await database.fetchCollectionDisplayItem(
       collectionId: collectionId,
       instanceId: current.instanceId
     )
-    selection.candidateIds = collectionItem?.seriesIds ?? []
+    selection.memberCount = collectionItem?.seriesIds.count ?? 0
   }
 
   /// Pure reading-progress changes (e.g. reader closed) are applied by the

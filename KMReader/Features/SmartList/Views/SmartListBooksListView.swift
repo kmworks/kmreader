@@ -147,6 +147,7 @@ struct SmartListBooksListView: View {
       await loadBooks(refresh: true)
     }
     .onChange(of: browseOpts) {
+      selection.clearSelection()
       Task {
         await loadBooks(refresh: true)
       }

@@ -33,6 +33,13 @@ nonisolated struct ReadListBookBrowseOptions: Equatable, RawRepresentable, Senda
       || !includeReadStatuses.isEmpty || !excludeReadStatuses.isEmpty
   }
 
+  var hasActiveFilters: Bool {
+    var unfiltered = Self()
+    unfiltered.sortField = sortField
+    unfiltered.sortDirection = sortDirection
+    return self != unfiltered
+  }
+
   var rawValue: String {
     let dict: [String: String] = [
       "includeReadStatuses": includeReadStatuses.map { $0.rawValue }.sorted().joined(

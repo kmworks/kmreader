@@ -36,6 +36,13 @@ nonisolated struct CollectionSeriesBrowseOptions: Equatable, RawRepresentable, S
       || !includeReadStatuses.isEmpty || !excludeReadStatuses.isEmpty
   }
 
+  var hasActiveFilters: Bool {
+    var unfiltered = Self()
+    unfiltered.sortField = sortField
+    unfiltered.sortDirection = sortDirection
+    return self != unfiltered
+  }
+
   var rawValue: String {
     let dict: [String: String] = [
       "includeReadStatuses": includeReadStatuses.map { $0.rawValue }.sorted().joined(

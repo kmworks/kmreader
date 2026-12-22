@@ -143,6 +143,7 @@ struct SmartListSeriesListView: View {
       await loadSeries(refresh: true)
     }
     .onChange(of: browseOpts) {
+      selection.clearSelection()
       Task {
         await loadSeries(refresh: true)
       }

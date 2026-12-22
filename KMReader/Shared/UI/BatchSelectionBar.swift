@@ -37,8 +37,9 @@ struct BatchSelectionBar: View {
       Group {
         if selection.mode == .membership {
           SelectionToolbar(
-            selectedCount: selection.selectedIds.count,
+            selectedCount: selection.selectedCount,
             totalCount: selection.candidateIds.count,
+            memberCount: selection.memberCount,
             isDeleting: selection.isDeletingMembers,
             onSelectAll: selection.toggleSelectAll,
             onDelete: removeSelectedMembers,
@@ -48,7 +49,7 @@ struct BatchSelectionBar: View {
           SelectionActionsToolbar(
             selection: selection,
             target: target,
-            selectedCount: selection.selectedIds.count,
+            selectedCount: selection.selectedCount,
             totalCount: selection.candidateIds.count,
             isSubmitting: selection.controller.isRunning,
             completedCount: selection.controller.completedCount,

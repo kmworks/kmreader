@@ -8,6 +8,7 @@ import SwiftUI
 struct SelectionToolbar: View {
   let selectedCount: Int
   let totalCount: Int
+  let memberCount: Int
   let isDeleting: Bool
   let onSelectAll: () -> Void
   let onDelete: () -> Void
@@ -22,7 +23,7 @@ struct SelectionToolbar: View {
   var submitDisabled: Bool {
     // Full selection stays disabled to intentionally prevent emptying the
     // collection/readlist through the selection UI.
-    isDeleting || selectedCount == 0 || selectedCount == totalCount
+    isDeleting || selectedCount == 0 || selectedCount == memberCount
   }
 
   var body: some View {
