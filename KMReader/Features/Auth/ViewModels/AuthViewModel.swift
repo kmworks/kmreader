@@ -31,6 +31,7 @@ class AuthViewModel {
     password: String,
     serverURL: String,
     displayName: String? = nil,
+    customHeaders: [CustomHTTPHeader] = [],
     autoCreateApiKey: Bool
   ) async throws {
     isLoading = true
@@ -38,7 +39,8 @@ class AuthViewModel {
 
     // Validate authentication using temporary request
     let result = try await AuthService.login(
-      username: username, password: password, serverURL: serverURL, timeout: AppConfig.authTimeout)
+      username: username, password: password, serverURL: serverURL,
+      customHeaders: customHeaders, timeout: AppConfig.authTimeout)
 
     // When enabled, prefer an auto-created API key over storing the password
     // credential: it never expires and works for background downloads without
@@ -47,7 +49,10 @@ class AuthViewModel {
     var authToken = result.authToken
     var authMethod = AuthenticationMethod.basicAuth
     var apiKeyId: String?
-    if autoCreateApiKey, let apiKey = await createApiKeyCredential(serverURL: serverURL) {
+    if autoCreateApiKey,
+      let apiKey = await createApiKeyCredential(
+        serverURL: serverURL, customHeaders: customHeaders)
+    {
       authToken = apiKey.key
       authMethod = .apiKey
       apiKeyId = apiKey.id
@@ -62,6 +67,7 @@ class AuthViewModel {
       apiKeyId: apiKeyId,
       user: result.user,
       displayName: displayName,
+      customHeaders: customHeaders,
       shouldPersistInstance: true,
       successMessage: String(localized: "Logged in successfully")
     )
@@ -70,7 +76,9 @@ class AuthViewModel {
   /// Create and verify an API key while a password-based session is still
   /// valid. Returns nil (and keeps the caller on password auth) when key
   /// creation or verification fails, e.g. on older servers.
-  private func createApiKeyCredential(serverURL: String) async -> ApiKey? {
+  private func createApiKeyCredential(
+    serverURL: String, customHeaders: [CustomHTTPHeader]
+  ) async -> ApiKey? {
     do {
       let comment = ApiKey.appManagedComment(deviceName: PlatformHelper.deviceName)
       let apiKey = try await AuthService.createApiKey(comment: comment)
@@ -84,11 +92,13 @@ class AuthViewModel {
       _ = try await AuthService.establishSession(
         serverURL: serverURL,
         authToken: apiKey.key,
-        authMethod: .apiKey
+        authMethod: .apiKey,
+        customHeaders: customHeaders
       )
       logger.info("🔑 Created API key credential for \(serverURL)")
       await AuthService.deleteStaleAppManagedKeys(
-        serverURL: serverURL, authToken: apiKey.key, comment: comment, keeping: apiKey.id)
+        serverURL: serverURL, authToken: apiKey.key, comment: comment, keeping: apiKey.id,
+        customHeaders: customHeaders)
       return apiKey
     } catch {
       logger.warning(
@@ -101,14 +111,16 @@ class AuthViewModel {
   func loginWithAPIKey(
     apiKey: String,
     serverURL: String,
-    displayName: String? = nil
+    displayName: String? = nil,
+    customHeaders: [CustomHTTPHeader] = []
   ) async throws {
     isLoading = true
     defer { isLoading = false }
 
     // Validate authentication using API Key
     let result = try await AuthService.loginWithAPIKey(
-      apiKey: apiKey, serverURL: serverURL, timeout: AppConfig.authTimeout)
+      apiKey: apiKey, serverURL: serverURL, customHeaders: customHeaders,
+      timeout: AppConfig.authTimeout)
 
     // Apply login configuration
     try await applyLoginConfiguration(
@@ -118,6 +130,7 @@ class AuthViewModel {
       authMethod: .apiKey,
       user: result.user,
       displayName: displayName,
+      customHeaders: customHeaders,
       shouldPersistInstance: true,
       successMessage: String(localized: "Logged in successfully")
     )
@@ -150,10 +163,12 @@ class AuthViewModel {
   }
 
   func testCredentials(
-    serverURL: String, authToken: String, authMethod: AuthenticationMethod = .basicAuth
+    serverURL: String, authToken: String, authMethod: AuthenticationMethod = .basicAuth,
+    customHeaders: [CustomHTTPHeader] = []
   ) async throws -> User {
     return try await AuthService.testCredentials(
-      serverURL: serverURL, authToken: authToken, authMethod: authMethod)
+      serverURL: serverURL, authToken: authToken, authMethod: authMethod,
+      customHeaders: customHeaders)
   }
 
   /// Load current user from server.
@@ -291,6 +306,7 @@ class AuthViewModel {
           serverURL: targetURL,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
+          customHeaders: instance.customHeaders(for: targetURL),
           timeout: policy.timeout,
           maxRetryCount: policy.maxRetryCount
         )
@@ -307,6 +323,7 @@ class AuthViewModel {
           serverURL: targetURL,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
+          customHeaders: instance.customHeaders(for: targetURL),
           timeout: policy.timeout,
           maxRetryCount: policy.maxRetryCount
         )
@@ -328,6 +345,7 @@ class AuthViewModel {
         user: validatedUser,
         displayName: instance.displayName,
         instanceId: instance.instanceId,
+        customHeaders: instance.customHeaders(for: targetURL),
         shouldPersistInstance: false,
         protected: instance.protected,
         successMessage: policy.isQuiet ? nil : String(localized: "Switched to \(instance.name)")
@@ -349,7 +367,8 @@ class AuthViewModel {
           username: instance.username,
           isAdmin: false,
           instanceId: instance.instanceId,
-          protected: instance.protected
+          protected: instance.protected,
+          customHeaders: instance.customHeaders(for: instance.serverURL)
         )
 
         AppConfig.isLoggedIn = true
@@ -444,6 +463,7 @@ class AuthViewModel {
     user: User,
     displayName: String?,
     instanceId: String? = nil,
+    customHeaders: [CustomHTTPHeader] = [],
     shouldPersistInstance: Bool,
     protected: Bool = false,
     successMessage: String?
@@ -475,7 +495,8 @@ class AuthViewModel {
         isAdmin: user.isAdmin,
         authMethod: authMethod,
         apiKeyId: apiKeyId,
-        displayName: displayName
+        displayName: displayName,
+        customHeaders: customHeaders
       )
       finalInstanceId = instanceSummary.id.uuidString
       finalDisplayName = instanceSummary.displayName
@@ -501,7 +522,8 @@ class AuthViewModel {
       isAdmin: user.isAdmin,
       instanceId: finalInstanceId,
       sessionToken: sessionToken,
-      protected: finalProtected
+      protected: finalProtected,
+      customHeaders: customHeaders
     )
 
     AppConfig.isLoggedIn = true

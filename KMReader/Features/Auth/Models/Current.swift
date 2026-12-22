@@ -24,6 +24,10 @@ struct Current: Equatable, Sendable {
   var isAdmin: Bool = false
   var instanceId: String = ""
   var sessionToken: String = ""
+  /// Custom headers of the active server address. Kept in sync with the
+  /// active endpoint whenever the route changes; request builders read
+  /// them from here so every channel sends the same set.
+  var customHeaders: [CustomHTTPHeader] = []
   /// Whether the instance is a protected server. External surfaces (Live
   /// Activities, Handoff) read it synchronously to stay off protected content.
   var protected: Bool = false
@@ -41,7 +45,8 @@ struct Current: Equatable, Sendable {
     isAdmin: Bool = false,
     instanceId: String = "",
     sessionToken: String = "",
-    protected: Bool = false
+    protected: Bool = false,
+    customHeaders: [CustomHTTPHeader] = []
   ) {
     self.serverURL = Self.normalizeServerURL(serverURL)
     self.serverDisplayName = serverDisplayName
@@ -54,6 +59,7 @@ struct Current: Equatable, Sendable {
     self.instanceId = instanceId
     self.sessionToken = sessionToken
     self.protected = protected
+    self.customHeaders = CustomHTTPHeader.normalized(customHeaders)
   }
 
   nonisolated var isLocal: Bool {
@@ -123,12 +129,14 @@ extension Current: RawRepresentable {
     self.instanceId = dict["instanceId"] as? String ?? ""
     self.sessionToken = dict["sessionToken"] as? String ?? ""
     self.protected = dict["protected"] as? Bool ?? false
+    self.customHeaders = CustomHTTPHeader.decode(dict["customHeaders"])
   }
 
   public nonisolated var rawValue: String {
     let dict: [String: Any] = [
       "authMethod": authMethod.rawValue,
       "authToken": authToken,
+      "customHeaders": CustomHTTPHeader.encode(customHeaders),
       "instanceId": instanceId,
       "isAdmin": isAdmin,
       "protected": protected,

@@ -55,7 +55,13 @@ nonisolated final class APIClient: Sendable {
       diskPath: nil
     )
     configuration.requestCachePolicy = .useProtocolCachePolicy
-    return URLSession(configuration: configuration)
+    return URLSession(
+      configuration: configuration,
+      delegate: CustomHeaderRedirectDelegate(headerNames: {
+        AppConfig.current.customHeaders.map(\.name)
+      }),
+      delegateQueue: nil
+    )
   }()
 
   private init() {
@@ -87,7 +93,8 @@ nonisolated final class APIClient: Sendable {
     authToken: String? = nil,
     body: Data? = nil,
     queryItems: [URLQueryItem]? = nil,
-    headers: [String: String]? = nil
+    headers: [String: String]? = nil,
+    customHeaders: [CustomHTTPHeader] = []
   ) async throws -> T {
     try await performLoginTemporary(
       serverURL: serverURL,
@@ -96,7 +103,8 @@ nonisolated final class APIClient: Sendable {
       authToken: authToken,
       body: body,
       queryItems: queryItems,
-      headers: headers
+      headers: headers,
+      customHeaders: customHeaders
     )
   }
 
@@ -109,6 +117,7 @@ nonisolated final class APIClient: Sendable {
     authMethod: AuthenticationMethod = .basicAuth,
     queryItems: [URLQueryItem]? = nil,
     headers: [String: String]? = nil,
+    customHeaders: [CustomHTTPHeader] = [],
     timeout: TimeInterval? = nil,
     maxRetryCount: Int? = nil
   ) async throws -> User {
@@ -118,6 +127,7 @@ nonisolated final class APIClient: Sendable {
       method: method,
       queryItems: queryItems,
       headers: headers,
+      customHeaders: customHeaders,
       authToken: authToken,
       authMethod: authMethod,
       useSessionToken: false,
@@ -141,7 +151,8 @@ nonisolated final class APIClient: Sendable {
     authMethod: AuthenticationMethod = .basicAuth,
     body: Data? = nil,
     queryItems: [URLQueryItem]? = nil,
-    headers: [String: String]? = nil
+    headers: [String: String]? = nil,
+    customHeaders: [CustomHTTPHeader] = []
   ) async throws -> T {
     let request = try buildLoginRequest(
       serverURL: serverURL,
@@ -150,6 +161,7 @@ nonisolated final class APIClient: Sendable {
       body: body,
       queryItems: queryItems,
       headers: headers,
+      customHeaders: customHeaders,
       authToken: authToken,
       authMethod: authMethod,
       useSessionToken: false
@@ -163,7 +175,9 @@ nonisolated final class APIClient: Sendable {
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
         return config
-      }())
+      }(),
+      delegate: CustomHeaderRedirectDelegate(headers: customHeaders),
+      delegateQueue: nil)
 
     let (data, httpResponse) = try await executeRequest(
       request, session: tempSession, isTemporary: true, requestCategory: .auth)
@@ -277,10 +291,35 @@ nonisolated final class APIClient: Sendable {
     request.timeoutInterval = resolveTimeout(timeout, category: category)
 
     configureDefaultHeaders(&request, body: body, headers: headers)
-
+    Self.applyCustomHeaders(to: &request)
     Self.applyAuthHeaders(to: &request)
 
     return request
+  }
+
+  /// Add the active address's custom headers, but only when the request
+  /// actually targets that address's host, so secrets never leak to a
+  /// different host. Reserved names were already filtered by
+  /// `CustomHTTPHeader.normalized`; auth headers are applied afterwards
+  /// and always win.
+  nonisolated static func applyCustomHeaders(to request: inout URLRequest) {
+    applyCustomHeaders(AppConfig.current.customHeaders, to: &request)
+  }
+
+  nonisolated static func applyCustomHeaders(
+    _ headers: [CustomHTTPHeader], to request: inout URLRequest
+  ) {
+    for header in CustomHTTPHeader.normalized(headers) {
+      request.setValue(header.value, forHTTPHeaderField: header.name)
+    }
+  }
+
+  /// Whether `url` targets the active server address's host.
+  nonisolated static func targetsCurrentHost(_ url: URL?) -> Bool {
+    guard let host = url?.host?.lowercased(),
+      let serverHost = URL(string: AppConfig.current.serverURL)?.host?.lowercased()
+    else { return false }
+    return host == serverHost
   }
 
   /// Add auth headers based on the authentication method.
@@ -336,6 +375,7 @@ nonisolated final class APIClient: Sendable {
     body: Data? = nil,
     queryItems: [URLQueryItem]? = nil,
     headers: [String: String]? = nil,
+    customHeaders: [CustomHTTPHeader] = [],
     authToken: String? = nil,
     authMethod: AuthenticationMethod? = nil,
     useSessionToken: Bool = true,
@@ -369,6 +409,7 @@ nonisolated final class APIClient: Sendable {
     request.timeoutInterval = resolveTimeout(timeout, category: category)
 
     configureDefaultHeaders(&request, body: body, headers: headers)
+    Self.applyCustomHeaders(customHeaders, to: &request)
 
     // Add auth header based on the authentication method
     if let token = authToken, !token.isEmpty {
@@ -405,6 +446,9 @@ nonisolated final class APIClient: Sendable {
     request.httpBody = body
     request.timeoutInterval = resolveTimeout(nil, category: category)
     configureDefaultHeaders(&request, body: body, headers: headers)
+    if Self.targetsCurrentHost(url) {
+      Self.applyCustomHeaders(to: &request)
+    }
     Self.applyAuthHeaders(to: &request)
     return request
   }
@@ -553,6 +597,20 @@ nonisolated final class APIClient: Sendable {
 
         func urlSession(
           _ session: URLSession,
+          task: URLSessionTask,
+          willPerformHTTPRedirection response: HTTPURLResponse,
+          newRequest request: URLRequest,
+          completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+          completionHandler(
+            CustomHeaderRedirectDelegate.strippingCustomHeaders(
+              from: request,
+              originalHost: task.originalRequest?.url?.host,
+              headerNames: AppConfig.current.customHeaders.map(\.name)))
+        }
+
+        func urlSession(
+          _ session: URLSession,
           dataTask: URLSessionDataTask,
           didReceive response: URLResponse,
           completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
@@ -671,6 +729,7 @@ nonisolated final class APIClient: Sendable {
                 method: "GET",
                 queryItems: [URLQueryItem(name: "remember-me", value: "true")],
                 headers: ["X-Auth-Token": ""],
+                customHeaders: AppConfig.current.customHeaders,
                 authToken: token,
                 useSessionToken: false
               )
@@ -950,6 +1009,19 @@ nonisolated final class APIClient: Sendable {
 
       func urlSession(
         _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+      ) {
+        completionHandler(
+          CustomHeaderRedirectDelegate.strippingCustomHeaders(
+            from: request,
+            originalHost: task.originalRequest?.url?.host,
+            headerNames: AppConfig.current.customHeaders.map(\.name)))
+      }
+      func urlSession(
+        _ session: URLSession,
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
       ) {
@@ -1058,6 +1130,7 @@ nonisolated final class APIClient: Sendable {
                 method: "GET",
                 queryItems: [URLQueryItem(name: "remember-me", value: "true")],
                 headers: ["X-Auth-Token": ""],
+                customHeaders: AppConfig.current.customHeaders,
                 authToken: token,
                 useSessionToken: false
               )

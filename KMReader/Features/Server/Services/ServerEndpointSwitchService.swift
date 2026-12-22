@@ -70,9 +70,13 @@ final class ServerEndpointSwitchService {
       previous.authToken == instance.authToken, previous.authMethod == instance.authMethod,
       !AppConfig.isOffline, reason == .manual
     {
-      if previous.serverDisplayName != instance.displayName {
+      let headers = CustomHTTPHeader.normalized(endpoint.customHeaders)
+      if previous.serverDisplayName != instance.displayName
+        || previous.customHeaders != headers
+      {
         var updated = previous
         updated.serverDisplayName = instance.displayName
+        updated.customHeaders = headers
         AppConfig.current = updated
       }
       return true
@@ -88,6 +92,7 @@ final class ServerEndpointSwitchService {
         serverURL: targetURL,
         authToken: instance.authToken,
         authMethod: instance.authMethod,
+        customHeaders: endpoint.customHeaders,
         timeout: AppConfig.authTimeout
       )
 
@@ -100,6 +105,7 @@ final class ServerEndpointSwitchService {
       updated.authToken = instance.authToken
       updated.authMethod = instance.authMethod
       updated.serverDisplayName = instance.displayName
+      updated.customHeaders = CustomHTTPHeader.normalized(endpoint.customHeaders)
       updated.updateMetadata(from: user)
       AppConfig.current = updated
 

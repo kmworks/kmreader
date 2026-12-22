@@ -133,6 +133,9 @@ import OSLog
         return
       }
       var request = URLRequest(url: url)
+      if APIClient.targetsCurrentHost(url) {
+        APIClient.applyCustomHeaders(to: &request)
+      }
       addAuthHeaders(to: &request)
 
       let task = backgroundSession.downloadTask(with: request)
@@ -362,6 +365,20 @@ import OSLog
   // MARK: - URLSessionDownloadDelegate
 
   extension BackgroundDownloadManager: URLSessionDownloadDelegate {
+
+    nonisolated func urlSession(
+      _ session: URLSession,
+      task: URLSessionTask,
+      willPerformHTTPRedirection response: HTTPURLResponse,
+      newRequest request: URLRequest,
+      completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+      completionHandler(
+        CustomHeaderRedirectDelegate.strippingCustomHeaders(
+          from: request,
+          originalHost: task.originalRequest?.url?.host,
+          headerNames: AppConfig.current.customHeaders.map(\.name)))
+    }
 
     nonisolated func urlSession(
       _ session: URLSession,

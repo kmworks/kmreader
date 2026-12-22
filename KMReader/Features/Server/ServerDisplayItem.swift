@@ -28,6 +28,11 @@ nonisolated struct ServerDisplayItem: Equatable, Identifiable, Sendable {
     endpoints.count > 1
   }
 
+  func customHeaders(for serverURL: String) -> [CustomHTTPHeader] {
+    let normalized = Current.normalizeServerURL(serverURL)
+    return endpoints.first(where: { $0.normalizedURL == normalized })?.customHeaders ?? []
+  }
+
   var activeEndpoint: ServerEndpoint {
     let normalizedActive = Current.normalizeServerURL(serverURL)
     return endpoints.first(where: { $0.normalizedURL == normalizedActive })

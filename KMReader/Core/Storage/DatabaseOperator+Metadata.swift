@@ -315,7 +315,8 @@ extension DatabaseOperator {
     authMethod: AuthenticationMethod = .basicAuth,
     apiKeyId: String? = nil,
     displayName: String? = nil,
-    instanceId: UUID? = nil
+    instanceId: UUID? = nil,
+    customHeaders: [CustomHTTPHeader] = []
   ) throws -> InstanceSummary {
     // Self-sufficient normalization (callers normalize too, but this must
     // hold regardless of caller): both the stored row's URL and the incoming
@@ -333,7 +334,12 @@ extension DatabaseOperator {
       }) {
         // Heal legacy rows on touch: rewrite the stored URL in normalized
         // form so the row converges to the invariant without a migration.
-        existing.endpoints = existing.endpoints
+        existing.endpoints = existing.endpoints.map { endpoint in
+          guard endpoint.normalizedURL == serverURL else { return endpoint }
+          var updated = endpoint
+          updated.customHeaders = CustomHTTPHeader.normalized(customHeaders)
+          return updated
+        }
         existing.serverURL = serverURL
         existing.authToken = authToken
         existing.isAdmin = isAdmin
@@ -358,7 +364,7 @@ extension DatabaseOperator {
         serverURL: serverURL,
         username: username
       )
-      let instance = KomgaInstance(
+      var instance = KomgaInstance(
         id: instanceId ?? UUID(),
         name: resolvedName,
         serverURL: serverURL,
@@ -368,6 +374,9 @@ extension DatabaseOperator {
         authMethod: authMethod,
         apiKeyId: apiKeyId
       )
+      instance.endpoints = [
+        ServerEndpoint(url: serverURL, customHeaders: customHeaders)
+      ]
       try save(instance, db: db)
       return InstanceSummary(
         id: instance.id,

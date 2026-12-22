@@ -91,6 +91,12 @@ struct ServerEditView: View {
                   "Add multiple addresses for the same server (e.g. public URL, LAN, or Tailscale). The selected address is used first; if it becomes unreachable, KMReader automatically tries the others in order."
               )
             )
+            Text(
+              String(
+                localized:
+                  "Custom headers are sent only to the address they are set on, for example Cloudflare Access service token headers. Values are treated as secrets."
+              )
+            )
           }
           .font(.caption)
         ) {
@@ -137,6 +143,14 @@ struct ServerEditView: View {
                 #endif
                 .autocorrectionDisabled()
                 .onChange(of: endpoint.url) { _, _ in
+                  ServerEndpointHealthStore.shared.clear(endpointID: endpoint.id)
+                  if endpoint.id == activeEndpointID {
+                    resetValidation()
+                  }
+                }
+
+              CustomHeadersEditorView(headers: $endpoint.customHeaders)
+                .onChange(of: endpoint.customHeaders) { _, _ in
                   ServerEndpointHealthStore.shared.clear(endpointID: endpoint.id)
                   if endpoint.id == activeEndpointID {
                     resetValidation()
@@ -417,6 +431,11 @@ struct ServerEditView: View {
     trimmedServerURL != Current.normalizeServerURL(instance.serverURL)
   }
 
+  private var activeHeadersChanged: Bool {
+    (activeEndpoint?.customHeaders ?? [])
+      != instance.customHeaders(for: instance.serverURL)
+  }
+
   private var canSave: Bool {
     guard !isSaving, !isValidating else { return false }
     guard !trimmedServerURL.isEmpty, !hasIncompleteEndpoint, !hasDuplicateEndpoints else { return false }
@@ -432,7 +451,7 @@ struct ServerEditView: View {
     // Unreachable backup addresses can still be saved (e.g. adding a LAN
     // address while away from home); new credentials or a new active URL must
     // validate first.
-    if credentialsChanged || activeURLChanged {
+    if credentialsChanged || activeURLChanged || activeHeadersChanged {
       return isValidated
     }
     return true
@@ -548,7 +567,8 @@ struct ServerEditView: View {
             let createdKey = try await AuthService.createApiKey(
               serverURL: trimmedServerURL,
               authToken: resolvedAuthToken,
-              comment: comment
+              comment: comment,
+              customHeaders: activeEndpoint?.customHeaders ?? []
             )
             finalAuthToken = createdKey.key
             finalAuthMethod = .apiKey
@@ -557,7 +577,8 @@ struct ServerEditView: View {
               serverURL: trimmedServerURL,
               authToken: createdKey.key,
               comment: comment,
-              keeping: createdKey.id
+              keeping: createdKey.id,
+              customHeaders: activeEndpoint?.customHeaders ?? []
             )
           } catch {
             logger.warning(
@@ -608,6 +629,7 @@ struct ServerEditView: View {
               updated.authMethod = updatedInstance.authMethod
               updated.username = updatedInstance.username
               updated.sessionToken = ""
+              updated.customHeaders = updatedInstance.activeEndpoint.customHeaders
               AppConfig.current = updated
             }
           }
@@ -671,6 +693,7 @@ struct ServerEditView: View {
 
     let endpointsToProbe = normalizedEndpoints
     let activeURL = trimmedServerURL
+    let activeHeaders = activeEndpoint?.customHeaders ?? []
     Task {
       ServerEndpointHealthStore.shared.probe(
         endpoints: endpointsToProbe,
@@ -682,7 +705,8 @@ struct ServerEditView: View {
         let user = try await authViewModel.testCredentials(
           serverURL: activeURL,
           authToken: tokenToTest,
-          authMethod: authMethod
+          authMethod: authMethod,
+          customHeaders: activeHeaders
         )
 
         withAnimation {

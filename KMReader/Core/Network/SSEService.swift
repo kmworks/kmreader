@@ -126,10 +126,18 @@ actor SSEService {
     // outbound request: the SSE endpoint is not covered by cookies under
     // stateless API-key auth (and session cookies are memory-only), so an
     // explicit X-Auth-Token / X-API-Key header is required.
+    APIClient.applyCustomHeaders(to: &request)
     APIClient.applyAuthHeaders(to: &request)
 
     do {
-      let (asyncBytes, response) = try await URLSession.shared.bytes(for: request)
+      let session = URLSession(
+        configuration: .default,
+        delegate: CustomHeaderRedirectDelegate(headerNames: {
+          AppConfig.current.customHeaders.map(\.name)
+        }),
+        delegateQueue: nil)
+      defer { session.finishTasksAndInvalidate() }
+      let (asyncBytes, response) = try await session.bytes(for: request)
 
       guard let httpResponse = response as? HTTPURLResponse,
         (200...299).contains(httpResponse.statusCode)

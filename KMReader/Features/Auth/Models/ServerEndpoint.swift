@@ -8,11 +8,19 @@ nonisolated struct ServerEndpoint: Codable, Equatable, Identifiable, Sendable {
   var id: UUID
   var name: String
   var url: String
+  /// Custom headers sent only to this address (secrets; see
+  /// `CustomHTTPHeader`). Persisted inside the endpoints JSON, so no
+  /// schema migration is needed.
+  var customHeaders: [CustomHTTPHeader]
 
-  init(id: UUID = UUID(), name: String = "", url: String) {
+  init(
+    id: UUID = UUID(), name: String = "", url: String,
+    customHeaders: [CustomHTTPHeader] = []
+  ) {
     self.id = id
     self.name = name
     self.url = Current.normalizeServerURL(url)
+    self.customHeaders = customHeaders
   }
 
   var normalizedURL: String {
@@ -52,13 +60,16 @@ nonisolated struct ServerEndpoint: Codable, Equatable, Identifiable, Sendable {
         guard let url = dict["url"] as? String else { return nil }
         let id = (dict["id"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID()
         let name = dict["name"] as? String ?? ""
-        return ServerEndpoint(id: id, name: name, url: url)
+        return ServerEndpoint(
+          id: id, name: name, url: url,
+          customHeaders: CustomHTTPHeader.decode(dict["customHeaders"]))
       })
   }
 
   static func encodeEndpoints(_ endpoints: [ServerEndpoint]) -> String {
     let payload: [[String: Any]] = normalized(endpoints).map { endpoint in
       [
+        "customHeaders": CustomHTTPHeader.encode(endpoint.customHeaders),
         "id": endpoint.id.uuidString,
         "name": endpoint.name,
         "url": endpoint.normalizedURL,
@@ -83,7 +94,8 @@ nonisolated struct ServerEndpoint: Codable, Equatable, Identifiable, Sendable {
         ServerEndpoint(
           id: endpoint.id,
           name: endpoint.name.trimmingCharacters(in: .whitespacesAndNewlines),
-          url: url
+          url: url,
+          customHeaders: CustomHTTPHeader.normalized(endpoint.customHeaders)
         )
       )
     }

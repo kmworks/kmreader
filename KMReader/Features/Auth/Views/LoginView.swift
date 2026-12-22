@@ -18,6 +18,8 @@ struct LoginView: View {
   @State private var confirmPassword = ""
   @State private var apiKey = ""
   @State private var instanceName = ""
+  @State private var customHeaders: [CustomHTTPHeader] = []
+  @State private var showsCustomHeaders = false
   @State private var autoCreateApiKey = true
   @State private var loginErrorMessage: String?
   @State private var authMethod: AuthenticationMethod = .basicAuth
@@ -44,9 +46,17 @@ struct LoginView: View {
       }
       usernameText = current.username
     }
-    .task(id: serverURL) {
+    .task(id: probeKey) {
       await probeClaimStatus()
     }
+  }
+
+  /// Re-probe when the address or its custom headers change; headers may
+  /// be what makes the server reachable at all (authenticating proxy).
+  private var probeKey: String {
+    serverURL + "|" + CustomHTTPHeader.normalized(customHeaders)
+      .map { "\($0.name)=\($0.value)" }
+      .joined(separator: "&")
   }
 
   private var serverURL: String {
@@ -97,7 +107,8 @@ struct LoginView: View {
     guard !Task.isCancelled else { return }
     probeState = .probing
     do {
-      let status = try await AuthService.probeClaimStatus(serverURL: serverURL)
+      let status = try await AuthService.probeClaimStatus(
+        serverURL: serverURL, customHeaders: customHeaders)
       probeState = status.isClaimed ? .claimed : .unclaimed
     } catch {
       // Unreachable or non-Komga servers get no form, just the failure hint
@@ -120,12 +131,14 @@ struct LoginView: View {
       do {
         if probeState == .unclaimed {
           _ = try await AuthService.claimServer(
-            serverURL: serverURL, email: usernameText, password: password)
+            serverURL: serverURL, email: usernameText, password: password,
+            customHeaders: customHeaders)
           try await authViewModel.login(
             username: usernameText,
             password: password,
             serverURL: serverURL,
             displayName: displayName,
+            customHeaders: customHeaders,
             autoCreateApiKey: autoCreateApiKey
           )
         } else {
@@ -136,13 +149,15 @@ struct LoginView: View {
               password: password,
               serverURL: serverURL,
               displayName: displayName,
+              customHeaders: customHeaders,
               autoCreateApiKey: autoCreateApiKey
             )
           case .apiKey:
             try await authViewModel.loginWithAPIKey(
               apiKey: apiKey,
               serverURL: serverURL,
-              displayName: displayName
+              displayName: displayName,
+              customHeaders: customHeaders
             )
           }
         }
@@ -175,6 +190,7 @@ struct LoginView: View {
   private var formSection: some View {
     VStack(spacing: 20) {
       serverURLField
+      customHeadersSection
 
       switch probeState {
       case .idle:
@@ -242,6 +258,39 @@ struct LoginView: View {
       }
       .animation(.appCurve(0.15), value: usesHTTPS)
     }
+  }
+
+  private var customHeadersSection: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Button {
+        withAnimation {
+          showsCustomHeaders.toggle()
+        }
+      } label: {
+        HStack(spacing: 6) {
+          Image(systemName: showsCustomHeaders ? "chevron.down" : "chevron.right")
+            .font(.caption)
+          Text(String(localized: "Custom Headers"))
+            .font(.callout)
+          Spacer()
+        }
+        .contentShape(Rectangle())
+      }
+      .adaptiveButtonStyle(.borderless)
+
+      if showsCustomHeaders {
+        CustomHeadersEditorView(headers: $customHeaders)
+        Text(
+          String(
+            localized:
+              "Sent only to this address, for example Cloudflare Access service token headers. Values are treated as secrets."
+          )
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private var revealedForm: some View {
