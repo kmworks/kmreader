@@ -343,42 +343,52 @@ actor OfflineManager {
     return false
   }
 
-  nonisolated func isNetworkRelatedError(_ error: Error) -> Bool {
-    if let apiError = error as? APIError {
-      if case .networkError = apiError { return true }
-      if case .offline = apiError { return true }
+  /// Whether a failed download leaves its book queued. It does when the failure says nothing
+  /// about the book: its server is no longer the current one, refuses the login, asks to slow
+  /// down, or doesn't answer at all.
+  func shouldKeepPending(after error: Error, instanceId: String) async -> Bool {
+    guard instanceId == AppConfig.current.instanceId, !AppConfig.isOffline else { return true }
+    switch error {
+    case APIError.offline, APIError.noServer, APIError.unauthorized, APIError.tooManyRequests:
+      return true
+    case is APIError, is URLError:
+      return await !isServerAnswering()
+    default:
+      return false
     }
-    if let nsError = error as NSError?, nsError.domain == NSURLErrorDomain {
-      switch nsError.code {
-      case NSURLErrorNotConnectedToInternet,
-        NSURLErrorTimedOut,
-        NSURLErrorCannotFindHost,
-        NSURLErrorCannotConnectToHost,
-        NSURLErrorNetworkConnectionLost,
-        NSURLErrorResourceUnavailable:
-        return true
-      default:
-        return false
-      }
-    }
-    return false
   }
 
-  func shouldKeepPendingAfterNetworkFailure(_ error: Error) async -> Bool {
-    if let apiError = error as? APIError, case .noServer = apiError {
-      // Instance switched or signed out mid-download: keep `.pending` so the
-      // queue resumes when that server becomes active again.
-      return true
-    }
-    guard isNetworkRelatedError(error) else { return false }
-    if AppConfig.isOffline {
-      return true
-    }
+  /// One failed request can't tell a missing or broken book from a stopped server, since a proxy
+  /// may answer in its place, even with "not found". So this asks for something that doesn't
+  /// depend on any book.
+  func isServerAnswering() async -> Bool {
+    (try? await AuthService.getCurrentUser(timeout: AppConfig.authTimeout)) != nil
+  }
 
+  /// Leaves the book queued after a failure that wasn't its own, and the queue waiting.
+  func keepPending(bookId: String, instanceId: String, after error: Error) async {
+    logger.info("⏸️ Download waits for the server: \(bookId): \(error)")
+    await releaseAsPending(
+      bookId: bookId, instanceId: instanceId,
+      readerStatus: .failed(error: error.diagnosticDescription))
+
+    // A download of the previous server can still fail after a switch.
+    guard instanceId == AppConfig.current.instanceId else { return }
+    failReadingWaitersForOffline()
+    resumeWhenServerAnswers(instanceId: instanceId)
+  }
+
+  /// Frees the queue slot of a stopped download whose book stays queued: the status stays
+  /// `.pending` and finished files stay on disk. A reader waiting for the book gets
+  /// `readerStatus`; `.pending` makes it ask for the book again.
+  func releaseAsPending(bookId: String, instanceId: String, readerStatus: DownloadStatus) async {
     #if os(iOS)
-      return await UIApplication.shared.applicationState == .background
-    #else
-      return false
+      clearBackgroundDownloadContext(bookId: bookId)
+      await endDownloadLiveActivity(instanceId: instanceId)
     #endif
+    removeActiveTask(bookId)
+    removeBookDirectoryIfEmpty(instanceId: instanceId, bookId: bookId)
+    resumeReadingWaiters(instanceId: instanceId, bookId: bookId, status: readerStatus)
+    await refreshQueueStatus(instanceId: instanceId)
   }
 }

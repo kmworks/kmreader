@@ -194,9 +194,11 @@ struct OfflineTasksView: View {
     }
     .onChange(of: isPaused) { _, newValue in
       if newValue {
-        // Pause: cancel all active background downloads
+        // Pause: iOS stops the running transfer; the other platforms finish the current book
         #if os(iOS)
-          BackgroundDownloadManager.shared.cancelAllDownloads()
+          Task {
+            await OfflineManager.shared.pauseDownloads()
+          }
         #endif
       } else {
         // Resume: trigger sync to restart downloads

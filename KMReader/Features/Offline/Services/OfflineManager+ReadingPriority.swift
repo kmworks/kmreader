@@ -90,8 +90,8 @@ extension OfflineManager {
   }
 
   /// Unblocks readers waiting on downloads paused or silently waiting for
-  /// connectivity while offline. Persisted statuses stay `.pending` so queued
-  /// downloads still resume automatically once back online.
+  /// connectivity while offline, or for a server that doesn't answer. Persisted
+  /// statuses stay `.pending` so queued downloads still resume automatically.
   func failReadingWaitersForOffline() {
     guard !readingDownloadWaiters.isEmpty else { return }
     let status = DownloadStatus.failed(

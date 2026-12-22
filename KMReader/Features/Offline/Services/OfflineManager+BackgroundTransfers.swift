@@ -72,6 +72,13 @@ import UniformTypeIdentifiers
           )
         }
       } catch {
+        await BackgroundDownloadManager.shared.cancelDownloads(forBookId: info.bookId)
+        clearBackgroundDownloadContext(bookId: info.bookId)
+
+        if await shouldKeepPending(after: error, instanceId: instanceId) {
+          await keepPending(bookId: info.bookId, instanceId: instanceId, after: error)
+          return .stop
+        }
         if isPermanentNotFound(error) {
           logger.info(
             "🧹 Book \(info.bookId) no longer exists on server; removing local record"
@@ -81,8 +88,6 @@ import UniformTypeIdentifiers
           return removed ? .skipped : .stop
         }
         logger.error("❌ Failed to start background download for \(info.bookId): \(error)")
-        await BackgroundDownloadManager.shared.cancelDownloads(forBookId: info.bookId)
-        clearBackgroundDownloadContext(bookId: info.bookId)
         removeActiveTask(info.bookId)
         removeBookDirectoryIfEmpty(instanceId: instanceId, bookId: info.bookId)
         guard
@@ -350,6 +355,19 @@ import UniformTypeIdentifiers
       liveActivityProgressSnapshots.removeValue(forKey: bookId)
     }
 
+    /// Stops all running transfers; their books stay queued. A book whose files have all
+    /// arrived still finishes, and so does one that a reader waits for.
+    func pauseDownloads() async {
+      await BackgroundDownloadManager.shared.cancelAllDownloads()
+      for (bookId, info) in backgroundDownloadInfo
+      where !backgroundDownloadFinalizingBooks.contains(bookId) {
+        await releaseAsPending(
+          bookId: bookId, instanceId: info.instanceId, readerStatus: .pending)
+      }
+      // Downloads may have been resumed while the transfers were being stopped.
+      await syncDownloadQueue(instanceId: AppConfig.current.instanceId)
+    }
+
     func updateDownloadLiveActivityProgress(
       bookId: String,
       receivedBytes: Int64,
@@ -499,6 +517,12 @@ import UniformTypeIdentifiers
       return queue
     }
 
+    /// Ends the Live Activity of a queue that waits instead of downloading.
+    func endDownloadLiveActivity(instanceId: String) async {
+      guard await liveActivityQueue(instanceId: instanceId) != nil else { return }
+      await LiveActivityManager.shared.endActivity()
+    }
+
     /// Ends the Live Activity (or leaves a failure summary) once nothing is pending.
     /// Returns the queue while downloads remain; `nil` when it drained or could not
     /// be read, so an unreadable queue never reads as finished.
@@ -575,6 +599,8 @@ import UniformTypeIdentifiers
       _ = pageNumber
 
       guard let info = backgroundDownloadInfo[bookId] else {
+        // Another failed file of this book is already being handled.
+        guard activeTasks[bookId] == nil else { return }
         if await readDownloadStatus(bookId: bookId, instanceId: AppConfig.current.instanceId) == .downloaded {
           return
         }
@@ -589,17 +615,18 @@ import UniformTypeIdentifiers
         return
       }
 
-      // Check if this is a network error while we're now offline
-      let isNetworkError = isNetworkRelatedError(error)
-      if isNetworkError && AppConfig.isOffline {
-        // Network error caused offline mode switch - keep as pending for retry,
-        // but unblock any reader waiting on this attempt.
-        logger.info("⚠️ Background download paused due to network error: \(bookId)")
-        resumeReadingWaiters(
-          instanceId: info.instanceId,
-          bookId: bookId,
-          status: .failed(error: AppErrorType.networkUnavailable.localizedDescription)
-        )
+      // The first failed file ends the attempt. Without its context the book's other callbacks
+      // are ignored, and its active task keeps the queue from starting it again meanwhile.
+      let attempt = activeTasks[bookId]
+      clearBackgroundDownloadContext(bookId: bookId)
+      await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
+
+      let keepsPending = await shouldKeepPending(after: error, instanceId: info.instanceId)
+      // The book may have been cancelled while the server was asked.
+      guard activeTasks[bookId] == attempt else { return }
+
+      if keepsPending {
+        await keepPending(bookId: bookId, instanceId: info.instanceId, after: error)
         return
       }
 
@@ -620,9 +647,6 @@ import UniformTypeIdentifiers
       await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
       await refreshQueueStatus(instanceId: info.instanceId)
 
-      // Cancel remaining downloads for this book
-      await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
-      clearBackgroundDownloadContext(bookId: bookId)
       removeActiveTask(bookId)
       removeBookDirectoryIfEmpty(instanceId: info.instanceId, bookId: bookId)
 

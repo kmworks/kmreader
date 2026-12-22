@@ -63,9 +63,17 @@ extension OfflineManager {
         await syncDownloadQueue(instanceId: instanceId)
 
       } catch {
+        let keepsPending = await self.shouldKeepPending(after: error, instanceId: instanceId)
         if Task.isCancelled {
           try? FileManager.default.removeItem(at: bookDir)
           logger.info("⛔ Download cancelled for book: \(info.bookId)")
+        } else if keepsPending {
+          try? FileManager.default.removeItem(at: bookDir)
+          #if os(iOS)
+            await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
+          #endif
+          await self.keepPending(bookId: info.bookId, instanceId: instanceId, after: error)
+          return
         } else if self.isPermanentNotFound(error) {
           logger.info(
             "🧹 Book \(info.bookId) no longer exists on server; removing local record"
@@ -78,35 +86,14 @@ extension OfflineManager {
           return
         } else {
           try? FileManager.default.removeItem(at: bookDir)
-          let shouldKeepPending = await self.shouldKeepPendingAfterNetworkFailure(error)
-          if shouldKeepPending {
-            // Keep status as pending so foreground retry can continue later,
-            // but unblock any reader waiting on this attempt.
-            logger.info("⚠️ Download paused due to transient network issue: \(info.bookId)")
-            await self.resumeReadingWaiters(
-              instanceId: instanceId,
-              bookId: info.bookId,
-              status: .failed(error: AppErrorType.networkUnavailable.localizedDescription)
-            )
-            await removeActiveTask(info.bookId)
-            #if os(iOS)
-              await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
-            #endif
-            if AppConfig.isOffline {
-              await self.failReadingWaitersForOffline()
-              await syncDownloadQueue(instanceId: instanceId)
-            }
-            return
-          } else {
-            logger.error("❌ Download failed for book \(info.bookId): \(error)")
-            await persistDownloadStatus(
-              bookId: info.bookId,
-              instanceId: instanceId,
-              status: .failed(error: error.diagnosticDescription)
-            )
-            await self.postDownloadProjectionDidChange(bookId: info.bookId, instanceId: instanceId)
-            await self.refreshQueueStatus(instanceId: instanceId)
-          }
+          logger.error("❌ Download failed for book \(info.bookId): \(error)")
+          await persistDownloadStatus(
+            bookId: info.bookId,
+            instanceId: instanceId,
+            status: .failed(error: error.diagnosticDescription)
+          )
+          await self.postDownloadProjectionDidChange(bookId: info.bookId, instanceId: instanceId)
+          await self.refreshQueueStatus(instanceId: instanceId)
         }
         await removeActiveTask(info.bookId)
         #if os(iOS)

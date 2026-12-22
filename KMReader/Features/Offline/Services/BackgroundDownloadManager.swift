@@ -159,36 +159,26 @@ import OSLog
       task.resume()
     }
 
-    /// Cancel all downloads for a specific book
-    func cancelDownloads(forBookId bookId: String) {
-      backgroundSession.getAllTasks { [weak self] tasks in
-        guard let self = self else { return }
-        Task { @MainActor in
-          for task in tasks {
-            if let info = self.activeTasks[task.taskIdentifier], info.bookId == bookId {
-              task.cancel()
-              self.activeTasks.removeValue(forKey: task.taskIdentifier)
-            }
-          }
-          self.saveTaskInfo()
-          self.logger.info("⛔ Cancelled all background downloads for book: \(bookId)")
-        }
+    /// Cancel all downloads for a specific book. Its callbacks stop once this returns, so the
+    /// book can be started again.
+    func cancelDownloads(forBookId bookId: String) async {
+      for task in await backgroundSession.allTasks
+      where activeTasks[task.taskIdentifier]?.bookId == bookId {
+        task.cancel()
       }
+      activeTasks = activeTasks.filter { $0.value.bookId != bookId }
+      saveTaskInfo()
+      logger.info("⛔ Cancelled all background downloads for book: \(bookId)")
     }
 
-    /// Cancel all active downloads
-    func cancelAllDownloads() {
-      backgroundSession.getAllTasks { [weak self] tasks in
-        guard let self = self else { return }
-        Task { @MainActor in
-          for task in tasks {
-            task.cancel()
-          }
-          self.activeTasks.removeAll()
-          self.saveTaskInfo()
-          self.logger.info("⛔ Cancelled all background downloads")
-        }
+    /// Cancel all active downloads. Their callbacks stop once this returns.
+    func cancelAllDownloads() async {
+      for task in await backgroundSession.allTasks {
+        task.cancel()
       }
+      activeTasks.removeAll()
+      saveTaskInfo()
+      logger.info("⛔ Cancelled all background downloads")
     }
 
     /// Check if there are active downloads for a book
