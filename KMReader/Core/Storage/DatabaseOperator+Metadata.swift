@@ -308,15 +308,14 @@ extension DatabaseOperator {
 
 extension DatabaseOperator {
   func upsertInstance(
-    serverURL: String,
+    endpoint: ServerEndpoint,
     username: String,
     authToken: String,
     isAdmin: Bool,
     authMethod: AuthenticationMethod = .basicAuth,
     apiKeyId: String? = nil,
     displayName: String? = nil,
-    instanceId: UUID? = nil,
-    customHeaders: [CustomHTTPHeader] = []
+    instanceId: UUID? = nil
   ) throws -> InstanceSummary {
     // Self-sufficient normalization (callers normalize too, but this must
     // hold regardless of caller): both the stored row's URL and the incoming
@@ -325,7 +324,7 @@ extension DatabaseOperator {
     // of spawning a duplicate instance — which would orphan everything keyed
     // to the old instance ID (protected flag, library selection, offline
     // downloads, last-used state).
-    let serverURL = Current.normalizeServerURL(serverURL)
+    let serverURL = Current.normalizeServerURL(endpoint.normalizedURL)
     return try write { db in
       let trimmedDisplayName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
       let instances = try KomgaInstance.fetchAll(db)
@@ -334,10 +333,10 @@ extension DatabaseOperator {
       }) {
         // Heal legacy rows on touch: rewrite the stored URL in normalized
         // form so the row converges to the invariant without a migration.
-        existing.endpoints = existing.endpoints.map { endpoint in
-          guard endpoint.normalizedURL == serverURL else { return endpoint }
-          var updated = endpoint
-          updated.customHeaders = CustomHTTPHeader.normalized(customHeaders)
+        existing.endpoints = existing.endpoints.map { existingEndpoint in
+          guard existingEndpoint.normalizedURL == serverURL else { return existingEndpoint }
+          var updated = existingEndpoint
+          updated.customHeaders = CustomHTTPHeader.normalized(endpoint.customHeaders)
           return updated
         }
         existing.serverURL = serverURL
@@ -375,7 +374,7 @@ extension DatabaseOperator {
         apiKeyId: apiKeyId
       )
       instance.endpoints = [
-        ServerEndpoint(url: serverURL, customHeaders: customHeaders)
+        ServerEndpoint(id: endpoint.id, url: serverURL, customHeaders: endpoint.customHeaders)
       ]
       try save(instance, db: db)
       return InstanceSummary(

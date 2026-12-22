@@ -432,8 +432,7 @@ struct ServerEditView: View {
   }
 
   private var activeHeadersChanged: Bool {
-    (activeEndpoint?.customHeaders ?? [])
-      != instance.customHeaders(for: instance.serverURL)
+    (activeEndpoint?.customHeaders ?? []) != instance.activeEndpoint.customHeaders
   }
 
   private var canSave: Bool {
@@ -510,7 +509,7 @@ struct ServerEditView: View {
   }
 
   private func saveChanges() {
-    guard canSave else {
+    guard canSave, let activeEndpoint else {
       return
     }
     guard !protected || LocalDeviceAuthenticationService.shared.canAuthenticate else {
@@ -565,20 +564,18 @@ struct ServerEditView: View {
           let comment = ApiKey.appManagedComment(deviceName: PlatformHelper.deviceName)
           do {
             let createdKey = try await AuthService.createApiKey(
-              serverURL: trimmedServerURL,
+              endpoint: activeEndpoint,
               authToken: resolvedAuthToken,
-              comment: comment,
-              customHeaders: activeEndpoint?.customHeaders ?? []
+              comment: comment
             )
             finalAuthToken = createdKey.key
             finalAuthMethod = .apiKey
             finalApiKeyId = createdKey.id
             await AuthService.deleteStaleAppManagedKeys(
-              serverURL: trimmedServerURL,
+              endpoint: activeEndpoint,
               authToken: createdKey.key,
               comment: comment,
-              keeping: createdKey.id,
-              customHeaders: activeEndpoint?.customHeaders ?? []
+              keeping: createdKey.id
             )
           } catch {
             logger.warning(
@@ -623,13 +620,12 @@ struct ServerEditView: View {
               // Persist the newly saved active route locally even when it is
               // unreachable right now (e.g. configuring a LAN address remotely).
               var updated = AppConfig.current
-              updated.serverURL = updatedInstance.serverURL
+              updated.setRoute(to: updatedInstance.activeEndpoint)
               updated.serverDisplayName = updatedInstance.displayName
               updated.authToken = updatedInstance.authToken
               updated.authMethod = updatedInstance.authMethod
               updated.username = updatedInstance.username
               updated.sessionToken = ""
-              updated.customHeaders = updatedInstance.activeEndpoint.customHeaders
               AppConfig.current = updated
             }
           }
@@ -663,7 +659,7 @@ struct ServerEditView: View {
   }
 
   private func validateConnection() {
-    guard canValidate else {
+    guard canValidate, let activeEndpoint else {
       return
     }
 
@@ -692,8 +688,6 @@ struct ServerEditView: View {
     }
 
     let endpointsToProbe = normalizedEndpoints
-    let activeURL = trimmedServerURL
-    let activeHeaders = activeEndpoint?.customHeaders ?? []
     Task {
       ServerEndpointHealthStore.shared.probe(
         endpoints: endpointsToProbe,
@@ -702,11 +696,10 @@ struct ServerEditView: View {
         force: true
       )
       do {
-        let user = try await authViewModel.testCredentials(
-          serverURL: activeURL,
+        let user = try await AuthService.testCredentials(
+          endpoint: activeEndpoint,
           authToken: tokenToTest,
-          authMethod: authMethod,
-          customHeaders: activeHeaders
+          authMethod: authMethod
         )
 
         withAnimation {

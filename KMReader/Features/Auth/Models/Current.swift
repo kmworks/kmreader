@@ -45,8 +45,7 @@ struct Current: Equatable, Sendable {
     isAdmin: Bool = false,
     instanceId: String = "",
     sessionToken: String = "",
-    protected: Bool = false,
-    customHeaders: [CustomHTTPHeader] = []
+    protected: Bool = false
   ) {
     self.serverURL = Self.normalizeServerURL(serverURL)
     self.serverDisplayName = serverDisplayName
@@ -59,11 +58,23 @@ struct Current: Equatable, Sendable {
     self.instanceId = instanceId
     self.sessionToken = sessionToken
     self.protected = protected
-    self.customHeaders = CustomHTTPHeader.normalized(customHeaders)
   }
 
   nonisolated var isLocal: Bool {
     instanceId == LocalInstance.instanceId
+  }
+
+  /// The active server address as one value, pairing `serverURL` with its
+  /// custom headers for requests that target an explicit endpoint.
+  nonisolated var endpoint: ServerEndpoint {
+    ServerEndpoint(url: serverURL, customHeaders: customHeaders)
+  }
+
+  /// Point the active route at `endpoint` so `serverURL` and `customHeaders`
+  /// always change together.
+  nonisolated mutating func setRoute(to endpoint: ServerEndpoint) {
+    serverURL = endpoint.normalizedURL
+    customHeaders = CustomHTTPHeader.normalized(endpoint.customHeaders)
   }
 
   nonisolated var userRoles: [UserRole] {

@@ -70,13 +70,12 @@ final class ServerEndpointSwitchService {
       previous.authToken == instance.authToken, previous.authMethod == instance.authMethod,
       !AppConfig.isOffline, reason == .manual
     {
-      let headers = CustomHTTPHeader.normalized(endpoint.customHeaders)
       if previous.serverDisplayName != instance.displayName
-        || previous.customHeaders != headers
+        || previous.customHeaders != CustomHTTPHeader.normalized(endpoint.customHeaders)
       {
         var updated = previous
         updated.serverDisplayName = instance.displayName
-        updated.customHeaders = headers
+        updated.setRoute(to: endpoint)
         AppConfig.current = updated
       }
       return true
@@ -89,10 +88,9 @@ final class ServerEndpointSwitchService {
       // Session tokens are host-specific; establish a fresh session on the
       // target endpoint so API-key requests don't re-authenticate per request.
       let user = try await AuthService.establishSession(
-        serverURL: targetURL,
+        endpoint: endpoint,
         authToken: instance.authToken,
         authMethod: instance.authMethod,
-        customHeaders: endpoint.customHeaders,
         timeout: AppConfig.authTimeout
       )
 
@@ -101,11 +99,10 @@ final class ServerEndpointSwitchService {
         return false
       }
       var updated = AppConfig.current
-      updated.serverURL = targetURL
+      updated.setRoute(to: endpoint)
       updated.authToken = instance.authToken
       updated.authMethod = instance.authMethod
       updated.serverDisplayName = instance.displayName
-      updated.customHeaders = CustomHTTPHeader.normalized(endpoint.customHeaders)
       updated.updateMetadata(from: user)
       AppConfig.current = updated
 

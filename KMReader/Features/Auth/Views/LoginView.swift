@@ -68,15 +68,27 @@ struct LoginView: View {
       let instances = try? await database.fetchServerDisplayItems(
         includeProtected: AppConfig.showProtectedServers)
     else { return }
-    let candidates = instances.filter { !$0.customHeaders(for: normalized).isEmpty }
+    let candidates = instances.compactMap { instance -> (username: String, headers: [CustomHTTPHeader])? in
+      guard
+        let saved = instance.endpoints.first(where: {
+          $0.normalizedURL == normalized && !$0.customHeaders.isEmpty
+        })
+      else { return nil }
+      return (instance.username, saved.customHeaders)
+    }
     let matched = candidates.first(where: { $0.username == current.username }) ?? candidates.first
-    guard let headers = matched?.customHeaders(for: normalized), !headers.isEmpty else { return }
+    guard let headers = matched?.headers else { return }
     customHeaders = headers
     showsCustomHeaders = true
   }
 
   private var serverURL: String {
     "\(usesHTTPS ? "https" : "http")://\(serverURLText.trimmingCharacters(in: .whitespacesAndNewlines))"
+  }
+
+  /// The address being signed in to, pairing the URL with its custom headers.
+  private var endpoint: ServerEndpoint {
+    ServerEndpoint(url: serverURL, customHeaders: customHeaders)
   }
 
   private var isFormValid: Bool {
@@ -114,8 +126,8 @@ struct LoginView: View {
   }
 
   private func probeClaimStatus() async {
-    let serverURL = serverURL
-    guard isCompleteServerURL(serverURL) else {
+    let endpoint = endpoint
+    guard isCompleteServerURL(endpoint.normalizedURL) else {
       probeState = .idle
       return
     }
@@ -123,8 +135,7 @@ struct LoginView: View {
     guard !Task.isCancelled else { return }
     probeState = .probing
     do {
-      let status = try await AuthService.probeClaimStatus(
-        serverURL: serverURL, customHeaders: customHeaders)
+      let status = try await AuthService.probeClaimStatus(endpoint: endpoint)
       probeState = status.isClaimed ? .claimed : .unclaimed
     } catch {
       // Unreachable or non-Komga servers get no form, just the failure hint
@@ -139,6 +150,7 @@ struct LoginView: View {
   }
 
   private func login() {
+    let endpoint = endpoint
     Task {
       setLoginErrorMessage(nil)
       let trimmedName = instanceName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -147,14 +159,12 @@ struct LoginView: View {
       do {
         if probeState == .unclaimed {
           _ = try await AuthService.claimServer(
-            serverURL: serverURL, email: usernameText, password: password,
-            customHeaders: customHeaders)
+            endpoint: endpoint, email: usernameText, password: password)
           try await authViewModel.login(
             username: usernameText,
             password: password,
-            serverURL: serverURL,
+            endpoint: endpoint,
             displayName: displayName,
-            customHeaders: customHeaders,
             autoCreateApiKey: autoCreateApiKey
           )
         } else {
@@ -163,17 +173,15 @@ struct LoginView: View {
             try await authViewModel.login(
               username: usernameText,
               password: password,
-              serverURL: serverURL,
+              endpoint: endpoint,
               displayName: displayName,
-              customHeaders: customHeaders,
               autoCreateApiKey: autoCreateApiKey
             )
           case .apiKey:
             try await authViewModel.loginWithAPIKey(
               apiKey: apiKey,
-              serverURL: serverURL,
-              displayName: displayName,
-              customHeaders: customHeaders
+              endpoint: endpoint,
+              displayName: displayName
             )
           }
         }
