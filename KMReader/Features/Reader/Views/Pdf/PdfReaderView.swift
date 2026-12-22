@@ -167,7 +167,6 @@
       .task(id: book.id) {
         readerPresentation.registerFlushHandler(for: sessionID) {
           viewModel.flushProgress()
-          return nil
         }
         await loadBook()
       }

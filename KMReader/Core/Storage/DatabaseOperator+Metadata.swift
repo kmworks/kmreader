@@ -1069,40 +1069,6 @@ extension DatabaseOperator {
     }) ?? 0
   }
 
-  func queuePendingProgress(
-    instanceId: String,
-    bookId: String,
-    page: Int,
-    completed: Bool,
-    progressionData: Data? = nil
-  ) {
-    do {
-      try write { db in
-        let compositeId = CompositeID.generate(instanceId: instanceId, id: bookId)
-        if var existing = try PendingProgress.fetchOne(db, key: compositeId) {
-          existing.page = page
-          existing.completed = completed
-          existing.createdAt = Date()
-          existing.progressionData = progressionData
-          try save(existing, db: db)
-          logger.debug("Updated pending progress id=\(existing.id)")
-        } else {
-          let pending = PendingProgress(
-            instanceId: instanceId,
-            bookId: bookId,
-            page: page,
-            completed: completed,
-            progressionData: progressionData
-          )
-          try save(pending, db: db)
-          logger.debug("Queued pending progress id=\(pending.id)")
-        }
-      }
-    } catch {
-      logger.error("Failed to queue pending progress: \(error)")
-    }
-  }
-
   func fetchPendingProgress(instanceId: String, limit: Int? = nil) -> [PendingProgressSummary] {
     (try? read { db in
       var request =
@@ -1126,9 +1092,23 @@ extension DatabaseOperator {
     }) ?? []
   }
 
-  func deletePendingProgress(id: String) {
+  func deletePendingProgress(bookId: String, instanceId: String) {
     _ = try? write { db in
-      try PendingProgress.deleteOne(db, key: id)
+      try PendingProgress
+        .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
+        .deleteAll(db)
+    }
+  }
+
+  func deletePendingProgress(seriesId: String, instanceId: String) {
+    _ = try? write { db in
+      let seriesBookIds =
+        KomgaBook
+        .filter(KomgaBook.Columns.instanceId == instanceId && KomgaBook.Columns.seriesId == seriesId)
+        .select(KomgaBook.Columns.bookId)
+      try PendingProgress
+        .filter(Column("instance_id") == instanceId && seriesBookIds.contains(Column("book_id")))
+        .deleteAll(db)
     }
   }
 }

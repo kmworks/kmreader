@@ -13,7 +13,6 @@ nonisolated struct BookFileDownloadResult: Sendable {
 nonisolated enum BookService {
   private static let apiClient = APIClient.shared
   private static let logger = AppLogger(.api)
-  private static let progressRequestTimeout: TimeInterval = 1
 
   static func getBooks(
     seriesId: String,
@@ -171,18 +170,16 @@ nonisolated enum BookService {
 
   static func updateWebPubProgression(
     bookId: String,
-    progression: R2Progression,
-    timeout: TimeInterval? = nil
+    progression: R2Progression
   ) async throws {
     logger.debug(
-      "📡 [Progress/Epub] Request start: book=\(bookId), href=\(progression.locator.href), progression=\(progression.locator.locations?.progression ?? 0), totalProgression=\(progression.locator.locations?.totalProgression ?? 0), timeout=\(timeout ?? progressRequestTimeout)s"
+      "📡 [Progress/Epub] Request start: book=\(bookId), href=\(progression.locator.href), progression=\(progression.locator.locations?.progression ?? 0), totalProgression=\(progression.locator.locations?.totalProgression ?? 0)"
     )
     let data = try R2ProgressionCodec.makeEncoder().encode(progression)
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/books/\(bookId)/progression",
       method: "PUT",
       body: data,
-      timeout: timeout ?? progressRequestTimeout,
       maxRetryCount: 0
     )
     logger.debug("✅ [Progress/Epub] Request completed: book=\(bookId)")
@@ -317,11 +314,10 @@ nonisolated enum BookService {
   static func updatePageReadProgress(
     bookId: String,
     page: Int,
-    completed: Bool = false,
-    timeout: TimeInterval? = nil
+    completed: Bool = false
   ) async throws {
     logger.debug(
-      "📡 [Progress/Page] Request start: book=\(bookId), page=\(page), completed=\(completed), timeout=\(timeout ?? progressRequestTimeout)s"
+      "📡 [Progress/Page] Request start: book=\(bookId), page=\(page), completed=\(completed)"
     )
     let body = ["page": page, "completed": completed] as [String: Any]
     let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
@@ -330,7 +326,6 @@ nonisolated enum BookService {
       path: "/api/v1/books/\(bookId)/read-progress",
       method: "PATCH",
       body: jsonData,
-      timeout: timeout ?? progressRequestTimeout,
       maxRetryCount: 0
     )
     logger.debug("✅ [Progress/Page] Request completed: book=\(bookId), page=\(page)")
@@ -410,6 +405,7 @@ nonisolated enum BookService {
       method: "PATCH",
       body: jsonData
     )
+    await ProgressSyncService.shared.discardPendingProgress(bookId: bookId)
   }
 
   static func markAsUnread(bookId: String) async throws {
@@ -417,6 +413,7 @@ nonisolated enum BookService {
       path: "/api/v1/books/\(bookId)/read-progress",
       method: "DELETE"
     )
+    await ProgressSyncService.shared.discardPendingProgress(bookId: bookId)
   }
 
   static func getRecentlyReadBooks(

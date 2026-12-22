@@ -105,6 +105,8 @@ struct ContentView: View {
         }
         .task(id: automaticReadingHistorySyncTrigger) {
           guard !automaticReadingHistorySyncTrigger.isEmpty else { return }
+          await ProgressSyncService.shared.syncPendingProgress(
+            instanceId: automaticReadingHistorySyncTrigger)
           await syncViewModel.syncReadingProgressOnForeground()
         }
         .onChange(of: isOffline) { oldValue, newValue in

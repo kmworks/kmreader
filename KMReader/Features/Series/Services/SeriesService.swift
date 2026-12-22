@@ -126,6 +126,7 @@ nonisolated enum SeriesService {
       path: "/api/v1/series/\(seriesId)/read-progress",
       method: "POST"
     )
+    await ProgressSyncService.shared.discardPendingProgress(seriesId: seriesId)
   }
 
   static func markAsUnread(seriesId: String) async throws {
@@ -133,6 +134,7 @@ nonisolated enum SeriesService {
       path: "/api/v1/series/\(seriesId)/read-progress",
       method: "DELETE"
     )
+    await ProgressSyncService.shared.discardPendingProgress(seriesId: seriesId)
   }
 
   static func analyzeSeries(seriesId: String) async throws {
