@@ -18,7 +18,7 @@ struct ServerView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         ServerCardView(authViewModel: authViewModel)
-        if current.capabilities.canManageServer {
+        if current.capabilities.canManageServer || current.capabilities.canManageLocalLibrary {
           managementSection
         }
         if !current.isLocal {
@@ -73,34 +73,36 @@ struct ServerView: View {
         }
         .adaptiveButtonStyle(.plain)
 
-        NavigationLink(value: NavDestination.settingsServerInfo) {
-          ServerActionTile(
-            title: ServerSection.serverInfo.title,
-            systemImage: ServerSection.serverInfo.icon,
-            color: ServerSection.serverInfo.color,
-            badge: taskQueueStatus.count > 0 ? "\(taskQueueStatus.count)" : nil,
-            badgeColor: Color.secondary
-          )
-        }
-        .adaptiveButtonStyle(.plain)
+        if current.capabilities.canManageServer {
+          NavigationLink(value: NavDestination.settingsServerInfo) {
+            ServerActionTile(
+              title: ServerSection.serverInfo.title,
+              systemImage: ServerSection.serverInfo.icon,
+              color: ServerSection.serverInfo.color,
+              badge: taskQueueStatus.count > 0 ? "\(taskQueueStatus.count)" : nil,
+              badgeColor: Color.secondary
+            )
+          }
+          .adaptiveButtonStyle(.plain)
 
-        NavigationLink(value: NavDestination.settingsHistory) {
-          ServerActionTile(
-            title: ServerSection.history.title,
-            systemImage: ServerSection.history.icon,
-            color: ServerSection.history.color
-          )
-        }
-        .adaptiveButtonStyle(.plain)
+          NavigationLink(value: NavDestination.settingsHistory) {
+            ServerActionTile(
+              title: ServerSection.history.title,
+              systemImage: ServerSection.history.icon,
+              color: ServerSection.history.color
+            )
+          }
+          .adaptiveButtonStyle(.plain)
 
-        NavigationLink(value: NavDestination.settingsMedia) {
-          ServerActionTile(
-            title: ServerSection.media.title,
-            systemImage: ServerSection.media.icon,
-            color: ServerSection.media.color
-          )
+          NavigationLink(value: NavDestination.settingsMedia) {
+            ServerActionTile(
+              title: ServerSection.media.title,
+              systemImage: ServerSection.media.icon,
+              color: ServerSection.media.color
+            )
+          }
+          .adaptiveButtonStyle(.plain)
         }
-        .adaptiveButtonStyle(.plain)
       }
     }
   }
