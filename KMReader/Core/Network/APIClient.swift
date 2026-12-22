@@ -57,9 +57,7 @@ nonisolated final class APIClient: Sendable {
     configuration.requestCachePolicy = .useProtocolCachePolicy
     return URLSession(
       configuration: configuration,
-      delegate: CustomHeaderRedirectDelegate(headerNames: {
-        AppConfig.current.customHeaders.map(\.name)
-      }),
+      delegate: CustomHeaderRedirectDelegate(),
       delegateQueue: nil
     )
   }()
@@ -176,8 +174,9 @@ nonisolated final class APIClient: Sendable {
         config.httpShouldSetCookies = false
         return config
       }(),
-      delegate: CustomHeaderRedirectDelegate(headers: customHeaders),
+      delegate: CustomHeaderRedirectDelegate(),
       delegateQueue: nil)
+    defer { tempSession.finishTasksAndInvalidate() }
 
     let (data, httpResponse) = try await executeRequest(
       request, session: tempSession, isTemporary: true, requestCategory: .auth)
@@ -298,14 +297,17 @@ nonisolated final class APIClient: Sendable {
   }
 
   /// Add the active address's custom headers, but only when the request
-  /// actually targets that address's host, so secrets never leak to a
-  /// different host. Reserved names were already filtered by
+  /// targets that address's origin (scheme, host, and port), so secrets
+  /// never leak to another origin. Reserved names were already filtered by
   /// `CustomHTTPHeader.normalized`; auth headers are applied afterwards
   /// and always win.
   nonisolated static func applyCustomHeaders(to request: inout URLRequest) {
+    guard targetsCurrentOrigin(request.url) else { return }
     applyCustomHeaders(AppConfig.current.customHeaders, to: &request)
   }
 
+  /// Apply headers belonging to the address the request was explicitly built
+  /// for (login, validation, endpoint probes), without consulting `Current`.
   nonisolated static func applyCustomHeaders(
     _ headers: [CustomHTTPHeader], to request: inout URLRequest
   ) {
@@ -314,12 +316,9 @@ nonisolated final class APIClient: Sendable {
     }
   }
 
-  /// Whether `url` targets the active server address's host.
-  nonisolated static func targetsCurrentHost(_ url: URL?) -> Bool {
-    guard let host = url?.host?.lowercased(),
-      let serverHost = URL(string: AppConfig.current.serverURL)?.host?.lowercased()
-    else { return false }
-    return host == serverHost
+  /// Whether `url` targets the active server address's origin.
+  private nonisolated static func targetsCurrentOrigin(_ url: URL?) -> Bool {
+    HTTPOrigin.allowsScopedHeaders(from: URL(string: AppConfig.current.serverURL), to: url)
   }
 
   /// Add auth headers based on the authentication method.
@@ -446,9 +445,7 @@ nonisolated final class APIClient: Sendable {
     request.httpBody = body
     request.timeoutInterval = resolveTimeout(nil, category: category)
     configureDefaultHeaders(&request, body: body, headers: headers)
-    if Self.targetsCurrentHost(url) {
-      Self.applyCustomHeaders(to: &request)
-    }
+    Self.applyCustomHeaders(to: &request)
     Self.applyAuthHeaders(to: &request)
     return request
   }
@@ -603,10 +600,9 @@ nonisolated final class APIClient: Sendable {
           completionHandler: @escaping (URLRequest?) -> Void
         ) {
           completionHandler(
-            CustomHeaderRedirectDelegate.strippingCustomHeaders(
+            CustomHeaderRedirectDelegate.strippingSensitiveHeaders(
               from: request,
-              originalHost: task.originalRequest?.url?.host,
-              headerNames: AppConfig.current.customHeaders.map(\.name)))
+              originalURL: task.originalRequest?.url))
         }
 
         func urlSession(
@@ -1015,11 +1011,11 @@ nonisolated final class APIClient: Sendable {
         completionHandler: @escaping (URLRequest?) -> Void
       ) {
         completionHandler(
-          CustomHeaderRedirectDelegate.strippingCustomHeaders(
+          CustomHeaderRedirectDelegate.strippingSensitiveHeaders(
             from: request,
-            originalHost: task.originalRequest?.url?.host,
-            headerNames: AppConfig.current.customHeaders.map(\.name)))
+            originalURL: task.originalRequest?.url))
       }
+
       func urlSession(
         _ session: URLSession,
         downloadTask: URLSessionDownloadTask,

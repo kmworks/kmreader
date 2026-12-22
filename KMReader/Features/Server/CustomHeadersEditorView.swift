@@ -9,10 +9,11 @@ import SwiftUI
 /// save by `CustomHTTPHeader.normalized`.
 struct CustomHeadersEditorView: View {
   @Binding var headers: [CustomHTTPHeader]
+  var showsTitle: Bool = true
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if !headers.isEmpty {
+      if showsTitle && !headers.isEmpty {
         Text(String(localized: "Custom Headers"))
           .font(.caption)
           .foregroundStyle(.secondary)
@@ -55,6 +56,10 @@ struct CustomHeadersEditorView: View {
             .foregroundStyle(.orange)
           } else if !header.trimmedName.isEmpty && !header.hasValidName {
             Text(String(localized: "This is not a valid header name."))
+              .font(.caption)
+              .foregroundStyle(.orange)
+          } else if !header.hasValidValue {
+            Text(String(localized: "Header values cannot contain line breaks or control characters."))
               .font(.caption)
               .foregroundStyle(.orange)
           }

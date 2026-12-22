@@ -132,9 +132,7 @@ actor SSEService {
     do {
       let session = URLSession(
         configuration: .default,
-        delegate: CustomHeaderRedirectDelegate(headerNames: {
-          AppConfig.current.customHeaders.map(\.name)
-        }),
+        delegate: CustomHeaderRedirectDelegate(),
         delegateQueue: nil)
       defer { session.finishTasksAndInvalidate() }
       let (asyncBytes, response) = try await session.bytes(for: request)

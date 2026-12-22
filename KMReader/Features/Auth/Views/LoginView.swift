@@ -45,6 +45,7 @@ struct LoginView: View {
         serverURLText = stored
       }
       usernameText = current.username
+      await loadSavedCustomHeaders(for: stored)
     }
     .task(id: probeKey) {
       await probeClaimStatus()
@@ -53,10 +54,25 @@ struct LoginView: View {
 
   /// Re-probe when the address or its custom headers change; headers may
   /// be what makes the server reachable at all (authenticating proxy).
-  private var probeKey: String {
-    serverURL + "|" + CustomHTTPHeader.normalized(customHeaders)
-      .map { "\($0.name)=\($0.value)" }
-      .joined(separator: "&")
+  private var probeKey: ProbeKey {
+    ProbeKey(url: serverURL, headers: CustomHTTPHeader.normalized(customHeaders))
+  }
+
+  /// Re-logging into a saved address keeps its stored headers so the probe can
+  /// reach an authenticating proxy and saving does not wipe them. Protected
+  /// servers stay hidden unless they have already been revealed.
+  private func loadSavedCustomHeaders(for urlString: String) async {
+    let normalized = Current.normalizeServerURL(urlString)
+    guard !normalized.isEmpty,
+      let database = await DatabaseOperator.databaseIfConfigured(),
+      let instances = try? await database.fetchServerDisplayItems(
+        includeProtected: AppConfig.showProtectedServers)
+    else { return }
+    let candidates = instances.filter { !$0.customHeaders(for: normalized).isEmpty }
+    let matched = candidates.first(where: { $0.username == current.username }) ?? candidates.first
+    guard let headers = matched?.customHeaders(for: normalized), !headers.isEmpty else { return }
+    customHeaders = headers
+    showsCustomHeaders = true
   }
 
   private var serverURL: String {
@@ -263,7 +279,7 @@ struct LoginView: View {
   private var customHeadersSection: some View {
     VStack(alignment: .leading, spacing: 8) {
       Button {
-        withAnimation {
+        withAnimation(.appCurve(0.2)) {
           showsCustomHeaders.toggle()
         }
       } label: {
@@ -271,23 +287,37 @@ struct LoginView: View {
           Image(systemName: showsCustomHeaders ? "chevron.down" : "chevron.right")
             .font(.caption)
           Text(String(localized: "Custom Headers"))
-            .font(.callout)
+            .font(.subheadline)
           Spacer()
         }
+        .foregroundStyle(.secondary)
         .contentShape(Rectangle())
       }
-      .adaptiveButtonStyle(.borderless)
+      .adaptiveButtonStyle(.plain, hoverEffect: false)
 
       if showsCustomHeaders {
-        CustomHeadersEditorView(headers: $customHeaders)
-        Text(
-          String(
-            localized:
-              "Sent only to this address, for example Cloudflare Access service token headers. Values are treated as secrets."
+        VStack(alignment: .leading, spacing: 8) {
+          CustomHeadersEditorView(headers: $customHeaders, showsTitle: false)
+          Text(
+            String(
+              localized:
+                "Sent only to this address, for example Cloudflare Access service token headers. Values are treated as secrets."
+            )
           )
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(fieldBackgroundColor)
         )
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .overlay(
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(.primary.opacity(0.05))
+        )
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -590,6 +620,11 @@ private struct FieldContainer<Content: View>: View {
         )
     }
   }
+}
+
+private struct ProbeKey: Hashable {
+  let url: String
+  let headers: [CustomHTTPHeader]
 }
 
 private enum ProbeState {

@@ -8,7 +8,7 @@ import Foundation
 /// Cloudflare Access service token pair. Values are secrets: they are
 /// masked in the UI, never logged, and must stay out of any future
 /// settings export.
-nonisolated struct CustomHTTPHeader: Codable, Equatable, Identifiable, Sendable {
+nonisolated struct CustomHTTPHeader: Codable, Equatable, Hashable, Identifiable, Sendable {
   var id: UUID
   var name: String
   var value: String
@@ -32,6 +32,8 @@ nonisolated struct CustomHTTPHeader: Codable, Equatable, Identifiable, Sendable 
     "user-agent",
     "x-api-key",
     "x-auth-token",
+    "x-komga-email",
+    "x-komga-password",
   ]
 
   var trimmedName: String {
@@ -52,9 +54,19 @@ nonisolated struct CustomHTTPHeader: Codable, Equatable, Identifiable, Sendable 
     return name.unicodeScalars.allSatisfy { tokenCharacters.contains($0) }
   }
 
+  var trimmedValue: String {
+    value.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// Field values must not contain control characters (e.g. a line break
+  /// pasted from a wrapped token); URLSession would otherwise drop or reject
+  /// the header.
+  var hasValidValue: Bool {
+    !trimmedValue.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+  }
+
   var isUsable: Bool {
-    hasValidName && !isReserved
-      && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    hasValidName && !isReserved && hasValidValue && !trimmedValue.isEmpty
   }
 
   /// Trimmed, usable headers with case-insensitive duplicate names removed
@@ -69,7 +81,7 @@ nonisolated struct CustomHTTPHeader: Codable, Equatable, Identifiable, Sendable 
         CustomHTTPHeader(
           id: header.id,
           name: name,
-          value: header.value.trimmingCharacters(in: .whitespacesAndNewlines)
+          value: header.trimmedValue
         ))
     }
     return result

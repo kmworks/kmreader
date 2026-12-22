@@ -78,21 +78,34 @@ nonisolated enum AuthService {
     // Explicitly set the server URL in AppConfig so apiClient.request uses the correct base.
     // The address's custom headers ride along so follow-up requests made
     // during login (API key creation, profile refresh) carry them too.
-    AppConfig.current.serverURL = serverURL
+    // Restore both on failure so a failed attempt (e.g. adding a second server
+    // with wrong credentials) leaves the active route untouched.
+    let previousServerURL = AppConfig.current.serverURL
+    let previousCustomHeaders = AppConfig.current.customHeaders
+    let normalizedTargetURL = Current.normalizeServerURL(serverURL)
+    AppConfig.current.serverURL = normalizedTargetURL
     AppConfig.current.customHeaders = CustomHTTPHeader.normalized(customHeaders)
 
-    return try await apiClient.performLogin(
-      serverURL: serverURL,
-      path: "/api/v2/users/me",
-      method: "GET",
-      authToken: authToken,
-      authMethod: authMethod,
-      queryItems: queryItems,
-      headers: headers,
-      customHeaders: customHeaders,
-      timeout: timeout,
-      maxRetryCount: maxRetryCount
-    )
+    do {
+      return try await apiClient.performLogin(
+        serverURL: serverURL,
+        path: "/api/v2/users/me",
+        method: "GET",
+        authToken: authToken,
+        authMethod: authMethod,
+        queryItems: queryItems,
+        headers: headers,
+        customHeaders: customHeaders,
+        timeout: timeout,
+        maxRetryCount: maxRetryCount
+      )
+    } catch {
+      if AppConfig.current.serverURL == normalizedTargetURL {
+        AppConfig.current.serverURL = previousServerURL
+        AppConfig.current.customHeaders = previousCustomHeaders
+      }
+      throw error
+    }
   }
 
   @concurrent

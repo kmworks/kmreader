@@ -55,7 +55,7 @@ nonisolated enum ServerEndpointProbeService {
     configuration.urlCache = nil
     let session = URLSession(
       configuration: configuration,
-      delegate: CustomHeaderRedirectDelegate(headers: endpoint.customHeaders),
+      delegate: CustomHeaderRedirectDelegate(),
       delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
 
