@@ -127,7 +127,8 @@ nonisolated enum LocalEpubParser {
       manifestById: manifestById
     )
 
-    let seriesIndex = package.seriesIndex
+    // Calibre writes an index of 1 for books without a series.
+    let seriesIndex = package.seriesTitle == nil ? nil : package.seriesIndex
     let seriesNumber: String?
     if let seriesIndex, seriesIndex.isFinite {
       if let intValue = Int(exactly: seriesIndex) {

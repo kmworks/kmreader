@@ -41,23 +41,15 @@ nonisolated enum LocalCatalogWriter {
     let isOneshot = seriesId == nil
     let resolvedSeriesId = seriesId ?? bookId
     let now = Date()
+    let numberSort = metadata.numberSort ?? number ?? 1
     let numberString: String
     if let metadataNumber = metadata.number {
       numberString = metadataNumber
+    } else if let intValue = Int(exactly: numberSort) {
+      numberString = String(intValue)
     } else {
-      let resolvedNumber = number ?? metadata.numberSort ?? 1
-      if resolvedNumber == resolvedNumber.rounded(),
-        let intValue = Int(exactly: resolvedNumber)
-      {
-        numberString = String(intValue)
-      } else {
-        numberString = String(resolvedNumber)
-      }
+      numberString = String(numberSort)
     }
-    let numberSort =
-      metadataSeriesTitle != nil
-      ? (metadata.numberSort ?? number ?? 1)
-      : (number ?? metadata.numberSort ?? 1)
     let resolvedSeriesTitle = metadataSeriesTitle ?? seriesName ?? metadata.seriesTitle ?? metadata.title
     let formattedSize = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
     let pagesCount =

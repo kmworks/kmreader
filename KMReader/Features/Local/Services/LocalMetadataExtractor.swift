@@ -97,7 +97,7 @@ nonisolated enum LocalMetadataExtractor {
       let title = nonEmpty(comicInfo["Title"]) ?? cleanFallback
       let seriesTitle = nonEmpty(comicInfo["Series"])
       let number = nonEmpty(comicInfo["Number"])
-      let numberSort = number.flatMap { Double($0) }
+      let numberSort = number.flatMap { Double($0) }.flatMap { $0.isFinite ? $0 : nil }
 
       var authors: [Author] = []
       for (key, role) in [
