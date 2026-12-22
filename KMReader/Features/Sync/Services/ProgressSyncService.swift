@@ -274,9 +274,7 @@ actor ProgressSyncService {
       )
       // EPUB progression - decode on MainActor
       let progression = try await MainActor.run {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(R2Progression.self, from: progressionData)
+        try R2ProgressionCodec.makeDecoder().decode(R2Progression.self, from: progressionData)
       }
 
       try Task.checkCancellation()

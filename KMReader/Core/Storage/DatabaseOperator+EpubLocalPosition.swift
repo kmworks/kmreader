@@ -10,9 +10,7 @@ extension DatabaseOperator {
           sql: "SELECT progression FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
           arguments: [instanceId, bookId])
       else { return nil }
-      let decoder = JSONDecoder()
-      decoder.dateDecodingStrategy = .iso8601
-      return try decoder.decode(R2Progression.self, from: data)
+      return try R2ProgressionCodec.makeDecoder().decode(R2Progression.self, from: data)
     }
   }
 

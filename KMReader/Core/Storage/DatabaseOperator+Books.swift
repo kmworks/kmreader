@@ -1331,8 +1331,7 @@ extension DatabaseOperator {
     }
 
     return await MainActor.run {
-      let decoder = JSONDecoder()
-      decoder.dateDecodingStrategy = .iso8601
+      let decoder = R2ProgressionCodec.makeDecoder()
 
       if let record = try? decoder.decode(EpubProgressionRecord.self, from: raw) {
         switch record.state {
