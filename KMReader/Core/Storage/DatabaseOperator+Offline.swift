@@ -1100,7 +1100,9 @@ extension DatabaseOperator {
         !collection.seriesIds.isEmpty
       else { return .notDownloaded }
       let memberSeries = try fetchSeriesByIds(db: db, ids: collection.seriesIds, instanceId: instanceId)
-      let total = memberSeries.reduce(0) { $0 + $1.booksCount }
+      // A member without a stored series has no book count, so it counts as one missing book.
+      let unknownMembers = collection.seriesIds.count - memberSeries.count
+      let total = memberSeries.reduce(unknownMembers) { $0 + $1.booksCount }
       let downloaded = memberSeries.reduce(0) { $0 + $1.downloadedBooks }
       let pending = memberSeries.reduce(0) { $0 + $1.pendingBooks }
       let hasFailed = memberSeries.contains { $0.downloadStatusRaw == "failed" }
@@ -1145,9 +1147,13 @@ extension DatabaseOperator {
     }) ?? []
   }
 
-  func downloadCollectionOffline(collectionId: String, instanceId: String, mode: OfflineQueueMode) {
+  /// Returns the number of newly queued books. A member without a stored series is
+  /// queued too: the download queue backfills its row.
+  func downloadCollectionOffline(
+    collectionId: String, instanceId: String, mode: OfflineQueueMode
+  ) -> Int {
     let capabilities = AppConfig.capabilities
-    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else { return }
+    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else { return 0 }
     do {
       var shouldTriggerSync = false
       var affectedBookIds: [String] = []
@@ -1159,9 +1165,6 @@ extension DatabaseOperator {
         let now = Date.now
         var queueOrder = 0
         for seriesId in collection.seriesIds {
-          guard try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) != nil else {
-            continue
-          }
           var books = try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
             .sorted(by: KomgaBook.seriesOfflinePolicySort)
           if case .unread(let limit) = mode {
@@ -1191,6 +1194,7 @@ extension DatabaseOperator {
         }
         try syncReadListsContainingBooksInTransaction(db: db, bookIds: affectedBookIds, instanceId: instanceId)
       }
+      let queuedCount = affectedBookIds.count
       if shouldTriggerSync {
         Task {
           await ContentProjectionNotifier.postBooksAndSeriesDidChange(
@@ -1198,8 +1202,10 @@ extension DatabaseOperator {
         }
         OfflineManager.shared.triggerSync(instanceId: instanceId)
       }
+      return queuedCount
     } catch {
       logger.error("Failed to update collection offline queue: \(error)")
+      return 0
     }
   }
 

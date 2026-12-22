@@ -40,6 +40,7 @@ struct CollectionOfflineActions {
   private func download(mode: DatabaseOperator.OfflineQueueMode) {
     Task {
       _ = try? await SyncService.syncCollection(id: collectionId)
+      try? await SyncService.syncAllCollectionSeries(collectionId: collectionId)
       guard let database = try? await DatabaseOperator.database() else { return }
       let seriesIds =
         (try? await database.fetchCollectionDisplayItem(
@@ -62,11 +63,13 @@ struct CollectionOfflineActions {
           submitNext()
         }
       }
-      await database.downloadCollectionOffline(
+      let queuedCount = await database.downloadCollectionOffline(
         collectionId: collectionId, instanceId: instanceId, mode: mode
       )
       ErrorManager.shared.notify(
-        message: String(localized: "notification.collection.offlineDownloadQueued")
+        message: queuedCount > 0
+          ? String(localized: "notification.collection.offlineDownloadQueued")
+          : String(localized: "No new books were added to the offline queue.")
       )
       onMutationCompleted?()
     }

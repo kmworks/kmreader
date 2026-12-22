@@ -310,6 +310,25 @@ nonisolated enum SyncService {
     logger.info("📚 Synced all books for series \(seriesId)")
   }
 
+  /// Sync all series for a collection (all pages) - used before queueing its downloads
+  static func syncAllCollectionSeries(collectionId: String) async throws {
+    var page = 0
+    var hasMore = true
+
+    while hasMore {
+      let result = try await syncCollectionSeries(
+        collectionId: collectionId,
+        page: page,
+        size: syncPageSize,
+        browseOpts: CollectionSeriesBrowseOptions(),
+        libraryIds: nil
+      )
+      hasMore = !result.last
+      page += 1
+    }
+    logger.info("📚 Synced all series for collection \(collectionId)")
+  }
+
   /// Sync all books for a readlist (all pages) - used before offline policy operations
   static func syncAllReadListBooks(readListId: String, instanceId: String = AppConfig.current.instanceId) async throws {
     let database = try await DatabaseOperator.database()
