@@ -195,12 +195,18 @@ struct OneshotEditSheet: View {
   private var readingSettingsSection: some View {
     Section("Reading Settings") {
       Picker("Reading Direction", selection: $seriesMetadataUpdate.readingDirection) {
+        Text("Not Set").tag(ReadingDirection?.none)
         ForEach(ReadingDirection.allCases, id: \.self) { direction in
-          Text(direction.displayName).tag(direction)
+          Text(direction.displayName).tag(ReadingDirection?.some(direction))
         }
       }
-      .lockToggle(isLocked: $seriesMetadataUpdate.readingDirectionLock)
-      .onChange(of: seriesMetadataUpdate.readingDirection) { seriesMetadataUpdate.readingDirectionLock = true }
+      .lockToggle(
+        isLocked: $seriesMetadataUpdate.readingDirectionLock,
+        canLock: seriesMetadataUpdate.readingDirection != nil
+      )
+      .onChange(of: seriesMetadataUpdate.readingDirection) {
+        seriesMetadataUpdate.readingDirectionLock = seriesMetadataUpdate.readingDirection != nil
+      }
 
       LanguagePicker(selectedLanguage: $seriesMetadataUpdate.language)
         .lockToggle(isLocked: $seriesMetadataUpdate.languageLock)
