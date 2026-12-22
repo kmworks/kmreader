@@ -126,11 +126,8 @@ final class ProtectedAccessController {
 
   /// Resolves the gate for `instanceId`. Returns true once it is unlocked.
   private func unlock(instanceId: String, allowsLeaving: Bool) async -> Bool {
-    guard isCurrent(instanceId) else { return false }
-    guard !instanceId.isEmpty else {
-      gate = .unlocked(instanceId: instanceId)
-      return true
-    }
+    // A running switch has no instance until its target has signed in.
+    guard isCurrent(instanceId), !instanceId.isEmpty else { return false }
 
     let protected: Bool
     do {

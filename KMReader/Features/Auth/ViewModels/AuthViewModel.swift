@@ -23,6 +23,10 @@ class AuthViewModel {
   private(set) var bootstrapState: BootstrapState
 
   init() {
+    // Quitting in the middle of a server switch leaves a login without a server.
+    if AppConfig.current.instanceId.isEmpty {
+      AppConfig.isLoggedIn = false
+    }
     bootstrapState = AppConfig.isLoggedIn ? .requiresValidation : .ready
   }
 
@@ -270,16 +274,18 @@ class AuthViewModel {
 
     // Ensure current session is logged out before switching to a new instance when sharing a single session
     await DashboardLibrarySelectionStore.persistCurrentSelection()
-    let outgoingInstanceId = AppConfig.current.instanceId
-    if outgoingInstanceId != instance.instanceId {
-      await OfflineManager.shared.suspendForInstanceSwitch(from: outgoingInstanceId)
+    let outgoing = AppConfig.current
+    if outgoing.instanceId != instance.instanceId {
+      await OfflineManager.shared.suspendForInstanceSwitch(from: outgoing.instanceId)
     }
-    if AppConfig.current.isLocal {
+    if outgoing.isLocal {
       APIClient.shared.setAuthToken("")
       AppConfig.clearAuthData()
     } else {
       try? await AuthService.logout()
     }
+    // Keeps the event cursor: a refused switch comes back to this server.
+    await SSEService.shared.disconnect(notify: false)
 
     // Establish stateful session before switching
     var targetEndpoint = preferredEndpoint ?? instance.activeEndpoint
@@ -375,17 +381,31 @@ class AuthViewModel {
         return true
       }
 
-      // Non-network errors: show alert and fail
+      // Non-network errors: show alert and fail. An automatic switch leaves its server either way.
       if !policy.isQuiet {
+        await restoreOutgoingInstance(outgoing)
         ErrorManager.shared.alert(error: apiError)
       }
       return false
     } catch {
       if !policy.isQuiet {
+        await restoreOutgoingInstance(outgoing)
         ErrorManager.shared.alert(error: error)
       }
       return false
     }
+  }
+
+  /// Puts back the server that an interactive switch left when its target refuses
+  /// the sign-in. The switch ended its session, so the next request opens a new one.
+  private func restoreOutgoingInstance(_ outgoing: Current) async {
+    guard AppConfig.isLoggedIn, AppConfig.current.instanceId.isEmpty, !outgoing.instanceId.isEmpty
+    else { return }
+    var restored = outgoing
+    restored.sessionToken = ""
+    AppConfig.current = restored
+    await DashboardLibrarySelectionStore.loadSelection(for: outgoing.instanceId)
+    OfflineManager.shared.triggerSync(instanceId: outgoing.instanceId, restart: true)
   }
 
   private func switchToLocalInstance(
