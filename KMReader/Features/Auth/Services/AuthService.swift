@@ -73,9 +73,9 @@ nonisolated enum AuthService {
 
     // Point the active route at `endpoint` so apiClient.request and session
     // token recording use the right base URL and custom headers for follow-up
-    // requests during login (API key creation, profile refresh). Restore it on
-    // failure so a failed attempt (e.g. adding a second server with wrong
-    // credentials) leaves the active route untouched.
+    // requests during login (profile refresh). Restore it on failure so a
+    // failed attempt (e.g. adding a second server with wrong credentials)
+    // leaves the active route untouched.
     let previousEndpoint = AppConfig.current.endpoint
     AppConfig.current.setRoute(to: endpoint)
 
@@ -233,7 +233,8 @@ nonisolated enum AuthService {
   }
 
   /// Create an API key with explicit credentials, without touching the shared
-  /// session — for saving edited credentials of a server that is not logged in.
+  /// session — for a server that is being added or edited, while the current
+  /// credentials may belong to another one.
   static func createApiKey(
     endpoint: ServerEndpoint, authToken: String, comment: String
   ) async throws -> ApiKey {

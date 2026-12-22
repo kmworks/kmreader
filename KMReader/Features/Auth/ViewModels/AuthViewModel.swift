@@ -48,7 +48,7 @@ class AuthViewModel {
     var authMethod = AuthenticationMethod.basicAuth
     var apiKeyId: String?
     if autoCreateApiKey,
-      let apiKey = await createApiKeyCredential(endpoint: endpoint)
+      let apiKey = await createApiKeyCredential(endpoint: endpoint, authToken: result.authToken)
     {
       authToken = apiKey.key
       authMethod = .apiKey
@@ -69,13 +69,15 @@ class AuthViewModel {
     )
   }
 
-  /// Create and verify an API key while a password-based session is still
-  /// valid. Returns nil (and keeps the caller on password auth) when key
-  /// creation or verification fails, e.g. on older servers.
-  private func createApiKeyCredential(endpoint: ServerEndpoint) async -> ApiKey? {
+  /// Create and verify an API key with the credentials that just signed in,
+  /// since the current ones still belong to the previous server or library.
+  /// Returns nil (and keeps the caller on password auth) when key creation or
+  /// verification fails, e.g. on older servers.
+  private func createApiKeyCredential(endpoint: ServerEndpoint, authToken: String) async -> ApiKey? {
     do {
       let comment = ApiKey.appManagedComment(deviceName: PlatformHelper.deviceName)
-      let apiKey = try await AuthService.createApiKey(comment: comment)
+      let apiKey = try await AuthService.createApiKey(
+        endpoint: endpoint, authToken: authToken, comment: comment)
       // Replace the password-established session with an API-key-established
       // one; this also verifies the key authenticates. Requests carrying
       // both X-Auth-Token and X-API-Key only skip server-side API key
