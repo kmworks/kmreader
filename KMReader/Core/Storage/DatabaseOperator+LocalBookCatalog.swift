@@ -364,6 +364,7 @@ extension DatabaseOperator {
     parkingBookIds: [String] = [],
     retainingSeriesIds: Set<String> = [],
     instanceId: String,
+    libraryId: String,
     listChanges: inout LocalListChanges
   ) throws -> Set<String> {
     guard !moves.isEmpty || !deletingBookIds.isEmpty || !parkingBookIds.isEmpty else { return [] }
@@ -441,6 +442,7 @@ extension DatabaseOperator {
               db: db, instanceId: instanceId, bookIds: [], seriesIds: [seriesId]))
         }
       }
+      _ = try refreshLocalLibraryMetrics(db: db, instanceId: instanceId, libraryId: libraryId)
       return appliedMoveIds
     }
   }

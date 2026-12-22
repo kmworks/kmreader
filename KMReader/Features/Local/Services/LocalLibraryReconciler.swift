@@ -763,6 +763,7 @@ actor LocalLibraryReconciler {
         parkingBookIds: hadReadFailure ? unmatchedDisplacedIds : [],
         retainingSeriesIds: Set(pendingAdoptions.compactMap(\.seriesId)),
         instanceId: instanceId,
+        libraryId: libraryId,
         listChanges: &listChanges
       )
       for relocation in pendingRelocations where appliedMoveIds.contains(relocation.bookId) {
