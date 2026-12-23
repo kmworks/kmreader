@@ -116,11 +116,8 @@ nonisolated enum BookService {
       return .missing
     }
 
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-
     do {
-      let progression = try decoder.decode(R2Progression.self, from: data)
+      let progression = try R2ProgressionCodec.makeDecoder().decode(R2Progression.self, from: data)
       if isEmptyProgressionLocator(progression.locator) {
         logger.debug("⏭️ [Progress/Epub] Remote progression missing (empty locator): book=\(bookId)")
         return .missing
