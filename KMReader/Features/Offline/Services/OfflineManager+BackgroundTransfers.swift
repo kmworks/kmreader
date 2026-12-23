@@ -75,11 +75,12 @@ import UniformTypeIdentifiers
         await BackgroundDownloadManager.shared.cancelDownloads(forBookId: info.bookId)
         clearBackgroundDownloadContext(bookId: info.bookId)
 
-        if await shouldKeepPending(after: error, instanceId: instanceId, bookId: info.bookId) {
+        let outcome = await failureOutcome(after: error, instanceId: instanceId, bookId: info.bookId)
+        if outcome == .keepPending {
           await keepPending(bookId: info.bookId, instanceId: instanceId, after: error)
           return .stop
         }
-        if isPermanentNotFound(error) {
+        if outcome == .remove {
           logger.info(
             "🧹 Book \(info.bookId) no longer exists on server; removing local record"
           )
@@ -632,17 +633,16 @@ import UniformTypeIdentifiers
       clearBackgroundDownloadContext(bookId: bookId)
       await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
 
-      let keepsPending = await shouldKeepPending(
-        after: error, instanceId: info.instanceId, bookId: bookId)
+      let outcome = await failureOutcome(after: error, instanceId: info.instanceId, bookId: bookId)
       // The book may have been cancelled while the server was asked.
       guard activeTasks[bookId] == attempt else { return }
 
-      if keepsPending {
+      if outcome == .keepPending {
         await keepPending(bookId: bookId, instanceId: info.instanceId, after: error)
         return
       }
 
-      if isPermanentNotFound(error) {
+      if outcome == .remove {
         logger.info("🧹 Book \(bookId) no longer exists on server; removing local record")
         let removed = await removeBookAfterPermanentNotFound(bookId: bookId, instanceId: info.instanceId)
         if removed {

@@ -334,37 +334,42 @@ actor OfflineManager {
     )
   }
 
-  /// Returns true when the server has confirmed the book no longer exists (HTTP 404).
-  /// This happens when a file is replaced server-side and Komga issues a new book UUID,
-  /// leaving the previously-cached UUID orphaned.
-  nonisolated func isPermanentNotFound(_ error: Error) -> Bool {
-    if let apiError = error as? APIError, case .notFound = apiError {
-      return true
-    }
-    return false
+  /// What a failed download means for its book.
+  enum DownloadFailureOutcome {
+    /// The failure says nothing about the book: its server is no longer the current one, refuses
+    /// the login, asks to slow down, or doesn't answer at all.
+    case keepPending
+    /// The server answers and no longer has the book.
+    case remove
+    /// The book can't be downloaded, although the server answers and still lists it.
+    case fail
   }
 
-  /// Whether a failed download leaves its book queued. It does when the failure says nothing
-  /// about the book: its server is no longer the current one, refuses the login, asks to slow
-  /// down, doesn't answer at all, or returned a 404 that the book's own record doesn't confirm.
-  func shouldKeepPending(after error: Error, instanceId: String, bookId: String) async -> Bool {
-    guard instanceId == AppConfig.current.instanceId, !AppConfig.isOffline else { return true }
+  func failureOutcome(
+    after error: Error, instanceId: String, bookId: String
+  ) async -> DownloadFailureOutcome {
+    guard instanceId == AppConfig.current.instanceId, !AppConfig.isOffline else {
+      return .keepPending
+    }
     switch error {
     case APIError.offline, APIError.noServer, APIError.unauthorized, APIError.tooManyRequests:
-      return true
-    case APIError.notFound:
-      return await !isBookConfirmedMissing(bookId: bookId, instanceId: instanceId)
+      return .keepPending
     case is APIError, is URLError:
-      return await !isServerAnswering()
+      let isMissing = await isBookMissing(after: error, bookId: bookId)
+      guard await isServerAnswering(), instanceId == AppConfig.current.instanceId else {
+        return .keepPending
+      }
+      return isMissing ? .remove : .fail
     default:
-      return false
+      return .fail
     }
   }
 
-  /// A 404 from a file or page URL can come from a proxy that recovered or misroutes file
-  /// requests, even while other endpoints answer. Only the book's own 404 proves it is gone.
-  func isBookConfirmedMissing(bookId: String, instanceId: String) async -> Bool {
-    guard instanceId == AppConfig.current.instanceId, !AppConfig.isOffline else { return false }
+  /// Whether the book's own record is gone too. This happens when a file is replaced server-side
+  /// and Komga issues a new book UUID, leaving the previously-cached UUID orphaned. The 404 of a
+  /// file or page doesn't prove it: Komga also sends that for a listed book whose file is missing.
+  private func isBookMissing(after error: Error, bookId: String) async -> Bool {
+    guard case APIError.notFound = error else { return false }
     do {
       _ = try await BookService.getBook(id: bookId)
       return false
@@ -375,9 +380,9 @@ actor OfflineManager {
     }
   }
 
-  /// One failed request can't tell a broken book from a stopped server, since a proxy may answer
-  /// in its place. Uses the stateless endpoint probe so polling never triggers re-login,
-  /// failover, or offline tracking.
+  /// One failed request can't tell a missing or broken book from a stopped server, since a proxy
+  /// may answer in its place, even with "not found" for everything. Uses the stateless endpoint
+  /// probe so polling never triggers re-login, failover, or offline tracking.
   func isServerAnswering() async -> Bool {
     let current = AppConfig.current
     let status = await ServerEndpointProbeService.probe(

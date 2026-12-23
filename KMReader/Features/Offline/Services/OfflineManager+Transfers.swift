@@ -63,19 +63,19 @@ extension OfflineManager {
         await syncDownloadQueue(instanceId: instanceId)
 
       } catch {
-        let keepsPending = await self.shouldKeepPending(
+        let outcome = await self.failureOutcome(
           after: error, instanceId: instanceId, bookId: info.bookId)
         if Task.isCancelled {
           try? FileManager.default.removeItem(at: bookDir)
           logger.info("⛔ Download cancelled for book: \(info.bookId)")
-        } else if keepsPending {
+        } else if outcome == .keepPending {
           // Finished pages stay on disk so the retry resumes where this attempt stopped.
           #if os(iOS)
             await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
           #endif
           await self.keepPending(bookId: info.bookId, instanceId: instanceId, after: error)
           return
-        } else if self.isPermanentNotFound(error) {
+        } else if outcome == .remove {
           logger.info(
             "🧹 Book \(info.bookId) no longer exists on server; removing local record"
           )
