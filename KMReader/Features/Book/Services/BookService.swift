@@ -392,28 +392,34 @@ nonisolated enum BookService {
   }
 
   static func markAsRead(bookId: String) async throws {
-    // Fetch the book to get the total page count
-    let book = try await getBook(id: bookId)
-    let lastPage = book.media.pagesCount
+    let instanceId = AppConfig.current.instanceId
+    try await ProgressSyncService.shared.runExclusivelyWithReplay(instanceId: instanceId) {
+      // Fetch the book to get the total page count
+      let book = try await getBook(id: bookId)
+      let lastPage = book.media.pagesCount
 
-    // Use PATCH with completed: true and the last page number
-    let body = ["page": lastPage, "completed": true] as [String: Any]
-    let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+      // Use PATCH with completed: true and the last page number
+      let body = ["page": lastPage, "completed": true] as [String: Any]
+      let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
 
-    let _: EmptyResponse = try await apiClient.request(
-      path: "/api/v1/books/\(bookId)/read-progress",
-      method: "PATCH",
-      body: jsonData
-    )
-    await ProgressSyncService.shared.discardPendingProgress(bookId: bookId)
+      let _: EmptyResponse = try await apiClient.request(
+        path: "/api/v1/books/\(bookId)/read-progress",
+        method: "PATCH",
+        body: jsonData
+      )
+      await ProgressSyncService.shared.discardPendingProgress(bookId: bookId, instanceId: instanceId)
+    }
   }
 
   static func markAsUnread(bookId: String) async throws {
-    let _: EmptyResponse = try await apiClient.request(
-      path: "/api/v1/books/\(bookId)/read-progress",
-      method: "DELETE"
-    )
-    await ProgressSyncService.shared.discardPendingProgress(bookId: bookId)
+    let instanceId = AppConfig.current.instanceId
+    try await ProgressSyncService.shared.runExclusivelyWithReplay(instanceId: instanceId) {
+      let _: EmptyResponse = try await apiClient.request(
+        path: "/api/v1/books/\(bookId)/read-progress",
+        method: "DELETE"
+      )
+      await ProgressSyncService.shared.discardPendingProgress(bookId: bookId, instanceId: instanceId)
+    }
   }
 
   static func getRecentlyReadBooks(

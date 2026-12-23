@@ -1092,11 +1092,36 @@ extension DatabaseOperator {
     }) ?? []
   }
 
+  /// Current queued position of one book, re-read right before uploading so a
+  /// slow replay never sends a position the reader has already moved past.
+  func fetchPendingProgress(bookId: String, instanceId: String) throws -> PendingProgressSummary? {
+    try read { db in
+      guard
+        let pending = try PendingProgress.fetchOne(
+          db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+      else { return nil }
+      return PendingProgressSummary(
+        id: pending.id,
+        instanceId: pending.instanceId,
+        bookId: pending.bookId,
+        page: pending.page,
+        completed: pending.completed,
+        createdAt: pending.createdAt,
+        progressionData: pending.progressionData
+      )
+    }
+  }
+
+  /// Discards a book's queued position and any held EPUB upload, so releasing
+  /// held uploads later cannot recreate what a manual read status replaced.
   func deletePendingProgress(bookId: String, instanceId: String) {
     _ = try? write { db in
       try PendingProgress
         .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
         .deleteAll(db)
+      try db.execute(
+        sql: "UPDATE epub_local_positions SET needs_upload = 0 WHERE instance_id = ? AND book_id = ?",
+        arguments: [instanceId, bookId])
     }
   }
 
@@ -1109,6 +1134,12 @@ extension DatabaseOperator {
       try PendingProgress
         .filter(Column("instance_id") == instanceId && seriesBookIds.contains(Column("book_id")))
         .deleteAll(db)
+      try db.execute(
+        sql: """
+          UPDATE epub_local_positions SET needs_upload = 0
+          WHERE instance_id = ?
+            AND book_id IN (SELECT book_id FROM komga_books WHERE instance_id = ? AND series_id = ?)
+          """, arguments: [instanceId, instanceId, seriesId])
     }
   }
 }

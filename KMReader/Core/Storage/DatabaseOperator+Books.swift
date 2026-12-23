@@ -918,8 +918,16 @@ extension DatabaseOperator {
   }
 
   private func fetchProgressQueueDates(db: Database, instanceId: String) throws -> [String: Date] {
-    let queued = try PendingProgress.filter(Column("instance_id") == instanceId).fetchAll(db)
-    return Dictionary(queued.map { ($0.bookId, $0.createdAt) }, uniquingKeysWith: max)
+    let rows = try Row.fetchAll(
+      db,
+      sql: "SELECT book_id, created_at FROM pending_progress WHERE instance_id = ?",
+      arguments: [instanceId])
+    return Dictionary(
+      rows.map { row -> (String, Date) in
+        let bookId: String = row["book_id"]
+        let createdAt: Date = row["created_at"]
+        return (bookId, createdAt)
+      }, uniquingKeysWith: max)
   }
 
   func fetchLatestSeriesBook(

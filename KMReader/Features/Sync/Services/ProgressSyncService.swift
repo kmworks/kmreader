@@ -13,18 +13,39 @@ actor ProgressSyncService {
   private let logger = AppLogger(.sync)
   private var isSyncing = false
   private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+  private var inFlightUpload: (instanceId: String, bookId: String)?
+  private var manualMutationCount = 0
+  private var stateWaiters: [CheckedContinuation<Void, Never>] = []
 
   private init() {}
 
-  /// A read status set by hand replaces any position still waiting for upload.
-  func discardPendingProgress(bookId: String) async {
-    await DatabaseOperator.databaseIfConfigured()?
-      .deletePendingProgress(bookId: bookId, instanceId: AppConfig.current.instanceId)
+  /// Runs a manual read-status change without racing queued uploads for
+  /// `instanceId`: new uploads wait until it finishes, and it waits for the one
+  /// upload already in flight so the server applies them in order.
+  func runExclusivelyWithReplay<T: Sendable>(
+    instanceId: String,
+    operation: () async throws -> T
+  ) async throws -> T {
+    manualMutationCount += 1
+    defer {
+      manualMutationCount -= 1
+      resumeStateWaiters()
+    }
+    while let inFlightUpload, inFlightUpload.instanceId == instanceId {
+      await withCheckedContinuation { stateWaiters.append($0) }
+    }
+    return try await operation()
   }
 
-  func discardPendingProgress(seriesId: String) async {
+  /// A read status set by hand replaces any position still waiting for upload.
+  func discardPendingProgress(bookId: String, instanceId: String) async {
     await DatabaseOperator.databaseIfConfigured()?
-      .deletePendingProgress(seriesId: seriesId, instanceId: AppConfig.current.instanceId)
+      .deletePendingProgress(bookId: bookId, instanceId: instanceId)
+  }
+
+  func discardPendingProgress(seriesId: String, instanceId: String) async {
+    await DatabaseOperator.databaseIfConfigured()?
+      .deletePendingProgress(seriesId: seriesId, instanceId: instanceId)
   }
 
   /// Sends queued progress to the server. When a push is already in
@@ -63,6 +84,7 @@ actor ProgressSyncService {
       for waiter in waiters {
         waiter.resume()
       }
+      resumeStateWaiters()
       logger.debug("🏁 Finished pending progress sync for instance \(instanceId)")
     }
 
@@ -88,8 +110,17 @@ actor ProgressSyncService {
     var completedBookIds = Set<String>()
     var staleSkippedBookIds = Set<String>()
 
-    for item in pending {
+    for snapshot in pending {
       guard !Task.isCancelled, AppConfig.current.instanceId == instanceId else { return }
+      guard
+        let item = await livePendingItem(
+          bookId: snapshot.bookId, instanceId: instanceId, database: database)
+      else { continue }
+      inFlightUpload = (instanceId, item.bookId)
+      defer {
+        inFlightUpload = nil
+        resumeStateWaiters()
+      }
       logger.debug(
         "🧾 Sync pending item id=\(item.id), book=\(item.bookId), page=\(item.page), completed=\(item.completed), hasProgressionData=\(item.progressionData != nil), createdAt=\(item.createdAt.ISO8601Format())"
       )
@@ -215,6 +246,33 @@ actor ProgressSyncService {
       if showsNotifications {
         await ErrorManager.shared.notify(message: String(localized: "notification.progressSyncFailed"))
       }
+    }
+  }
+
+  private func resumeStateWaiters() {
+    let waiters = stateWaiters
+    stateWaiters.removeAll()
+    for waiter in waiters {
+      waiter.resume()
+    }
+  }
+
+  /// Waits until no manual read-status change is running, then returns the
+  /// book's current queued position. Returns nil when it was discarded or
+  /// already uploaded while earlier items ran.
+  private func livePendingItem(
+    bookId: String, instanceId: String, database: DatabaseOperator
+  ) async -> PendingProgressSummary? {
+    while true {
+      while manualMutationCount > 0 {
+        await withCheckedContinuation { stateWaiters.append($0) }
+        guard !Task.isCancelled, AppConfig.current.instanceId == instanceId else { return nil }
+      }
+      guard
+        let item = try? await database.fetchPendingProgress(bookId: bookId, instanceId: instanceId)
+      else { return nil }
+      // A manual change may have started during the read; wait for it before uploading.
+      if manualMutationCount == 0 { return item }
     }
   }
 
