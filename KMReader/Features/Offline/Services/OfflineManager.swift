@@ -52,6 +52,7 @@ actor OfflineManager {
       kind: DownloadContentKind
     )
     var backgroundDownloadInfo: [String: BackgroundDownloadInfo] = [:]
+    var backgroundDownloadAttemptIDs: [String: UUID] = [:]
     var backgroundDownloadTotalTasks: [String: Int] = [:]
     var backgroundDownloadCompletedTasks: [String: Int] = [:]
     var backgroundDownloadFinalizingBooks: Set<String> = []
@@ -345,12 +346,14 @@ actor OfflineManager {
 
   /// Whether a failed download leaves its book queued. It does when the failure says nothing
   /// about the book: its server is no longer the current one, refuses the login, asks to slow
-  /// down, or doesn't answer at all.
-  func shouldKeepPending(after error: Error, instanceId: String) async -> Bool {
+  /// down, doesn't answer at all, or returned a 404 that the book's own record doesn't confirm.
+  func shouldKeepPending(after error: Error, instanceId: String, bookId: String) async -> Bool {
     guard instanceId == AppConfig.current.instanceId, !AppConfig.isOffline else { return true }
     switch error {
     case APIError.offline, APIError.noServer, APIError.unauthorized, APIError.tooManyRequests:
       return true
+    case APIError.notFound:
+      return await !isBookConfirmedMissing(bookId: bookId, instanceId: instanceId)
     case is APIError, is URLError:
       return await !isServerAnswering()
     default:
@@ -358,11 +361,34 @@ actor OfflineManager {
     }
   }
 
-  /// One failed request can't tell a missing or broken book from a stopped server, since a proxy
-  /// may answer in its place, even with "not found". So this asks for something that doesn't
-  /// depend on any book.
+  /// A 404 from a file or page URL can come from a proxy that recovered or misroutes file
+  /// requests, even while other endpoints answer. Only the book's own 404 proves it is gone.
+  func isBookConfirmedMissing(bookId: String, instanceId: String) async -> Bool {
+    guard instanceId == AppConfig.current.instanceId, !AppConfig.isOffline else { return false }
+    do {
+      _ = try await BookService.getBook(id: bookId)
+      return false
+    } catch APIError.notFound {
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /// One failed request can't tell a broken book from a stopped server, since a proxy may answer
+  /// in its place. Uses the stateless endpoint probe so polling never triggers re-login,
+  /// failover, or offline tracking.
   func isServerAnswering() async -> Bool {
-    (try? await AuthService.getCurrentUser(timeout: AppConfig.authTimeout)) != nil
+    let current = AppConfig.current
+    let status = await ServerEndpointProbeService.probe(
+      endpoint: current.endpoint,
+      authToken: current.authToken,
+      authMethod: current.authMethod,
+      sessionToken: current.authMethod == .apiKey ? current.sessionToken : nil,
+      timeout: AppConfig.authTimeout
+    )
+    if case .reachable = status { return true }
+    return false
   }
 
   /// Leaves the book queued after a failure that wasn't its own, and the queue waiting.

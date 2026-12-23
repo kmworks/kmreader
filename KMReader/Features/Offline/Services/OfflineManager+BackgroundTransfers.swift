@@ -75,7 +75,7 @@ import UniformTypeIdentifiers
         await BackgroundDownloadManager.shared.cancelDownloads(forBookId: info.bookId)
         clearBackgroundDownloadContext(bookId: info.bookId)
 
-        if await shouldKeepPending(after: error, instanceId: instanceId) {
+        if await shouldKeepPending(after: error, instanceId: instanceId, bookId: info.bookId) {
           await keepPending(bookId: info.bookId, instanceId: instanceId, after: error)
           return .stop
         }
@@ -147,9 +147,11 @@ import UniformTypeIdentifiers
           ? .skipped : .stop
       }
 
+      let attemptID = await BackgroundDownloadManager.shared.beginAttempt(forBookId: info.bookId)
       registerBackgroundDownloadContext(
         bookId: info.bookId,
         instanceId: instanceId,
+        attemptID: attemptID,
         seriesTitle: info.seriesTitle,
         bookInfo: info.bookInfo,
         kind: info.kind,
@@ -169,6 +171,8 @@ import UniformTypeIdentifiers
       }
 
       for page in pagesToDownload {
+        // Pausing or an early failed file ended this attempt; whoever ended it owns the queue.
+        guard backgroundDownloadAttemptIDs[info.bookId] == attemptID else { return .stop }
         guard
           let downloadURL = URL(
             string: serverURL + "/api/v1/books/\(info.bookId)/pages/\(page.number)")
@@ -179,15 +183,14 @@ import UniformTypeIdentifiers
         let ext = page.detectedUTType?.preferredFilenameExtension ?? "jpg"
         let destinationPath = bookDir.appendingPathComponent("page-\(page.number).\(ext)").path
 
-        await MainActor.run {
-          BackgroundDownloadManager.shared.downloadPage(
-            bookId: info.bookId,
-            instanceId: instanceId,
-            pageNumber: page.number,
-            url: downloadURL,
-            destinationPath: destinationPath
-          )
-        }
+        await BackgroundDownloadManager.shared.downloadPage(
+          bookId: info.bookId,
+          instanceId: instanceId,
+          attemptID: attemptID,
+          pageNumber: page.number,
+          url: downloadURL,
+          destinationPath: destinationPath
+        )
       }
       return .started
     }
@@ -210,9 +213,11 @@ import UniformTypeIdentifiers
         throw AppErrorType.invalidFileURL(url: "/api/v1/books/\(info.bookId)/file")
       }
 
+      let attemptID = await BackgroundDownloadManager.shared.beginAttempt(forBookId: info.bookId)
       registerBackgroundDownloadContext(
         bookId: info.bookId,
         instanceId: instanceId,
+        attemptID: attemptID,
         seriesTitle: info.seriesTitle,
         bookInfo: info.bookInfo,
         kind: info.kind,
@@ -220,16 +225,15 @@ import UniformTypeIdentifiers
         completedTasks: 0
       )
 
-      await MainActor.run {
-        BackgroundDownloadManager.shared.downloadFile(
-          bookId: info.bookId,
-          instanceId: instanceId,
-          url: downloadURL,
-          destinationPath: destinationURL.path,
-          reportByteProgress: true
-        )
-      }
-      return .started
+      await BackgroundDownloadManager.shared.downloadFile(
+        bookId: info.bookId,
+        instanceId: instanceId,
+        attemptID: attemptID,
+        url: downloadURL,
+        destinationPath: destinationURL.path,
+        reportByteProgress: true
+      )
+      return backgroundDownloadAttemptIDs[info.bookId] == attemptID ? .started : .stop
     }
 
     func scheduleBackgroundImageArchiveDownload(
@@ -252,9 +256,11 @@ import UniformTypeIdentifiers
         throw AppErrorType.invalidFileURL(url: "/api/v1/books/\(info.bookId)/file")
       }
 
+      let attemptID = await BackgroundDownloadManager.shared.beginAttempt(forBookId: info.bookId)
       registerBackgroundDownloadContext(
         bookId: info.bookId,
         instanceId: instanceId,
+        attemptID: attemptID,
         seriesTitle: info.seriesTitle,
         bookInfo: info.bookInfo,
         kind: info.kind,
@@ -262,16 +268,15 @@ import UniformTypeIdentifiers
         completedTasks: 0
       )
 
-      await MainActor.run {
-        BackgroundDownloadManager.shared.downloadFile(
-          bookId: info.bookId,
-          instanceId: instanceId,
-          url: downloadURL,
-          destinationPath: destinationURL.path,
-          reportByteProgress: true
-        )
-      }
-      return .started
+      await BackgroundDownloadManager.shared.downloadFile(
+        bookId: info.bookId,
+        instanceId: instanceId,
+        attemptID: attemptID,
+        url: downloadURL,
+        destinationPath: destinationURL.path,
+        reportByteProgress: true
+      )
+      return backgroundDownloadAttemptIDs[info.bookId] == attemptID ? .started : .stop
     }
 
     func scheduleBackgroundEpubDownload(
@@ -302,9 +307,11 @@ import UniformTypeIdentifiers
         throw AppErrorType.invalidFileURL(url: "/api/v1/books/\(info.bookId)/file")
       }
 
+      let attemptID = await BackgroundDownloadManager.shared.beginAttempt(forBookId: info.bookId)
       registerBackgroundDownloadContext(
         bookId: info.bookId,
         instanceId: instanceId,
+        attemptID: attemptID,
         seriesTitle: info.seriesTitle,
         bookInfo: info.bookInfo,
         kind: info.kind,
@@ -312,20 +319,20 @@ import UniformTypeIdentifiers
         completedTasks: 0
       )
 
-      await MainActor.run {
-        BackgroundDownloadManager.shared.downloadEpub(
-          bookId: info.bookId,
-          instanceId: instanceId,
-          url: downloadURL,
-          destinationPath: destinationURL.path
-        )
-      }
-      return .started
+      await BackgroundDownloadManager.shared.downloadEpub(
+        bookId: info.bookId,
+        instanceId: instanceId,
+        attemptID: attemptID,
+        url: downloadURL,
+        destinationPath: destinationURL.path
+      )
+      return backgroundDownloadAttemptIDs[info.bookId] == attemptID ? .started : .stop
     }
 
     func registerBackgroundDownloadContext(
       bookId: String,
       instanceId: String,
+      attemptID: UUID,
       seriesTitle: String?,
       bookInfo: String,
       kind: DownloadContentKind,
@@ -338,6 +345,7 @@ import UniformTypeIdentifiers
         bookInfo: bookInfo,
         kind: kind
       )
+      backgroundDownloadAttemptIDs[bookId] = attemptID
       backgroundDownloadTotalTasks[bookId] = totalTasks
       backgroundDownloadCompletedTasks[bookId] = min(max(completedTasks, 0), totalTasks)
 
@@ -349,6 +357,7 @@ import UniformTypeIdentifiers
 
     func clearBackgroundDownloadContext(bookId: String) {
       backgroundDownloadInfo.removeValue(forKey: bookId)
+      backgroundDownloadAttemptIDs.removeValue(forKey: bookId)
       backgroundDownloadTotalTasks.removeValue(forKey: bookId)
       backgroundDownloadCompletedTasks.removeValue(forKey: bookId)
       backgroundDownloadFinalizingBooks.remove(bookId)
@@ -364,8 +373,10 @@ import UniformTypeIdentifiers
         await releaseAsPending(
           bookId: bookId, instanceId: info.instanceId, readerStatus: .pending)
       }
-      // Downloads may have been resumed while the transfers were being stopped.
-      await syncDownloadQueue(instanceId: AppConfig.current.instanceId)
+      // Schedule rather than sync inline: a caller inside syncDownloadQueue still owns
+      // isProcessingQueue until it returns, and a resume during cancellation may have been
+      // skipped while transfers were still active.
+      triggerSync(instanceId: AppConfig.current.instanceId, restart: true)
     }
 
     func updateDownloadLiveActivityProgress(
@@ -621,7 +632,8 @@ import UniformTypeIdentifiers
       clearBackgroundDownloadContext(bookId: bookId)
       await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
 
-      let keepsPending = await shouldKeepPending(after: error, instanceId: info.instanceId)
+      let keepsPending = await shouldKeepPending(
+        after: error, instanceId: info.instanceId, bookId: bookId)
       // The book may have been cancelled while the server was asked.
       guard activeTasks[bookId] == attempt else { return }
 
@@ -632,18 +644,22 @@ import UniformTypeIdentifiers
 
       if isPermanentNotFound(error) {
         logger.info("🧹 Book \(bookId) no longer exists on server; removing local record")
-        await removeBookAfterPermanentNotFound(bookId: bookId, instanceId: info.instanceId)
-        await syncDownloadQueue(instanceId: info.instanceId)
+        let removed = await removeBookAfterPermanentNotFound(bookId: bookId, instanceId: info.instanceId)
+        if removed {
+          await syncDownloadQueue(instanceId: info.instanceId)
+        }
         return
       }
 
-      // Mark book as failed
+      // Mark book as failed; keep the queue slot if the write fails so the queue stops.
       logger.error("❌ Background download failed for \(bookId): \(error)")
-      await persistDownloadStatus(
-        bookId: bookId,
-        instanceId: info.instanceId,
-        status: .failed(error: error.diagnosticDescription)
-      )
+      guard
+        await persistDownloadStatus(
+          bookId: bookId,
+          instanceId: info.instanceId,
+          status: .failed(error: error.diagnosticDescription)
+        )
+      else { return }
       await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
       await refreshQueueStatus(instanceId: info.instanceId)
 

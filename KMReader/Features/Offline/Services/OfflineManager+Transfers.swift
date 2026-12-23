@@ -63,12 +63,13 @@ extension OfflineManager {
         await syncDownloadQueue(instanceId: instanceId)
 
       } catch {
-        let keepsPending = await self.shouldKeepPending(after: error, instanceId: instanceId)
+        let keepsPending = await self.shouldKeepPending(
+          after: error, instanceId: instanceId, bookId: info.bookId)
         if Task.isCancelled {
           try? FileManager.default.removeItem(at: bookDir)
           logger.info("⛔ Download cancelled for book: \(info.bookId)")
         } else if keepsPending {
-          try? FileManager.default.removeItem(at: bookDir)
+          // Finished pages stay on disk so the retry resumes where this attempt stopped.
           #if os(iOS)
             await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
           #endif
@@ -78,20 +79,30 @@ extension OfflineManager {
           logger.info(
             "🧹 Book \(info.bookId) no longer exists on server; removing local record"
           )
-          await self.removeBookAfterPermanentNotFound(bookId: info.bookId, instanceId: instanceId)
+          let removed = await self.removeBookAfterPermanentNotFound(
+            bookId: info.bookId, instanceId: instanceId)
           #if os(iOS)
             await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
           #endif
-          await syncDownloadQueue(instanceId: instanceId)
+          if removed {
+            await syncDownloadQueue(instanceId: instanceId)
+          }
           return
         } else {
           try? FileManager.default.removeItem(at: bookDir)
           logger.error("❌ Download failed for book \(info.bookId): \(error)")
-          await persistDownloadStatus(
-            bookId: info.bookId,
-            instanceId: instanceId,
-            status: .failed(error: error.diagnosticDescription)
-          )
+          guard
+            await persistDownloadStatus(
+              bookId: info.bookId,
+              instanceId: instanceId,
+              status: .failed(error: error.diagnosticDescription)
+            )
+          else {
+            #if os(iOS)
+              await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
+            #endif
+            return
+          }
           await self.postDownloadProjectionDidChange(bookId: info.bookId, instanceId: instanceId)
           await self.refreshQueueStatus(instanceId: instanceId)
         }
