@@ -364,6 +364,7 @@ extension DatabaseOperator {
     parkingBookIds: [String] = [],
     retainingSeriesIds: Set<String> = [],
     instanceId: String,
+    libraryId: String,
     listChanges: inout LocalListChanges
   ) throws -> Set<String> {
     guard !moves.isEmpty || !deletingBookIds.isEmpty || !parkingBookIds.isEmpty else { return [] }
@@ -441,24 +442,36 @@ extension DatabaseOperator {
               db: db, instanceId: instanceId, bookIds: [], seriesIds: [seriesId]))
         }
       }
+      _ = try refreshLocalLibraryMetrics(db: db, instanceId: instanceId, libraryId: libraryId)
       return appliedMoveIds
     }
   }
 
   /// Removes a local series shell (and its source mapping) if no books
   /// reference it anymore, e.g. after a retained deferred adoption failed.
-  func deleteLocalSeriesIfEmpty(instanceId: String, seriesId: String) async {
-    try? write { db in
+  func deleteLocalSeriesIfEmpty(
+    instanceId: String,
+    libraryId: String,
+    seriesId: String,
+    listChanges: inout LocalListChanges
+  ) throws {
+    var sweptChanges = LocalListChanges()
+    defer { listChanges.merge(sweptChanges) }
+    try write { db in
       guard
         try KomgaBook
           .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
-          .fetchCount(db) == 0
+          .fetchCount(db) == 0,
+        try KomgaSeries.deleteOne(
+          db, key: CompositeID.generate(instanceId: instanceId, id: seriesId))
       else { return }
-      try KomgaSeries.deleteOne(
-        db, key: CompositeID.generate(instanceId: instanceId, id: seriesId))
       try LocalSeriesSource
         .filter(Column("instance_id") == instanceId && Column("series_id") == seriesId)
         .deleteAll(db)
+      sweptChanges.merge(
+        try pruneLocalListMemberships(
+          db: db, instanceId: instanceId, bookIds: [], seriesIds: [seriesId]))
+      _ = try refreshLocalLibraryMetrics(db: db, instanceId: instanceId, libraryId: libraryId)
     }
   }
 

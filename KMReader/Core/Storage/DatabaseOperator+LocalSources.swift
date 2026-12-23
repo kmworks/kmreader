@@ -76,8 +76,10 @@ extension DatabaseOperator {
         var source = try LocalSource.fetchOne(
           db, key: ["instance_id": instanceId, "library_id": libraryId]),
         source.kind == .folder,
-        var library = try KomgaLibrary.fetchOne(
-          db, key: ["instance_id": instanceId, "library_id": libraryId])
+        var library =
+          try KomgaLibrary
+          .filter(Column("instance_id") == instanceId && Column("library_id") == libraryId)
+          .fetchOne(db)
       else {
         throw AppErrorType.missingRequiredData(message: "Local library no longer exists.")
       }

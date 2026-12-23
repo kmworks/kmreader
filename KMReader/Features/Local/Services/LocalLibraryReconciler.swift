@@ -763,6 +763,7 @@ actor LocalLibraryReconciler {
         parkingBookIds: hadReadFailure ? unmatchedDisplacedIds : [],
         retainingSeriesIds: Set(pendingAdoptions.compactMap(\.seriesId)),
         instanceId: instanceId,
+        libraryId: libraryId,
         listChanges: &listChanges
       )
       for relocation in pendingRelocations where appliedMoveIds.contains(relocation.bookId) {
@@ -826,7 +827,14 @@ actor LocalLibraryReconciler {
       } catch {
         hadReadFailure = true
         if let seriesId = adoption.seriesId {
-          await database.deleteLocalSeriesIfEmpty(instanceId: instanceId, seriesId: seriesId)
+          do {
+            try await database.deleteLocalSeriesIfEmpty(
+              instanceId: instanceId, libraryId: libraryId, seriesId: seriesId,
+              listChanges: &listChanges)
+          } catch {
+            logger.error(
+              "❌ Failed to remove empty local series \(seriesId): \(error.diagnosticDescription)")
+          }
         }
         logger.error(
           "❌ Failed to adopt local book \(scanned.relativePath): \(error.diagnosticDescription)")
