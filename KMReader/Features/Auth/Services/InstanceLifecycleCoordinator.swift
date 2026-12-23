@@ -66,7 +66,7 @@ final class InstanceLifecycleCoordinator {
         let serverReachable = await authViewModel.loadCurrentUser()
         if serverReachable {
           AppConfig.exitOfflineMode()
-        } else {
+        } else if authViewModel.isValidatingCurrentInstance(instanceId) {
           // No-op if we were already in manual offline mode.
           AppConfig.enterAutoOfflineMode()
         }
