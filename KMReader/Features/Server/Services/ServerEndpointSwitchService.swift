@@ -87,7 +87,7 @@ final class ServerEndpointSwitchService {
     do {
       // Session tokens are host-specific; establish a fresh session on the
       // target endpoint so API-key requests don't re-authenticate per request.
-      let user = try await AuthService.establishSession(
+      let session = try await AuthService.establishSession(
         endpoint: endpoint,
         authToken: instance.authToken,
         authMethod: instance.authMethod,
@@ -95,15 +95,15 @@ final class ServerEndpointSwitchService {
       )
 
       guard AppConfig.isLoggedIn, AppConfig.current.instanceId == instance.instanceId else {
-        AppConfig.current = previous
         return false
       }
       var updated = AppConfig.current
       updated.setRoute(to: endpoint)
       updated.authToken = instance.authToken
       updated.authMethod = instance.authMethod
+      updated.sessionToken = session.sessionToken
       updated.serverDisplayName = instance.displayName
-      updated.updateMetadata(from: user)
+      updated.updateMetadata(from: session.user)
       AppConfig.current = updated
 
       if AppConfig.isOffline {
@@ -139,7 +139,6 @@ final class ServerEndpointSwitchService {
       await DashboardSectionRefreshNotifier.postAll(source: .auto, reason: "Endpoint switched")
       return true
     } catch {
-      AppConfig.current = previous
       if reason == .manual {
         if let apiError = error as? APIError, case .networkError = apiError {
           ErrorManager.shared.notify(message: String(localized: "Server unreachable"))

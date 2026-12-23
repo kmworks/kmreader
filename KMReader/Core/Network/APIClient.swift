@@ -70,12 +70,6 @@ nonisolated final class APIClient: Sendable {
     sharedSession
   }
 
-  func setServer(url: String) {
-    // Uphold Current.serverURL's no-trailing-slash invariant: this is the
-    // only post-init write path (Current's inits normalize their own).
-    AppConfig.current.serverURL = Current.normalizeServerURL(url)
-  }
-
   func setAuthToken(_ token: String?) {
     AppConfig.current.authToken = token ?? ""
   }
@@ -83,7 +77,9 @@ nonisolated final class APIClient: Sendable {
   // MARK: - Explicit-Endpoint Requests (login, validation, probes)
 
   /// Execute a login request against `endpoint` on the shared session to
-  /// establish session cookies and record the returned session token.
+  /// establish session cookies, and return the session token it issued (empty
+  /// when none) without touching `AppConfig.current`, which may still belong
+  /// to another server.
   func performLogin(
     endpoint: ServerEndpoint,
     path: String,
@@ -94,7 +90,7 @@ nonisolated final class APIClient: Sendable {
     headers: [String: String]? = nil,
     timeout: TimeInterval? = nil,
     maxRetryCount: Int? = nil
-  ) async throws -> User {
+  ) async throws -> (user: User, sessionToken: String) {
     let request = try buildLoginRequest(
       endpoint: endpoint,
       path: path,
@@ -111,8 +107,10 @@ nonisolated final class APIClient: Sendable {
     // stored token (which may belong to the outgoing server).
     let (data, httpResponse) = try await executeRequest(
       request, session: currentSession(), isTemporary: false, requestCategory: .auth,
-      maxRetryCount: maxRetryCount, allowsSessionRefresh: false)
-    return try decodeResponse(data: data, httpResponse: httpResponse, request: request)
+      maxRetryCount: maxRetryCount, allowsSessionRefresh: false, recordsSessionToken: false)
+    let user: User = try decodeResponse(data: data, httpResponse: httpResponse, request: request)
+    let sessionToken = httpResponse.value(forHTTPHeaderField: "X-Auth-Token") ?? ""
+    return (user, sessionToken)
   }
 
   /// Execute a stateless request against `endpoint` on an ephemeral session,
@@ -484,6 +482,7 @@ nonisolated final class APIClient: Sendable {
     retryCount: Int = 0,
     maxRetryCount: Int? = nil,
     allowsSessionRefresh: Bool = true,
+    recordsSessionToken: Bool = true,
     onProgress: ProgressHandler? = nil
   ) async throws -> (data: Data, response: HTTPURLResponse) {
     let method = request.httpMethod ?? "GET"
@@ -688,7 +687,9 @@ nonisolated final class APIClient: Sendable {
       let statusEmoji = (200...299).contains(httpResponse.statusCode) ? "✅" : "❌"
       let durationMs = String(format: "%.2f", duration * 1000)
 
-      if !isTemporary, let sessionToken = httpResponse.value(forHTTPHeaderField: "X-Auth-Token") {
+      if !isTemporary, recordsSessionToken,
+        let sessionToken = httpResponse.value(forHTTPHeaderField: "X-Auth-Token")
+      {
         await Self.recordSessionTokenIfCurrent(sessionToken, for: request.url)
       }
 

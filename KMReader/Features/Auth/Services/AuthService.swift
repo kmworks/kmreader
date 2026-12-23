@@ -17,7 +17,7 @@ nonisolated enum AuthService {
     rememberMe: Bool = true,
     timeout: TimeInterval? = nil
   )
-    async throws -> (user: User, authToken: String)
+    async throws -> (user: User, authToken: String, sessionToken: String)
   {
     // Create basic auth token
     let credentials = "\(username):\(password)"
@@ -31,12 +31,12 @@ nonisolated enum AuthService {
 
     // 2. Perform stateful login to establish session cookies
     logger.info("🔐 Establishing session for \(username) at \(endpoint.normalizedURL)")
-    let user = try await establishSession(
+    let session = try await establishSession(
       endpoint: endpoint, authToken: base64Credentials, authMethod: .basicAuth,
       rememberMe: rememberMe, timeout: timeout)
 
     logger.info("✅ Session established for \(username)")
-    return (user: user, authToken: base64Credentials)
+    return (user: session.user, authToken: base64Credentials, sessionToken: session.sessionToken)
   }
 
   static func loginWithAPIKey(
@@ -45,58 +45,44 @@ nonisolated enum AuthService {
     rememberMe: Bool = true,
     timeout: TimeInterval? = nil
   )
-    async throws -> (user: User, apiKey: String)
+    async throws -> (user: User, apiKey: String, sessionToken: String)
   {
     // 1. Validate server connection (unauthenticated)
     _ = try await validate(endpoint: endpoint)
 
     // 2. Perform stateful login to establish session cookies
     logger.info("🔐 Establishing session with API Key at \(endpoint.normalizedURL)")
-    let user = try await establishSession(
+    let session = try await establishSession(
       endpoint: endpoint, authToken: apiKey, authMethod: .apiKey,
       rememberMe: rememberMe, timeout: timeout)
 
     logger.info("✅ Session established with API Key")
-    return (user: user, apiKey: apiKey)
+    return (user: session.user, apiKey: apiKey, sessionToken: session.sessionToken)
   }
 
+  /// Authenticates against `endpoint` and returns the user and the session
+  /// token the server issued. `AppConfig.current` stays untouched until the
+  /// caller publishes the new server.
   static func establishSession(
     endpoint: ServerEndpoint, authToken: String, authMethod: AuthenticationMethod = .basicAuth,
     rememberMe: Bool = true, timeout: TimeInterval? = nil, maxRetryCount: Int? = nil
-  ) async throws
-    -> User
-  {
+  ) async throws -> (user: User, sessionToken: String) {
     let queryItems = [URLQueryItem(name: "remember-me", value: rememberMe ? "true" : "false")]
 
     // Use X-Auth-Token to explicitly request a session ID in the response
     let headers = ["X-Auth-Token": ""]
 
-    // Point the active route at `endpoint` so apiClient.request and session
-    // token recording use the right base URL and custom headers for follow-up
-    // requests during login (API key creation, profile refresh). Restore it on
-    // failure so a failed attempt (e.g. adding a second server with wrong
-    // credentials) leaves the active route untouched.
-    let previousEndpoint = AppConfig.current.endpoint
-    AppConfig.current.setRoute(to: endpoint)
-
-    do {
-      return try await apiClient.performLogin(
-        endpoint: endpoint,
-        path: "/api/v2/users/me",
-        method: "GET",
-        authToken: authToken,
-        authMethod: authMethod,
-        queryItems: queryItems,
-        headers: headers,
-        timeout: timeout,
-        maxRetryCount: maxRetryCount
-      )
-    } catch {
-      if AppConfig.current.serverURL == endpoint.normalizedURL {
-        AppConfig.current.setRoute(to: previousEndpoint)
-      }
-      throw error
-    }
+    return try await apiClient.performLogin(
+      endpoint: endpoint,
+      path: "/api/v2/users/me",
+      method: "GET",
+      authToken: authToken,
+      authMethod: authMethod,
+      queryItems: queryItems,
+      headers: headers,
+      timeout: timeout,
+      maxRetryCount: maxRetryCount
+    )
   }
 
   @concurrent
@@ -233,7 +219,8 @@ nonisolated enum AuthService {
   }
 
   /// Create an API key with explicit credentials, without touching the shared
-  /// session — for saving edited credentials of a server that is not logged in.
+  /// session — for a server that is being added or edited, while the current
+  /// credentials may belong to another one.
   static func createApiKey(
     endpoint: ServerEndpoint, authToken: String, comment: String
   ) async throws -> ApiKey {

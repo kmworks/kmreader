@@ -47,12 +47,14 @@ class AuthViewModel {
     var authToken = result.authToken
     var authMethod = AuthenticationMethod.basicAuth
     var apiKeyId: String?
+    var sessionToken = result.sessionToken
     if autoCreateApiKey,
-      let apiKey = await createApiKeyCredential(endpoint: endpoint)
+      let credential = await createApiKeyCredential(endpoint: endpoint, authToken: result.authToken)
     {
-      authToken = apiKey.key
+      authToken = credential.apiKey.key
       authMethod = .apiKey
-      apiKeyId = apiKey.id
+      apiKeyId = credential.apiKey.id
+      sessionToken = credential.sessionToken
     }
 
     // Apply login configuration
@@ -63,19 +65,24 @@ class AuthViewModel {
       authMethod: authMethod,
       apiKeyId: apiKeyId,
       user: result.user,
+      sessionToken: sessionToken,
       displayName: displayName,
       shouldPersistInstance: true,
       successMessage: String(localized: "Logged in successfully")
     )
   }
 
-  /// Create and verify an API key while a password-based session is still
-  /// valid. Returns nil (and keeps the caller on password auth) when key
-  /// creation or verification fails, e.g. on older servers.
-  private func createApiKeyCredential(endpoint: ServerEndpoint) async -> ApiKey? {
+  /// Create and verify an API key with the credentials that just signed in,
+  /// since the current ones still belong to the previous server or library.
+  /// Returns nil (and keeps the caller on password auth) when key creation or
+  /// verification fails, e.g. on older servers.
+  private func createApiKeyCredential(
+    endpoint: ServerEndpoint, authToken: String
+  ) async -> (apiKey: ApiKey, sessionToken: String)? {
     do {
       let comment = ApiKey.appManagedComment(deviceName: PlatformHelper.deviceName)
-      let apiKey = try await AuthService.createApiKey(comment: comment)
+      let apiKey = try await AuthService.createApiKey(
+        endpoint: endpoint, authToken: authToken, comment: comment)
       // Replace the password-established session with an API-key-established
       // one; this also verifies the key authenticates. Requests carrying
       // both X-Auth-Token and X-API-Key only skip server-side API key
@@ -83,7 +90,7 @@ class AuthViewModel {
       // ApiKeyAuthenticationToken; riding the password session would
       // re-authenticate every request and flood the authentication activity
       // log.
-      _ = try await AuthService.establishSession(
+      let session = try await AuthService.establishSession(
         endpoint: endpoint,
         authToken: apiKey.key,
         authMethod: .apiKey
@@ -91,7 +98,7 @@ class AuthViewModel {
       logger.info("🔑 Created API key credential for \(endpoint.normalizedURL)")
       await AuthService.deleteStaleAppManagedKeys(
         endpoint: endpoint, authToken: apiKey.key, comment: comment, keeping: apiKey.id)
-      return apiKey
+      return (apiKey, session.sessionToken)
     } catch {
       logger.warning(
         "⚠️ API key creation failed, keeping password authentication for \(endpoint.normalizedURL): \(error.diagnosticDescription)"
@@ -119,6 +126,7 @@ class AuthViewModel {
       authToken: result.apiKey,
       authMethod: .apiKey,
       user: result.user,
+      sessionToken: result.sessionToken,
       displayName: displayName,
       shouldPersistInstance: true,
       successMessage: String(localized: "Logged in successfully")
@@ -276,9 +284,9 @@ class AuthViewModel {
     // Establish stateful session before switching
     var targetEndpoint = preferredEndpoint ?? instance.activeEndpoint
     do {
-      let validatedUser: User
+      let validated: (user: User, sessionToken: String)
       do {
-        validatedUser = try await AuthService.establishSession(
+        validated = try await AuthService.establishSession(
           endpoint: targetEndpoint,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
@@ -294,7 +302,7 @@ class AuthViewModel {
           throw apiError
         }
         targetEndpoint = alternate
-        validatedUser = try await AuthService.establishSession(
+        validated = try await AuthService.establishSession(
           endpoint: targetEndpoint,
           authToken: instance.authToken,
           authMethod: instance.authMethod,
@@ -316,7 +324,8 @@ class AuthViewModel {
         username: instance.username,
         authToken: instance.authToken,
         authMethod: instance.authMethod,
-        user: validatedUser,
+        user: validated.user,
+        sessionToken: validated.sessionToken,
         displayName: instance.displayName,
         instanceId: instance.instanceId,
         shouldPersistInstance: false,
@@ -329,9 +338,6 @@ class AuthViewModel {
       // Check if this is a network error - switch to offline mode
       if case .networkError = apiError {
         // Set up the instance config without full login
-        APIClient.shared.setServer(url: instance.serverURL)
-        APIClient.shared.setAuthToken(instance.authToken)
-
         var offlineCurrent = Current(
           serverDisplayName: instance.displayName,
           authToken: instance.authToken,
@@ -434,21 +440,15 @@ class AuthViewModel {
     authMethod: AuthenticationMethod,
     apiKeyId: String? = nil,
     user: User,
+    sessionToken: String,
     displayName: String?,
     instanceId: String? = nil,
     shouldPersistInstance: Bool,
     protected: Bool = false,
     successMessage: String?
   ) async throws {
-    // `ServerEndpoint` normalizes trailing slashes on init; persisting the
-    // normalized form keeps naive `serverURL + "/api/..."` concatenation from
-    // producing `//api/...`, which Komga's strict path firewall rejects.
-    let serverURL = endpoint.normalizedURL
-
     // Update AppConfig only after validation succeeds
     await SSEService.shared.disconnect(notify: false, resettingCursor: true)
-    APIClient.shared.setServer(url: serverURL)
-    APIClient.shared.setAuthToken(authToken)
     await DashboardLibrarySelectionStore.persistCurrentSelection()
 
     let finalInstanceId: String
@@ -475,12 +475,10 @@ class AuthViewModel {
       finalProtected = protected
     }
 
-    // Carry the session token established during login/switch into the new
-    // Current instead of dropping it. Without it every request would go out
+    // Publish the new server in one write, carrying only the session token
+    // its own login returned. Without a token every request would go out
     // session-less, forcing full server-side re-authentication (one
     // authentication activity row per request for API key requests).
-    let sessionToken = AppConfig.current.sessionToken
-
     var newCurrent = Current(
       serverDisplayName: finalDisplayName,
       authToken: authToken,
