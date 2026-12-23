@@ -49,6 +49,10 @@ final class ProtectedAccessController {
   func instanceDidChange(to instanceId: String?) {
     // The switch evaluates its target itself once the instance id is stable.
     guard gate != .switching else { return }
+    // A manual switch clears the instance id until its target signs in. Keep
+    // the outgoing gate and reader meanwhile: an empty id cannot render, and a
+    // refused switch returns to the still-unlocked server without re-authenticating.
+    if let instanceId, instanceId.isEmpty { return }
     #if os(iOS)
       if let session = readerPresentation.currentSession, session.instanceId != instanceId {
         readerPresentation.closeReader(syncVisited: false)
@@ -126,11 +130,8 @@ final class ProtectedAccessController {
 
   /// Resolves the gate for `instanceId`. Returns true once it is unlocked.
   private func unlock(instanceId: String, allowsLeaving: Bool) async -> Bool {
-    guard isCurrent(instanceId) else { return false }
-    guard !instanceId.isEmpty else {
-      gate = .unlocked(instanceId: instanceId)
-      return true
-    }
+    // A running switch has no instance until its target has signed in.
+    guard isCurrent(instanceId), !instanceId.isEmpty else { return false }
 
     let protected: Bool
     do {
@@ -233,6 +234,9 @@ final class ProtectedAccessController {
       case .unlocked(let instanceId) where isProtectedServerUnlocked:
         // The reader stays open: readers save their own progress on backgrounding.
         gate = .locked(instanceId: instanceId, promptsOnReturn: true)
+      case .unlocked(let instanceId) where instanceId != AppConfig.current.instanceId:
+        // Backgrounded during a manual switch: evaluate whichever server it resolves to on return.
+        gate = .checking(instanceId: nil)
       case .locked(let instanceId, _), .unlocking(let instanceId):
         cancelEvaluation()
         gate = .locked(instanceId: instanceId, promptsOnReturn: true)

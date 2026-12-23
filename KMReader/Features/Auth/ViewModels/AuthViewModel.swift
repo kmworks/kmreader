@@ -23,6 +23,10 @@ class AuthViewModel {
   private(set) var bootstrapState: BootstrapState
 
   init() {
+    // Quitting in the middle of a server switch leaves a login without a server.
+    if AppConfig.current.instanceId.isEmpty {
+      AppConfig.isLoggedIn = false
+    }
     bootstrapState = AppConfig.isLoggedIn ? .requiresValidation : .ready
   }
 
@@ -159,27 +163,34 @@ class AuthViewModel {
   /// Returns true if server is reachable, false if offline/unreachable.
   /// 401 errors trigger logout.
   func loadCurrentUser(timeout: TimeInterval? = nil) async -> Bool {
+    // A switch clears the instance until its target signs in; probing then
+    // would reach the outgoing server without credentials.
+    guard !isSwitching, !AppConfig.current.instanceId.isEmpty else { return false }
     if AppConfig.current.isLocal {
       markSessionReady()
       return true
     }
+    let attemptedInstanceId = AppConfig.current.instanceId
     isLoading = true
     bootstrapState = .validating
     defer { isLoading = false }
     // Alongside the user request, so kmrs-private features are known before
     // the first screen asks for them.
-    async let profileRefresh: Void = ServerProfileService.refresh(instanceId: AppConfig.current.instanceId)
+    async let profileRefresh: Void = ServerProfileService.refresh(instanceId: attemptedInstanceId)
     let attemptedURL = Current.normalizeServerURL(AppConfig.current.serverURL)
     do {
       let effectiveTimeout = timeout ?? AppConfig.authTimeout
       let user = try await AuthService.getCurrentUser(timeout: effectiveTimeout)
+      guard isValidatingCurrentInstance(attemptedInstanceId) else { return false }
       var current = AppConfig.current
       current.updateMetadata(from: user)
       AppConfig.current = current
       await profileRefresh
+      guard isValidatingCurrentInstance(attemptedInstanceId) else { return false }
       bootstrapState = .ready
       return true
     } catch {
+      guard isValidatingCurrentInstance(attemptedInstanceId) else { return false }
       if let apiError = error as? APIError {
         switch apiError {
         case .unauthorized:
@@ -194,6 +205,7 @@ class AuthViewModel {
           }
           if await ServerEndpointSwitchService.shared.attemptFailover() {
             await profileRefresh
+            guard isValidatingCurrentInstance(attemptedInstanceId) else { return false }
             bootstrapState = .ready
             return true
           }
@@ -211,6 +223,12 @@ class AuthViewModel {
       bootstrapState = .ready
       return false
     }
+  }
+
+  /// Whether a `loadCurrentUser` result still belongs to the active, settled instance.
+  /// Otherwise its `false` says nothing about whether the server is reachable.
+  func isValidatingCurrentInstance(_ instanceId: String) -> Bool {
+    AppConfig.isLoggedIn && !isSwitching && AppConfig.current.instanceId == instanceId
   }
 
   /// Marks a server-less session ready without a user/profile round-trip.
@@ -270,16 +288,18 @@ class AuthViewModel {
 
     // Ensure current session is logged out before switching to a new instance when sharing a single session
     await DashboardLibrarySelectionStore.persistCurrentSelection()
-    let outgoingInstanceId = AppConfig.current.instanceId
-    if outgoingInstanceId != instance.instanceId {
-      await OfflineManager.shared.suspendForInstanceSwitch(from: outgoingInstanceId)
+    let outgoing = AppConfig.current
+    if outgoing.instanceId != instance.instanceId {
+      await OfflineManager.shared.suspendForInstanceSwitch(from: outgoing.instanceId)
     }
-    if AppConfig.current.isLocal {
+    if outgoing.isLocal {
       APIClient.shared.setAuthToken("")
       AppConfig.clearAuthData()
     } else {
       try? await AuthService.logout()
     }
+    // Keeps the event cursor: a refused switch comes back to this server.
+    await SSEService.shared.disconnect(notify: false)
 
     // Establish stateful session before switching
     var targetEndpoint = preferredEndpoint ?? instance.activeEndpoint
@@ -375,17 +395,41 @@ class AuthViewModel {
         return true
       }
 
-      // Non-network errors: show alert and fail
+      // Non-network errors: show alert and fail. An automatic switch leaves its server either way.
       if !policy.isQuiet {
-        ErrorManager.shared.alert(error: apiError)
+        await failInteractiveSwitch(restoring: outgoing, error: apiError)
       }
       return false
     } catch {
       if !policy.isQuiet {
-        ErrorManager.shared.alert(error: error)
+        await failInteractiveSwitch(restoring: outgoing, error: error)
       }
       return false
     }
+  }
+
+  private func failInteractiveSwitch(restoring outgoing: Current, error: Error) async {
+    isSwitching = false
+    switchingInstanceId = nil
+    await restoreOutgoingInstance(outgoing)
+    ErrorManager.shared.alert(error: error)
+  }
+
+  /// Puts back the server that an interactive switch left when its target refuses
+  /// the sign-in. The switch ended its session, so the next request opens a new one.
+  /// The gate kept this server unlocked, so resume its lifecycle here: a fast
+  /// failure can coalesce the empty id away before `ContentView` observes it.
+  private func restoreOutgoingInstance(_ outgoing: Current) async {
+    guard AppConfig.isLoggedIn, AppConfig.current.instanceId.isEmpty, !outgoing.instanceId.isEmpty
+    else { return }
+    var restored = outgoing
+    restored.sessionToken = ""
+    AppConfig.current = restored
+    await InstanceLifecycleCoordinator.shared.activate(authViewModel: self)
+    if AppConfig.connectionState.allowsAutomaticRecovery {
+      OfflineRecoveryService.shared.wakeNow()
+    }
+    OfflineManager.shared.triggerSync(instanceId: outgoing.instanceId, restart: true)
   }
 
   private func switchToLocalInstance(

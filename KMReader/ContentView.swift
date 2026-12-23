@@ -51,6 +51,12 @@ struct ContentView: View {
       && !syncViewModel.isSyncing
   }
 
+  /// Nil while a switch signs in to its target: there is no server to open offline yet.
+  private var enterOfflineMode: (() -> Void)? {
+    guard !authViewModel.isSwitching else { return nil }
+    return { AppConfig.enterAutoOfflineMode() }
+  }
+
   private var protectedAccessInstanceId: String? {
     isLoggedIn ? current.instanceId : nil
   }
@@ -64,7 +70,9 @@ struct ContentView: View {
   }
 
   var body: some View {
-    Group {
+    // Not a `Group`: it would apply the overlays below to each branch anew, and
+    // replacing the content would dismiss an alert that is on screen.
+    ZStack {
       if isLoggedIn {
         Group {
           if isReady {
@@ -92,9 +100,7 @@ struct ContentView: View {
               }
             #endif
           } else {
-            SplashView(syncViewModel: syncViewModel) {
-              AppConfig.enterAutoOfflineMode()
-            }
+            SplashView(syncViewModel: syncViewModel, enterOfflineMode: enterOfflineMode)
           }
         }
         .task(id: automaticReadingHistorySyncTrigger) {
