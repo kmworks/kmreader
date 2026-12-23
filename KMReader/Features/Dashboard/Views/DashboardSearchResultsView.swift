@@ -44,7 +44,7 @@ struct DashboardSearchResultsView: View {
       await viewModel.search(query: searchText, libraryIds: libraryIds)
     }
     .task(id: searchTaskKey) {
-      guard !authViewModel.isSwitching else { return }
+      guard authViewModel.hasSettledInstance else { return }
       guard !viewModel.hasLoaded(query: searchText, libraryIds: libraryIds) else { return }
       await viewModel.search(query: searchText, libraryIds: libraryIds)
     }

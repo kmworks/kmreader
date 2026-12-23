@@ -163,7 +163,7 @@ struct ListsBrowseDetailView: View {
       }
     }
     .task(id: resolvedLibraryIdsKey) {
-      guard !authViewModel.isSwitching else { return }
+      guard authViewModel.hasSettledInstance else { return }
       guard initializedLibraryIdsKey != resolvedLibraryIdsKey else { return }
       initializedLibraryIdsKey = resolvedLibraryIdsKey
       refreshTrigger = UUID()

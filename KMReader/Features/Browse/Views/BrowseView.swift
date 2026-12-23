@@ -191,7 +191,7 @@ struct BrowseView: View {
         activeSearchText = SearchViewModel.normalizedQuery(searchQuery)
       }
       .task(id: searchTaskKey) {
-        guard showsSearchOverview, !authViewModel.isSwitching else { return }
+        guard showsSearchOverview, authViewModel.hasSettledInstance else { return }
         guard !searchViewModel.hasLoaded(query: activeSearchText, libraryIds: resolvedLibraryIds)
         else { return }
         await searchViewModel.search(query: activeSearchText, libraryIds: resolvedLibraryIds)
@@ -235,7 +235,7 @@ struct BrowseView: View {
         }
       }
       .task(id: resolvedLibraryIdsKey) {
-        guard !authViewModel.isSwitching else { return }
+        guard authViewModel.hasSettledInstance else { return }
         guard initializedLibraryIdsKey != resolvedLibraryIdsKey else { return }
         initializedLibraryIdsKey = resolvedLibraryIdsKey
         refreshBrowse()

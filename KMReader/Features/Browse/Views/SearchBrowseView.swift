@@ -134,7 +134,7 @@ struct SearchBrowseView: View {
         }
       }
       .task(id: searchTaskKey) {
-        guard !authViewModel.isSwitching, !activeSearchText.isEmpty else { return }
+        guard authViewModel.hasSettledInstance, !activeSearchText.isEmpty else { return }
         guard !searchViewModel.hasLoaded(query: activeSearchText, libraryIds: resolvedLibraryIds)
         else { return }
         await searchViewModel.search(query: activeSearchText, libraryIds: resolvedLibraryIds)

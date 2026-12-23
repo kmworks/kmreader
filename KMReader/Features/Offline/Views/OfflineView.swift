@@ -259,7 +259,7 @@ struct OfflineView: View {
       )
     }
     .onChange(of: resolvedLibraryIdsKey) { _, _ in
-      guard !authViewModel.isSwitching else { return }
+      guard authViewModel.hasSettledInstance else { return }
       refreshTrigger = UUID()
     }
   }

@@ -225,10 +225,16 @@ class AuthViewModel {
     }
   }
 
+  /// Whether there is an instance to load from. A switch and a logout unload the
+  /// library selection while signed-in screens still observe it.
+  var hasSettledInstance: Bool {
+    AppConfig.isLoggedIn && !isSwitching
+  }
+
   /// Whether a `loadCurrentUser` result still belongs to the active, settled instance.
   /// Otherwise its `false` says nothing about whether the server is reachable.
   func isValidatingCurrentInstance(_ instanceId: String) -> Bool {
-    AppConfig.isLoggedIn && !isSwitching && AppConfig.current.instanceId == instanceId
+    hasSettledInstance && AppConfig.current.instanceId == instanceId
   }
 
   /// Marks a server-less session ready without a user/profile round-trip.
