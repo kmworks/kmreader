@@ -827,7 +827,14 @@ actor LocalLibraryReconciler {
       } catch {
         hadReadFailure = true
         if let seriesId = adoption.seriesId {
-          await database.deleteLocalSeriesIfEmpty(instanceId: instanceId, seriesId: seriesId)
+          do {
+            try await database.deleteLocalSeriesIfEmpty(
+              instanceId: instanceId, libraryId: libraryId, seriesId: seriesId,
+              listChanges: &listChanges)
+          } catch {
+            logger.error(
+              "❌ Failed to remove empty local series \(seriesId): \(error.diagnosticDescription)")
+          }
         }
         logger.error(
           "❌ Failed to adopt local book \(scanned.relativePath): \(error.diagnosticDescription)")
