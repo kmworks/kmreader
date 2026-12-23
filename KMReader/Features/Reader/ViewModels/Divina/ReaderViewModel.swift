@@ -111,6 +111,8 @@ class ReaderViewModel {
   private var pagePresentationInvalidationHandlers: [UUID: PagePresentationInvalidationHandler] = [:]
   @ObservationIgnored
   private var pdfPreparationTasks: [String: Task<Void, Never>] = [:]
+  /// Progress belongs to the server the book was opened from, even after a switch.
+  private let instanceId = AppConfig.current.instanceId
   @ObservationIgnored
   private var progressDispatchTail: Task<Void, Never>?
   @ObservationIgnored
@@ -1039,16 +1041,6 @@ class ReaderViewModel {
     }
   }
 
-  /// A completing snapshot only moves the series unread count once the dispatch
-  /// service has written it to the local projection; wait for that settle
-  /// before refreshing, or the end page shows the pre-completion count.
-  private func scheduleRemainingUnreadCountSettleRefresh(forSegmentBookId bookId: String) {
-    Task {
-      _ = await ReaderProgressDispatchService.shared.waitUntilSettled(bookIds: [bookId])
-      await refreshRemainingUnreadCount(forSegmentBookId: bookId)
-    }
-  }
-
   /// Clears a stale in-flight download marker on the preload error paths. A
   /// published `.ready` state is kept: the end page should keep showing
   /// "ready" until the reader moves on to another book.
@@ -1389,13 +1381,14 @@ class ReaderViewModel {
         logger.debug(
           "🚿 [Progress/Page] Flush committed book boundary: book=\(previousSnapshot.bookId), page=\(previousSnapshot.page), completed=\(previousSnapshot.completed)"
         )
-        await ReaderProgressDispatchService.shared.flushPageProgress(
+        await ReaderProgressDispatchService.shared.submitPageProgress(
+          instanceId: instanceId,
           bookId: previousSnapshot.bookId,
-          snapshotPage: previousSnapshot.page,
-          snapshotCompleted: previousSnapshot.completed
+          page: previousSnapshot.page,
+          completed: previousSnapshot.completed
         )
         if previousSnapshot.completed {
-          scheduleRemainingUnreadCountSettleRefresh(forSegmentBookId: previousSnapshot.bookId)
+          scheduleRemainingUnreadCountRefresh(forSegmentBookId: previousSnapshot.bookId)
         }
       } else {
         logger.debug(
@@ -1415,19 +1408,21 @@ class ReaderViewModel {
       "📝 [Progress/Page] Dispatch committed snapshot: book=\(currentSnapshot.bookId), page=\(currentSnapshot.page), completed=\(currentSnapshot.completed)"
     )
     await ReaderProgressDispatchService.shared.submitPageProgress(
+      instanceId: instanceId,
       bookId: currentSnapshot.bookId,
       page: currentSnapshot.page,
       completed: currentSnapshot.completed
     )
     if currentSnapshot.completed {
-      scheduleRemainingUnreadCountSettleRefresh(forSegmentBookId: currentSnapshot.bookId)
+      scheduleRemainingUnreadCountRefresh(forSegmentBookId: currentSnapshot.bookId)
     }
   }
 
-  func flushProgress() {
+  @discardableResult
+  func flushProgress() -> Task<Void, Never>? {
     guard !incognitoMode else {
       logger.debug("⏭️ [Progress/Page] Skip flush: incognito mode enabled")
-      return
+      return nil
     }
 
     let snapshot = captureProgressSnapshot(for: currentReaderPage?.id)
@@ -1436,6 +1431,7 @@ class ReaderViewModel {
       "🚿 [Progress/Page] Flush requested from reader: book=\(snapshot?.bookId ?? "unknown"), hasCurrentPage=\(snapshot != nil)"
     )
     enqueueProgressChange(from: snapshot, to: nil)
+    return progressDispatchTail
   }
 
   private func isBookCompleted(for readerPage: ReaderPage) -> Bool {

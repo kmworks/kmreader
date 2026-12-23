@@ -952,7 +952,6 @@ struct DivinaReaderView: View {
     .task(id: currentBookId) {
       readerPresentation.registerFlushHandler(for: sessionID) {
         viewModel.flushProgress()
-        return nil
       }
       deferredPageMaintenanceTask?.cancel()
       deferredPageMaintenanceTask = nil

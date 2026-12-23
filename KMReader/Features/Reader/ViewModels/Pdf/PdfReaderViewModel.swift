@@ -26,7 +26,10 @@
     private let logger = AppLogger(.reader)
 
     private var bookId: String = ""
+    private var instanceId: String = ""
     private var downloadInfo: DownloadInfo?
+    @ObservationIgnored
+    private var progressPersistenceTask: Task<Void, Never>?
     private var sessionStartPageNumber: Int?
     private var progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: false)
 
@@ -72,6 +75,7 @@
     func load(book: Book) async {
       beginLoading()
       bookId = book.id
+      instanceId = AppConfig.current.instanceId
       downloadInfo = book.downloadInfo
       progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: book.isInProgress)
       if book.isCompleted {
@@ -93,7 +97,6 @@
           )
         }
 
-        let instanceId = AppConfig.current.instanceId
         try await ensureOfflineReady(downloadInfo: downloadInfo, instanceId: instanceId)
 
         var offlineURL = await BookContentStore.shared.pdfURL(
@@ -202,10 +205,20 @@
         "📝 [Progress/Page] Captured from PDF reader: book=\(snapshotBookId), page=\(snapshotPage), completed=\(completed)"
       )
 
-      Task {
+      persistProgress(page: snapshotPage, completed: completed)
+    }
+
+    /// Saves run one after another, so an earlier page never lands on top of a later one.
+    private func persistProgress(page: Int, completed: Bool) {
+      let instanceId = instanceId
+      let bookId = bookId
+      let previous = progressPersistenceTask
+      progressPersistenceTask = Task {
+        await previous?.value
         await ReaderProgressDispatchService.shared.submitPageProgress(
-          bookId: snapshotBookId,
-          page: snapshotPage,
+          instanceId: instanceId,
+          bookId: bookId,
+          page: page,
           completed: completed
         )
       }
@@ -220,44 +233,30 @@
       )
     }
 
-    func flushProgress() {
-      guard !bookId.isEmpty else { return }
+    @discardableResult
+    func flushProgress() -> Task<Void, Never>? {
+      guard !bookId.isEmpty else { return nil }
       guard !incognito else {
         logger.debug("⏭️ [Progress/Page] Skip PDF flush: incognito mode enabled")
-        return
+        return nil
       }
+      guard currentPageNumber > 0, pageCount > 0 else { return progressPersistenceTask }
 
-      let snapshotPage = currentPageNumber > 0 ? currentPageNumber : nil
-      let snapshotCompleted: Bool? = {
-        guard let snapshotPage, pageCount > 0 else { return nil }
-        return snapshotPage >= pageCount
-      }()
-      let snapshotBookId = bookId
-
-      if let snapshotPage {
-        guard
-          isProgressRecordingEligible(
-            page: snapshotPage, totalPages: pageCount, completed: snapshotCompleted ?? false)
-        else {
-          logger.debug(
-            "⏭️ [Progress/Page] Skip PDF flush: below recording threshold, book=\(snapshotBookId), page=\(snapshotPage)"
-          )
-          return
-        }
-        progressRecordingGate.markRecorded()
+      let completed = currentPageNumber >= pageCount
+      guard isProgressRecordingEligible(page: currentPageNumber, totalPages: pageCount, completed: completed)
+      else {
+        logger.debug(
+          "⏭️ [Progress/Page] Skip PDF flush: below recording threshold, book=\(bookId), page=\(currentPageNumber)"
+        )
+        return progressPersistenceTask
       }
+      progressRecordingGate.markRecorded()
 
       logger.debug(
-        "🚿 [Progress/Page] Flush requested from PDF reader: book=\(snapshotBookId), hasCurrentPage=\(snapshotPage != nil)"
+        "🚿 [Progress/Page] Flush requested from PDF reader: book=\(bookId), page=\(currentPageNumber)"
       )
-
-      Task {
-        await ReaderProgressDispatchService.shared.flushPageProgress(
-          bookId: snapshotBookId,
-          snapshotPage: snapshotPage,
-          snapshotCompleted: snapshotCompleted
-        )
-      }
+      persistProgress(page: currentPageNumber, completed: completed)
+      return progressPersistenceTask
     }
 
     private func ensureOfflineReady(downloadInfo: DownloadInfo, instanceId: String) async throws {

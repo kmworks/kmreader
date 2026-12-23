@@ -373,7 +373,8 @@ extension DatabaseOperator {
       try write { db in
         let compositeId = CompositeID.generate(instanceId: instanceId, id: dto.id)
         if var existing = try KomgaBook.fetchOne(db, key: compositeId) {
-          applyBook(dto: dto, to: &existing)
+          let queuedAt = try PendingProgress.fetchOne(db, key: compositeId)?.createdAt
+          applyBook(dto: dto, to: &existing, progressQueuedAt: queuedAt)
           try save(existing, db: db)
         } else {
           let newBook = KomgaBook(
@@ -474,6 +475,7 @@ extension DatabaseOperator {
       try write { db in
         let existingBooks = try fetchBooksByIds(db: db, ids: books.map(\.id), instanceId: instanceId)
         let existingById = Dictionary(uniqueKeysWithValues: existingBooks.map { ($0.bookId, $0) })
+        let queuedDates = try fetchProgressQueueDates(db: db, instanceId: instanceId)
 
         for book in books {
           var record =
@@ -498,7 +500,7 @@ extension DatabaseOperator {
               oneshot: book.oneshot,
               seriesTitle: book.seriesTitle
             )
-          applyBook(dto: book, to: &record)
+          applyBook(dto: book, to: &record, progressQueuedAt: queuedDates[book.id])
           try save(record, db: db)
         }
       }
@@ -514,6 +516,7 @@ extension DatabaseOperator {
   ) {
     do {
       try write { db in
+        let queuedDates = try fetchProgressQueueDates(db: db, instanceId: instanceId)
         for book in books {
           let compositeId = CompositeID.generate(instanceId: instanceId, id: book.id)
           if var existing = try KomgaBook.fetchOne(db, key: compositeId) {
@@ -522,7 +525,9 @@ extension DatabaseOperator {
               progressCompleted: existing.progressCompleted,
               progressPage: existing.progressPage
             )
-            existing.updateReadProgress(book.readProgress)
+            if acceptsServerProgress(book.readProgress, queuedAt: queuedDates[book.id]) {
+              existing.updateReadProgress(book.readProgress)
+            }
             if existing.seriesId != book.seriesId { existing.seriesId = book.seriesId }
             if existing.libraryId != book.libraryId { existing.libraryId = book.libraryId }
             if existing.seriesTitle != book.seriesTitle { existing.seriesTitle = book.seriesTitle }
@@ -878,7 +883,7 @@ extension DatabaseOperator {
     }
   }
 
-  func applyBook(dto: Book, to existing: inout KomgaBook) {
+  func applyBook(dto: Book, to existing: inout KomgaBook, progressQueuedAt: Date?) {
     let mediaRaw = RawCodableStore.encode(dto.media)
     let metadataRaw = RawCodableStore.encode(dto.metadata)
     let readProgressRaw = RawCodableStore.encodeOptional(dto.readProgress)
@@ -895,12 +900,34 @@ extension DatabaseOperator {
     if metadataRaw == nil || existing.metadataRaw != metadataRaw {
       existing.updateMetadata(dto.metadata, raw: metadataRaw)
     }
-    if existing.readProgressRaw != readProgressRaw {
+    if existing.readProgressRaw != readProgressRaw,
+      acceptsServerProgress(dto.readProgress, queuedAt: progressQueuedAt)
+    {
       existing.updateReadProgress(dto.readProgress, raw: readProgressRaw)
     }
     if existing.isUnavailable != dto.deleted { existing.isUnavailable = dto.deleted }
     if existing.oneshot != dto.oneshot { existing.oneshot = dto.oneshot }
     if existing.seriesTitle != dto.seriesTitle { existing.seriesTitle = dto.seriesTitle }
+  }
+
+  /// Progress waiting for upload is ahead of the server's copy, so it only gives way
+  /// to a position another client recorded later.
+  private func acceptsServerProgress(_ progress: ReadProgress?, queuedAt: Date?) -> Bool {
+    guard let queuedAt else { return true }
+    return progress?.supersedesPosition(queuedAt: queuedAt) ?? false
+  }
+
+  private func fetchProgressQueueDates(db: Database, instanceId: String) throws -> [String: Date] {
+    let rows = try Row.fetchAll(
+      db,
+      sql: "SELECT book_id, created_at FROM pending_progress WHERE instance_id = ?",
+      arguments: [instanceId])
+    return Dictionary(
+      rows.map { row -> (String, Date) in
+        let bookId: String = row["book_id"]
+        let createdAt: Date = row["created_at"]
+        return (bookId, createdAt)
+      }, uniquingKeysWith: max)
   }
 
   func fetchLatestSeriesBook(

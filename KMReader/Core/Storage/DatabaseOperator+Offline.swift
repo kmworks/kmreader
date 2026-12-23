@@ -286,40 +286,65 @@ extension DatabaseOperator {
     let instanceId = AppConfig.current.instanceId
     do {
       try write { db in
-        guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
-        let oldStatus = readingStatus(
-          progressCompleted: book.progressCompleted,
-          progressPage: book.progressPage
-        )
-        let now = Date()
-        let createdAt = book.readProgress?.created ?? now
-        book.updateReadProgress(
-          ReadProgress(
-            page: page,
-            completed: completed,
-            readDate: now,
-            created: createdAt,
-            lastModified: now
-          )
-        )
-        try save(book, db: db)
-
-        let newStatus = readingStatus(
-          progressCompleted: book.progressCompleted,
-          progressPage: book.progressPage
-        )
-        if oldStatus != newStatus {
-          updateSeriesReadingCounts(
-            db: db,
-            seriesId: book.seriesId,
-            instanceId: instanceId,
-            oldStatus: oldStatus,
-            newStatus: newStatus
-          )
-        }
+        try setReadingProgress(
+          db: db, instanceId: instanceId, bookId: bookId,
+          page: page, completed: completed, date: Date())
       }
     } catch {
       logger.error("Failed to update reading progress: \(error)")
+    }
+  }
+
+  /// A comic or PDF page and its upload intent become durable in one transaction.
+  func saveLocalPageProgress(
+    instanceId: String, bookId: String, page: Int, completed: Bool
+  ) throws {
+    let now = Date()
+    try write { db in
+      try setReadingProgress(
+        db: db, instanceId: instanceId, bookId: bookId,
+        page: page, completed: completed, date: now)
+      guard instanceId != LocalInstance.instanceId else { return }
+      let pending = PendingProgress(
+        instanceId: instanceId, bookId: bookId,
+        page: page, completed: completed, createdAt: now)
+      try save(pending, db: db)
+    }
+  }
+
+  private func setReadingProgress(
+    db: Database, instanceId: String, bookId: String,
+    page: Int, completed: Bool, date: Date
+  ) throws {
+    guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
+    let oldStatus = readingStatus(
+      progressCompleted: book.progressCompleted,
+      progressPage: book.progressPage
+    )
+    let createdAt = book.readProgress?.created ?? date
+    book.updateReadProgress(
+      ReadProgress(
+        page: page,
+        completed: completed,
+        readDate: date,
+        created: createdAt,
+        lastModified: date
+      )
+    )
+    try save(book, db: db)
+
+    let newStatus = readingStatus(
+      progressCompleted: book.progressCompleted,
+      progressPage: book.progressPage
+    )
+    if oldStatus != newStatus {
+      updateSeriesReadingCounts(
+        db: db,
+        seriesId: book.seriesId,
+        instanceId: instanceId,
+        oldStatus: oldStatus,
+        newStatus: newStatus
+      )
     }
   }
 

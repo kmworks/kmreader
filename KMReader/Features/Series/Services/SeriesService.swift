@@ -122,17 +122,25 @@ nonisolated enum SeriesService {
   }
 
   static func markAsRead(seriesId: String) async throws {
-    let _: EmptyResponse = try await apiClient.request(
-      path: "/api/v1/series/\(seriesId)/read-progress",
-      method: "POST"
-    )
+    let instanceId = AppConfig.current.instanceId
+    try await ProgressSyncService.shared.runExclusivelyWithReplay(instanceId: instanceId) {
+      let _: EmptyResponse = try await apiClient.request(
+        path: "/api/v1/series/\(seriesId)/read-progress",
+        method: "POST"
+      )
+      await ProgressSyncService.shared.discardPendingProgress(seriesId: seriesId, instanceId: instanceId)
+    }
   }
 
   static func markAsUnread(seriesId: String) async throws {
-    let _: EmptyResponse = try await apiClient.request(
-      path: "/api/v1/series/\(seriesId)/read-progress",
-      method: "DELETE"
-    )
+    let instanceId = AppConfig.current.instanceId
+    try await ProgressSyncService.shared.runExclusivelyWithReplay(instanceId: instanceId) {
+      let _: EmptyResponse = try await apiClient.request(
+        path: "/api/v1/series/\(seriesId)/read-progress",
+        method: "DELETE"
+      )
+      await ProgressSyncService.shared.discardPendingProgress(seriesId: seriesId, instanceId: instanceId)
+    }
   }
 
   static func analyzeSeries(seriesId: String) async throws {

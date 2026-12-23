@@ -340,7 +340,8 @@ nonisolated enum SyncService {
       let book = try await BookService.getBook(id: bookId)
       let instanceId = AppConfig.current.instanceId
       await database.upsertBook(dto: book, instanceId: instanceId)
-      return book
+      // The stored book can be ahead: progress waiting for upload survives the refresh.
+      return await database.fetchBook(id: bookId) ?? book
     } catch APIError.notFound {
       let instanceId = AppConfig.current.instanceId
       let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId)
