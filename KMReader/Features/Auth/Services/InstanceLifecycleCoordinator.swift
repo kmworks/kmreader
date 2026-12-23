@@ -238,6 +238,9 @@ final class InstanceLifecycleCoordinator {
   ) async -> OfflineRecoveryService.ProbeResult {
     guard AppConfig.isLoggedIn else { return .stop }
     guard AppConfig.connectionState.allowsAutomaticRecovery else { return .stop }
+    // A server switch clears the instance until its target signs in; retry once
+    // the switch resolves instead of probing the outgoing server without credentials.
+    guard !authViewModel.isSwitching, !AppConfig.current.instanceId.isEmpty else { return .retry }
 
     let reachable = await authViewModel.loadCurrentUser()
 
