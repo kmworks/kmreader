@@ -999,15 +999,18 @@
           return
         }
 
+        let shouldCommit =
+          abs(translation.x) > viewWidth * Metrics.commitDistanceRatio
+          || abs(velocity.x) > Metrics.commitVelocityThreshold
+
         if session != nil {
-          let shouldCommit =
-            abs(translation.x) > viewWidth * Metrics.commitDistanceRatio
-            || abs(velocity.x) > Metrics.commitVelocityThreshold
           settleSession(commit: shouldCommit, animated: true)
           return
         }
 
-        if abs(rubberOffset) > Metrics.boundaryFeedbackMinimumOffset {
+        if shouldCommit, pageTurnDirectionOffset(for: translation.x) == 1, isAtLastPage() {
+          openEndPage()
+        } else if abs(rubberOffset) > Metrics.boundaryFeedbackMinimumOffset {
           // A rubber-banded drag with no page to land on is a boundary hit.
           HapticFeedback.light()
         }
@@ -1152,7 +1155,7 @@
           guard let self, let step = self.parent.viewModel.pageTurnStep(for: action) else { return }
           if step > 0 {
             if self.isAtLastPage() {
-              self.parent.onEndReached()
+              self.openEndPage()
             } else {
               self.parent.viewModel.goToNextPage()
             }
@@ -1208,6 +1211,13 @@
         let storedCount = parent.viewModel.chapterPageCount(at: lastChapterIndex) ?? 1
         let pageCount = max(storedCount, current.totalPagesInChapter)
         return currentPageIndex >= pageCount - 1
+      }
+
+      /// Until its layout is done, the last chapter counts as a single page, so
+      /// ending the book there would mark it as finished too early.
+      private func openEndPage() {
+        guard currentController?.layout.pageCount != nil else { return }
+        parent.onEndReached()
       }
 
       // MARK: - UIGestureRecognizerDelegate
