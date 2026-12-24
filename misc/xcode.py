@@ -31,8 +31,6 @@ class Color:
 
 # Off by default; the CAS cache is what lets separate checkouts (git worktrees) share compiled results
 COMPILATION_CACHE_ARGS = ["COMPILATION_CACHE_ENABLE_CACHING=YES"]
-# Ephemeral CI runners archive the CAS between jobs, so keep its size bounded
-CI_COMPILATION_CACHE_ARGS = [*COMPILATION_CACHE_ARGS, "COMPILATION_CACHE_LIMIT_SIZE=10GB"]
 
 
 class Device:
@@ -571,7 +569,7 @@ class BuildRunner:
         ]
         archive_cmd.extend(validation_args)
         archive_cmd.extend(auth_args)
-        archive_cmd.extend(CI_COMPILATION_CACHE_ARGS if ci_mode else COMPILATION_CACHE_ARGS)
+        archive_cmd.extend(COMPILATION_CACHE_ARGS)
 
         try:
             subprocess.run(clean_cmd, check=True)
@@ -938,7 +936,7 @@ class BuildRunner:
             "build",
             "-quiet",
         ]
-        cmd.extend(CI_COMPILATION_CACHE_ARGS if ci_mode else COMPILATION_CACHE_ARGS)
+        cmd.extend(COMPILATION_CACHE_ARGS)
 
         if destination:
             cmd.extend(["-destination", destination])
