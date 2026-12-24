@@ -182,8 +182,8 @@ struct DashboardView: View {
       }
     }
     .onChange(of: dashboard.libraryIds) { _, _ in
-      // Skip during server switch - dedicated refresh happens when switch completes
-      guard !authViewModel.isSwitching else { return }
+      // Skip while a switch or logout unloads the filter; a switch refreshes on completion
+      guard authViewModel.hasSettledInstance else { return }
       // Bypass auto-refresh setting for configuration changes
       Task {
         await refreshDashboard(reason: "Library filter changed")
@@ -192,7 +192,7 @@ struct DashboardView: View {
     }
     .onChange(of: scopeSelectionStore.scope) { _, _ in
       // Widget data follows the pinned aggregate, not the active root scope.
-      guard !authViewModel.isSwitching else { return }
+      guard authViewModel.hasSettledInstance else { return }
       Task {
         await refreshDashboard(reason: "Library scope changed")
       }

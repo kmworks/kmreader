@@ -13,6 +13,7 @@ struct SeriesBrowseView: View {
   @Binding var showFilterSheet: Bool
   @Binding var showSavedFilters: Bool
   @Bindable var selection: BatchSelectionModel
+  let authViewModel: AuthViewModel
 
   @AppStorage("seriesBrowseOptions") private var storedBrowseOpts: SeriesBrowseOptions = SeriesBrowseOptions()
   @AppStorage("seriesBrowseLayout") private var browseLayout: BrowseLayoutMode = .grid
@@ -73,7 +74,7 @@ struct SeriesBrowseView: View {
       )
     }
     .task(id: initializationKey) {
-      guard initializedKey != initializationKey else { return }
+      guard authViewModel.hasSettledInstance, initializedKey != initializationKey else { return }
 
       // Replaced scopes must not keep acting on items hidden by the new query.
       selection.clearSelection()

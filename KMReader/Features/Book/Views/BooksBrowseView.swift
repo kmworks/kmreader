@@ -13,6 +13,7 @@ struct BooksBrowseView: View {
   @Binding var showFilterSheet: Bool
   @Binding var showSavedFilters: Bool
   @Bindable var selection: BatchSelectionModel
+  let authViewModel: AuthViewModel
 
   @AppStorage("bookBrowseOptions") private var storedBrowseOpts: BookBrowseOptions = BookBrowseOptions()
   @State private var browseOpts: BookBrowseOptions = BookBrowseOptions()
@@ -73,7 +74,7 @@ struct BooksBrowseView: View {
         selectedBookIds: supportsSelectionMode && selection.isActive ? $selection.selectedIds : nil
       )
       .task(id: initializationKey) {
-        guard initializedKey != initializationKey else { return }
+        guard authViewModel.hasSettledInstance, initializedKey != initializationKey else { return }
 
         // Replaced scopes must not keep acting on items hidden by the new query.
         selection.clearSelection()

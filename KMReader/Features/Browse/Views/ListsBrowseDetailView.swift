@@ -68,7 +68,8 @@ struct ListsBrowseDetailView: View {
       showFilterSheet: $showFilterSheet,
       libraryIds: resolvedLibraryIds,
       scopeLibraries: scopeStore.libraries,
-      allLibrariesEntry: scopeStore.allLibrariesEntry
+      allLibrariesEntry: scopeStore.allLibrariesEntry,
+      authViewModel: authViewModel
     )
     .inlineNavigationTitle(fixedContent.displayName)
     .searchableIfNeeded(text: $searchQuery, enabled: true)
@@ -163,7 +164,7 @@ struct ListsBrowseDetailView: View {
       }
     }
     .task(id: resolvedLibraryIdsKey) {
-      guard !authViewModel.isSwitching else { return }
+      guard authViewModel.hasSettledInstance else { return }
       guard initializedLibraryIdsKey != resolvedLibraryIdsKey else { return }
       initializedLibraryIdsKey = resolvedLibraryIdsKey
       refreshTrigger = UUID()

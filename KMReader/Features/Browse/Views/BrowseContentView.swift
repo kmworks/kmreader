@@ -27,6 +27,7 @@ struct BrowseContentView: View {
   let libraryScope: LibraryBrowseScope?
   let scopeLibraries: [SidebarLibraryItem]
   let allLibrariesEntry: SidebarLibraryItem?
+  let authViewModel: AuthViewModel
 
   @Environment(\.browseLibrarySelection) private var librarySelection
 
@@ -45,7 +46,8 @@ struct BrowseContentView: View {
     libraryIds: [String]? = nil,
     libraryScope: LibraryBrowseScope? = nil,
     scopeLibraries: [SidebarLibraryItem] = [],
-    allLibrariesEntry: SidebarLibraryItem? = nil
+    allLibrariesEntry: SidebarLibraryItem? = nil,
+    authViewModel: AuthViewModel
   ) {
     self.fixedContent = fixedContent
     self.metadataFilter = metadataFilter
@@ -57,6 +59,7 @@ struct BrowseContentView: View {
     self.libraryScope = libraryScope
     self.scopeLibraries = scopeLibraries
     self.allLibrariesEntry = allLibrariesEntry
+    self.authViewModel = authViewModel
   }
 
   /// Browse surfaces offer only series/books; collections and read lists
@@ -189,7 +192,8 @@ struct BrowseContentView: View {
         metadataFilter: metadataFilter,
         showFilterSheet: $showFilterSheet,
         showSavedFilters: $showSavedFilters,
-        selection: selection
+        selection: selection,
+        authViewModel: authViewModel
       )
     case .books:
       BooksBrowseView(
@@ -199,7 +203,8 @@ struct BrowseContentView: View {
         metadataFilter: metadataFilter,
         showFilterSheet: $showFilterSheet,
         showSavedFilters: $showSavedFilters,
-        selection: selection
+        selection: selection,
+        authViewModel: authViewModel
       )
     case .collections:
       CollectionsBrowseView(

@@ -78,7 +78,8 @@ struct SearchCategoryDetailView: View {
           showSavedFilters: $showSavedFilters,
           libraryIds: resolvedLibraryIds,
           scopeLibraries: scopeStore.libraries,
-          allLibrariesEntry: scopeStore.allLibrariesEntry
+          allLibrariesEntry: scopeStore.allLibrariesEntry,
+          authViewModel: authViewModel
         )
       }
     }
@@ -130,7 +131,7 @@ struct SearchCategoryDetailView: View {
     .onChange(of: resolvedLibraryIdsKey) { _, _ in
       // Each list runs its own initial `.task` on mount; only post-mount
       // scope changes need to retrigger lists that don't key on `libraryIds`.
-      guard !authViewModel.isSwitching else { return }
+      guard authViewModel.hasSettledInstance else { return }
       refreshTrigger = UUID()
     }
     .onChange(of: authViewModel.isSwitching) { oldValue, newValue in
