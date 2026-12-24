@@ -40,37 +40,64 @@ struct CollectionOfflineActions {
   private func download(mode: DatabaseOperator.OfflineQueueMode) {
     Task {
       _ = try? await SyncService.syncCollection(id: collectionId)
-      try? await SyncService.syncAllCollectionSeries(collectionId: collectionId)
-      guard let database = try? await DatabaseOperator.database() else { return }
+      var syncError: Error?
+      do {
+        try await SyncService.syncAllCollectionSeries(collectionId: collectionId, instanceId: instanceId)
+      } catch is CancellationError {
+        return
+      } catch {
+        syncError = error
+      }
+      guard AppConfig.current.instanceId == instanceId,
+        let database = try? await DatabaseOperator.database()
+      else { return }
       let seriesIds =
         (try? await database.fetchCollectionDisplayItem(
           collectionId: collectionId, instanceId: instanceId))?.seriesIds ?? []
       // Bound concurrency so large collections don't flood the server and GRDB.
-      await withTaskGroup(of: Void.self) { group in
+      await withTaskGroup(of: Error?.self) { group in
         var iterator = seriesIds.makeIterator()
         var active = 0
         func submitNext() {
           guard let seriesId = iterator.next() else { return }
           group.addTask {
-            try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+            guard AppConfig.current.instanceId == instanceId else { return nil }
+            do {
+              try await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+              return nil
+            } catch {
+              return error
+            }
           }
           active += 1
         }
         for _ in 0..<4 { submitNext() }
         while active > 0 {
-          await group.next()
+          if let error = await group.next() ?? nil, syncError == nil {
+            syncError = error
+          }
           active -= 1
           submitNext()
         }
       }
-      let queuedCount = await database.downloadCollectionOffline(
-        collectionId: collectionId, instanceId: instanceId, mode: mode
-      )
-      ErrorManager.shared.notify(
-        message: queuedCount > 0
-          ? String(localized: "notification.collection.offlineDownloadQueued")
-          : String(localized: "No new books were added to the offline queue.")
-      )
+      guard AppConfig.current.instanceId == instanceId else { return }
+      do {
+        let queuedCount = try await database.downloadCollectionOffline(
+          collectionId: collectionId, instanceId: instanceId, mode: mode
+        )
+        // A member whose sync failed wasn't queued; say so instead of claiming success.
+        if let syncError {
+          ErrorManager.shared.alert(error: syncError)
+        } else {
+          ErrorManager.shared.notify(
+            message: queuedCount > 0
+              ? String(localized: "notification.collection.offlineDownloadQueued")
+              : String(localized: "No new books were added to the offline queue.")
+          )
+        }
+      } catch {
+        ErrorManager.shared.alert(error: error)
+      }
       onMutationCompleted?()
     }
   }

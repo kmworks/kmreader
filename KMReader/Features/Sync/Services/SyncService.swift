@@ -310,18 +310,23 @@ nonisolated enum SyncService {
     logger.info("📚 Synced all books for series \(seriesId)")
   }
 
-  /// Sync all series for a collection (all pages) - used before queueing its downloads
-  static func syncAllCollectionSeries(collectionId: String) async throws {
+  /// Sync all series for a collection (all pages) - used before queueing its downloads.
+  /// Aborts if the active instance changes so one server's pages never land in another's cache.
+  static func syncAllCollectionSeries(
+    collectionId: String, instanceId: String = AppConfig.current.instanceId
+  ) async throws {
     var page = 0
     var hasMore = true
 
     while hasMore {
+      guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
       let result = try await syncCollectionSeries(
         collectionId: collectionId,
         page: page,
         size: syncPageSize,
         browseOpts: CollectionSeriesBrowseOptions(),
-        libraryIds: nil
+        libraryIds: nil,
+        instanceId: instanceId
       )
       hasMore = !result.last
       page += 1
@@ -487,7 +492,8 @@ nonisolated enum SyncService {
     size: Int,
     browseOpts: CollectionSeriesBrowseOptions,
     libraryIds: [String]?,
-    ordered: Bool = true
+    ordered: Bool = true,
+    instanceId: String = AppConfig.current.instanceId
   ) async throws -> Page<Series> {
     let database = try await DatabaseOperator.database()
     let result = try await CollectionService.getCollectionSeries(
@@ -498,7 +504,7 @@ nonisolated enum SyncService {
       libraryIds: libraryIds,
       ordered: ordered
     )
-    let instanceId = AppConfig.current.instanceId
+    guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
     await database.upsertSeriesList(result.content, instanceId: instanceId)
     return result
   }
