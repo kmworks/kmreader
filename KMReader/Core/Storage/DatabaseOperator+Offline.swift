@@ -1100,7 +1100,10 @@ extension DatabaseOperator {
         !collection.seriesIds.isEmpty
       else { return .notDownloaded }
       let memberSeries = try fetchSeriesByIds(db: db, ids: collection.seriesIds, instanceId: instanceId)
-      let total = memberSeries.reduce(0) { $0 + $1.booksCount }
+      // A member without a stored series has no book count, so it counts as one missing book.
+      let knownSeriesIds = Set(memberSeries.map(\.seriesId))
+      let unknownMembers = Set(collection.seriesIds).subtracting(knownSeriesIds).count
+      let total = memberSeries.reduce(unknownMembers) { $0 + $1.booksCount }
       let downloaded = memberSeries.reduce(0) { $0 + $1.downloadedBooks }
       let pending = memberSeries.reduce(0) { $0 + $1.pendingBooks }
       let hasFailed = memberSeries.contains { $0.downloadStatusRaw == "failed" }
@@ -1145,23 +1148,25 @@ extension DatabaseOperator {
     }) ?? []
   }
 
-  func downloadCollectionOffline(collectionId: String, instanceId: String, mode: OfflineQueueMode) {
+  /// Returns the number of newly queued books, throwing on database failure so
+  /// callers don't report a write error as "nothing to queue". A member without a
+  /// stored series is queued too: the download queue backfills its row.
+  func downloadCollectionOffline(
+    collectionId: String, instanceId: String, mode: OfflineQueueMode
+  ) throws -> Int {
     let capabilities = AppConfig.capabilities
-    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else { return }
+    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else { return 0 }
+    let affectedBookIds: [String]
     do {
-      var shouldTriggerSync = false
-      var affectedBookIds: [String] = []
-      var affectedSeriesIds: [String] = []
-      try write { db in
+      affectedBookIds = try write { db in
         guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
-          return
+          return []
         }
+        var queuedBookIds: [String] = []
+        var affectedSeriesIds = Set<String>()
         let now = Date.now
         var queueOrder = 0
         for seriesId in collection.seriesIds {
-          guard try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) != nil else {
-            continue
-          }
           var books = try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
             .sorted(by: KomgaBook.seriesOfflinePolicySort)
           if case .unread(let limit) = mode {
@@ -1180,27 +1185,29 @@ extension DatabaseOperator {
               books[index].downloadAt = now.addingTimeInterval(Double(queueOrder) * 0.001)
               queueOrder += 1
               try save(books[index], db: db)
-              shouldTriggerSync = true
-              affectedBookIds.append(books[index].bookId)
-              affectedSeriesIds.append(seriesId)
+              queuedBookIds.append(books[index].bookId)
+              affectedSeriesIds.insert(seriesId)
             }
           }
         }
-        for seriesId in Set(affectedSeriesIds) {
+        for seriesId in affectedSeriesIds {
           try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
         }
-        try syncReadListsContainingBooksInTransaction(db: db, bookIds: affectedBookIds, instanceId: instanceId)
-      }
-      if shouldTriggerSync {
-        Task {
-          await ContentProjectionNotifier.postBooksAndSeriesDidChange(
-            bookIds: affectedBookIds, instanceId: instanceId, reason: .downloadStatus)
-        }
-        OfflineManager.shared.triggerSync(instanceId: instanceId)
+        try syncReadListsContainingBooksInTransaction(db: db, bookIds: queuedBookIds, instanceId: instanceId)
+        return queuedBookIds
       }
     } catch {
       logger.error("Failed to update collection offline queue: \(error)")
+      throw error
     }
+    if !affectedBookIds.isEmpty {
+      Task {
+        await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+          bookIds: affectedBookIds, instanceId: instanceId, reason: .downloadStatus)
+      }
+      OfflineManager.shared.triggerSync(instanceId: instanceId)
+    }
+    return affectedBookIds.count
   }
 
   /// Ids of a series' downloaded books, mirroring the removal candidate set
