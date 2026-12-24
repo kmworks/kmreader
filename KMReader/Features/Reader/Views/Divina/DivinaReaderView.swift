@@ -327,6 +327,9 @@ struct DivinaReaderView: View {
     if savedSplitWideBeforePanelMode == nil { savedSplitWideBeforePanelMode = splitWidePageMode }
     if pageLayout != .single { pageLayout = .single }
     if splitWidePageMode != .none { splitWidePageMode = .none }
+    // Apply synchronously too: on load this runs before `loadPages`, ahead of `.onChange`.
+    viewModel.updatePageLayout(.single)
+    viewModel.updateSplitWidePageMode(.none)
   }
 
   private func togglePanelMode() {
@@ -968,10 +971,6 @@ struct DivinaReaderView: View {
       }
       await loadBook(bookId: currentBookId, preserveReaderOptions: preserveReaderOptions)
       preserveReaderOptions = false
-      preparePanelModelIfNeeded()
-      // Reopening a book already in panel mode does not fire `onChange(of: panelModeEnabled)`
-      // (the value is initialized, not transitioned), so force single-page here too.
-      if panelModeActive { applyPanelModeSinglePageForcing() }
     }
     .onChange(of: currentBook?.id) { _, _ in
       updateHandoff()
@@ -1671,6 +1670,13 @@ struct DivinaReaderView: View {
       return
     }
 
+    // Reopening a book already in panel mode does not fire `onChange(of: panelModeActive)`
+    // (the value is initialized, not transitioned). Force single-page before the first
+    // mount so the host isn't rebuilt underneath the initial zoom.
+    if panelModeActive && !isExitingPanelMode {
+      applyPanelModeSinglePageForcing()
+    }
+
     await viewModel.loadPages(
       book: activeBook,
       initialPageNumber: resumePageNumber,
@@ -1681,6 +1687,11 @@ struct DivinaReaderView: View {
     // Only preload pages if pages are available
     if !viewModel.hasPages {
       return
+    }
+    // Engage before optional preloading so a slow adjacent-book fetch can't leave the
+    // reader interactive in panel mode without a walk (or restart an explicit exit).
+    if panelModeActive && !isExitingPanelMode && !panelModeController.engaged {
+      startPanelMode()
     }
     await viewModel.preloadPages()
     await preloadAdjacentSegmentsForCurrentPositionIfNeeded()
