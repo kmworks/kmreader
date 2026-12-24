@@ -370,6 +370,7 @@
       isContentReady = true
       loadingIndicator?.stopAnimating()
       scrollView.alpha = 1
+      refreshRunningLabels()
     }
 
     private func reloadChapter(preservePosition: Bool = false) {
@@ -419,7 +420,7 @@
       if restoreProgression == nil && preservePosition && viewModel.targetPageIndex == nil {
         let pageCount = viewModel.chapterPageCount(at: chapterIndex) ?? 0
         if pageCount > 0 {
-          restoreProgression = Double(currentPageIndex) / Double(pageCount)
+          restoreProgression = (Double(currentPageIndex) + 0.5) / Double(pageCount)
         }
       }
 
@@ -502,10 +503,18 @@
 
     /// First materialized character at or below the viewport top. Unlike
     /// `snapshot.sourceOffset(at:)`, a line boundary never snaps to the line
-    /// above, so relayouts do not creep upward one line at a time.
+    /// above. A character a relayout already restored is held while the reader
+    /// stays at its landing (clamped to the chapter end when a shorter layout
+    /// puts it past `maximumOffset`), so relayouts do not creep upward.
     private func topSourceOffset() -> Int? {
-      guard let snapshot = viewportSnapshot else { return nil }
+      guard let snapshot = viewportSnapshot else { return preservedSourceOffset }
       let topY = max(0, scrollView.contentOffset.y)
+      if let preservedSourceOffset {
+        let landingY = min(maximumOffset, max(0, snapshot.documentY(for: preservedSourceOffset)))
+        if abs(landingY - topY) <= 0.5 {
+          return preservedSourceOffset
+        }
+      }
       var best: (minY: CGFloat, offset: Int)?
       for item in snapshot.document.displayList.items {
         let range: NSRange
@@ -673,7 +682,6 @@
       }
       let preservedOffset = preservedSourceOffset
       restoreProgression = nil
-      preservedSourceOffset = nil
       initialViewportLanding = nil
       if !navigateToPendingAnchor() {
         if let viewportLanding {

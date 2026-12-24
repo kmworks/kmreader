@@ -37,7 +37,9 @@
     private var currentChapterIndex: Int
     private var currentPageIndex: Int
     private var pendingPageCommitIndex: Int?
-    private var restoreProgression: Double?
+    /// Source character that marks the reader's place in the current chapter,
+    /// kept across relayouts until the reader moves to another page.
+    private var placeOffset: Int?
     private var isContentReady = false
     private var lastLayoutSize: CGSize = .zero
     private var runningLabelsView: EpubRunningLabelsView?
@@ -117,14 +119,9 @@
       let size = pageViewController.view.bounds.size
       guard size.width > 0, size.height > 0 else { return }
       viewModel.updateViewport(size: view.bounds.size)
-      if lastLayoutSize == .zero {
-        lastLayoutSize = size
-        reloadChapter()
-        return
-      }
       guard size != lastLayoutSize else { return }
       lastLayoutSize = size
-      reloadChapter(preservePosition: true)
+      reloadChapter()
     }
 
     func configure(
@@ -154,7 +151,7 @@
         !isContentReady && layoutTask == nil && !viewModel.isLoading && viewModel.hasContent
         && viewModel.errorMessage == nil
       if layoutAppearanceChanged || shouldLoadContent {
-        reloadChapter(preservePosition: true)
+        reloadChapter()
       } else {
         navigateToTargetIfNeeded()
       }
@@ -322,10 +319,11 @@
       isContentReady = true
       loadingIndicator?.stopAnimating()
       pageViewController.view.alpha = 1
+      refreshRunningLabels()
       bindSelectionToCurrentPage()
     }
 
-    private func reloadChapter(preservePosition: Bool = false) {
+    private func reloadChapter() {
       selectionController.speechLanguage = viewModel.publicationLanguage
       selectionController.clearSelection()
       activeChapterBoundaryStep = nil
@@ -348,16 +346,12 @@
 
       let chapterIndex = max(
         0, min(viewModel.targetChapterIndex ?? viewModel.currentChapterIndex, viewModel.chapterCount - 1))
+      if chapterIndex != currentChapterIndex || viewModel.navigationRequest != nil {
+        placeOffset = nil
+      }
       navigationID = viewModel.navigationID
       currentChapterIndex = chapterIndex
       currentPageIndex = max(0, viewModel.targetPageIndex ?? viewModel.currentPageIndex)
-      restoreProgression = viewModel.requestedProgression(for: chapterIndex)
-      if restoreProgression == nil && preservePosition && viewModel.targetPageIndex == nil {
-        let pageCount = viewModel.chapterPageCount(at: chapterIndex) ?? 0
-        if pageCount > 0 {
-          restoreProgression = Double(currentPageIndex) / Double(pageCount)
-        }
-      }
 
       guard let chapterURL = viewModel.chapterURL(at: chapterIndex), let rootURL = viewModel.resourceRootURL else {
         if viewModel.isLoading || !viewModel.hasContent {
@@ -434,14 +428,15 @@
         requestedPage = Int(floor(Double(pageCount) * progression))
       } else if let targetPage = viewModel.targetPageIndex {
         requestedPage = targetPage
-      } else if let progression = restoreProgression {
-        requestedPage = Int(floor(Double(pageCount) * progression))
+      } else if let placeOffset,
+        let page = CoreTextEpubAnchorResolver.page(drawing: placeOffset, in: displayLists)
+      {
+        requestedPage = page
       } else {
         requestedPage = currentPageIndex
       }
       let pageIndex = resolvePendingAnchor() ?? max(0, min(pageCount - 1, requestedPage))
       currentPageIndex = pageIndex
-      restoreProgression = nil
       guard let controller = makePageController(at: pageIndex) else {
         showChapterError(AppErrorType.noRenderablePages)
         return
@@ -455,7 +450,7 @@
     private func navigateToTargetIfNeeded() {
       let targetChapter = viewModel.targetChapterIndex ?? currentChapterIndex
       if targetChapter != currentChapterIndex {
-        reloadChapter(preservePosition: true)
+        reloadChapter()
         return
       }
       guard isContentReady else { return }
@@ -507,6 +502,7 @@
         selectionController.clearSelection()
       }
       currentPageIndex = pageIndex
+      updatePlaceOffset()
       refreshRunningLabels()
       bindSelectionToCurrentPage()
       if notify {
@@ -527,6 +523,12 @@
             resolvedAnchor: resolvedAnchor
           ))
       }
+    }
+
+    private func updatePlaceOffset() {
+      guard displayLists.indices.contains(currentPageIndex) else { return }
+      placeOffset = CoreTextEpubAnchorResolver.placeOffset(
+        keeping: placeOffset, on: displayLists[currentPageIndex])
     }
 
     private func bindSelectionToCurrentPage() {
@@ -616,7 +618,7 @@
       let targetChapter = currentChapterIndex + offset
       if viewModel.chapterCount > targetChapter, targetChapter >= 0 {
         viewModel.navigateToPage(chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1)
-        reloadChapter(preservePosition: true)
+        reloadChapter()
       } else if offset > 0 {
         onEndReached()
       }
