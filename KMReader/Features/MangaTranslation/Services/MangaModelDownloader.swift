@@ -29,7 +29,7 @@ nonisolated final class MangaModelDownloader: NSObject {
     with request: URLRequest,
     destination: URL,
     expectedBytes: Int64?,
-    onProgress: @escaping @Sendable (Int64, Int64?) -> Void
+    onProgress: @escaping @MainActor @Sendable (Double) -> Void
   ) async throws -> Int {
     var continuation: AsyncThrowingStream<Event, Error>.Continuation!
     let events = AsyncThrowingStream<Event, Error> { continuation = $0 }
@@ -43,19 +43,26 @@ nonisolated final class MangaModelDownloader: NSObject {
     session.downloadTask(with: request).resume()
 
     var lastReport: ContinuousClock.Instant?
+    var lastFraction: Double?
     var statusCode = 0
     for try await event in events {
       switch event {
       case .progress(let received, let expected):
+        guard let expected, expected > 0 else { continue }
+        let fraction = min(1, Double(received) / Double(expected))
+        guard fraction > (lastFraction ?? -1) else { continue }
         let now = ContinuousClock.now
-        let isFinal = expected.map { received >= $0 } ?? false
-        if !isFinal, let lastReport, lastReport.duration(to: now) < .milliseconds(100) {
+        if fraction < 1, let lastReport, lastReport.duration(to: now) < .milliseconds(100) {
           continue
         }
         lastReport = now
-        onProgress(received, expected)
+        lastFraction = fraction
+        await onProgress(fraction)
       case .finished(let status):
         statusCode = status
+        if status == 200, lastFraction != 1 {
+          await onProgress(1)
+        }
       }
     }
     // A cancelled consumer ends the stream loop without a finished event;

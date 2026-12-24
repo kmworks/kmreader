@@ -16,22 +16,20 @@ struct MangaModelManagementView: View {
   @State private var archiveToDelete: ModelArchive?
   @State private var showsDeleteConfirmation = false
 
-  private var preparingStorageKey: String? {
-    let archives = (catalog?.models(for: .mangaOCR) ?? []) + downloadedArchives
-    return archives.first { preparationTracker.isPreparing($0.storageKey) }?.storageKey
-  }
-
-  private var downloadProgress: Double? {
-    preparingStorageKey.flatMap { preparationTracker.progress(for: $0) }
+  private var preparingArchives: [ModelArchive] {
+    preparationTracker.preparingArchives(for: .mangaOCR)
   }
 
   private var isModelOperationInProgress: Bool {
-    preparingStorageKey != nil || deletingStorageKey != nil
+    !preparingArchives.isEmpty || deletingStorageKey != nil
   }
 
   private var availableArchives: [ModelArchive] {
     let downloadedKeys = Set(downloadedArchives.map(\.storageKey))
-    return (catalog?.models(for: .mangaOCR) ?? []).filter {
+    let catalogArchives = catalog?.models(for: .mangaOCR) ?? []
+    let catalogKeys = Set(catalogArchives.map(\.storageKey))
+    let activeArchives = preparingArchives.filter { !catalogKeys.contains($0.storageKey) }
+    return (catalogArchives + activeArchives).filter {
       !downloadedKeys.contains($0.storageKey) && MangaModelSet.supports($0, for: role)
     }
   }
@@ -110,7 +108,7 @@ struct MangaModelManagementView: View {
               }
             }
             Spacer()
-            if preparingStorageKey == archive.storageKey || deletingStorageKey == archive.storageKey {
+            if preparationTracker.isPreparing(archive.storageKey) || deletingStorageKey == archive.storageKey {
               LoadingIcon()
             } else {
               Button(role: .destructive) {
@@ -144,8 +142,8 @@ struct MangaModelManagementView: View {
                   .font(.caption)
                   .foregroundStyle(.secondary)
               }
-              if preparingStorageKey == archive.storageKey {
-                ProgressView(value: downloadProgress ?? 0)
+              if preparationTracker.isPreparing(archive.storageKey) {
+                ProgressView(value: preparationTracker.progress(for: archive.storageKey) ?? 0)
               }
             }
             Spacer()
@@ -156,7 +154,7 @@ struct MangaModelManagementView: View {
               Button {
                 prepare(archive)
               } label: {
-                if preparingStorageKey == archive.storageKey {
+                if preparationTracker.isPreparing(archive.storageKey) {
                   LoadingIcon()
                 } else {
                   Image(systemName: AppIcon.download)
@@ -209,8 +207,8 @@ struct MangaModelManagementView: View {
       reloadDownloadedModels()
       refreshCatalog()
     }
-    .onChange(of: preparingStorageKey) { _, storageKey in
-      if storageKey == nil { reloadDownloadedModels() }
+    .onChange(of: libraryConfiguration.downloadedArchives) {
+      reloadDownloadedModels(reconcile: false)
     }
     .sheet(isPresented: $showsCatalogEditor) {
       SheetView(title: String(localized: "Catalog URL"), size: .medium, applyFormStyle: true) {
@@ -330,13 +328,13 @@ struct MangaModelManagementView: View {
     }
   }
 
-  private func reloadDownloadedModels() {
+  private func reloadDownloadedModels(reconcile: Bool = true) {
     guard let storage = try? ModelStorage.shared else {
       downloadedArchives = []
       statuses = [:]
       return
     }
-    MangaModelLibrary.reconcile(storage: storage)
+    if reconcile { MangaModelLibrary.reconcile(storage: storage) }
     downloadedArchives = MangaModelLibrary.downloadedArchives()
     statuses = Dictionary(
       downloadedArchives.map {

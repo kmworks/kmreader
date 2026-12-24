@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PanelModelManagementView: View {
   @AppStorage("panelZoomFillFactor") private var panelZoomFillFactor: Double = 0.9
+  @AppStorage("activePanelModelVersion") private var activePanelModelVersion: String?
 
   @State private var catalog: ModelCatalog?
   @State private var installedArchive: ModelArchive?
@@ -12,21 +13,17 @@ struct PanelModelManagementView: View {
   @State private var showsDeleteConfirmation = false
 
   private var availableArchive: ModelArchive? {
+    if let preparingArchive { return preparingArchive }
     guard let catalog else { return nil }
     return PanelModelLibrary.catalogArchive(in: catalog)
   }
 
-  private var preparingStorageKey: String? {
-    guard let key = availableArchive?.storageKey, preparationTracker.isPreparing(key) else { return nil }
-    return key
-  }
-
-  private var downloadProgress: Double? {
-    preparingStorageKey.flatMap { preparationTracker.progress(for: $0) }
+  private var preparingArchive: ModelArchive? {
+    preparationTracker.preparingArchives(for: .panelDetection).max { $0.version < $1.version }
   }
 
   private var isModelOperationInProgress: Bool {
-    preparingStorageKey != nil || isDeleting
+    preparingArchive != nil || isDeleting
   }
 
   private var updateAvailable: Bool {
@@ -36,7 +33,7 @@ struct PanelModelManagementView: View {
 
   private var showsDownload: Bool {
     guard availableArchive != nil else { return false }
-    return installedArchive == nil || updateAvailable
+    return preparingArchive != nil || installedArchive == nil || updateAvailable
   }
 
   var body: some View {
@@ -86,8 +83,8 @@ struct PanelModelManagementView: View {
                   .font(.caption)
                   .foregroundStyle(.secondary)
               }
-              if preparingStorageKey == availableArchive.storageKey {
-                ProgressView(value: downloadProgress ?? 0)
+              if preparationTracker.isPreparing(availableArchive.storageKey) {
+                ProgressView(value: preparationTracker.progress(for: availableArchive.storageKey) ?? 0)
               }
             }
             Spacer()
@@ -98,7 +95,7 @@ struct PanelModelManagementView: View {
               Button {
                 prepare(availableArchive)
               } label: {
-                if preparingStorageKey == availableArchive.storageKey {
+                if preparationTracker.isPreparing(availableArchive.storageKey) {
                   LoadingIcon()
                 } else {
                   Text(updateAvailable ? "Update" : "Download")
@@ -153,8 +150,8 @@ struct PanelModelManagementView: View {
       reloadInstalledModel()
       refreshCatalog()
     }
-    .onChange(of: preparingStorageKey) { _, storageKey in
-      if storageKey == nil { reloadInstalledModel() }
+    .onChange(of: activePanelModelVersion) {
+      reloadInstalledModel()
     }
     .alert(String(localized: "Delete Model"), isPresented: $showsDeleteConfirmation) {
       Button(String(localized: "Delete"), role: .destructive, action: deleteModel)

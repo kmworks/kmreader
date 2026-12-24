@@ -13,28 +13,33 @@ import Foundation
 final class ModelPreparationTracker {
   static let shared = ModelPreparationTracker()
 
-  private(set) var preparingKeys: Set<String> = []
-  /// Download fraction per preparing model; absent until the download size is known.
-  private(set) var fractions: [String: Double] = [:]
+  private var archives: [String: ModelArchive] = [:]
+  private var fractions: [String: Double] = [:]
 
   /// Overlapping preparations of one model keep it marked until the last one ends.
   @ObservationIgnored private var activeCounts: [String: Int] = [:]
-  @ObservationIgnored private var lastUpdate: [String: Date] = [:]
-  @ObservationIgnored private let updateInterval: TimeInterval = 0.1
+
+  func preparingArchives(for purpose: ModelPurpose) -> [ModelArchive] {
+    archives.values.filter { $0.purpose == purpose }
+  }
 
   func isPreparing(_ storageKey: String) -> Bool {
-    preparingKeys.contains(storageKey)
+    archives[storageKey] != nil
   }
 
   func progress(for storageKey: String) -> Double? {
     fractions[storageKey]
   }
 
-  func begin(_ storageKey: String) {
+  func begin(_ archive: ModelArchive) -> @MainActor @Sendable (Double) -> Void {
+    let storageKey = archive.storageKey
     activeCounts[storageKey, default: 0] += 1
-    guard preparingKeys.insert(storageKey).inserted else { return }
-    fractions[storageKey] = nil
-    lastUpdate[storageKey] = nil
+    if archives[storageKey] == nil {
+      archives[storageKey] = archive
+    }
+    return { fraction in
+      self.fractions[storageKey] = fraction
+    }
   }
 
   func end(_ storageKey: String) {
@@ -44,31 +49,7 @@ final class ModelPreparationTracker {
       return
     }
     activeCounts[storageKey] = nil
-    preparingKeys.remove(storageKey)
+    archives[storageKey] = nil
     fractions[storageKey] = nil
-    lastUpdate[storageKey] = nil
-  }
-
-  /// Progress callback for a download, safe to call from any context. Reports reach the
-  /// observable state at most ten times a second, always including the first and the last.
-  nonisolated func progressHandler(for storageKey: String) -> @Sendable (Int64, Int64?) -> Void {
-    { received, expected in
-      Task { @MainActor in
-        self.report(storageKey, received: received, expected: expected)
-      }
-    }
-  }
-
-  private func report(_ storageKey: String, received: Int64, expected: Int64?) {
-    guard preparingKeys.contains(storageKey), let expected, expected > 0 else { return }
-    let fraction = min(1, Double(received) / Double(expected))
-    // Reports are delivered through unordered tasks, so a late one must not move the bar back.
-    if let current = fractions[storageKey], fraction <= current { return }
-    let now = Date()
-    let isFirst = fractions[storageKey] == nil
-    let isDue = now.timeIntervalSince(lastUpdate[storageKey] ?? .distantPast) >= updateInterval
-    guard isFirst || fraction >= 1 || isDue else { return }
-    fractions[storageKey] = fraction
-    lastUpdate[storageKey] = now
   }
 }

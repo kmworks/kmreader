@@ -24,10 +24,10 @@ actor PanelModelService {
     let storage = try ModelStorage.shared.storage(for: archive)
     let task = Task<PanelModelLocation, Error> {
       let tracker = await ModelPreparationTracker.shared
-      await tracker.begin(storageKey)
+      let onProgress = await tracker.begin(archive)
       do {
         let paths = try await MangaModelManager.prepareSupportedPaths(
-          archive: archive, storage: storage, onProgress: tracker.progressHandler(for: storageKey))
+          archive: archive, storage: storage, onProgress: onProgress)
         let location = PanelModelLocation(
           url: paths.compiledModelURL(component: "detector", file: "model"),
           version: "\(archive.version)-\(archive.sha256.prefix(12))"
