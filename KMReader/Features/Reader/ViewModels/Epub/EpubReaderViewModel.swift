@@ -112,6 +112,10 @@
     // global page: global pages shift as chapters get measured.
     private var sessionStartPosition: (chapterIndex: Int, pageIndex: Int)?
     private var progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: false)
+    /// The reader reached the end page and has not left the last page since.
+    /// That page's own position falls short of the end, so progress saved
+    /// meanwhile has to stay at the end to keep the book finished.
+    private var hasReachedEnd = false
     private let logger = AppLogger(.reader)
     private var viewportSize: CGSize = .zero
     private var lastContainerSize: CGSize = .zero
@@ -269,6 +273,7 @@
       endPagePreviousBook = nil
       endPageNextBook = nil
       sessionStartPosition = nil
+      hasReachedEnd = false
 
       do {
         logger.debug("WebPub load started for bookId=\(bookId)")
@@ -1018,6 +1023,9 @@
       guard navigationRequest == nil else { return }
       let chapterIndex = currentChapterIndex
       let pageIndex = currentPageIndex
+      if !isLastPage(chapterIndex: chapterIndex, pageIndex: pageIndex) {
+        hasReachedEnd = false
+      }
       updateLocation(chapterIndex: chapterIndex, pageIndex: pageIndex)
       guard currentLocation != nil else {
         logger.debug("⏭️ [Progress/Epub] Skip capture: current location unavailable")
@@ -1104,10 +1112,6 @@
     }
 
     private func isProgressRecordingEligible(chapterIndex: Int, pageIndex: Int) -> Bool {
-      let reachedLastPage =
-        lastPagePosition().map {
-          chapterIndex >= $0.chapterIndex && pageIndex >= $0.pageIndex
-        } ?? false
       // Both ends of the distance use the current chapter page counts.
       let start = sessionStartPosition ?? (chapterIndex, pageIndex)
       let distance = abs(
@@ -1117,7 +1121,7 @@
       let totalPages = totalPageCount()
       return progressRecordingGate.allowsRecording(
         distance: distance,
-        completed: reachedLastPage,
+        completed: isLastPage(chapterIndex: chapterIndex, pageIndex: pageIndex),
         pageCount: totalPages > 0 ? totalPages : nil
       )
     }
@@ -1131,6 +1135,11 @@
       let lastChapterIndex = readingOrder.count - 1
       let pageCount = chapterPageCount(at: lastChapterIndex) ?? 1
       return (lastChapterIndex, max(0, pageCount - 1))
+    }
+
+    private func isLastPage(chapterIndex: Int, pageIndex: Int) -> Bool {
+      guard let lastPosition = lastPagePosition() else { return false }
+      return chapterIndex >= lastPosition.chapterIndex && pageIndex >= lastPosition.pageIndex
     }
 
     func syncEndProgression() {
@@ -1152,12 +1161,8 @@
       )
       updateLocation(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
       progressRecordingGate.markRecorded()
-      updateProgression(
-        chapterIndex: lastPosition.chapterIndex,
-        pageIndex: lastPosition.pageIndex,
-        chapterProgressOverride: 1,
-        totalProgressOverride: 1
-      )
+      hasReachedEnd = true
+      updateProgression(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
     }
 
     func pageLocation(chapterIndex: Int, pageIndex: Int) -> WebPubPageLocation? {
@@ -1891,12 +1896,7 @@
       }
     }
 
-    private func updateProgression(
-      chapterIndex: Int,
-      pageIndex: Int,
-      chapterProgressOverride: Double? = nil,
-      totalProgressOverride: Double? = nil
-    ) {
+    private func updateProgression(chapterIndex: Int, pageIndex: Int) {
       guard navigationRequest == nil, AppConfig.current.instanceId == instanceId else {
         logger.warning(
           "⏭️ [Progress/Epub] Capture skipped: navigation or server changed, book=\(bookId)"
@@ -1904,18 +1904,17 @@
         return
       }
       guard let location = pageLocation(chapterIndex: chapterIndex, pageIndex: pageIndex) else { return }
-      let chapterProgress =
-        chapterProgressOverride
-        ?? (location.pageCount > 0
-          ? (Double(location.pageIndex) + 0.5) / Double(location.pageCount)
-          : nil)
-      let totalProgressionValue =
-        totalProgressOverride
-        ?? totalProgression(
+      let pageChapterProgress =
+        location.pageCount > 0
+        ? (Double(location.pageIndex) + 0.5) / Double(location.pageCount)
+        : nil
+      let pageTotalProgress =
+        totalProgression(
           location: location,
           chapterProgress: Double(location.pageIndex) / Double(max(1, location.pageCount))
-        )
-        ?? 0
+        ) ?? 0
+      let chapterProgress = hasReachedEnd ? 1 : pageChapterProgress
+      let totalProgressionValue = hasReachedEnd ? 1 : pageTotalProgress
 
       let totalProgression = Float(min(max(totalProgressionValue, 0), 1))
       let chapterProgression: Float? = chapterProgress.map { Float(min(max($0, 0), 1)) }
