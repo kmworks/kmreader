@@ -911,16 +911,19 @@ class BuildRunner:
         device_udid = None
         destination = None
         if normalized in ("ios", "tvos"):
-            # Always use simulator for builds
-            is_simulator = True
-            device_udid = self.device_manager.select_device(platform, is_simulator)
-            if device_udid:
-                destination = f"id={device_udid}"
-            else:
+            if ci_mode:
+                # CI only compiles; skip simulator discovery so missing runtimes stay quiet
                 destination = self._generic_simulator_destination(normalized)
-                print(
-                    f"{Color.YELLOW}No concrete {platform} simulator selected; using {destination}{Color.NC}"
-                )
+            else:
+                is_simulator = True
+                device_udid = self.device_manager.select_device(platform, is_simulator)
+                if device_udid:
+                    destination = f"id={device_udid}"
+                else:
+                    destination = self._generic_simulator_destination(normalized)
+                    print(
+                        f"{Color.YELLOW}No concrete {platform} simulator selected; using {destination}{Color.NC}"
+                    )
         elif normalized == "macos":
             destination = "platform=macOS"
 
