@@ -809,11 +809,17 @@
       return CGRect(x: 0, y: minY, width: max(1, contentWidth), height: max(1, maxY - minY))
     }
 
+    /// A character a relayout already restored is held while the reader stays
+    /// at its landing, clamped to the chapter end when a shorter layout puts
+    /// it past `maximumOffset`.
     private func topSourceOffset() -> Int? {
       guard let snapshot = viewportSnapshot else { return preservedSourceOffset }
       let topY = max(0, currentScrollOffset)
-      if let preservedSourceOffset, abs(snapshot.documentY(for: preservedSourceOffset) - topY) <= 0.5 {
-        return preservedSourceOffset
+      if let preservedSourceOffset {
+        let landingY = min(maximumOffset, max(0, snapshot.documentY(for: preservedSourceOffset)))
+        if abs(landingY - topY) <= 0.5 {
+          return preservedSourceOffset
+        }
       }
       var best: (minY: CGFloat, offset: Int)?
       for item in snapshot.document.displayList.items {
