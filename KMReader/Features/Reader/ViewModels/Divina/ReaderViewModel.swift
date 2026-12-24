@@ -1340,16 +1340,22 @@ class ReaderViewModel {
     }
 
     // The first page observed for each book is the baseline the recording
-    // threshold measures distance from.
+    // threshold measures distance from. A book entered backwards measures from
+    // its final page instead: webtoon commits after scrolling settles, so the
+    // first observed page can be mid-book and would make the threshold unreachable.
     if let previousSnapshot, sessionStartPagesByBookId[previousSnapshot.bookId] == nil {
       sessionStartPagesByBookId[previousSnapshot.bookId] = previousSnapshot.page
     }
     if let currentSnapshot, sessionStartPagesByBookId[currentSnapshot.bookId] == nil {
-      sessionStartPagesByBookId[currentSnapshot.bookId] = currentSnapshot.page
       if let previousSnapshot,
         isSegmentBook(currentSnapshot.bookId, before: previousSnapshot.bookId)
       {
         bookIdsEnteredBackwards.insert(currentSnapshot.bookId)
+        let finalPage = lastPageID(forSegmentBookId: currentSnapshot.bookId)
+          .flatMap { readerPage(for: $0)?.pageNumber }
+        sessionStartPagesByBookId[currentSnapshot.bookId] = finalPage ?? currentSnapshot.page
+      } else {
+        sessionStartPagesByBookId[currentSnapshot.bookId] = currentSnapshot.page
       }
     }
 
