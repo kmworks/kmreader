@@ -187,8 +187,9 @@ struct CollectionDetailView: View {
     }
     .task {
       guard loadedCollectionId != collectionId else { return }
-      loadedCollectionId = collectionId
       await loadCollectionDetails()
+      guard !Task.isCancelled else { return }
+      loadedCollectionId = collectionId
     }
     .onReceive(NotificationCenter.default.publisher(for: .collectionProjectionDidChange)) {
       notification in
@@ -221,7 +222,7 @@ extension CollectionDetailView {
     } catch {
       if case APIError.notFound = error {
         dismiss()
-      } else if item == nil {
+      } else if item == nil, !Task.isCancelled {
         hasError = true
         ErrorManager.shared.alert(error: error)
       }

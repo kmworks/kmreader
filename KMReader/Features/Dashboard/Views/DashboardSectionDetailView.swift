@@ -140,8 +140,8 @@ struct DashboardSectionDetailView: View {
     .inlineNavigationTitle(section.displayName)
     .task {
       guard !hasLoadedInitial else { return }
-      hasLoadedInitial = true
       await loadItems(refresh: true)
+      hasLoadedInitial = !Task.isCancelled
     }
     .refreshable {
       await loadItems(refresh: true)

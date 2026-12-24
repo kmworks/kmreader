@@ -94,7 +94,10 @@ struct CollectionsBrowseView: View {
     .task {
       guard !hasInitialized else { return }
       hasInitialized = true
-      await loadCollections(refresh: true)
+      // Not awaited: leaving the page cancels `.task`.
+      Task {
+        await loadCollections(refresh: true)
+      }
     }
     .onChange(of: refreshTrigger) { _, _ in
       Task {

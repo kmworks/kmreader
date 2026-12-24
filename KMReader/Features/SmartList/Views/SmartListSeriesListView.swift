@@ -139,8 +139,9 @@ struct SmartListSeriesListView: View {
     }
     .task(id: smartListId) {
       guard loadedSmartListId != smartListId else { return }
-      loadedSmartListId = smartListId
       await loadSeries(refresh: true)
+      guard !Task.isCancelled else { return }
+      loadedSmartListId = smartListId
     }
     .onChange(of: browseOpts) {
       selection.clearSelection()

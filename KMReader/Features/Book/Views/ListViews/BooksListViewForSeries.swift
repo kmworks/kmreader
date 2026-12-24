@@ -78,8 +78,9 @@ struct BooksListViewForSeries: View {
         await loadAllSeriesBookIds()
       }
       guard loadedSeriesId != seriesId else { return }
-      loadedSeriesId = seriesId
       await refreshBooks(refresh: true)
+      guard !Task.isCancelled else { return }
+      loadedSeriesId = seriesId
     }
     .onChange(of: browseOpts) {
       selection.clearSelection()

@@ -94,7 +94,10 @@ struct ReadListsBrowseView: View {
     .task {
       guard !hasInitialized else { return }
       hasInitialized = true
-      await loadReadLists(refresh: true)
+      // Not awaited: leaving the page cancels `.task`.
+      Task {
+        await loadReadLists(refresh: true)
+      }
     }
     .onChange(of: refreshTrigger) { _, _ in
       Task {

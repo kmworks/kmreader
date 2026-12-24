@@ -86,7 +86,10 @@ struct SeriesBrowseView: View {
         browseOpts = storedBrowseOpts
       }
       initializedKey = initializationKey
-      await loadSeries(refresh: true)
+      // Not awaited: leaving the page cancels `.task`.
+      Task {
+        await loadSeries(refresh: true)
+      }
     }
     .onChange(of: loadedSeriesIds, initial: true) { _, ids in
       selection.candidateIds = ids

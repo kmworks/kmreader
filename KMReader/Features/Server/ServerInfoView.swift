@@ -344,7 +344,9 @@ struct ServerInfoView: View {
     #if os(iOS) || os(macOS)
       logfileAvailable = await logfileProbe
     #endif
-    loadedInstanceId = current.instanceId
+    if !Task.isCancelled {
+      loadedInstanceId = current.instanceId
+    }
     isLoading = false
   }
 

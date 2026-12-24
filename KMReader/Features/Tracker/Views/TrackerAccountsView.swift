@@ -94,9 +94,11 @@ struct TrackerAccountsView: View {
     .formStyle(.grouped)
     .platformNavigationTitle(String(localized: "Trackers"))
     .task(id: current.instanceId) {
-      guard loadedInstanceId != current.instanceId else { return }
-      loadedInstanceId = current.instanceId
+      let instanceId = current.instanceId
+      guard loadedInstanceId != instanceId else { return }
       await load()
+      guard !Task.isCancelled else { return }
+      loadedInstanceId = instanceId
     }
     .refreshable {
       await load()
@@ -145,7 +147,9 @@ struct TrackerAccountsView: View {
     isLoading = true
     defer {
       isLoading = false
-      hasLoaded = true
+      if !Task.isCancelled {
+        hasLoaded = true
+      }
     }
     do {
       let loadedPreferences = try await TrackerService.getPreferences()

@@ -59,7 +59,10 @@ struct OfflineSeriesBrowseView: View {
         return
       }
       hasInitialized = true
-      await loadSeries(refresh: true)
+      // Not awaited: leaving the page cancels `.task`.
+      Task {
+        await loadSeries(refresh: true)
+      }
     }
     .onChange(of: refreshTrigger) { _, _ in
       Task {

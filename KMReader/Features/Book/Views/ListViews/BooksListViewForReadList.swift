@@ -121,8 +121,9 @@ struct BooksListViewForReadList: View {
     }
     .task(id: readListId) {
       guard loadedReadListId != readListId else { return }
-      loadedReadListId = readListId
       await refreshBooks()
+      guard !Task.isCancelled else { return }
+      loadedReadListId = readListId
     }
     .onChange(of: browseOpts) {
       selection.clearSelection()

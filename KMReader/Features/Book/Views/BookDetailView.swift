@@ -125,8 +125,9 @@ struct BookDetailView: View {
     }
     .task {
       guard loadedBookId != bookId else { return }
-      loadedBookId = bookId
       await loadBook()
+      guard !Task.isCancelled else { return }
+      loadedBookId = bookId
     }
     .onReceive(NotificationCenter.default.publisher(for: .bookProjectionDidChange)) {
       notification in
@@ -272,7 +273,7 @@ struct BookDetailView: View {
         if case APIError.notFound = error {
           dismiss()
         } else {
-          if item == nil {
+          if item == nil, !Task.isCancelled {
             hasError = true
             ErrorManager.shared.alert(error: error)
           }

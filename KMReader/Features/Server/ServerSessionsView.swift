@@ -75,9 +75,11 @@ struct ServerSessionsView: View {
     .formStyle(.grouped)
     .platformNavigationTitle(String(localized: "Sessions"))
     .task {
-      guard loadedInstanceId != current.instanceId else { return }
-      loadedInstanceId = current.instanceId
+      let instanceId = current.instanceId
+      guard loadedInstanceId != instanceId else { return }
       await loadSessions(refresh: true)
+      guard !Task.isCancelled else { return }
+      loadedInstanceId = instanceId
     }
     .refreshable {
       await loadSessions(refresh: true)
