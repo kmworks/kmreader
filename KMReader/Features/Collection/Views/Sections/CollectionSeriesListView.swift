@@ -29,10 +29,12 @@ struct CollectionSeriesListView: View {
   }
 
   private var selectableSeriesIds: [String] {
-    BatchSelectionModel.candidateIds(
-      members: collectionItem?.seriesIds ?? [],
-      loaded: seriesViewModel.pagination.items.map(\.id),
-      isFiltered: browseOpts.hasActiveFilters
+    // Without its membership the list hides its rows, so nothing is selectable.
+    guard let collectionItem else { return [] }
+    return BatchSelectionModel.candidateIds(
+      members: collectionItem.seriesIds,
+      loaded: seriesViewModel.pagination.currentItems.map(\.id),
+      isFiltered: browseOpts.hasActiveFilters(includeDownloadFilter: !current.isLocal)
     )
   }
 

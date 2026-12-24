@@ -33,10 +33,15 @@ nonisolated struct ReadListBookBrowseOptions: Equatable, RawRepresentable, Senda
       || !includeReadStatuses.isEmpty || !excludeReadStatuses.isEmpty
   }
 
-  var hasActiveFilters: Bool {
+  /// Local Mode ignores the persisted download filter, so callers there pass
+  /// `includeDownloadFilter: false` to match the effective query.
+  func hasActiveFilters(includeDownloadFilter: Bool = true) -> Bool {
     var unfiltered = Self()
     unfiltered.sortField = sortField
     unfiltered.sortDirection = sortDirection
+    if !includeDownloadFilter {
+      unfiltered.downloadFilter = downloadFilter
+    }
     return self != unfiltered
   }
 

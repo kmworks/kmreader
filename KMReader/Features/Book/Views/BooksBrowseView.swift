@@ -35,7 +35,7 @@ struct BooksBrowseView: View {
 
   /// kmweb parity: Select All covers the currently loaded page window.
   private var loadedBookIds: [String] {
-    viewModel.pagination.items.map(\.id)
+    viewModel.pagination.currentItems.map(\.id)
   }
 
   var body: some View {

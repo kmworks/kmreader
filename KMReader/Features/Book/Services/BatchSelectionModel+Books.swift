@@ -107,7 +107,7 @@ extension BatchSelectionModel {
 
   func removeBooksFromReadList(readListId: String) async {
     let ids = selectedIdsInDisplayOrder
-    guard !ids.isEmpty, !isDeletingMembers else { return }
+    guard !ids.isEmpty, memberCount > 0, ids.count < memberCount, !isDeletingMembers else { return }
 
     isDeletingMembers = true
     defer { isDeletingMembers = false }

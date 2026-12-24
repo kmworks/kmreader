@@ -25,8 +25,8 @@ struct BooksListViewForSeries: View {
   private var selectableBookIds: [String] {
     BatchSelectionModel.candidateIds(
       members: seriesBookIds,
-      loaded: bookViewModel.pagination.items.map(\.id),
-      isFiltered: browseOpts.hasActiveFilters
+      loaded: bookViewModel.pagination.currentItems.map(\.id),
+      isFiltered: browseOpts.hasActiveFilters(includeDownloadFilter: !current.isLocal)
     )
   }
 
@@ -73,6 +73,10 @@ struct BooksListViewForSeries: View {
       )
     }
     .task(id: seriesId) {
+      // Selection lives on the shell and survives wide-layout recreation.
+      if selection.isActive {
+        await loadAllSeriesBookIds()
+      }
       guard loadedSeriesId != seriesId else { return }
       loadedSeriesId = seriesId
       await refreshBooks(refresh: true)

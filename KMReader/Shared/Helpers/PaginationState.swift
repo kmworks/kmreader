@@ -11,10 +11,20 @@ struct PaginationState<Item: Identifiable & Equatable> {
   var hasMorePages: Bool = true
   var loadID: UUID = UUID()
   var items: [Item] = []
+  /// Load that produced `items`. `reset()` changes `loadID` but keeps `items`
+  /// on screen, so this lags behind until the new query's first page lands.
+  private(set) var itemsLoadID: UUID?
 
   init(pageSize: Int, items: [Item] = []) {
     self.pageSize = pageSize
     self.items = items
+    self.itemsLoadID = items.isEmpty ? nil : loadID
+  }
+
+  /// Items loaded for the current query; empty while a reset query is still
+  /// loading its first page or failed, so actions never target the old rows.
+  var currentItems: [Item] {
+    itemsLoadID == loadID ? items : []
   }
 
   mutating func reset() {
@@ -43,6 +53,7 @@ struct PaginationState<Item: Identifiable & Equatable> {
 
   mutating func applyPage(_ newItems: [Item]) -> Bool {
     if currentPage == 0 {
+      itemsLoadID = loadID
       guard newItems != items else { return false }
       items = newItems
     } else {
@@ -60,6 +71,7 @@ struct PaginationState<Item: Identifiable & Equatable> {
   /// the first page and the scroll position is preserved.
   mutating func replaceItems(_ newItems: [Item], moreAvailable: Bool) -> Bool {
     hasMorePages = moreAvailable
+    itemsLoadID = loadID
     guard newItems != items else { return false }
     items = newItems
     return true

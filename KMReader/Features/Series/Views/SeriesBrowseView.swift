@@ -35,7 +35,7 @@ struct SeriesBrowseView: View {
 
   /// kmweb parity: Select All covers the currently loaded page window.
   private var loadedSeriesIds: [String] {
-    viewModel.pagination.items.map(\.id)
+    viewModel.pagination.currentItems.map(\.id)
   }
 
   var body: some View {

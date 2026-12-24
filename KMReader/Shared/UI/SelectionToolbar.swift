@@ -21,9 +21,9 @@ struct SelectionToolbar: View {
   }
 
   var submitDisabled: Bool {
-    // Full selection stays disabled to intentionally prevent emptying the
+    // Full or unknown membership stays disabled to prevent emptying the
     // collection/readlist through the selection UI.
-    isDeleting || selectedCount == 0 || selectedCount == memberCount
+    isDeleting || selectedCount == 0 || memberCount == 0 || selectedCount >= memberCount
   }
 
   var body: some View {

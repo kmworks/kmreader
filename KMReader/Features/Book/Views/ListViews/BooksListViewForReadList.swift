@@ -29,10 +29,12 @@ struct BooksListViewForReadList: View {
   }
 
   private var selectableBookIds: [String] {
-    BatchSelectionModel.candidateIds(
-      members: readListItem?.bookIds ?? [],
-      loaded: bookViewModel.pagination.items.map(\.id),
-      isFiltered: browseOpts.hasActiveFilters
+    // Without its membership the list hides its rows, so nothing is selectable.
+    guard let readListItem else { return [] }
+    return BatchSelectionModel.candidateIds(
+      members: readListItem.bookIds,
+      loaded: bookViewModel.pagination.currentItems.map(\.id),
+      isFiltered: browseOpts.hasActiveFilters(includeDownloadFilter: !current.isLocal)
     )
   }
 

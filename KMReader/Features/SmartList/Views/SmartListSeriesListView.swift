@@ -35,7 +35,7 @@ struct SmartListSeriesListView: View {
   }
 
   private var loadedSeriesIds: [String] {
-    seriesViewModel.pagination.items.map(\.id)
+    seriesViewModel.pagination.currentItems.map(\.id)
   }
 
   var body: some View {
