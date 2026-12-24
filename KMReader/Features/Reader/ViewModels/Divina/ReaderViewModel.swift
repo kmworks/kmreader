@@ -116,11 +116,15 @@ class ReaderViewModel {
   @ObservationIgnored
   private var progressDispatchTail: Task<Void, Never>?
   @ObservationIgnored
-  private var sessionStartPagesByBookId: [String: Int] = [:]
-  @ObservationIgnored
-  private var bookIdsEnteredBackwards: Set<String> = []
+  private var sessionStartsByBookId: [String: SessionStart] = [:]
   @ObservationIgnored
   private var progressRecordingGatesByBookId: [String: ReaderProgressRecordingGate] = [:]
+
+  /// Where the session reached a book: the baseline for its recording threshold.
+  private struct SessionStart {
+    let page: Int
+    let enteredBackwards: Bool
+  }
 
   private enum SegmentFetchPurpose {
     case nextPreload
@@ -796,8 +800,7 @@ class ReaderViewModel {
     navigationTarget = nil
     cancelMangaTranslation()
     nextBookOfflineState = nil
-    sessionStartPagesByBookId.removeAll()
-    bookIdsEnteredBackwards.removeAll()
+    sessionStartsByBookId.removeAll()
     progressRecordingGatesByBookId.removeAll()
     readerPagesVersion &+= 1
   }
@@ -1340,22 +1343,21 @@ class ReaderViewModel {
     }
 
     // The first page observed for each book is the baseline the recording
-    // threshold measures distance from. A book entered backwards measures from
-    // its final page instead: webtoon commits after scrolling settles, so the
-    // first observed page can be mid-book and would make the threshold unreachable.
-    if let previousSnapshot, sessionStartPagesByBookId[previousSnapshot.bookId] == nil {
-      sessionStartPagesByBookId[previousSnapshot.bookId] = previousSnapshot.page
+    // threshold measures distance from. A book entered backwards starts over on
+    // every arrival, which can be on any page: webtoon commits after settling.
+    if let previousSnapshot, sessionStartsByBookId[previousSnapshot.bookId] == nil {
+      sessionStartsByBookId[previousSnapshot.bookId] = SessionStart(
+        page: previousSnapshot.page, enteredBackwards: false)
     }
-    if let currentSnapshot, sessionStartPagesByBookId[currentSnapshot.bookId] == nil {
-      if let previousSnapshot,
-        isSegmentBook(currentSnapshot.bookId, before: previousSnapshot.bookId)
-      {
-        bookIdsEnteredBackwards.insert(currentSnapshot.bookId)
-        let finalPage = lastPageID(forSegmentBookId: currentSnapshot.bookId)
-          .flatMap { readerPage(for: $0)?.pageNumber }
-        sessionStartPagesByBookId[currentSnapshot.bookId] = finalPage ?? currentSnapshot.page
-      } else {
-        sessionStartPagesByBookId[currentSnapshot.bookId] = currentSnapshot.page
+    if let currentSnapshot {
+      let previousBookId = previousSnapshot?.bookId ?? currentSnapshot.bookId
+      let start = sessionStartsByBookId[currentSnapshot.bookId]
+      let arrives = previousBookId != currentSnapshot.bookId
+      if start == nil || (arrives && start?.enteredBackwards == true) {
+        sessionStartsByBookId[currentSnapshot.bookId] = SessionStart(
+          page: currentSnapshot.page,
+          enteredBackwards: isSegmentBook(currentSnapshot.bookId, before: previousBookId)
+        )
       }
     }
 
@@ -1370,26 +1372,29 @@ class ReaderViewModel {
   /// recording once it passes. A book's gate knows whether it was in progress
   /// when the session reached it.
   private func admitProgressRecording(_ snapshot: ReaderPageProgressSnapshot) -> Bool {
-    let startPage = sessionStartPagesByBookId[snapshot.bookId] ?? snapshot.page
+    let start = sessionStartsByBookId[snapshot.bookId]
     var gate =
       progressRecordingGatesByBookId[snapshot.bookId]
       ?? ReaderProgressRecordingGate(
-        wasInProgress: currentBook(forSegmentBookId: snapshot.bookId)?.isInProgress == true,
-        enteredBackwards: bookIdsEnteredBackwards.contains(snapshot.bookId)
+        wasInProgress: currentBook(forSegmentBookId: snapshot.bookId)?.isInProgress == true
       )
-    guard
-      gate.allowsRecording(
-        distance: abs(snapshot.page - startPage),
+    let allowsRecording: Bool
+    if let start, start.enteredBackwards {
+      allowsRecording = gate.allowsRecording(
+        page: snapshot.page,
+        landingPage: start.page,
+        finalPage: lastPageID(forSegmentBookId: snapshot.bookId)?.pageNumber ?? snapshot.page
+      )
+    } else {
+      allowsRecording = gate.allowsRecording(
+        distance: abs(snapshot.page - (start?.page ?? snapshot.page)),
         completed: snapshot.completed,
         pageCount: segmentPageRangeByBookId[snapshot.bookId]?.count
       )
-    else {
-      progressRecordingGatesByBookId[snapshot.bookId] = gate
-      return false
     }
-    gate.markRecorded()
+    if allowsRecording { gate.markRecorded() }
     progressRecordingGatesByBookId[snapshot.bookId] = gate
-    return true
+    return allowsRecording
   }
 
   private func dispatchProgressChange(
