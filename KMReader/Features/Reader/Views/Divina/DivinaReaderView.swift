@@ -968,10 +968,9 @@ struct DivinaReaderView: View {
       }
       await loadBook(bookId: currentBookId, preserveReaderOptions: preserveReaderOptions)
       preserveReaderOptions = false
-      preparePanelModelIfNeeded()
-      // Reopening a book already in panel mode does not fire `onChange(of: panelModeEnabled)`
-      // (the value is initialized, not transitioned), so force single-page here too.
-      if panelModeActive { applyPanelModeSinglePageForcing() }
+      // Reopening a book already in panel mode does not fire `onChange(of: panelModeActive)`
+      // (the value is initialized, not transitioned), so start the mode here too.
+      if panelModeActive { startPanelMode() }
     }
     .onChange(of: currentBook?.id) { _, _ in
       updateHandoff()
