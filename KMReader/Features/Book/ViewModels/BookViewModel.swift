@@ -411,10 +411,16 @@ class BookViewModel {
     return fallback
   }
 
-  /// Revalidates the loaded browse window in place when download states change
-  /// under an active download-status filter.
-  func revalidateBrowseBooks() async {
-    guard let query = lastBrowseQuery, query.browseOpts.downloadFilter != .all else { return }
+  /// Revalidates the loaded browse window in place when a projection change can
+  /// add or remove rows: any catalog change on the device library, and download
+  /// states under an active download-status filter.
+  func revalidateBrowseBooks(for reasons: Set<ContentProjectionChangeReason>) async {
+    guard let query = lastBrowseQuery else { return }
+    let changesMembership =
+      AppConfig.current.isLocal
+      ? reasons.contains(.content)
+      : query.browseOpts.downloadFilter != .all && reasons.contains(.downloadStatus)
+    guard changesMembership else { return }
     await revalidateWindow(
       fetchWindow: { windowSize in
         if AppConfig.isOffline || query.useLocalOnly {
