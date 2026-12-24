@@ -452,6 +452,15 @@ struct DivinaReaderView: View {
   }
 
   #if os(iOS)
+    private var isPencilCaptureEnabled: Bool {
+      isKeyboardCaptureEnabled
+        && scenePhase == .active
+        && viewModel.hasPages
+        && !viewModel.isPageContextMenuPresented
+        && !showingMangaTranslationSettings
+        && !showingPanelModelSettings
+    }
+
     private var isVolumeButtonCaptureEnabled: Bool {
       volumeButtonPageTurnEnabled
         && isKeyboardCaptureEnabled
@@ -1062,6 +1071,10 @@ struct DivinaReaderView: View {
     #endif
     #if os(iOS)
       .readerDismissGesture(readingDirection: readingDirection)
+      .readerApplePencilInput(
+        isEnabled: isPencilCaptureEnabled,
+        onAction: handlePencilAction
+      )
     #endif
   }
 
@@ -1425,6 +1438,26 @@ struct DivinaReaderView: View {
       true
     #endif
   }
+
+  #if os(iOS)
+    private func handlePencilAction(_ action: ReaderPencilAction) {
+      guard isPencilCaptureEnabled else { return }
+      switch action {
+      case .off:
+        break
+      case .nextPage:
+        goToReaderPosition(.next)
+      case .previousPage:
+        goToReaderPosition(.previous)
+      case .toggleControls:
+        toggleControls()
+      case .showTableOfContents:
+        if !viewModel.tableOfContents.isEmpty { showingTOCSheet = true }
+      case .showPageJump:
+        if viewModel.hasPages { showingPageJumpSheet = true }
+      }
+    }
+  #endif
 
   private func handleKeyboardEvent(_ event: ReaderKeyboardEvent) -> Bool {
     if event.matches(.escape) {

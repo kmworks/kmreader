@@ -140,6 +140,44 @@ enum AppConfig {
     set { UserDefaults.standard.set(newValue.rawValue, forKey: "readerLongPressAction") }
   }
 
+  // MARK: - Apple Pencil
+
+  static nonisolated var pencilSqueezeSingleAction: ReaderPencilAction {
+    get { pencilAction(forKey: "pencilSqueezeSingleAction", default: .nextPage) }
+    set { setPencilAction(newValue, forKey: "pencilSqueezeSingleAction") }
+  }
+
+  static nonisolated var pencilSqueezeDoubleAction: ReaderPencilAction {
+    get { pencilAction(forKey: "pencilSqueezeDoubleAction", default: .previousPage) }
+    set { setPencilAction(newValue, forKey: "pencilSqueezeDoubleAction") }
+  }
+
+  static nonisolated var pencilSqueezeLongAction: ReaderPencilAction {
+    get { pencilAction(forKey: "pencilSqueezeLongAction", default: .showTableOfContents) }
+    set { setPencilAction(newValue, forKey: "pencilSqueezeLongAction") }
+  }
+
+  static nonisolated var pencilDoubleTapAction: ReaderPencilAction {
+    get { pencilAction(forKey: "pencilDoubleTapAction", default: .toggleControls) }
+    set { setPencilAction(newValue, forKey: "pencilDoubleTapAction") }
+  }
+
+  private static nonisolated func pencilAction(
+    forKey key: String,
+    default defaultValue: ReaderPencilAction
+  ) -> ReaderPencilAction {
+    if let stored = UserDefaults.standard.string(forKey: key),
+      let action = ReaderPencilAction(rawValue: stored)
+    {
+      return action
+    }
+    return defaultValue
+  }
+
+  private static nonisolated func setPencilAction(_ action: ReaderPencilAction, forKey key: String) {
+    UserDefaults.standard.set(action.rawValue, forKey: key)
+  }
+
   static nonisolated var divinaPreloadProfile: ReaderPreloadProfile {
     get {
       if let stored = UserDefaults.standard.string(forKey: "divinaPreloadProfile"),

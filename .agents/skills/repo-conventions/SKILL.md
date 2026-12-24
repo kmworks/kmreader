@@ -115,7 +115,8 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 - Recognized links never fire tap zones: resolve DOM link hits at touch-down (`WebPubTapGestureRecognizer`), never with timeouts or shared flags.
 - Open page context menus suppress reader taps and page-turn pans until dismissal completes; `NativePageItem.makePreview()` returns `nil` when its `imageView` has no window (`UITargetedPreview` crashes on windowless views).
 - Denied boundary turns answer with a directional nudge and `HapticFeedback.light()`; haptics fire only on discrete boundary crossings.
-- Reader modal surfaces (book navigation sheet, EPUB image viewer, search/settings sheets) join the shared keyboard, volume-button, and tvOS remote input gating.
+- Apple Pencil gestures are iOS 17.5+ and opt-in in `ReaderPreferencesView`, respect `UIPencilInteraction.preferredSqueezeAction` / `preferredTapAction` (never firing when set to `.ignore`), and dispatch through each reader's existing navigation path; double-tap is disabled by default because it overrides the system Double Tap setting.
+- Reader modal surfaces (book navigation sheet, EPUB image viewer, search/settings sheets) join the shared keyboard, volume-button, Apple Pencil, and tvOS remote input gating.
 - tvOS reader chrome uses conditional insertion so the focus engine never reaches hidden chrome; the bottom control bar declares no container hit shape so empty areas fall through to reader tap zones.
 - Paged DIVINA filmstrip (`PageFilmstripView`) appears only on paged iOS/macOS modes (never tvOS, Webtoon, or the mini bar), follows the committed page index, and bypasses implicit animation while dragging.
 - The EPUB image viewer opens directly as a full-screen cover, closes on navigation, exports the untouched resource file via Share, and rejects `data:`/`blob:`/remote image sources.
