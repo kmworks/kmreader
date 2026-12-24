@@ -24,27 +24,7 @@
       let container = CoverEpubContainerViewController()
       container.coordinator = context.coordinator
       context.coordinator.containerViewController = container
-
-      let initialChapterIndex = viewModel.currentChapterIndex
-      let initialPageCount = viewModel.chapterPageCount(at: initialChapterIndex) ?? 1
-      let initialPageIndex = max(0, min(viewModel.currentPageIndex, initialPageCount - 1))
-
-      if let initialVC = context.coordinator.makeChapterViewController(
-        chapterIndex: initialChapterIndex,
-        subPageIndex: initialPageIndex
-      ) {
-        context.coordinator.installDeck(
-          around: initialVC,
-          chapterIndex: initialChapterIndex,
-          subPageIndex: initialPageIndex
-        )
-        context.coordinator.commitLocation(
-          chapterIndex: initialChapterIndex,
-          pageIndex: initialPageIndex,
-          notify: false
-        )
-      }
-
+      context.coordinator.installInitialLocation()
       return container
     }
 
@@ -53,28 +33,8 @@
       context.coordinator.containerViewController = container
       defer { context.coordinator.hasCompletedInitialUpdate = true }
 
-      let initialChapterIndex = viewModel.currentChapterIndex
-      let initialPageCount = viewModel.chapterPageCount(at: initialChapterIndex) ?? 1
-      let initialPageIndex = max(0, min(viewModel.currentPageIndex, initialPageCount - 1))
-
-      if context.coordinator.currentController == nil,
-        initialChapterIndex >= 0,
-        initialChapterIndex < viewModel.chapterCount,
-        let initialVC = context.coordinator.makeChapterViewController(
-          chapterIndex: initialChapterIndex,
-          subPageIndex: initialPageIndex
-        )
-      {
-        context.coordinator.installDeck(
-          around: initialVC,
-          chapterIndex: initialChapterIndex,
-          subPageIndex: initialPageIndex
-        )
-        context.coordinator.commitLocation(
-          chapterIndex: initialChapterIndex,
-          pageIndex: initialPageIndex,
-          notify: false
-        )
+      if context.coordinator.currentController == nil {
+        context.coordinator.installInitialLocation()
       }
 
       context.coordinator.navigateToPendingTarget()
@@ -224,6 +184,22 @@
           else { return }
           self.prefetchedImageTarget = target
         }
+      }
+
+      // MARK: - Installation
+
+      // While the book is loading, the saved position is not known yet. Hosts
+      // made then already carry the navigation it arrives with, so they would
+      // ignore it and stay at the start of their chapter.
+      func installInitialLocation() {
+        let chapterIndex = parent.viewModel.currentChapterIndex
+        let pageCount = parent.viewModel.chapterPageCount(at: chapterIndex) ?? 1
+        let pageIndex = max(0, min(parent.viewModel.currentPageIndex, pageCount - 1))
+        guard !parent.viewModel.isLoading,
+          let controller = makeChapterViewController(chapterIndex: chapterIndex, subPageIndex: pageIndex)
+        else { return }
+        installDeck(around: controller, chapterIndex: chapterIndex, subPageIndex: pageIndex)
+        commitLocation(chapterIndex: chapterIndex, pageIndex: pageIndex, notify: false)
       }
 
       // MARK: - Chapter hosts
