@@ -68,7 +68,8 @@ struct ListsBrowseDetailView: View {
       showFilterSheet: $showFilterSheet,
       libraryIds: resolvedLibraryIds,
       scopeLibraries: scopeStore.libraries,
-      allLibrariesEntry: scopeStore.allLibrariesEntry
+      allLibrariesEntry: scopeStore.allLibrariesEntry,
+      authViewModel: authViewModel
     )
     .inlineNavigationTitle(fixedContent.displayName)
     .searchableIfNeeded(text: $searchQuery, enabled: true)

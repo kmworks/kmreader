@@ -78,7 +78,8 @@ struct SearchCategoryDetailView: View {
           showSavedFilters: $showSavedFilters,
           libraryIds: resolvedLibraryIds,
           scopeLibraries: scopeStore.libraries,
-          allLibrariesEntry: scopeStore.allLibrariesEntry
+          allLibrariesEntry: scopeStore.allLibrariesEntry,
+          authViewModel: authViewModel
         )
       }
     }

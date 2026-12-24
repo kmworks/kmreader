@@ -264,7 +264,8 @@ struct BrowseView: View {
         libraryIds: resolvedLibraryIds,
         libraryScope: libraryTab ? libraryTabScope?.wrappedValue : effectiveScope,
         scopeLibraries: scopeStore.libraries,
-        allLibrariesEntry: scopeStore.allLibrariesEntry
+        allLibrariesEntry: scopeStore.allLibrariesEntry,
+        authViewModel: authViewModel
       )
     }
   }
