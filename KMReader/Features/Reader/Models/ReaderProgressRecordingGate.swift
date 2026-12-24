@@ -41,8 +41,8 @@ struct ReaderProgressRecordingGate {
   /// Whether the reader may record `page` in a book it went back into from the
   /// next one. That book starts at its end without having been read, so pages
   /// near `landingPage` are the way in and pages near `finalPage` the way out:
-  /// neither records, even if the book was in progress. The first page always
-  /// counts, which keeps the threshold in reach of every later landing.
+  /// neither records, even if the book was in progress. Reaching the first page
+  /// after leaving the landing always counts, keeping the threshold reachable.
   func allowsRecording(page: Int, landingPage: Int, finalPage: Int) -> Bool {
     if hasRecorded { return true }
     guard page != landingPage else { return false }
