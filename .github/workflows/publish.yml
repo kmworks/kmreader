@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+# Serialize publishes so two merges never race on the same build number or release tag
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
 jobs:
   detect:
     runs-on: ubuntu-latest
@@ -161,7 +166,7 @@ jobs:
           fi
 
   upload:
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS]
     needs: detect
     if: needs.detect.outputs.build_changed == 'true'
     strategy:
@@ -171,6 +176,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Restore SPM and compilation caches
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+          key: release-${{ runner.arch }}-${{ matrix.platform }}-${{ github.run_id }}
+          restore-keys: |
+            release-${{ runner.arch }}-${{ matrix.platform }}-
+            release-${{ runner.arch }}-
 
       - name: Prepare App Store Connect API key
         id: prepare

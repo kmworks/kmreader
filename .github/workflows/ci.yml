@@ -15,10 +15,21 @@ concurrency:
 jobs:
   ios:
     name: iOS
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Restore SPM and compilation caches
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+          key: ci-${{ runner.arch }}-${{ github.job }}-${{ github.run_id }}
+          restore-keys: |
+            ci-${{ runner.arch }}-${{ github.job }}-
+            ci-${{ runner.arch }}-
 
       - name: Show Xcode version
         run: xcodebuild -version
@@ -28,10 +39,21 @@ jobs:
 
   macos:
     name: macOS
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Restore SPM and compilation caches
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+          key: ci-${{ runner.arch }}-${{ github.job }}-${{ github.run_id }}
+          restore-keys: |
+            ci-${{ runner.arch }}-${{ github.job }}-
+            ci-${{ runner.arch }}-
 
       - name: Show Xcode version
         run: xcodebuild -version
@@ -41,10 +63,21 @@ jobs:
 
   tvos:
     name: tvOS
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+
+      - name: Restore SPM and compilation caches
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
+          key: ci-${{ runner.arch }}-${{ github.job }}-${{ github.run_id }}
+          restore-keys: |
+            ci-${{ runner.arch }}-${{ github.job }}-
+            ci-${{ runner.arch }}-
 
       - name: Show Xcode version
         run: xcodebuild -version
