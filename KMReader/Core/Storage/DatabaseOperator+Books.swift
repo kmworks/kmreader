@@ -1324,9 +1324,10 @@ extension DatabaseOperator {
       case "series":
         let lhsSeries = lhs.seriesTitle.isEmpty ? lhs.seriesId : lhs.seriesTitle
         let rhsSeries = rhs.seriesTitle.isEmpty ? rhs.seriesId : rhs.seriesTitle
-        return compare(lhsSeries, rhsSeries, idLhs: lhs.id, idRhs: rhs.id)
-          || (lhsSeries == rhsSeries
-            && compare(lhs.metaNumberSort, rhs.metaNumberSort, idLhs: lhs.id, idRhs: rhs.id))
+        if lhsSeries != rhsSeries {
+          return isAsc ? lhsSeries < rhsSeries : lhsSeries > rhsSeries
+        }
+        return compare(lhs.metaNumberSort, rhs.metaNumberSort, idLhs: lhs.id, idRhs: rhs.id)
       case "metadata.numberSort":
         return compare(lhs.metaNumberSort, rhs.metaNumberSort, idLhs: lhs.id, idRhs: rhs.id)
       default:
