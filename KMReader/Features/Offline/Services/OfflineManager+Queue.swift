@@ -31,18 +31,40 @@ extension OfflineManager {
       if !restart {
         try? await Task.sleep(for: .seconds(2))
       }
-
-      guard !Task.isCancelled else { return }
-
-      // If we are still the current task (didn't get replaced during sleep),
-      // we clear the reference so future triggers don't cancel us while we run.
-      if syncTaskID == currentID {
-        syncTask = nil
-        syncTaskID = nil
-      }
-
-      await syncDownloadQueue(instanceId: instanceId)
+      await runScheduledSync(id: currentID, instanceId: instanceId)
     }
+  }
+
+  /// Keeps the queue waiting while the server only returns errors, for example behind a proxy
+  /// that is still up. When the app is offline, coming back online restarts the queue instead.
+  func resumeWhenServerAnswers(instanceId: String) {
+    syncTask?.cancel()
+
+    let currentID = UUID()
+    syncTaskID = currentID
+
+    syncTask = Task {
+      repeat {
+        try? await Task.sleep(for: .seconds(30))
+        guard !Task.isCancelled, instanceId == AppConfig.current.instanceId,
+          !AppConfig.isOffline, !AppConfig.offlinePaused
+        else { return }
+      } while await !isServerAnswering()
+      await runScheduledSync(id: currentID, instanceId: instanceId)
+    }
+  }
+
+  private func runScheduledSync(id: UUID, instanceId: String) async {
+    guard !Task.isCancelled else { return }
+
+    // If we are still the current task (didn't get replaced during sleep),
+    // we clear the reference so future triggers don't cancel us while we run.
+    if syncTaskID == id {
+      syncTask = nil
+      syncTaskID = nil
+    }
+
+    await syncDownloadQueue(instanceId: instanceId)
   }
 
   func startBackgroundTask() async -> BackgroundTaskID {
@@ -119,6 +141,12 @@ extension OfflineManager {
       // Proceed to download even if it's read, as it was likely manually requested or reader is opening it.
       switch await startDownload(instanceId: instanceId, info: nextBook.downloadInfo) {
       case .started:
+        #if os(iOS)
+          // Pausing while the book was being prepared found no transfer to stop.
+          if AppConfig.offlinePaused {
+            await pauseDownloads()
+          }
+        #endif
         return
       case .skipped:
         break
@@ -200,7 +228,8 @@ extension OfflineManager {
     case started
     /// The book reached a durable terminal state without starting; advance the queue.
     case skipped
-    /// Persisting the terminal state failed; stop the queue instead of spinning.
+    /// The server doesn't answer or the terminal state could not be saved; stop the queue
+    /// instead of running through its books.
     case stop
   }
 
