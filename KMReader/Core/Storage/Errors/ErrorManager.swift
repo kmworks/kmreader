@@ -233,6 +233,11 @@ class ErrorManager {
   }
 
   func shouldShowError(_ error: Error) -> Bool {
+    // A cancelled task (e.g. a request superseded by a server switch) is not a failure.
+    if error is CancellationError {
+      return false
+    }
+
     // Handle AppErrorType
     if let appError = error as? AppErrorType {
       return appError.shouldShow
@@ -250,6 +255,9 @@ class ErrorManager {
 
       if case .networkError(let underlyingError, url: _) = apiError {
         // Check if underlying error is cancelled
+        if underlyingError is CancellationError {
+          return false
+        }
         if let appError = underlyingError as? AppErrorType,
           case .networkCancelled = appError
         {
