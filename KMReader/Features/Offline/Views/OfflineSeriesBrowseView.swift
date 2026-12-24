@@ -85,11 +85,9 @@ struct OfflineSeriesBrowseView: View {
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: .seriesProjectionDidChange)) { notification in
-      guard !ignoresFiltersForSearch, browseOpts.downloadFilter != .all,
-        ContentProjectionNotifier.changeReasons(from: notification).contains(.downloadStatus)
-      else { return }
+      let reasons = ContentProjectionNotifier.changeReasons(from: notification)
       Task {
-        await viewModel.revalidateBrowseSeries()
+        await viewModel.revalidateBrowseSeries(for: reasons)
       }
     }
   }

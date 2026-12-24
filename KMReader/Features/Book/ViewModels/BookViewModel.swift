@@ -16,6 +16,8 @@ class BookViewModel {
 
   private(set) var pagination: PaginationState<IdentifiedString>
   private var remoteScan = DownloadFilteredScanCursor()
+  /// Browse revalidation reasons that arrived while a load was running, replayed once idle.
+  private var pendingBrowseRevalidationReasons: Set<ContentProjectionChangeReason> = []
 
   init(pageSize: Int = 50) {
     pagination = PaginationState<IdentifiedString>(pageSize: pageSize)
@@ -211,6 +213,7 @@ class BookViewModel {
           isLoading = false
         }
       }
+      flushPendingBrowseRevalidation()
     }
 
     guard let result = await fetchWindow(windowSize) else { return }
@@ -229,6 +232,7 @@ class BookViewModel {
       totalCount = nil
       loadError = nil
       remoteScan = DownloadFilteredScanCursor()
+      pendingBrowseRevalidationReasons.removeAll()
       withAnimation {
         pagination.reset()
         isLoading = true
@@ -317,6 +321,7 @@ class BookViewModel {
           isLoading = false
         }
       }
+      flushPendingBrowseRevalidation()
     }
 
     if AppConfig.isOffline || useLocalOnly {
@@ -411,10 +416,22 @@ class BookViewModel {
     return fallback
   }
 
-  /// Revalidates the loaded browse window in place when download states change
-  /// under an active download-status filter.
-  func revalidateBrowseBooks() async {
-    guard let query = lastBrowseQuery, query.browseOpts.downloadFilter != .all else { return }
+  /// Revalidates the loaded browse window in place when a projection change can
+  /// add or remove rows: any catalog change on the device library, and download
+  /// states under an active download-status filter.
+  func revalidateBrowseBooks(for reasons: Set<ContentProjectionChangeReason>) async {
+    guard let query = lastBrowseQuery else { return }
+    let changesMembership =
+      AppConfig.current.isLocal
+      ? reasons.contains(.content)
+      : query.browseOpts.downloadFilter != .all && reasons.contains(.downloadStatus)
+    guard changesMembership else { return }
+    // Don't drop a catalog change that lands mid-load (e.g. during load-more):
+    // coalesce it and revalidate the whole loaded window once the load finishes.
+    guard !isLoading else {
+      pendingBrowseRevalidationReasons.formUnion(reasons)
+      return
+    }
     await revalidateWindow(
       fetchWindow: { windowSize in
         if AppConfig.isOffline || query.useLocalOnly {
@@ -460,6 +477,16 @@ class BookViewModel {
       },
       refreshFallback: { await refreshBrowse() }
     )
+  }
+
+  /// Replays browse revalidation requests that arrived while a load was running.
+  private func flushPendingBrowseRevalidation() {
+    guard !isLoading, !pendingBrowseRevalidationReasons.isEmpty else { return }
+    let reasons = pendingBrowseRevalidationReasons
+    pendingBrowseRevalidationReasons.removeAll()
+    Task {
+      await revalidateBrowseBooks(for: reasons)
+    }
   }
 
   /// Re-runs the current browse query from the first page. No-op before the

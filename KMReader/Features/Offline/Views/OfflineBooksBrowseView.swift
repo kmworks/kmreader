@@ -86,11 +86,9 @@ struct OfflineBooksBrowseView: View {
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: .bookProjectionDidChange)) { notification in
-      guard !ignoresFiltersForSearch, browseOpts.downloadFilter != .all,
-        ContentProjectionNotifier.changeReasons(from: notification).contains(.downloadStatus)
-      else { return }
+      let reasons = ContentProjectionNotifier.changeReasons(from: notification)
       Task {
-        await viewModel.revalidateBrowseBooks()
+        await viewModel.revalidateBrowseBooks(for: reasons)
       }
     }
   }
