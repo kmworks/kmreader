@@ -46,6 +46,16 @@ nonisolated struct BookBrowseOptions: Equatable, RawRepresentable, Sendable {
     return options
   }
 
+  /// Local Mode ignores the persisted download filter, so callers there pass
+  /// `includeDownloadFilter: false` to match the effective query.
+  func hasActiveFilters(includeDownloadFilter: Bool = true) -> Bool {
+    var cleared = filtersCleared
+    if !includeDownloadFilter {
+      cleared.downloadFilter = downloadFilter
+    }
+    return self != cleared
+  }
+
   var rawValue: String {
     let dict: [String: String] = [
       "includeReadStatuses": includeReadStatuses.map { $0.rawValue }.sorted().joined(

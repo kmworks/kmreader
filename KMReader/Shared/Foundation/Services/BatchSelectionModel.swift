@@ -36,9 +36,11 @@ final class BatchSelectionModel {
 
   var mode: Mode?
   var selectedIds: Set<String> = []
-  /// Selectable IDs in display order (loaded window on browse/dashboard pages,
-  /// full membership on detail pages). Published by the owning list.
+  /// Selectable IDs in display order (full membership on unfiltered detail
+  /// pages, loaded window everywhere else). Published by the owning list.
   var candidateIds: [String] = []
+  /// Size of the whole read list or collection, which removal must not empty.
+  var memberCount = 0
   let controller = BatchOperationController()
   var isDeletingMembers = false
 
@@ -53,9 +55,23 @@ final class BatchSelectionModel {
     mode != nil
   }
 
-  /// Selected IDs in display order, so list/collection appends keep that order.
+  /// Selected IDs the list still offers, in display order. Batch actions and
+  /// counts use this so they never reach an item the list no longer shows.
   var selectedIdsInDisplayOrder: [String] {
     candidateIds.filter(selectedIds.contains)
+  }
+
+  var selectedCount: Int {
+    selectedIdsInDisplayOrder.count
+  }
+
+  /// Selectable IDs of a detail page. The membership stored on the device can
+  /// lag behind the loaded rows, so rows it lacks are appended. A filter leaves
+  /// only the loaded rows.
+  static func candidateIds(members: [String], loaded: [String], isFiltered: Bool) -> [String] {
+    guard !isFiltered else { return loaded }
+    let memberIds = Set(members)
+    return members + loaded.filter { !memberIds.contains($0) }
   }
 
   func enter(_ newMode: Mode = .actions) {
@@ -77,7 +93,7 @@ final class BatchSelectionModel {
   }
 
   func toggleSelectAll() {
-    if selectedIds.count == candidateIds.count {
+    if selectedCount == candidateIds.count {
       selectedIds.removeAll()
     } else {
       selectedIds = Set(candidateIds)

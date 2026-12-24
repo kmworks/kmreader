@@ -20,6 +20,15 @@ struct BooksListViewForSeries: View {
   @AppStorage("isOffline") private var isOffline: Bool = false
 
   @State private var loadedSeriesId: String?
+  @State private var seriesBookIds: [String] = []
+
+  private var selectableBookIds: [String] {
+    BatchSelectionModel.candidateIds(
+      members: seriesBookIds,
+      loaded: bookViewModel.pagination.currentItems.map(\.id),
+      isFiltered: browseOpts.hasActiveFilters(includeDownloadFilter: !current.isLocal)
+    )
+  }
 
   private var supportsSelectionMode: Bool {
     #if os(tvOS)
@@ -64,14 +73,22 @@ struct BooksListViewForSeries: View {
       )
     }
     .task(id: seriesId) {
+      // Selection lives on the shell and survives wide-layout recreation.
+      if selection.isActive {
+        await loadAllSeriesBookIds()
+      }
       guard loadedSeriesId != seriesId else { return }
       loadedSeriesId = seriesId
       await refreshBooks(refresh: true)
     }
     .onChange(of: browseOpts) {
+      selection.clearSelection()
       Task {
         await refreshBooks(refresh: true)
       }
+    }
+    .onChange(of: selectableBookIds, initial: true) { _, ids in
+      selection.candidateIds = ids
     }
     .onChange(of: selection.isActive) { _, isActive in
       if isActive {
@@ -90,7 +107,7 @@ struct BooksListViewForSeries: View {
 
   private func loadAllSeriesBookIds() async {
     guard let database = try? await DatabaseOperator.database() else { return }
-    selection.candidateIds = await database.fetchAllSeriesBookIds(
+    seriesBookIds = await database.fetchAllSeriesBookIds(
       seriesId: seriesId,
       instanceId: current.instanceId
     )

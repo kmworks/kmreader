@@ -213,6 +213,9 @@ nonisolated enum CollectionService {
       let instanceId = AppConfig.current.instanceId
       let currentIds = try await localCollectionSeriesIds(collectionId: collectionId, instanceId: instanceId)
       let updatedSeriesIds = currentIds.filter { !seriesIds.contains($0) }
+      guard !updatedSeriesIds.isEmpty else {
+        throw AppErrorType.operationNotAllowed(message: "Cannot remove all series from collection")
+      }
       let affected = try await DatabaseOperator.database().updateLocalCollection(
         instanceId: instanceId, collectionId: collectionId, seriesIds: updatedSeriesIds)
       await notifyCollectionChanges(

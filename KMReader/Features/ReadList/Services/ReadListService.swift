@@ -178,6 +178,9 @@ nonisolated enum ReadListService {
       let instanceId = AppConfig.current.instanceId
       let currentIds = try await localReadListBookIds(readListId: readListId, instanceId: instanceId)
       let updatedBookIds = currentIds.filter { !bookIds.contains($0) }
+      guard !updatedBookIds.isEmpty else {
+        throw AppErrorType.operationNotAllowed(message: "Cannot remove all books from read list")
+      }
       let affected = try await DatabaseOperator.database().updateLocalReadList(
         instanceId: instanceId, readListId: readListId, bookIds: updatedBookIds)
       await notifyReadListChanges(

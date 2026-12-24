@@ -7,10 +7,11 @@ import Foundation
 
 extension BatchSelectionModel {
   func markSeries(read: Bool) async {
-    guard !selectedIds.isEmpty, !controller.isRunning else { return }
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, !controller.isRunning else { return }
 
     let outcome = await SeriesBatchActions.mark(
-      ids: Array(selectedIds),
+      ids: ids,
       read: read,
       using: controller
     )
@@ -18,10 +19,11 @@ extension BatchSelectionModel {
   }
 
   func deleteSeriesFiles(instanceId: String) async {
-    guard !selectedIds.isEmpty, !controller.isRunning else { return }
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, !controller.isRunning else { return }
 
     let outcome = await SeriesBatchActions.deleteFiles(
-      ids: Array(selectedIds),
+      ids: ids,
       instanceId: instanceId,
       using: controller
     )
@@ -94,10 +96,11 @@ extension BatchSelectionModel {
   }
 
   func matchSeriesWithKomf() async {
-    guard !selectedIds.isEmpty, !controller.isRunning else { return }
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, !controller.isRunning else { return }
 
     let outcome = await SeriesBatchActions.matchWithKomf(
-      ids: Array(selectedIds),
+      ids: ids,
       using: controller
     )
     finish(Set(outcome.failed))
@@ -124,7 +127,8 @@ extension BatchSelectionModel {
   }
 
   func removeSeriesFromCollection(collectionId: String) async {
-    guard !selectedIds.isEmpty, !isDeletingMembers else { return }
+    let ids = selectedIdsInDisplayOrder
+    guard !ids.isEmpty, memberCount > 0, ids.count < memberCount, !isDeletingMembers else { return }
 
     isDeletingMembers = true
     defer { isDeletingMembers = false }
@@ -132,7 +136,7 @@ extension BatchSelectionModel {
     do {
       try await CollectionService.removeSeriesFromCollection(
         collectionId: collectionId,
-        seriesIds: Array(selectedIds)
+        seriesIds: ids
       )
       if !AppConfig.current.isLocal {
         _ = try? await SyncService.syncCollection(id: collectionId)
