@@ -11,11 +11,19 @@ struct MangaModelManagementView: View {
   @State private var isLoadingCatalog = false
   @State private var showsCatalogEditor = false
   @State private var catalogURLDraft = ""
-  @State private var preparingStorageKey: String?
-  @State private var downloadProgress: Double?
+  @State private var preparationTracker = ModelPreparationTracker.shared
   @State private var deletingStorageKey: String?
   @State private var archiveToDelete: ModelArchive?
   @State private var showsDeleteConfirmation = false
+
+  private var preparingStorageKey: String? {
+    let archives = (catalog?.models(for: .mangaOCR) ?? []) + downloadedArchives
+    return archives.first { preparationTracker.isPreparing($0.storageKey) }?.storageKey
+  }
+
+  private var downloadProgress: Double? {
+    preparingStorageKey.flatMap { preparationTracker.progress(for: $0) }
+  }
 
   private var isModelOperationInProgress: Bool {
     preparingStorageKey != nil || deletingStorageKey != nil
@@ -201,6 +209,9 @@ struct MangaModelManagementView: View {
       reloadDownloadedModels()
       refreshCatalog()
     }
+    .onChange(of: preparingStorageKey) { _, storageKey in
+      if storageKey == nil { reloadDownloadedModels() }
+    }
     .sheet(isPresented: $showsCatalogEditor) {
       SheetView(title: String(localized: "Catalog URL"), size: .medium, applyFormStyle: true) {
         Form {
@@ -290,23 +301,15 @@ struct MangaModelManagementView: View {
 
   private func prepare(_ archive: ModelArchive) {
     guard !isModelOperationInProgress else { return }
-    preparingStorageKey = archive.storageKey
-    downloadProgress = nil
     Task {
       do {
-        try await MangaTranslationService.shared.prepareModels(archive: archive) { received, expected in
-          Task { @MainActor in
-            downloadProgress = expected.map { min(1, Double(received) / Double($0)) }
-          }
-        }
+        try await MangaTranslationService.shared.prepareModels(archive: archive)
         MangaModelLibrary.select(archive)
         reloadDownloadedModels()
       } catch is CancellationError {
       } catch {
         ErrorManager.shared.alert(error: error)
       }
-      preparingStorageKey = nil
-      downloadProgress = nil
     }
   }
 

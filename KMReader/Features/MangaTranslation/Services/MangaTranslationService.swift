@@ -17,12 +17,20 @@ actor MangaTranslationService {
     self.provider = provider
   }
 
-  func prepareModels(
-    archive: ModelArchive,
-    storage: ModelStorage? = nil,
-    onProgress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }
-  ) async throws {
-    _ = try await models(archive: archive, storage: storage, onProgress: onProgress)
+  /// Downloads and loads the models of `archive`. Progress is reported to
+  /// `ModelPreparationTracker`.
+  func prepareModels(archive: ModelArchive, storage: ModelStorage? = nil) async throws {
+    let storageKey = archive.storageKey
+    let tracker = await ModelPreparationTracker.shared
+    await tracker.begin(storageKey)
+    do {
+      _ = try await models(
+        archive: archive, storage: storage, onProgress: tracker.progressHandler(for: storageKey))
+      await tracker.end(storageKey)
+    } catch {
+      await tracker.end(storageKey)
+      throw error
+    }
   }
 
   func testProvider(

@@ -7,13 +7,26 @@ struct PanelModelManagementView: View {
   @State private var installedArchive: ModelArchive?
   @State private var installedBytes: Int64?
   @State private var isLoadingCatalog = false
-  @State private var preparingStorageKey: String?
-  @State private var downloadProgress: Double?
+  @State private var preparationTracker = ModelPreparationTracker.shared
+  @State private var isDeleting = false
   @State private var showsDeleteConfirmation = false
 
   private var availableArchive: ModelArchive? {
     guard let catalog else { return nil }
     return PanelModelLibrary.catalogArchive(in: catalog)
+  }
+
+  private var preparingStorageKey: String? {
+    guard let key = availableArchive?.storageKey, preparationTracker.isPreparing(key) else { return nil }
+    return key
+  }
+
+  private var downloadProgress: Double? {
+    preparingStorageKey.flatMap { preparationTracker.progress(for: $0) }
+  }
+
+  private var isModelOperationInProgress: Bool {
+    preparingStorageKey != nil || isDeleting
   }
 
   private var updateAvailable: Bool {
@@ -52,7 +65,7 @@ struct PanelModelManagementView: View {
               Image(systemName: AppIcon.delete)
             }
             .buttonStyle(.borderless)
-            .disabled(preparingStorageKey != nil)
+            .disabled(isModelOperationInProgress)
           }
         } else {
           Text("No model downloaded")
@@ -93,7 +106,7 @@ struct PanelModelManagementView: View {
               }
               .buttonStyle(.bordered)
               .controlSize(.small)
-              .disabled(preparingStorageKey != nil)
+              .disabled(isModelOperationInProgress)
             }
           }
           .padding(.vertical, 4)
@@ -124,7 +137,7 @@ struct PanelModelManagementView: View {
               .symbolEffect(.pulse, options: .repeating, isActive: isLoadingCatalog)
           }
           .buttonStyle(.borderless)
-          .disabled(isLoadingCatalog || preparingStorageKey != nil)
+          .disabled(isLoadingCatalog || isModelOperationInProgress)
         },
         footer: Text(
           "The panel detector is trained on Manga109-s. Its attribution and citations are included in the model package and the open source licenses page."
@@ -139,6 +152,9 @@ struct PanelModelManagementView: View {
       catalog = .cached
       reloadInstalledModel()
       refreshCatalog()
+    }
+    .onChange(of: preparingStorageKey) { _, storageKey in
+      if storageKey == nil { reloadInstalledModel() }
     }
     .alert(String(localized: "Delete Model"), isPresented: $showsDeleteConfirmation) {
       Button(String(localized: "Delete"), role: .destructive, action: deleteModel)
@@ -170,29 +186,20 @@ struct PanelModelManagementView: View {
   }
 
   private func prepare(_ archive: ModelArchive) {
-    guard preparingStorageKey == nil else { return }
-    preparingStorageKey = archive.storageKey
-    downloadProgress = nil
+    guard !isModelOperationInProgress else { return }
     Task {
       do {
-        _ = try await PanelModelService.shared.prepare(archive: archive) { received, expected in
-          Task { @MainActor in
-            downloadProgress = expected.map { min(1, Double(received) / Double($0)) }
-          }
-        }
-        reloadInstalledModel()
+        _ = try await PanelModelService.shared.prepare(archive: archive)
       } catch is CancellationError {
       } catch {
         ErrorManager.shared.alert(error: error)
       }
-      preparingStorageKey = nil
-      downloadProgress = nil
     }
   }
 
   private func deleteModel() {
-    guard let installedArchive, preparingStorageKey == nil else { return }
-    preparingStorageKey = installedArchive.storageKey
+    guard let installedArchive, !isModelOperationInProgress else { return }
+    isDeleting = true
     Task {
       do {
         try await PanelModelService.shared.clear(archive: installedArchive)
@@ -200,7 +207,7 @@ struct PanelModelManagementView: View {
       } catch {
         ErrorManager.shared.alert(error: error)
       }
-      preparingStorageKey = nil
+      isDeleting = false
     }
   }
 
