@@ -87,6 +87,7 @@ nonisolated enum AuthService {
 
   @concurrent
   static func logout(clearCurrent: Bool = false) async throws {
+    let instanceId = AppConfig.current.instanceId
     do {
       // Best effort: local state is cleared either way, so callers such as an
       // instance switch must not wait out full timeouts and retries.
@@ -101,7 +102,8 @@ nonisolated enum AuthService {
       // Continue even if logout API fails
     }
 
-    // Clear local data
+    // Clear local data, unless it already belongs to the next sign-in
+    guard AppConfig.current.instanceId == instanceId else { return }
     apiClient.setAuthToken("")
     await AppConfig.clearAuthData(clearCurrent: clearCurrent)
   }

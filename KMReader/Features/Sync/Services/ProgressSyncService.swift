@@ -34,6 +34,8 @@ actor ProgressSyncService {
     while let inFlightUpload, inFlightUpload.instanceId == instanceId {
       await withCheckedContinuation { stateWaiters.append($0) }
     }
+    // The wait can outlast the instance, and the change must not reach the next one.
+    guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
     return try await operation()
   }
 
@@ -140,6 +142,9 @@ actor ProgressSyncService {
           logger.debug("🧹 Removed stale pending item id=\(item.id) without replaying to server")
           staleSkippedBookIds.insert(item.bookId)
         }
+      } catch is CancellationError {
+        // The instance was left. The item stays queued for the next sign-in.
+        return
       } catch {
         if let apiError = error as? APIError {
           if apiError.isConflict {

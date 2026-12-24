@@ -74,6 +74,14 @@ nonisolated final class APIClient: Sendable {
     AppConfig.current.authToken = token ?? ""
   }
 
+  /// Ends the requests that are still running. The instance id can't tell them
+  /// from those of a later sign-in to the same server.
+  func cancelRequests() async {
+    for task in await sharedSession.allTasks {
+      task.cancel()
+    }
+  }
+
   // MARK: - Explicit-Endpoint Requests (login, validation, probes)
 
   /// Execute a login request against `endpoint` on the shared session to
@@ -842,6 +850,29 @@ nonisolated final class APIClient: Sendable {
     }
   }
 
+  /// Runs a request for the active instance. Once that instance is left, by a
+  /// logout or a server switch, the outcome no longer concerns the app: callers
+  /// would store the answer under, or report the failure for, the next one.
+  private func executeInstanceRequest(
+    _ request: URLRequest,
+    requestCategory: RequestCategory,
+    maxRetryCount: Int? = nil
+  ) async throws -> (data: Data, response: HTTPURLResponse) {
+    let instanceId = AppConfig.current.instanceId
+    let result: Result<(data: Data, response: HTTPURLResponse), Error>
+    do {
+      result = .success(
+        try await executeRequest(
+          request, requestCategory: requestCategory, maxRetryCount: maxRetryCount))
+    } catch {
+      result = .failure(error)
+    }
+    guard !instanceId.isEmpty, AppConfig.current.instanceId == instanceId else {
+      throw CancellationError()
+    }
+    return try result.get()
+  }
+
   private struct DownloadFileResult {
     let response: HTTPURLResponse
     let temporaryURL: URL
@@ -1252,11 +1283,12 @@ nonisolated final class APIClient: Sendable {
   /// True only while `url` still points at the active base URL. A late
   /// response or failure from a request sent to a previous endpoint must not
   /// mutate session tokens or drive offline/failover decisions for the new
-  /// endpoint.
+  /// endpoint. A logout keeps the base URL, but no instance is active then.
   nonisolated static func targetsCurrentServer(_ url: URL?) -> Bool {
     guard let urlString = url?.absoluteString else { return false }
-    let base = AppConfig.current.serverURL
-    guard !base.isEmpty else { return false }
+    let current = AppConfig.current
+    let base = current.serverURL
+    guard !base.isEmpty, !current.instanceId.isEmpty else { return false }
     return urlString == base || urlString.hasPrefix(base + "/")
   }
 
@@ -1368,7 +1400,7 @@ nonisolated final class APIClient: Sendable {
       timeout: timeout,
       category: category
     )
-    let (data, httpResponse) = try await executeRequest(
+    let (data, httpResponse) = try await executeInstanceRequest(
       urlRequest,
       requestCategory: category,
       maxRetryCount: maxRetryCount
@@ -1395,7 +1427,8 @@ nonisolated final class APIClient: Sendable {
       headers: headers,
       category: category
     )
-    let (data, httpResponse) = try await executeRequest(urlRequest, requestCategory: category)
+    let (data, httpResponse) = try await executeInstanceRequest(
+      urlRequest, requestCategory: category)
 
     if httpResponse.statusCode == 204 || data.isEmpty {
       return nil

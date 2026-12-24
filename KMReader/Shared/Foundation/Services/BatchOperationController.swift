@@ -35,6 +35,13 @@ final class BatchOperationController {
         try Task.checkCancellation()
         try await operation(id)
         succeeded.append(id)
+      } catch is CancellationError {
+        // Also thrown once the server was left: the remaining items must not reach the next one.
+        return BatchOperationOutcome(
+          succeeded: succeeded,
+          failed: failed + ids.dropFirst(index),
+          firstError: CancellationError()
+        )
       } catch {
         failed.append(id)
         if firstError == nil {
@@ -42,11 +49,6 @@ final class BatchOperationController {
         }
       }
       completedCount = index + 1
-
-      if Task.isCancelled {
-        failed.append(contentsOf: ids.dropFirst(index + 1))
-        break
-      }
     }
 
     return BatchOperationOutcome(succeeded: succeeded, failed: failed, firstError: firstError)

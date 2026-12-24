@@ -147,6 +147,7 @@ class AuthViewModel {
     let instanceId = AppConfig.current.instanceId
     let libraryIds = AppConfig.dashboard.libraryIds
     Task {
+      await APIClient.shared.cancelRequests()
       await DashboardLibrarySelectionStore.persistSelection(libraryIds, instanceId: instanceId)
       try? await AuthService.logout(clearCurrent: clearCurrent)
     }
@@ -156,8 +157,10 @@ class AuthViewModel {
     if clearCurrent {
       AppConfig.current = Current()
     } else {
+      // The address and credentials stay for the logout request.
       var current = AppConfig.current
       current.clearUserMetadata()
+      current.instanceId = ""
       AppConfig.current = current
     }
     bootstrapState = .requiresValidation
