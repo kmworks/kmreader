@@ -16,9 +16,14 @@ nonisolated enum DownloadFilteredRemoteScanner {
   /// - Parameter coveredPages: Server pages a loaded list was built from. A refresh
   ///   passes them to read at least that far again, because stopping early between
   ///   rare matches would drop the rows after that point.
+  /// - Parameter excluding: IDs the list already shows. Load-more passes them so
+  ///   matches buffered before an offline detour (where local paging advanced past
+  ///   them) are skipped instead of returned as an all-duplicate page that stalls
+  ///   pagination.
   static func scan<T: Codable & Sendable>(
     from cursor: DownloadFilteredScanCursor = DownloadFilteredScanCursor(),
     coveredPages: Int = 0,
+    excluding loadedIDs: Set<String> = [],
     targetCount: Int,
     fetchPage: (Int, Int) async throws -> Page<T>,
     matchingIDs: ([String]) async throws -> [String],
@@ -27,8 +32,9 @@ nonisolated enum DownloadFilteredRemoteScanner {
     let limit = max(1, targetCount)
     var cursor = cursor
     // Download states may have changed since these were set aside.
-    var matches = try await matchingIDs(cursor.remainingIDs)
-    var seen = Set(matches)
+    let buffered = try await matchingIDs(cursor.remainingIDs)
+    var seen = Set(buffered)
+    var matches = buffered.filter { !loadedIDs.contains($0) }
     var scansAfterMatch = 0
 
     while matches.count < limit, !cursor.reachedEnd,
@@ -37,7 +43,7 @@ nonisolated enum DownloadFilteredRemoteScanner {
       try Task.checkCancellation()
       let page = try await fetchPage(cursor.nextPage, serverPageSize)
       let pageMatches = try await matchingIDs(page.content.map(id))
-      matches += pageMatches.filter { seen.insert($0).inserted }
+      matches += pageMatches.filter { !loadedIDs.contains($0) && seen.insert($0).inserted }
       cursor.nextPage += 1
       cursor.reachedEnd = page.last || page.content.isEmpty
       if !matches.isEmpty {

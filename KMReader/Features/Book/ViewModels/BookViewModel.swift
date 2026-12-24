@@ -72,6 +72,7 @@ class BookViewModel {
           let filter = browseOpts.downloadFilter
           let result = try await DownloadFilteredRemoteScanner.scan(
             from: remoteScan,
+            excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
             fetchPage: { page, size in
               try await SyncService.syncBooks(
@@ -354,6 +355,7 @@ class BookViewModel {
           let filter = browseOpts.downloadFilter
           let result = try await DownloadFilteredRemoteScanner.scan(
             from: remoteScan,
+            excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
             fetchPage: { page, size in
               try await SyncService.syncBrowseBooks(
@@ -525,6 +527,7 @@ class BookViewModel {
           let filter = browseOpts.downloadFilter
           let result = try await DownloadFilteredRemoteScanner.scan(
             from: remoteScan,
+            excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
             fetchPage: { page, size in
               try await SyncService.syncReadListBooks(
@@ -668,6 +671,7 @@ class BookViewModel {
         let sort = remoteOpts.sortQueryValues
         let result = try await DownloadFilteredRemoteScanner.scan(
           from: remoteScan,
+          excluding: Set(pagination.currentItems.map(\.id)),
           targetCount: pagination.pageSize,
           fetchPage: { page, size in
             try await SyncService.syncSmartListBooks(

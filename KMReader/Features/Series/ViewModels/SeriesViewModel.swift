@@ -89,6 +89,7 @@ class SeriesViewModel {
           let filter = browseOpts.downloadFilter
           let result = try await DownloadFilteredRemoteScanner.scan(
             from: remoteScan,
+            excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
             fetchPage: { page, size in
               try await SyncService.syncSeriesPage(
@@ -253,6 +254,7 @@ class SeriesViewModel {
           let filter = browseOpts.downloadFilter
           let result = try await DownloadFilteredRemoteScanner.scan(
             from: remoteScan,
+            excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
             fetchPage: { page, size in
               try await SyncService.syncCollectionSeries(
@@ -332,6 +334,7 @@ class SeriesViewModel {
         let sort = [remoteOpts.sortString]
         let result = try await DownloadFilteredRemoteScanner.scan(
           from: remoteScan,
+          excluding: Set(pagination.currentItems.map(\.id)),
           targetCount: pagination.pageSize,
           fetchPage: { page, size in
             try await SyncService.syncSmartListSeries(
