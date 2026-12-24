@@ -20,7 +20,7 @@ struct SeriesMetadataUpdate: Codable {
   var totalBookCountLock: Bool
   var language: String
   var languageLock: Bool
-  var readingDirection: ReadingDirection
+  var readingDirection: ReadingDirection?
   var readingDirectionLock: Bool
   var status: SeriesStatus
   var statusLock: Bool
@@ -51,7 +51,7 @@ struct SeriesMetadataUpdate: Codable {
       totalBookCountLock: series.metadata.totalBookCountLock ?? false,
       language: series.metadata.language ?? "",
       languageLock: series.metadata.languageLock ?? false,
-      readingDirection: ReadingDirection.fromString(series.metadata.readingDirection),
+      readingDirection: ReadingDirection.fromAPIValue(series.metadata.readingDirection),
       readingDirectionLock: series.metadata.readingDirectionLock ?? false,
       status: SeriesStatus.fromString(series.metadata.status ?? ""),
       statusLock: series.metadata.statusLock ?? false,
@@ -112,12 +112,11 @@ struct SeriesMetadataUpdate: Codable {
     }
     dict["languageLock"] = languageLock
 
-    // Compare against the raw server value: an unset direction must not be
-    // treated as equal to the default fallback (.ltr), or locking it would
-    // send the lock flag without the direction value.
-    let currentReadingDirection = original.metadata.readingDirection?.uppercased() ?? ""
-    if readingDirection.rawValue != currentReadingDirection {
-      dict["readingDirection"] = readingDirection.rawValue
+    // An unset direction stays nil instead of falling back to a default, or
+    // saving any other field would write that default to the server.
+    let currentReadingDirection = ReadingDirection.fromAPIValue(original.metadata.readingDirection)
+    if readingDirection != currentReadingDirection {
+      dict["readingDirection"] = readingDirection?.rawValue ?? NSNull()
     }
     dict["readingDirectionLock"] = readingDirectionLock
 

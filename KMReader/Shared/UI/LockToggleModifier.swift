@@ -7,6 +7,7 @@ import SwiftUI
 
 struct LockToggleModifier: ViewModifier {
   @Binding var isLocked: Bool
+  let canLock: Bool
   let alignment: VerticalAlignment
 
   func body(content: Content) -> some View {
@@ -18,6 +19,7 @@ struct LockToggleModifier: ViewModifier {
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .disabled(!isLocked && !canLock)
       .padding(.horizontal, 4)
 
       content
@@ -30,7 +32,13 @@ struct LockToggleModifier: ViewModifier {
 }
 
 extension View {
-  func lockToggle(isLocked: Binding<Bool>, alignment: VerticalAlignment = .center) -> some View {
-    modifier(LockToggleModifier(isLocked: isLocked, alignment: alignment))
+  /// - Parameter canLock: Pass `false` while the field has no value worth locking.
+  ///   A field that is already locked can still be unlocked.
+  func lockToggle(
+    isLocked: Binding<Bool>,
+    canLock: Bool = true,
+    alignment: VerticalAlignment = .center
+  ) -> some View {
+    modifier(LockToggleModifier(isLocked: isLocked, canLock: canLock, alignment: alignment))
   }
 }

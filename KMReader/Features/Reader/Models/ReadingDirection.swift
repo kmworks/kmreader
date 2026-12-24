@@ -38,11 +38,12 @@ enum ReadingDirection: String, CaseIterable, Hashable, Codable, Sendable {
   }
 
   static func fromString(_ direction: String?) -> ReadingDirection {
-    guard let direction = direction else {
-      return .ltr
-    }
-    let rawValue = direction.uppercased()
-    return ReadingDirection(rawValue: rawValue) ?? .ltr
+    fromAPIValue(direction) ?? .ltr
+  }
+
+  static func fromAPIValue(_ direction: String?) -> ReadingDirection? {
+    guard let direction else { return nil }
+    return ReadingDirection(rawValue: direction.uppercased())
   }
 
   var displayName: String {

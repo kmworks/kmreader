@@ -82,12 +82,18 @@ struct SeriesEditSheet: View {
 
       Section("Reading & Language") {
         Picker("Reading Direction", selection: $metadataUpdate.readingDirection) {
+          Text("Not Set").tag(ReadingDirection?.none)
           ForEach(ReadingDirection.allCases, id: \.self) { direction in
-            Text(direction.displayName).tag(direction)
+            Text(direction.displayName).tag(ReadingDirection?.some(direction))
           }
         }
-        .lockToggle(isLocked: $metadataUpdate.readingDirectionLock)
-        .onChange(of: metadataUpdate.readingDirection) { metadataUpdate.readingDirectionLock = true }
+        .lockToggle(
+          isLocked: $metadataUpdate.readingDirectionLock,
+          canLock: metadataUpdate.readingDirection != nil
+        )
+        .onChange(of: metadataUpdate.readingDirection) {
+          metadataUpdate.readingDirectionLock = metadataUpdate.readingDirection != nil
+        }
 
         LanguagePicker(selectedLanguage: $metadataUpdate.language)
           .lockToggle(isLocked: $metadataUpdate.languageLock)
