@@ -718,17 +718,13 @@
               openAdjacentBook(adjacentBook)
             },
             onReturn: {
-              // Hide end page first, then navigate to last page
-              showingEndPage = false
-
-              // Navigate back to the last page of the last chapter
-              Task { @MainActor in
-                // Small delay to ensure view hierarchy is updated
-                try? await Task.sleep(nanoseconds: 100_000_000)  // 0.1 seconds
-                if let lastPosition = viewModel.lastPagePosition() {
-                  viewModel.navigateToPage(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
-                }
+              // Issue the semantic last-page request before remounting the reader,
+              // so a relayout on the end page (rotation, resize) lands on the new
+              // last page instead of committing a stale index that ends completion.
+              if let lastPosition = viewModel.lastPagePosition() {
+                viewModel.navigateToPage(chapterIndex: lastPosition.chapterIndex, pageIndex: -1)
               }
+              showingEndPage = false
             },
             onClose: {
               closeReader()
