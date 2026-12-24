@@ -116404,6 +116404,70 @@
         }
       }
     },
+    "You were logged out because the server no longer accepts your saved credentials." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sie wurden abgemeldet, weil der Server Ihre gespeicherten Anmeldedaten nicht mehr akzeptiert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You were logged out because the server no longer accepts your saved credentials."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se cerró la sesión porque el servidor ya no acepta tus credenciales guardadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre session a été fermée, car le serveur n'accepte plus vos identifiants enregistrés."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La sessione è stata chiusa perché il server non accetta più le credenziali salvate."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存された認証情報がサーバーに受け付けられなくなったため、ログアウトしました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서버가 저장된 자격 증명을 더 이상 허용하지 않아 로그아웃되었습니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выполнен выход, так как сервер больше не принимает сохраненные учетные данные."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器不再接受已保存的凭证，已退出登录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器不再接受已儲存的憑證，已登出。"
+          }
+        }
+      }
+    },
     "You're all caught up!" : {
       "localizations" : {
         "de" : {
