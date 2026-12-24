@@ -419,6 +419,7 @@ extension DatabaseOperator {
           metadataSeriesTitle: move.metadataSeriesTitle,
           extractedMetadata: move.extractedMetadata,
           number: move.number,
+          numberLabel: move.numberLabel,
           fileMtime: move.fileMtime,
           fileInode: move.fileInode
         )
@@ -485,6 +486,7 @@ extension DatabaseOperator {
     metadataSeriesTitle: String?,
     extractedMetadata: ExtractedLocalBookMetadata? = nil,
     number: Double?,
+    numberLabel: String? = nil,
     fileMtime: Date?,
     fileInode: Int64?
   ) throws {
@@ -534,7 +536,9 @@ extension DatabaseOperator {
     if let number {
       book.number = number
       let numberString: String
-      if let intValue = Int(exactly: number) {
+      if let numberLabel {
+        numberString = numberLabel
+      } else if let intValue = Int(exactly: number) {
         numberString = String(intValue)
       } else {
         numberString = String(number)

@@ -199,9 +199,9 @@ nonisolated enum LocalEpubOPFParser {
       let chosen = candidates.first(where: { $0.type == "series" }) ?? candidates.first
       if let chosen {
         package.seriesTitle = chosen.title
-        if package.seriesIndex == nil {
-          package.seriesIndex = chosen.position
-        }
+        // Without a Calibre series title, any Calibre index is an orphan (Calibre
+        // writes 1 for standalone books) and must not override the EPUB 3 position.
+        package.seriesIndex = chosen.position
       }
     }
   }

@@ -684,7 +684,8 @@ actor LocalLibraryReconciler {
           if scanned.seriesFolder != nil {
             targetSeriesId = resolvedSeries
           } else if libraryId != LocalInstance.defaultLibraryId {
-            targetSeriesId = metadataSeriesTitle == nil ? mapping.bookId : nil
+            // Keep an existing metadata-grouped series; otherwise regroup or make a oneshot.
+            targetSeriesId = resolvedSeries ?? (metadataSeriesTitle == nil ? mapping.bookId : nil)
           } else {
             targetSeriesId = nil
           }
@@ -707,6 +708,7 @@ actor LocalLibraryReconciler {
               metadataSeriesTitle: metadataSeriesTitle,
               extractedMetadata: renameMetadata,
               number: targetNumber,
+              numberLabel: keepsMetadataSeriesNumber ? nil : fileMetadata?.number,
               fileMtime: scanned.fileMtime,
               fileInode: scanned.fileInode
             ))
