@@ -2,18 +2,28 @@ import SwiftUI
 
 struct PanelModelManagementView: View {
   @AppStorage("panelZoomFillFactor") private var panelZoomFillFactor: Double = 0.9
+  @AppStorage("activePanelModelVersion") private var activePanelModelVersion: String?
 
   @State private var catalog: ModelCatalog?
   @State private var installedArchive: ModelArchive?
   @State private var installedBytes: Int64?
   @State private var isLoadingCatalog = false
-  @State private var preparingStorageKey: String?
-  @State private var downloadProgress: Double?
+  @State private var preparationTracker = ModelPreparationTracker.shared
+  @State private var isDeleting = false
   @State private var showsDeleteConfirmation = false
 
   private var availableArchive: ModelArchive? {
+    if let preparingArchive { return preparingArchive }
     guard let catalog else { return nil }
     return PanelModelLibrary.catalogArchive(in: catalog)
+  }
+
+  private var preparingArchive: ModelArchive? {
+    preparationTracker.preparingArchives(for: .panelDetection).max { $0.version < $1.version }
+  }
+
+  private var isModelOperationInProgress: Bool {
+    preparingArchive != nil || isDeleting
   }
 
   private var updateAvailable: Bool {
@@ -23,7 +33,7 @@ struct PanelModelManagementView: View {
 
   private var showsDownload: Bool {
     guard availableArchive != nil else { return false }
-    return installedArchive == nil || updateAvailable
+    return preparingArchive != nil || installedArchive == nil || updateAvailable
   }
 
   var body: some View {
@@ -52,7 +62,7 @@ struct PanelModelManagementView: View {
               Image(systemName: AppIcon.delete)
             }
             .buttonStyle(.borderless)
-            .disabled(preparingStorageKey != nil)
+            .disabled(isModelOperationInProgress)
           }
         } else {
           Text("No model downloaded")
@@ -73,8 +83,8 @@ struct PanelModelManagementView: View {
                   .font(.caption)
                   .foregroundStyle(.secondary)
               }
-              if preparingStorageKey == availableArchive.storageKey {
-                ProgressView(value: downloadProgress ?? 0)
+              if preparationTracker.isPreparing(availableArchive.storageKey) {
+                ProgressView(value: preparationTracker.progress(for: availableArchive.storageKey) ?? 0)
               }
             }
             Spacer()
@@ -85,7 +95,7 @@ struct PanelModelManagementView: View {
               Button {
                 prepare(availableArchive)
               } label: {
-                if preparingStorageKey == availableArchive.storageKey {
+                if preparationTracker.isPreparing(availableArchive.storageKey) {
                   LoadingIcon()
                 } else {
                   Text(updateAvailable ? "Update" : "Download")
@@ -93,7 +103,7 @@ struct PanelModelManagementView: View {
               }
               .buttonStyle(.bordered)
               .controlSize(.small)
-              .disabled(preparingStorageKey != nil)
+              .disabled(isModelOperationInProgress)
             }
           }
           .padding(.vertical, 4)
@@ -124,7 +134,7 @@ struct PanelModelManagementView: View {
               .symbolEffect(.pulse, options: .repeating, isActive: isLoadingCatalog)
           }
           .buttonStyle(.borderless)
-          .disabled(isLoadingCatalog || preparingStorageKey != nil)
+          .disabled(isLoadingCatalog || isModelOperationInProgress)
         },
         footer: Text(
           "The panel detector is trained on Manga109-s. Its attribution and citations are included in the model package and the open source licenses page."
@@ -139,6 +149,9 @@ struct PanelModelManagementView: View {
       catalog = .cached
       reloadInstalledModel()
       refreshCatalog()
+    }
+    .onChange(of: activePanelModelVersion) {
+      reloadInstalledModel()
     }
     .alert(String(localized: "Delete Model"), isPresented: $showsDeleteConfirmation) {
       Button(String(localized: "Delete"), role: .destructive, action: deleteModel)
@@ -170,29 +183,20 @@ struct PanelModelManagementView: View {
   }
 
   private func prepare(_ archive: ModelArchive) {
-    guard preparingStorageKey == nil else { return }
-    preparingStorageKey = archive.storageKey
-    downloadProgress = nil
+    guard !isModelOperationInProgress else { return }
     Task {
       do {
-        _ = try await PanelModelService.shared.prepare(archive: archive) { received, expected in
-          Task { @MainActor in
-            downloadProgress = expected.map { min(1, Double(received) / Double($0)) }
-          }
-        }
-        reloadInstalledModel()
+        _ = try await PanelModelService.shared.prepare(archive: archive)
       } catch is CancellationError {
       } catch {
         ErrorManager.shared.alert(error: error)
       }
-      preparingStorageKey = nil
-      downloadProgress = nil
     }
   }
 
   private func deleteModel() {
-    guard let installedArchive, preparingStorageKey == nil else { return }
-    preparingStorageKey = installedArchive.storageKey
+    guard let installedArchive, !isModelOperationInProgress else { return }
+    isDeleting = true
     Task {
       do {
         try await PanelModelService.shared.clear(archive: installedArchive)
@@ -200,7 +204,7 @@ struct PanelModelManagementView: View {
       } catch {
         ErrorManager.shared.alert(error: error)
       }
-      preparingStorageKey = nil
+      isDeleting = false
     }
   }
 

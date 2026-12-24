@@ -6,7 +6,7 @@ nonisolated struct MangaModelManager {
   static func prepare(
     archive: ModelArchive,
     storage: ModelStorage,
-    onProgress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }
+    onProgress: @escaping @MainActor @Sendable (Double) -> Void = { _ in }
   ) async throws -> MangaModelSet {
     let paths = try await preparePaths(archive: archive, storage: storage, onProgress: onProgress)
     return try load(paths: paths)
@@ -15,7 +15,7 @@ nonisolated struct MangaModelManager {
   static func preparePaths(
     archive: ModelArchive,
     storage: ModelStorage,
-    onProgress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }
+    onProgress: @escaping @MainActor @Sendable (Double) -> Void = { _ in }
   ) async throws -> MangaModelPaths {
     try validateSupport(archive: archive)
     return try await prepareSupportedPaths(archive: archive, storage: storage, onProgress: onProgress)
@@ -24,7 +24,7 @@ nonisolated struct MangaModelManager {
   static func prepareSupportedPaths(
     archive: ModelArchive,
     storage: ModelStorage,
-    onProgress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }
+    onProgress: @escaping @MainActor @Sendable (Double) -> Void = { _ in }
   ) async throws -> MangaModelPaths {
     let fileManager = FileManager.default
     try fileManager.createDirectory(at: storage.rootDirectory, withIntermediateDirectories: true)
@@ -215,7 +215,7 @@ nonisolated struct MangaModelManager {
   private static func download(
     archive: ModelArchive,
     storage: ModelStorage,
-    onProgress: @escaping @Sendable (Int64, Int64?) -> Void
+    onProgress: @escaping @MainActor @Sendable (Double) -> Void
   ) async throws -> URL {
     let fileManager = FileManager.default
     try fileManager.createDirectory(at: storage.downloadsDirectory, withIntermediateDirectories: true)

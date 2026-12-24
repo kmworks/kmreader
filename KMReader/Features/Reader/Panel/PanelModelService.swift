@@ -12,32 +12,39 @@ actor PanelModelService {
     return PanelModelLibrary.installedArchive().flatMap { location(for: $0, storage: storage) }
   }
 
-  func prepare(
-    archive: ModelArchive,
-    onProgress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }
-  ) async throws -> PanelModelLocation {
+  /// Downloads, unpacks and builds the model. Progress is reported to `ModelPreparationTracker`.
+  func prepare(archive: ModelArchive) async throws -> PanelModelLocation {
     guard PanelModelLibrary.isSupported(archive) else {
       throw MangaTranslationFailure.unsupportedModel
     }
-    if let task = preparationTasks[archive.storageKey] {
+    let storageKey = archive.storageKey
+    if let task = preparationTasks[storageKey] {
       return try await task.value
     }
     let storage = try ModelStorage.shared.storage(for: archive)
     let task = Task<PanelModelLocation, Error> {
-      let paths = try await MangaModelManager.prepareSupportedPaths(
-        archive: archive, storage: storage, onProgress: onProgress)
-      let location = PanelModelLocation(
-        url: paths.compiledModelURL(component: "detector", file: "model"),
-        version: "\(archive.version)-\(archive.sha256.prefix(12))"
-      )
-      guard await RFDETRCoreMLDetector.prepare(location) else {
-        throw MangaTranslationFailure.modelPreparation
+      let tracker = await ModelPreparationTracker.shared
+      let onProgress = await tracker.begin(archive)
+      do {
+        let paths = try await MangaModelManager.prepareSupportedPaths(
+          archive: archive, storage: storage, onProgress: onProgress)
+        let location = PanelModelLocation(
+          url: paths.compiledModelURL(component: "detector", file: "model"),
+          version: "\(archive.version)-\(archive.sha256.prefix(12))"
+        )
+        guard await RFDETRCoreMLDetector.prepare(location) else {
+          throw MangaTranslationFailure.modelPreparation
+        }
+        PanelModelLibrary.register(archive)
+        await tracker.end(storageKey)
+        return location
+      } catch {
+        await tracker.end(storageKey)
+        throw error
       }
-      PanelModelLibrary.register(archive)
-      return location
     }
-    preparationTasks[archive.storageKey] = task
-    defer { preparationTasks.removeValue(forKey: archive.storageKey) }
+    preparationTasks[storageKey] = task
+    defer { preparationTasks.removeValue(forKey: storageKey) }
     do {
       return try await task.value
     } catch {

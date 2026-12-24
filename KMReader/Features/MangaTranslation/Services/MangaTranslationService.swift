@@ -17,12 +17,19 @@ actor MangaTranslationService {
     self.provider = provider
   }
 
-  func prepareModels(
-    archive: ModelArchive,
-    storage: ModelStorage? = nil,
-    onProgress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }
-  ) async throws {
-    _ = try await models(archive: archive, storage: storage, onProgress: onProgress)
+  /// Downloads and loads the models of `archive`. Progress is reported to
+  /// `ModelPreparationTracker`.
+  func prepareModels(archive: ModelArchive, storage: ModelStorage? = nil) async throws {
+    let storageKey = archive.storageKey
+    let tracker = await ModelPreparationTracker.shared
+    let onProgress = await tracker.begin(archive)
+    do {
+      _ = try await models(archive: archive, storage: storage, onProgress: onProgress)
+      await tracker.end(storageKey)
+    } catch {
+      await tracker.end(storageKey)
+      throw error
+    }
   }
 
   func testProvider(
@@ -43,7 +50,7 @@ actor MangaTranslationService {
   private func models(
     archive: ModelArchive,
     storage: ModelStorage?,
-    onProgress: @escaping @Sendable (Int64, Int64?) -> Void = { _, _ in }
+    onProgress: @escaping @MainActor @Sendable (Double) -> Void = { _ in }
   ) async throws -> MangaModelSet {
     guard archive.isValid, archive.purpose == .mangaOCR else {
       throw MangaTranslationFailure.modelPreparation
