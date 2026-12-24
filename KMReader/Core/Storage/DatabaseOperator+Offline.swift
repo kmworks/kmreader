@@ -384,34 +384,6 @@ extension DatabaseOperator {
       logger.error("Failed to clear reading progress: \(error)")
     }
   }
-
-  func updateEpubReadingProgressFromTotalProgression(
-    bookId: String,
-    totalProgression: Double?,
-    fallbackPage: Int
-  ) -> (page: Int, completed: Bool) {
-    let instanceId = AppConfig.current.instanceId
-    let normalized = min(max(totalProgression ?? 0, 0), 1)
-    let completed = normalized >= 0.999_999
-    var resolvedPage = max(0, fallbackPage)
-
-    if let book = try? read({ db in try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) }) {
-      let totalPages = max(0, book.mediaPagesCount)
-      if totalPages > 0 {
-        if completed {
-          resolvedPage = totalPages - 1
-        } else if normalized > 0 {
-          let converted = Int((normalized * Double(totalPages)).rounded(.up)) - 1
-          resolvedPage = min(max(0, converted), totalPages - 1)
-        } else {
-          resolvedPage = 0
-        }
-      }
-    }
-
-    updateReadingProgress(bookId: bookId, page: resolvedPage, completed: completed)
-    return (resolvedPage, completed)
-  }
 }
 
 extension DatabaseOperator {

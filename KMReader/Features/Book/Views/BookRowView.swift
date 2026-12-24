@@ -90,7 +90,7 @@ struct BookRowView: View {
                 } else {
                   Image(systemName: ReadStatus.inProgress.icon)
                     .foregroundColor(.orange)
-                  Text("Page \(progressPage + 1)")
+                  Text("Page \(progressPage)")
                     .foregroundColor(.orange)
                   Text("•")
                   Text(item.progress, format: .percent.precision(.fractionLength(0)))
