@@ -100,7 +100,8 @@ struct BooksListViewForSeries: View {
     .onChange(of: selection.reloadID) { _, _ in
       Task {
         await loadAllSeriesBookIds()
-        await refreshBooks(refresh: true)
+        await bookViewModel.waitForActiveLoad()
+        await bookViewModel.revalidateSeriesBooks(seriesId: seriesId, browseOpts: browseOpts)
       }
     }
   }

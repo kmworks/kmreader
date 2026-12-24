@@ -9,7 +9,15 @@ import SwiftUI
 @MainActor
 @Observable
 class SeriesViewModel {
-  var isLoading = false
+  var isLoading = false {
+    didSet {
+      guard !isLoading else { return }
+      isRevalidating = false
+      let waiters = loadWaiters
+      loadWaiters.removeAll()
+      waiters.forEach { $0.resume() }
+    }
+  }
   private(set) var totalCount: Int?
   private(set) var loadError: Error?
 
@@ -17,6 +25,9 @@ class SeriesViewModel {
   private var remoteScan = DownloadFilteredScanCursor()
   /// Browse revalidation reasons that arrived while a load was running, replayed once idle.
   private var pendingBrowseRevalidationReasons: Set<ContentProjectionChangeReason> = []
+  /// The running load fetches the loaded rows again, so it won't bring the next page.
+  @ObservationIgnored private var isRevalidating = false
+  @ObservationIgnored private var loadWaiters: [CheckedContinuation<Void, Never>] = []
 
   init(pageSize: Int = 50) {
     pagination = PaginationState<IdentifiedString>(pageSize: pageSize)
@@ -44,7 +55,7 @@ class SeriesViewModel {
     if AppConfig.current.isLocal {
       browseOpts.downloadFilter = .all
     }
-    guard let loadID = beginLoad(refresh: refresh) else { return }
+    guard let loadID = await beginLoad(refresh: refresh) else { return }
     lastBrowseQuery = (browseOpts, searchText, libraryIds, useLocalOnly, offlineOnly)
 
     defer {
@@ -177,6 +188,13 @@ class SeriesViewModel {
       pendingBrowseRevalidationReasons.formUnion(reasons)
       return
     }
+    await revalidateBrowse()
+  }
+
+  /// Re-fetches the loaded window of the current browse query in place. Unlike
+  /// `refreshBrowse`, a failed request leaves the rows available to batch actions.
+  func revalidateBrowse() async {
+    guard let query = lastBrowseQuery else { return }
     await revalidateWindow(
       fetchWindow: { windowSize in
         if AppConfig.isOffline || query.useLocalOnly {
@@ -194,28 +212,38 @@ class SeriesViewModel {
           return (ids, ids.count == windowSize, nil)
         }
         do {
-          guard let database = try? await DatabaseOperator.database() else { return nil }
-          let instanceId = AppConfig.current.instanceId
           let remoteOpts = normalizedRemoteBrowseOptions(query.browseOpts)
-          let filter = query.browseOpts.downloadFilter
           let libraryIds = query.libraryIds
           let searchTerm = query.searchText.isEmpty ? nil : query.searchText
-          let result = try await DownloadFilteredRemoteScanner.scan(
-            coveredPages: remoteScan.nextPage,
-            targetCount: windowSize,
-            fetchPage: { page, size in
-              try await SyncService.syncSeriesPage(
-                libraryIds: libraryIds,
-                page: page,
-                size: size,
-                searchTerm: searchTerm,
-                browseOpts: remoteOpts
-              )
-            },
-            matchingIDs: { try await database.filterSeriesIds($0, matching: filter, instanceId: instanceId) },
-            id: \.id
+          if query.browseOpts.downloadFilter != .all {
+            guard let database = try? await DatabaseOperator.database() else { return nil }
+            let instanceId = AppConfig.current.instanceId
+            let filter = query.browseOpts.downloadFilter
+            let result = try await DownloadFilteredRemoteScanner.scan(
+              coveredPages: remoteScan.nextPage,
+              targetCount: windowSize,
+              fetchPage: { page, size in
+                try await SyncService.syncSeriesPage(
+                  libraryIds: libraryIds,
+                  page: page,
+                  size: size,
+                  searchTerm: searchTerm,
+                  browseOpts: remoteOpts
+                )
+              },
+              matchingIDs: { try await database.filterSeriesIds($0, matching: filter, instanceId: instanceId) },
+              id: \.id
+            )
+            return (result.ids, result.cursor.hasMore, result.cursor)
+          }
+          let page = try await SyncService.syncSeriesPage(
+            libraryIds: libraryIds,
+            page: 0,
+            size: windowSize,
+            searchTerm: searchTerm,
+            browseOpts: remoteOpts
           )
-          return (result.ids, result.cursor.hasMore, result.cursor)
+          return (page.content.map { $0.id }, !page.last, nil)
         } catch {
           return nil
         }
@@ -247,7 +275,7 @@ class SeriesViewModel {
     if AppConfig.current.isLocal {
       browseOpts.downloadFilter = .all
     }
-    guard let loadID = beginLoad(refresh: refresh) else { return }
+    guard let loadID = await beginLoad(refresh: refresh) else { return }
 
     defer {
       if loadID == pagination.loadID {
@@ -331,7 +359,7 @@ class SeriesViewModel {
     browseOpts: SeriesBrowseOptions,
     refresh: Bool = false
   ) async {
-    guard let loadID = beginLoad(refresh: refresh) else { return }
+    guard let loadID = await beginLoad(refresh: refresh) else { return }
 
     defer {
       if loadID == pagination.loadID {
@@ -521,6 +549,14 @@ class SeriesViewModel {
     )
   }
 
+  /// Suspends while a load is running. `revalidateWindow` returns at once during
+  /// a load, so a reload that must not get lost waits for it first.
+  func waitForActiveLoad() async {
+    while isLoading {
+      await withCheckedContinuation { loadWaiters.append($0) }
+    }
+  }
+
   /// Shared windowing for revalidation: re-fetches pages 0..<currentPage as a
   /// single window and replaces the loaded items in place, keeping currentPage
   /// and loadID so scroll position and item identity survive the update.
@@ -538,6 +574,7 @@ class SeriesViewModel {
     }
 
     let loadID = pagination.loadID
+    isRevalidating = true
     withAnimation {
       isLoading = true
     }
@@ -554,6 +591,10 @@ class SeriesViewModel {
     guard loadID == pagination.loadID else { return }
     if let scanCursor = result.scanCursor {
       remoteScan = scanCursor
+    } else if result.moreAvailable {
+      // Komga returns at most 2,000 rows at once. The next page has to follow the
+      // last row that came back, or the list would skip the rows in between.
+      pagination.currentPage = result.ids.count / pagination.pageSize
     }
     let wrappedIds = result.ids.map(IdentifiedString.init)
     withAnimation {
@@ -569,12 +610,13 @@ class SeriesViewModel {
     }
   }
 
-  private func beginLoad(refresh: Bool) -> UUID? {
+  private func beginLoad(refresh: Bool) async -> UUID? {
     if refresh {
       totalCount = nil
       loadError = nil
       remoteScan = DownloadFilteredScanCursor()
       pendingBrowseRevalidationReasons.removeAll()
+      isRevalidating = false
       withAnimation {
         pagination.reset()
         isLoading = true
@@ -582,10 +624,16 @@ class SeriesViewModel {
       return pagination.loadID
     }
 
-    guard pagination.hasMorePages && !isLoading else { return nil }
+    // The last rows ask for the next page only when they appear, so a request
+    // during a revalidation waits for it instead of getting lost.
+    let loadID = pagination.loadID
+    while isRevalidating {
+      await withCheckedContinuation { loadWaiters.append($0) }
+    }
+    guard loadID == pagination.loadID, pagination.hasMorePages, !isLoading else { return nil }
     withAnimation {
       isLoading = true
     }
-    return pagination.loadID
+    return loadID
   }
 }

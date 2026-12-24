@@ -138,7 +138,7 @@ struct CollectionSeriesListView: View {
       Task { await revalidateSeries() }
     }
     .onChange(of: selection.reloadID) { _, _ in
-      Task { await refreshSeries() }
+      Task { await revalidateSeries(waitsForActiveLoad: true) }
     }
   }
 
@@ -184,12 +184,15 @@ struct CollectionSeriesListView: View {
   /// Projection-change-driven refresh: revalidates the loaded window in place
   /// so the scroll position and loaded pages are preserved. Switching between
   /// ordered and unordered reloads from the first page.
-  private func revalidateSeries() async {
+  private func revalidateSeries(waitsForActiveLoad: Bool = false) async {
     await loadCollection()
     guard let collectionItem else { return }
     if loadedOrdered != collectionItem.ordered {
       await refreshSeries()
       return
+    }
+    if waitsForActiveLoad {
+      await seriesViewModel.waitForActiveLoad()
     }
     await seriesViewModel.revalidateCollectionSeries(
       collectionId: collectionId,

@@ -93,7 +93,8 @@ struct SeriesBrowseView: View {
     }
     .onChange(of: selection.reloadID) { _, _ in
       Task {
-        await loadSeries(refresh: true)
+        await viewModel.waitForActiveLoad()
+        await viewModel.revalidateBrowse()
       }
     }
     .onChange(of: refreshTrigger) { _, _ in
