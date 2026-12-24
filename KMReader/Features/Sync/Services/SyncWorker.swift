@@ -173,12 +173,14 @@ actor SyncWorker {
 
     do {
       while shouldContinue {
+        try requireCurrent(instanceId)
         let result = try await BookService.getBooksList(
           search: BookSearch(condition: nil),
           page: page,
           size: pageSize,
           sort: ["readProgress.readDate,desc"]
         )
+        try requireCurrent(instanceId)
 
         let books = result.content
         guard !books.isEmpty else { break }
@@ -214,7 +216,7 @@ actor SyncWorker {
           )
           syncedCount += booksToSync.count
           syncedBookIds.append(contentsOf: booksToSync.map { $0.id })
-          await refreshDownloadedEpubProgressions(
+          try await refreshDownloadedEpubProgressions(
             books: booksToSync,
             instanceId: instanceId,
             database: database
@@ -265,7 +267,7 @@ actor SyncWorker {
     books: [Book],
     instanceId: String,
     database: DatabaseOperator
-  ) async {
+  ) async throws {
     let inProgress = books.filter { $0.isInProgress }
     guard !inProgress.isEmpty else { return }
 
@@ -295,10 +297,14 @@ actor SyncWorker {
         continue
       }
 
-      switch await BookService.fetchRemoteWebPubProgression(bookId: checkpoint.bookId) {
+      try requireCurrent(instanceId)
+      let remote = await BookService.fetchRemoteWebPubProgression(bookId: checkpoint.bookId)
+      try requireCurrent(instanceId)
+      switch remote {
       case .available(let progression):
         await database.updateBookEpubProgression(
           bookId: checkpoint.bookId,
+          instanceId: instanceId,
           progression: progression
         )
         refreshedCount += 1
@@ -307,15 +313,16 @@ actor SyncWorker {
         // page-based progress (KOReader/Kindle sync, paged readers, web UI);
         // map the page to a locator so offline resume can use it.
         let page = pageByBookId[checkpoint.bookId] ?? 0
-        if page > 0,
-          let progression = await EpubPageProgressionMapper.shared.progression(
-            bookId: checkpoint.bookId,
-            page: page
-          )
-        {
+        let mapped =
+          page > 0
+          ? await EpubPageProgressionMapper.shared.progression(bookId: checkpoint.bookId, page: page)
+          : nil
+        try requireCurrent(instanceId)
+        if let mapped {
           await database.updateBookEpubProgression(
             bookId: checkpoint.bookId,
-            progression: progression
+            instanceId: instanceId,
+            progression: mapped
           )
           refreshedCount += 1
         } else if checkpoint.progressionModified == nil {
@@ -323,6 +330,7 @@ actor SyncWorker {
           // response; only record "missing" when there is no local position.
           await database.updateBookEpubProgression(
             bookId: checkpoint.bookId,
+            instanceId: instanceId,
             progression: nil
           )
         }

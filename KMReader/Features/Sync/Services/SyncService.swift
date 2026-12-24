@@ -297,6 +297,7 @@ nonisolated enum SyncService {
     var hasMore = true
 
     while hasMore {
+      guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
       let result = try await BookService.getBooks(
         seriesId: seriesId,
         page: page,
@@ -342,6 +343,7 @@ nonisolated enum SyncService {
     var bookIds: [String] = []
 
     while hasMore {
+      guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
       let result = try await ReadListService.getReadListBooks(
         readListId: readListId,
         page: page,
@@ -638,6 +640,8 @@ nonisolated enum SyncService {
     for readListId in Set(readListIds).sorted() {
       do {
         try await syncAllReadListBooks(readListId: readListId, instanceId: instanceId)
+      } catch is CancellationError {
+        return
       } catch {
         logger.error("❌ Failed to sync automatic read-list books \(readListId): \(error)")
       }
