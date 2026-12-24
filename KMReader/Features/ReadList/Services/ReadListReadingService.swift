@@ -233,7 +233,10 @@ final class ReadListReadingService {
     if !settings.isEmpty {
       do {
         try await ClientSettingsService.saveUserSettings(settings)
+        guard instanceId == AppConfig.current.instanceId else { return }
         await database.markReadListReadingUploaded(updated)
+      } catch is CancellationError {
+        return
       } catch {
         logger.debug("📚 Deferred read list reading state upload: \(error)")
       }
@@ -241,12 +244,17 @@ final class ReadListReadingService {
 
     let stoppedKeys = stopped.compactMap { Self.settingKey(forReadListId: $0.readListId) }
     if !stoppedKeys.isEmpty {
+      // Re-check after the upload above: a switch must not send deletes to the next server.
+      guard instanceId == AppConfig.current.instanceId else { return }
       do {
         try await ClientSettingsService.deleteUserSettings(keys: stoppedKeys)
+        guard instanceId == AppConfig.current.instanceId else { return }
         await database.deleteStoppedReadListReadingStates(
           readListIds: stopped.map(\.readListId),
           instanceId: instanceId
         )
+      } catch is CancellationError {
+        return
       } catch {
         logger.debug("📚 Deferred read list stop upload: \(error)")
       }

@@ -29,6 +29,9 @@ enum BookBatchActions {
       }
     }
 
+    // The server was left mid-batch: skip follow-up syncs and notices for it.
+    guard !(outcome.firstError is CancellationError) else { return outcome }
+
     if !isLocal, !outcome.succeeded.isEmpty {
       if let seriesId {
         _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
@@ -104,6 +107,8 @@ enum BookBatchActions {
     let outcome = await controller.run(ids: ids) { bookId in
       try await BookDeletionService.deleteBook(bookId: bookId, instanceId: instanceId)
     }
+
+    guard !(outcome.firstError is CancellationError) else { return outcome }
 
     if !outcome.succeeded.isEmpty {
       await DashboardSectionRefreshNotifier.post(

@@ -149,7 +149,8 @@ class AuthViewModel {
     Task {
       await APIClient.shared.cancelRequests()
       await DashboardLibrarySelectionStore.persistSelection(libraryIds, instanceId: instanceId)
-      try? await AuthService.logout(clearCurrent: clearCurrent)
+      // `current.instanceId` is cleared below; only run while no new sign-in took over.
+      try? await AuthService.logout(clearCurrent: clearCurrent, expectedInstanceId: "")
     }
     // ViewModel-specific cleanup
     AppConfig.isLoggedIn = false

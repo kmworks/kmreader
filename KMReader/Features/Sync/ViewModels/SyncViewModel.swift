@@ -41,8 +41,11 @@ final class SyncViewModel {
         forceFullSync: forceFullSync
       )
     ) { [weak self] progress in
+      guard AppConfig.current.instanceId == instanceId else { return }
       self?.apply(progress)
     }
+
+    guard !result.wasCancelled, AppConfig.current.instanceId == instanceId else { return }
 
     if result.readingProgressSynced {
       AppConfig.setReadingProgressSyncTime(Date(), instanceId: instanceId)
@@ -84,10 +87,11 @@ final class SyncViewModel {
     defer { isSyncingReadingProgress = false }
 
     let syncSucceeded = await worker.syncReadingProgress(instanceId: instanceId)
+    guard AppConfig.current.instanceId == instanceId else { return }
     // Read list continuation is derived from reading progress, so reconcile the
     // read lists being read (and rebuild what they surface) after each pull.
     await ReadListReadingService.shared.sync(instanceId: instanceId)
-    guard syncSucceeded else { return }
+    guard syncSucceeded, AppConfig.current.instanceId == instanceId else { return }
 
     AppConfig.setReadingProgressSyncTime(Date(), instanceId: instanceId)
     guard showsCompletionNotice else { return }

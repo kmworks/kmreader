@@ -1345,6 +1345,8 @@ nonisolated final class APIClient: Sendable {
         await offlineFailureTracker.recordSuccess()
         return
       }
+      // A logout or switch during failover makes this failure irrelevant.
+      guard Self.targetsCurrentServer(requestURL) else { return }
       logger.info("🔌 Network issue detected, automatically switching to offline mode")
       guard !AppConfig.isOffline else { return }
       AppConfig.enterAutoOfflineMode()

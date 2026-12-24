@@ -28,6 +28,9 @@ enum SeriesBatchActions {
       }
     }
 
+    // The server was left mid-batch: skip follow-up syncs and notices for it.
+    guard !(outcome.firstError is CancellationError) else { return outcome }
+
     if !isLocal, !outcome.succeeded.isEmpty {
       await withTaskGroup(of: Void.self) { group in
         for seriesId in outcome.succeeded {
@@ -70,6 +73,8 @@ enum SeriesBatchActions {
     let outcome = await controller.run(ids: ids) { seriesId in
       try await SeriesDeletionService.deleteSeries(seriesId: seriesId, instanceId: instanceId)
     }
+
+    guard !(outcome.firstError is CancellationError) else { return outcome }
 
     if !outcome.succeeded.isEmpty {
       await DashboardSectionRefreshNotifier.postSeriesContentChanged(

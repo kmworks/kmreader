@@ -40,6 +40,8 @@ nonisolated enum BookDeletionService {
       libraryId: libraryId
     )
 
+    // The lookup above suspends; a server switch meanwhile must not redirect the delete.
+    guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
     try await BookService.deleteBook(bookId: bookId)
 
     await markBookUnavailable(bookId: bookId, instanceId: instanceId)

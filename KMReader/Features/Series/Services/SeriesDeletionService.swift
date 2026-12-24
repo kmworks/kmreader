@@ -36,6 +36,8 @@ nonisolated enum SeriesDeletionService {
       libraryId: libraryId
     )
 
+    // The lookup above suspends; a server switch meanwhile must not redirect the delete.
+    guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
     try await SeriesService.deleteSeries(seriesId: seriesId)
 
     await markSeriesUnavailable(seriesId: seriesId, instanceId: instanceId)
