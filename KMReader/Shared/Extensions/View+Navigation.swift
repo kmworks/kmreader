@@ -52,6 +52,9 @@ private struct NavigationHandlingModifier: ViewModifier {
     content
       .navigationDestination(for: NavDestination.self) { destination in
         destination.content(context: context)
+          // Links replace the top page in place; without this a same-type swap
+          // (book A → B) keeps the previous page's state.
+          .id(destination)
           .environment(\.browseLibrarySelection, destination.librarySelection ?? browseLibrarySelection)
           // Pushed pages keep a page-local session scope; the shell-owned
           // scope binding belongs to the tab/split root that provided it.
