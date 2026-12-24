@@ -14,6 +14,9 @@ nonisolated struct LocalBookRelocation: Sendable {
   let metadataSeriesTitle: String?
   let extractedMetadata: ExtractedLocalBookMetadata?
   let number: Double?
+  /// Display label from the file's own metadata (e.g. ComicInfo `1.MU` or `003`),
+  /// kept verbatim like on import instead of being rebuilt from `number`.
+  let numberLabel: String?
   let fileMtime: Date?
   let fileInode: Int64?
 }

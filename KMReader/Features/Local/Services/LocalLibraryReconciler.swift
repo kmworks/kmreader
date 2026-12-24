@@ -657,7 +657,8 @@ actor LocalLibraryReconciler {
         if let index = missingMappings.firstIndex(where: { $0.fullHash == hashes.full }) {
           let mapping = missingMappings[index]
           let stem = scanned.url.deletingPathExtension().lastPathComponent
-          let filenameNumber = LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent)
+          let fileMetadata = try? await LocalMetadataExtractor.extract(
+            from: scanned.url, fallbackTitle: stem)
           var resolvedSeries: String?
           var renameMetadata: ExtractedLocalBookMetadata?
           var keepsMetadataSeriesNumber = false
@@ -673,8 +674,7 @@ actor LocalLibraryReconciler {
               resolvedSeries = existingSeriesId
               keepsMetadataSeriesNumber = true
             } else {
-              renameMetadata = try? await LocalMetadataExtractor.extract(
-                from: scanned.url, fallbackTitle: stem)
+              renameMetadata = fileMetadata
             }
           }
 
@@ -684,17 +684,19 @@ actor LocalLibraryReconciler {
           if scanned.seriesFolder != nil {
             targetSeriesId = resolvedSeries
           } else if libraryId != LocalInstance.defaultLibraryId {
-            targetSeriesId = metadataSeriesTitle == nil ? mapping.bookId : nil
+            // Keep an existing metadata-grouped series; otherwise regroup or make a oneshot.
+            targetSeriesId = resolvedSeries ?? (metadataSeriesTitle == nil ? mapping.bookId : nil)
           } else {
             targetSeriesId = nil
           }
           let targetNumber: Double?
           if keepsMetadataSeriesNumber {
             targetNumber = nil
-          } else if metadataSeriesTitle != nil {
-            targetNumber = renameMetadata?.numberSort ?? filenameNumber
           } else {
-            targetNumber = filenameNumber
+            targetNumber =
+              fileMetadata?.numberSort
+              ?? LocalFolderScanner.numberSort(
+                from: scanned.url.lastPathComponent, seriesFolder: scanned.seriesFolder)
           }
 
           pendingRelocations.append(
@@ -706,6 +708,7 @@ actor LocalLibraryReconciler {
               metadataSeriesTitle: metadataSeriesTitle,
               extractedMetadata: renameMetadata,
               number: targetNumber,
+              numberLabel: keepsMetadataSeriesNumber ? nil : fileMetadata?.number,
               fileMtime: scanned.fileMtime,
               fileInode: scanned.fileInode
             ))
@@ -810,7 +813,8 @@ actor LocalLibraryReconciler {
           libraryId: libraryId,
           seriesId: adoption.seriesId,
           seriesName: scanned.seriesFolder,
-          number: LocalFolderScanner.numberSort(from: scanned.url.lastPathComponent),
+          number: LocalFolderScanner.numberSort(
+            from: scanned.url.lastPathComponent, seriesFolder: scanned.seriesFolder),
           fileName: scanned.url.lastPathComponent,
           fileSize: scanned.fileSize,
           fileMtime: scanned.fileMtime,

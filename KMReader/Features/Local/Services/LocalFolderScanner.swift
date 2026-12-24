@@ -10,10 +10,21 @@ import Foundation
 nonisolated enum LocalFolderScanner {
   static let supportedExtensions: Set<String> = ["cbz", "cbr", "zip", "rar", "pdf", "epub"]
 
+  private static let bracketGroup = #"(?:\([^)]*\)|\[[^\]]*\])"#
+
   private static let numberPatterns: [NSRegularExpression] = {
+    let outsideBrackets = #"(?![^(\[]*[)\]])"#
     let patterns = [
-      #"(?i)\b(?:vol(?:ume)?\.?|v|ch(?:apter)?\.?|#)\s*(\d+(?:\.\d+)?)\b"#,
-      #"(?:^|\s|-)(\d+(?:\.\d+)?)(?:\s|$|-)"#,
+      // An issue or chapter outranks its volume: `v2011 #3`, `Vol.1 Ch.4`, `v01 c005`
+      #"(?i)(?:#|\bc(?:h(?:apter)?)?\.?)\s*(\d+(?:\.\d+)?)\b"# + outsideBrackets,
+      // `Vol. 01`, `v02`, `Title (Ch. 3)`
+      #"(?i)(?:#|\b(?:vol(?:ume)?\.?|v\.?|ch(?:apter)?\.?))\s*(\d+(?:\.\d+)?)\b"#,
+      // `04 - Title`, `05. Title`, `Title 06`
+      #"(?:^|\s|-)(\d+(?:\.\d+)?)(?:\.?\s|$|-)"#,
+      // `第07巻`, `T08`
+      #"(\d+(?:\.\d+)?)"# + outsideBrackets,
+      // `Title (9)`
+      #"[(\[](\d{1,3})[)\]]"#,
     ]
     return patterns.compactMap { try? NSRegularExpression(pattern: $0) }
   }()
@@ -233,17 +244,40 @@ nonisolated enum LocalFolderScanner {
     )
   }
 
-  /// Extracts a volume/chapter sort number from common comic naming patterns
-  /// (`Vol. 01`, `v02`, `#3`, `Chapter 04`, `05 - Title`, `Title 06`).
-  static func numberSort(from fileName: String) -> Double? {
-    let stem = (fileName as NSString).deletingPathExtension
+  /// Extracts a volume/chapter sort number from common comic naming patterns.
+  /// Digits in the series title only count when the name has no other number.
+  static func numberSort(from fileName: String, seriesFolder: String?) -> Double? {
+    let name = replacingUnderscores(in: (fileName as NSString).deletingPathExtension)
+    guard let seriesFolder, let title = titleRange(of: seriesFolder, in: name) else {
+      return firstNumber(in: name)
+    }
+    return firstNumber(in: String(name[title.upperBound...])) ?? firstNumber(in: name)
+  }
+
+  private static func firstNumber(in name: String) -> Double? {
     for regex in numberPatterns {
-      guard let match = regex.firstMatch(in: stem, range: NSRange(stem.startIndex..., in: stem)),
-        let range = Range(match.range(at: 1), in: stem),
-        let value = Double(stem[range])
+      guard let match = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+        let range = Range(match.range(at: 1), in: name),
+        let value = Double(name[range])
       else { continue }
       return value
     }
     return nil
+  }
+
+  /// Finds the folder's title at the start of a name, after any `[Group]` tags.
+  private static func titleRange(of seriesFolder: String, in name: String) -> Range<String.Index>? {
+    let title = replacingUnderscores(in: seriesFolder)
+      .replacingOccurrences(of: bracketGroup, with: "", options: .regularExpression)
+      .trimmingCharacters(in: .whitespaces)
+    guard !title.isEmpty else { return nil }
+    let escapedTitle = NSRegularExpression.escapedPattern(for: title)
+    return name.range(
+      of: #"^(?:\s|\#(bracketGroup))*\#(escapedTitle)(?!\.?\d)"#,
+      options: [.regularExpression, .caseInsensitive])
+  }
+
+  private static func replacingUnderscores(in name: String) -> String {
+    name.replacingOccurrences(of: "_", with: " ")
   }
 }
