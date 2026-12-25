@@ -517,12 +517,15 @@ nonisolated enum BookService {
     )
   }
 
-  static func updateBookMetadata(bookId: String, metadata: [String: Any]) async throws {
+  static func updateBookMetadata(
+    bookId: String, metadata: [String: Any], session: InstanceSession = .current
+  ) async throws {
     let jsonData = try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys])
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/books/\(bookId)/metadata",
       method: "PATCH",
-      body: jsonData
+      body: jsonData,
+      session: session
     )
   }
 

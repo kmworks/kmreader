@@ -171,17 +171,25 @@ struct SeriesBatchEditSheet: View {
       return
     }
     let metadata = makeMetadata()
+    let session = APIClient.shared.session
 
     Task {
+      defer { dismiss() }
       let outcome = await batchController.run(ids: seriesIds) { seriesId in
-        try await SeriesService.updateSeriesMetadata(seriesId: seriesId, metadata: metadata)
+        try await SeriesService.updateSeriesMetadata(
+          seriesId: seriesId, metadata: metadata, session: session)
       }
+
+      // The server was left mid-batch: skip follow-up syncs and notices for it.
+      guard !(outcome.firstError is CancellationError) else { return }
 
       if !outcome.succeeded.isEmpty {
         await SyncService.syncVisitedItems(
           bookIds: [],
-          seriesIds: Set(outcome.succeeded)
+          seriesIds: Set(outcome.succeeded),
+          session: session
         )
+        guard session.isActive else { return }
         for seriesId in outcome.succeeded {
           await ContentProjectionNotifier.postSeriesDidChange(
             seriesId: seriesId,
@@ -207,7 +215,6 @@ struct SeriesBatchEditSheet: View {
       }
 
       onCompleted(Set(outcome.failed))
-      dismiss()
     }
   }
 
