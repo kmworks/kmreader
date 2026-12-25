@@ -83,7 +83,9 @@ struct ListsBrowseView: View {
       // Not awaited: leaving the page cancels `.task`.
       Task {
         await reloadAll()
-        initialLoadDone = true
+        if initializedLoadKey == loadKey {
+          initialLoadDone = true
+        }
       }
     }
     .task(id: current.instanceId) {

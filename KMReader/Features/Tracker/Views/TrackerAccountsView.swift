@@ -11,6 +11,7 @@ struct TrackerAccountsView: View {
   @State private var preferences: TrackerPreferences?
   @State private var libraries: [LibraryInfo] = []
   @State private var isLoading = false
+  @State private var loadRunner = SingleFlightLoader()
   @State private var isSavingPreferences = false
   @State private var pendingProvider: TrackerProvider?
   @State private var disconnectingProvider: TrackerProvider?
@@ -96,9 +97,12 @@ struct TrackerAccountsView: View {
     .task(id: current.instanceId) {
       let instanceId = current.instanceId
       guard loadedInstanceId != instanceId else { return }
-      await load()
-      guard !Task.isCancelled else { return }
-      loadedInstanceId = instanceId
+      while !Task.isCancelled {
+        if await load() {
+          loadedInstanceId = instanceId
+          return
+        }
+      }
     }
     .refreshable {
       await load()
@@ -142,26 +146,29 @@ struct TrackerAccountsView: View {
     )
   }
 
-  private func load() async {
-    guard !isLoading else { return }
-    isLoading = true
-    defer {
-      isLoading = false
-      if !Task.isCancelled {
-        hasLoaded = true
+  /// Returns `false` when the caller was cancelled before its own load could run.
+  @discardableResult
+  private func load() async -> Bool {
+    await loadRunner.run {
+      isLoading = true
+      defer {
+        isLoading = false
+        if !Task.isCancelled {
+          hasLoaded = true
+        }
       }
-    }
-    do {
-      let loadedPreferences = try await TrackerService.getPreferences()
-      preferences = loadedPreferences
-      TrackerCapabilityStore.shared.updatePreferences(loadedPreferences)
-      libraries = try await DatabaseOperator.database().fetchLibraries(
-        instanceId: current.instanceId
-      ).filter { $0.id != KomgaLibrary.allLibrariesId }
-      try await loadAccounts()
-      TrackerCapabilityStore.shared.refreshCompleted()
-    } catch {
-      ErrorManager.shared.alert(error: error)
+      do {
+        let loadedPreferences = try await TrackerService.getPreferences()
+        preferences = loadedPreferences
+        TrackerCapabilityStore.shared.updatePreferences(loadedPreferences)
+        libraries = try await DatabaseOperator.database().fetchLibraries(
+          instanceId: current.instanceId
+        ).filter { $0.id != KomgaLibrary.allLibrariesId }
+        try await loadAccounts()
+        TrackerCapabilityStore.shared.refreshCompleted()
+      } catch {
+        ErrorManager.shared.alert(error: error)
+      }
     }
   }
 

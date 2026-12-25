@@ -10,6 +10,7 @@ struct ServerSessionsView: View {
   @AppStorage("currentAccount") private var current: Current = .init()
   @State private var pagination = PaginationState<ServerSession>(pageSize: 20)
   @State private var isLoading = false
+  @State private var loadRunner = SingleFlightLoader()
   @State private var kickingSessionId: String?
   @State private var hasLoaded = false
   @State private var nativeUnsupported = false
@@ -77,9 +78,12 @@ struct ServerSessionsView: View {
     .task {
       let instanceId = current.instanceId
       guard loadedInstanceId != instanceId else { return }
-      await loadSessions(refresh: true)
-      guard !Task.isCancelled else { return }
-      loadedInstanceId = instanceId
+      while !Task.isCancelled {
+        if await loadSessions(refresh: true) {
+          loadedInstanceId = instanceId
+          return
+        }
+      }
     }
     .refreshable {
       await loadSessions(refresh: true)
@@ -90,31 +94,34 @@ struct ServerSessionsView: View {
     nativeUnsupported && scope == .own
   }
 
-  private func loadSessions(refresh: Bool) async {
-    if refresh {
-      pagination.reset()
-      hasLoaded = false
-    }
-    guard !isLoading else { return }
-    isLoading = true
-    defer { isLoading = false }
-
-    do {
-      if let page = try await ManagementService.getNativeSessions(
-        scope: scope, page: pagination.currentPage, size: pagination.pageSize)
-      {
-        usesNativeAPI = true
-        nativeUnsupported = false
-        apply(page)
-      } else if scope == .all {
-        usesNativeAPI = false
-        try await loadActuatorSessions()
-      } else {
-        nativeUnsupported = true
+  /// Returns `false` when the caller was cancelled before its own load could run.
+  @discardableResult
+  private func loadSessions(refresh: Bool) async -> Bool {
+    await loadRunner.run {
+      if refresh {
+        pagination.reset()
+        hasLoaded = false
       }
-      hasLoaded = true
-    } catch {
-      ErrorManager.shared.alert(error: error)
+      isLoading = true
+      defer { isLoading = false }
+
+      do {
+        if let page = try await ManagementService.getNativeSessions(
+          scope: scope, page: pagination.currentPage, size: pagination.pageSize)
+        {
+          usesNativeAPI = true
+          nativeUnsupported = false
+          apply(page)
+        } else if scope == .all {
+          usesNativeAPI = false
+          try await loadActuatorSessions()
+        } else {
+          nativeUnsupported = true
+        }
+        hasLoaded = true
+      } catch {
+        ErrorManager.shared.alert(error: error)
+      }
     }
   }
 

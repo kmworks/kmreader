@@ -397,17 +397,22 @@ class BookViewModel {
           guard let database = try? await DatabaseOperator.database() else { return }
           let instanceId = AppConfig.current.instanceId
           let filter = browseOpts.downloadFilter
+          // Pin one session for the whole multi-page scan so it cannot drift onto
+          // another account after a switch, and stop as soon as that session ends.
+          let session = InstanceSession.current
           let result = try await DownloadFilteredRemoteScanner.scan(
             from: remoteScan,
             excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
             fetchPage: { page, size in
-              try await SyncService.syncBrowseBooks(
+              try session.requireActive()
+              return try await SyncService.syncBrowseBooks(
                 libraryIds: libraryIds,
                 page: page,
                 size: size,
                 searchTerm: searchText.isEmpty ? nil : searchText,
-                browseOpts: remoteOpts
+                browseOpts: remoteOpts,
+                session: session
               )
             },
             matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
@@ -502,16 +507,19 @@ class BookViewModel {
             guard let database = try? await DatabaseOperator.database() else { return nil }
             let instanceId = AppConfig.current.instanceId
             let filter = query.browseOpts.downloadFilter
+            let session = InstanceSession.current
             let result = try await DownloadFilteredRemoteScanner.scan(
               coveredPages: remoteScan.nextPage,
               targetCount: windowSize,
               fetchPage: { page, size in
-                try await SyncService.syncBrowseBooks(
+                try session.requireActive()
+                return try await SyncService.syncBrowseBooks(
                   libraryIds: libraryIds,
                   page: page,
                   size: size,
                   searchTerm: searchTerm,
-                  browseOpts: remoteOpts
+                  browseOpts: remoteOpts,
+                  session: session
                 )
               },
               matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
