@@ -485,7 +485,7 @@ final class ReaderPageLoadScheduler {
 
       do {
         if let offlineURL = try await BookContentStore.shared.pageImageURL(
-          instanceId: AppConfig.current.instanceId,
+          instanceId: boundSession.instanceId,
           bookId: currentBookId,
           page: page
         ) {
@@ -501,13 +501,12 @@ final class ReaderPageLoadScheduler {
         return (cachedFileURL, nil)
       }
 
-      let instanceId = AppConfig.current.instanceId
       if let offlinePDFURL = await BookContentStore.shared.pdfURL(
-        instanceId: instanceId,
+        instanceId: boundSession.instanceId,
         bookId: currentBookId
       ) {
         if let renderedURL = await PdfOfflinePreparationService.shared.renderPageIfNeeded(
-          instanceId: instanceId,
+          instanceId: boundSession.instanceId,
           bookId: currentBookId,
           documentURL: offlinePDFURL,
           pageNumber: page.number
