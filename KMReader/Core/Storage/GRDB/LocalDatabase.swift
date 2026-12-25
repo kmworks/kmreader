@@ -301,6 +301,8 @@ nonisolated enum LocalDatabase {
           WHERE b.progress_completed = 0 AND b.progress_read_date = p.modified
           """)
       let decoder = R2ProgressionCodec.makeDecoder()
+      var affectedLocalSeries = Set<String>()
+      var affectedServerSeries = Set<String>()
       for row in rows {
         let id: String = row["id"]
         let seriesId: String = row["series_id"]
@@ -328,17 +330,68 @@ nonisolated enum LocalDatabase {
             lastModified: existing.lastModified))
         try book.update(db)
 
-        // Local series metrics already count any unfinished book with a read date as
-        // in progress, so only server series need the unread -> in-progress shift.
-        if oldPage == 0 && instanceId != LocalInstance.instanceId {
-          try db.execute(
-            sql: """
-              UPDATE komga_series
-              SET books_unread_count = MAX(0, books_unread_count - 1),
-                  books_in_progress_count = books_in_progress_count + 1
-              WHERE instance_id = ? AND series_id = ?
-              """, arguments: [instanceId, seriesId])
+        if oldPage == 0 {
+          if instanceId == LocalInstance.instanceId {
+            affectedLocalSeries.insert(seriesId)
+          } else {
+            affectedServerSeries.insert(CompositeID.generate(instanceId: instanceId, id: seriesId))
+          }
         }
+      }
+
+      // Recompute series counts from member books rather than applying deltas: local
+      // metrics may already count a page-0 book as in progress, and a server series
+      // refresh may already include the repaired book. Partially cached server series
+      // keep their authoritative counts until the next series refresh.
+      for seriesId in affectedLocalSeries {
+        try db.execute(
+          sql: """
+            UPDATE komga_series
+            SET books_count = (
+                  SELECT COUNT(*) FROM komga_books b
+                  WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id),
+                books_read_count = (
+                  SELECT COUNT(*) FROM komga_books b
+                  WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
+                    AND b.progress_completed = 1),
+                books_in_progress_count = (
+                  SELECT COUNT(*) FROM komga_books b
+                  WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
+                    AND b.progress_completed = 0 AND b.progress_read_date IS NOT NULL),
+                books_unread_count = MAX(0, (
+                  SELECT COUNT(*) FROM komga_books b
+                  WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
+                    AND b.progress_completed IS NOT 1 AND b.progress_read_date IS NULL))
+            WHERE komga_series.instance_id = ? AND komga_series.series_id = ?
+            """,
+          arguments: [LocalInstance.instanceId, seriesId])
+      }
+      for compositeSeriesId in affectedServerSeries {
+        try db.execute(
+          sql: """
+            UPDATE komga_series
+            SET books_read_count = (
+                  SELECT COUNT(*) FROM komga_books b
+                  WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
+                    AND b.progress_completed = 1),
+                books_in_progress_count = (
+                  SELECT COUNT(*) FROM komga_books b
+                  WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
+                    AND b.progress_completed = 0 AND b.progress_page > 0),
+                books_unread_count = (
+                  SELECT COUNT(*) FROM komga_books b
+                  WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
+                    AND b.progress_completed IS NOT 1 AND COALESCE(b.progress_page, 0) = 0)
+            WHERE komga_series.id = ?
+              AND komga_series.books_count = (
+                  SELECT COUNT(*) FROM komga_books b
+                  WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id)
+              AND NOT EXISTS (
+                  SELECT 1 FROM komga_books b
+                  WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
+                    AND b.is_unavailable = 1)
+            """,
+          arguments: [compositeSeriesId])
       }
 
       // Held `.deferred` positions used to also queue a `pending_progress` row, which

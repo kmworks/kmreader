@@ -69,14 +69,15 @@ extension DatabaseOperator {
   }
 
   /// The 1-based page containing a whole-book fraction; only a finished book is on
-  /// its last page. `totalProgression` is a `Float`, so allow one Float ULP before
-  /// truncating (e.g. `Float(0.7)` times 100 pages lands just below 70).
+  /// its last page. `totalProgression` is a `Float`, so allow half a Float ULP — its
+  /// maximum rounding error — before truncating (e.g. `Float(0.7)` times 100 pages
+  /// lands just below 70).
   nonisolated static func epubPage(
     forTotalProgression fraction: Double, pageCount: Int, completed: Bool
   ) -> Int {
     let count = max(1, pageCount)
     guard !completed else { return count }
-    let tolerance = Double(Float(fraction).ulp) * Double(count)
+    let tolerance = Double(Float(fraction).ulp) * 0.5 * Double(count)
     return max(1, min(count - 1, Int(fraction * Double(count) + tolerance) + 1))
   }
 
