@@ -365,7 +365,7 @@ struct ServerInfoView: View {
 
       let (cpu, memory, uptime, start) = try await (cpuRequest, memoryRequest, uptimeRequest, startRequest)
       process = ProcessInfo(
-        startTime: start?.value("VALUE").map { Date(timeIntervalSince1970: $0 / 1000) },
+        startTime: start.flatMap(Self.startTime),
         uptimeSeconds: uptime?.value("VALUE"),
         cpuPercent: cpu.flatMap(Self.cpuPercent),
         memoryBytes: memory?.value("VALUE")
@@ -387,6 +387,12 @@ struct ServerInfoView: View {
     } catch {
       ErrorManager.shared.alert(error: error)
     }
+  }
+
+  /// kmrs reports milliseconds, Spring seconds.
+  private static func startTime(from metric: Metric) -> Date? {
+    guard let value = metric.value("VALUE") else { return nil }
+    return Date(timeIntervalSince1970: metric.baseUnit == "milliseconds" ? value / 1000 : value)
   }
 
   /// kmrs reports percent directly; Spring's gauge is a 0-1 ratio with no
