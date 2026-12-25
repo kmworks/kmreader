@@ -948,7 +948,7 @@ class ReaderViewModel {
   private func ensureOfflineReady(book: Book, updatesLoadingState: Bool) async throws {
     let downloadInfo = book.downloadInfo
     if await BookContentStore.shared.isLocallyReadable(
-      instanceId: AppConfig.current.instanceId, bookId: book.id)
+      instanceId: instanceId, bookId: book.id)
     {
       if updatesLoadingState {
         updateLoadingProgress(ReaderLoadingProgress.complete)
@@ -1075,7 +1075,6 @@ class ReaderViewModel {
       return
     }
 
-    let instanceId = AppConfig.current.instanceId
     guard
       let offlinePDFURL = await BookContentStore.shared.pdfURL(
         instanceId: instanceId,
@@ -1122,7 +1121,6 @@ class ReaderViewModel {
       return
     }
 
-    let instanceId = AppConfig.current.instanceId
     let taskKey = Self.pdfPreparationTaskKey(instanceId: instanceId, bookId: book.id)
     guard pdfPreparationTasks[taskKey] == nil else { return }
 

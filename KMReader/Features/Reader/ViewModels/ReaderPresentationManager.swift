@@ -363,10 +363,14 @@ final class ReaderPresentationManager {
     postsContentProjectionChange: Bool,
     endsReaderActivity: Bool
   ) {
-    let persistenceTask = flushHandlers[session.id]?()
+    let boundSession = session.boundSession.active
+    // Replacing credentials on the same server keeps its instance id, so flushing or
+    // syncing visited items here would write the previous account's progress as the
+    // new one.
+    let persistenceTask = boundSession != nil ? flushHandlers[session.id]?() : nil
     flushHandlers.removeValue(forKey: session.id)
 
-    guard syncVisited else {
+    guard syncVisited, let boundSession else {
       finishReaderActivityIfNeeded(endsReaderActivity, sessionID: session.id)
       return
     }
@@ -416,7 +420,8 @@ final class ReaderPresentationManager {
           reason: .readingProgress
         )
       }
-      await SyncService.syncVisitedItems(bookIds: bookIds, seriesIds: seriesIds)
+      await SyncService.syncVisitedItems(
+        bookIds: bookIds, seriesIds: seriesIds, session: boundSession)
       if postsContentProjectionChange {
         await DashboardSectionRefreshNotifier.postReadStatusChanged(
           source: .manual,

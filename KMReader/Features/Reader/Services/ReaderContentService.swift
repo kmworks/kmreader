@@ -119,12 +119,12 @@ struct ReaderContentService {
         return nil
       }
 
-      guard let localPages = await database?.fetchPages(id: book.id) else {
+      guard let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId) else {
         return nil
       }
       fetchedPages = localPages
       shouldRefreshCachedPages = false
-    } else if let cachedPages = await database?.fetchPages(id: book.id) {
+    } else if let cachedPages = await database?.fetchPages(id: book.id, instanceId: instanceId) {
       fetchedPages = cachedPages
       shouldRefreshCachedPages = !isLocalOnlyContent
     } else {
