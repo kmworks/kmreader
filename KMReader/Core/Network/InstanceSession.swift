@@ -9,11 +9,14 @@ import os
 /// One active session with one server instance.
 ///
 /// Created from `AppConfig.current` when an instance becomes active and
-/// invalidated once when it is left (logout, server switch, endpoint or
-/// credential change). Every request it runs uses its own `URLSession` and
-/// captured route, so invalidating cancels what is in flight, any request
-/// started afterwards fails before it is sent, and nothing can be sent to,
+/// invalidated once when it is left (logout, server switch, credential
+/// change). Every request it runs uses its own `URLSession` and captured
+/// route, so invalidating cancels what is in flight, any request started
+/// afterwards fails before it is sent, and nothing can be sent to,
 /// authenticated as, or recorded for the next server on behalf of this one.
+///
+/// When the same instance moves to another address, a successor takes over:
+/// requests in flight are cancelled, but work that captured this session goes on.
 nonisolated final class InstanceSession: Sendable {
   /// The active instance's session. One-shot callers use this implicitly;
   /// multi-step work captures it once so leaving the server ends the flow.
@@ -80,6 +83,8 @@ nonisolated final class InstanceSession: Sendable {
 
   private struct State {
     var isInvalidated = false
+    /// The session that took over when the instance moved to another address.
+    var successor: InstanceSession?
     var sessionToken: String
     /// Short-lived sessions derived for streaming progress and file downloads.
     var auxiliarySessions: [ObjectIdentifier: URLSession] = [:]
@@ -94,20 +99,32 @@ nonisolated final class InstanceSession: Sendable {
     self.urlSession = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
   }
 
-  /// Whether this session still belongs to a signed-in instance and hasn't ended.
+  /// The session that runs this one's further requests: itself, unless the
+  /// instance moved to another address in the meantime.
+  var latest: InstanceSession {
+    var session = self
+    while let successor = session.state.withLock({ $0.successor }) {
+      session = successor
+    }
+    return session
+  }
+
+  /// Whether this session's instance is still signed in, on whatever address.
   var isActive: Bool {
-    !instanceId.isEmpty && state.withLock { !$0.isInvalidated }
+    !instanceId.isEmpty && latest.state.withLock { !$0.isInvalidated }
   }
 
   func requireActive() throws {
     guard isActive else { throw CancellationError() }
   }
 
-  /// Ends the session: cancels everything in flight and fails every later request.
-  func invalidate() {
+  /// Cancels everything in flight and starts no further request here. Without a
+  /// `successor` the instance was left, so everything that captured this session ends.
+  func invalidate(successor: InstanceSession? = nil) {
     let auxiliaries: [URLSession]? = state.withLock { state in
       guard !state.isInvalidated else { return nil }
       state.isInvalidated = true
+      state.successor = successor
       let sessions = Array(state.auxiliarySessions.values)
       state.auxiliarySessions.removeAll()
       return sessions
@@ -116,6 +133,45 @@ nonisolated final class InstanceSession: Sendable {
     urlSession.invalidateAndCancel()
     for session in auxiliaries {
       session.invalidateAndCancel()
+    }
+  }
+
+  /// Creates a task in `session`, which is `urlSession` or an auxiliary session.
+  /// Holds the lock `invalidate()` takes first: creating a task in an invalidated
+  /// `URLSession` raises an exception, so a late one fails like a cancelled one.
+  func makeTask<T: URLSessionTask>(
+    in session: URLSession, _ create: @Sendable (URLSession) -> T
+  ) throws -> T {
+    try state.withLock { state in
+      guard !state.isInvalidated else { throw URLError(.cancelled) }
+      return create(session)
+    }
+  }
+
+  /// `URLSession.data(for:)` with its task created through `makeTask`.
+  func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+    let running = OSAllocatedUnfairLock<URLSessionDataTask?>(initialState: nil)
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        do {
+          let task = try makeTask(in: urlSession) {
+            $0.dataTask(with: request) { data, response, error in
+              guard let data, let response, error == nil else {
+                continuation.resume(throwing: error ?? URLError(.badServerResponse))
+                return
+              }
+              continuation.resume(returning: (data, response))
+            }
+          }
+          running.withLock { $0 = task }
+          if Task.isCancelled { task.cancel() }
+          task.resume()
+        } catch {
+          continuation.resume(throwing: error)
+        }
+      }
+    } onCancel: {
+      running.withLock { $0 }?.cancel()
     }
   }
 

@@ -64,23 +64,28 @@ nonisolated final class APIClient: Sendable {
 
   /// The session for the active instance, created on first use after launch or
   /// after `endSession()`. It is never replaced behind callers' backs: every
-  /// transition that publishes a new server, route, or credential set calls
-  /// `endSession()` first, so the next request opens a fresh session for it.
+  /// transition publishes the new `AppConfig.current` and then calls
+  /// `endSession()` or `moveSession()`. In the opposite order, a request between
+  /// the two would open a session for the server or address being left.
   var session: InstanceSession {
     activeSession.withLock { active in
       if let active, active.isActive { return active }
-      let created = InstanceSession(
-        current: AppConfig.current,
-        configuration: Self.makeSessionConfiguration(),
-        delegate: CustomHeaderRedirectDelegate()
-      )
+      let created = Self.makeSession(for: AppConfig.current)
       active = created
       return created
     }
   }
 
-  /// Ends the active session, cancelling everything it still has in flight.
-  /// A later sign-in gets a new session and is never affected.
+  private static func makeSession(for current: Current) -> InstanceSession {
+    InstanceSession(
+      current: current,
+      configuration: makeSessionConfiguration(),
+      delegate: CustomHeaderRedirectDelegate()
+    )
+  }
+
+  /// Ends the active session once its server was left, cancelling everything it
+  /// still has in flight. A later sign-in gets a new session and is never affected.
   func endSession() {
     let previous = activeSession.withLock { active -> InstanceSession? in
       let previous = active
@@ -88,6 +93,26 @@ nonisolated final class APIClient: Sendable {
       return previous
     }
     previous?.invalidate()
+  }
+
+  /// Follows the signed-in instance to the address, custom headers, or session
+  /// token it now has. Requests in flight are cancelled, but it is still the same
+  /// server, so work that captured the previous session goes on with the new one.
+  /// Other credentials can belong to another account and end the session instead.
+  func moveSession() {
+    let current = AppConfig.current
+    let route = InstanceSession.Route(current)
+    let moved = activeSession.withLock { active -> (from: InstanceSession, to: InstanceSession?)? in
+      guard let previous = active,
+        previous.route != route || previous.sessionToken != current.sessionToken
+      else { return nil }
+      let isSameLogin =
+        previous.route.authMethod == route.authMethod
+        && previous.route.authToken == route.authToken
+      active = isSameLogin ? Self.makeSession(for: current) : nil
+      return (previous, active)
+    }
+    moved?.from.invalidate(successor: moved?.to)
   }
 
   /// Whether `session` is still the active session. Identity, not URL matching:
@@ -717,8 +742,13 @@ nonisolated final class APIClient: Sendable {
       return try await withCheckedThrowingContinuation { continuation in
         Task {
           await state.setContinuation(continuation)
-          let task = progressSession.dataTask(with: request)
-          task.resume()
+          do {
+            try Self.makeTask(in: progressSession, of: serverSession) {
+              $0.dataTask(with: request)
+            }.resume()
+          } catch {
+            await state.fail(error)
+          }
         }
       }
     }
@@ -738,7 +768,12 @@ nonisolated final class APIClient: Sendable {
         return result
       }
 
-      let (data, response) = try await sessionToUse.data(for: request)
+      let (data, response) =
+        if let serverSession {
+          try await serverSession.data(for: request)
+        } else {
+          try await sessionToUse.data(for: request)
+        }
 
       guard let httpResponse = response as? HTTPURLResponse else {
         logger.error("❌ Invalid response from \(urlString)")
@@ -811,6 +846,9 @@ nonisolated final class APIClient: Sendable {
             )
           } catch is CancellationError {
             throw CancellationError()
+          } catch APIError.networkError(let error, let url) {
+            // Nobody refused the login, so this must not surface as unauthorized.
+            throw APIError.networkError(error, url: url)
           } catch {
             logger.error("❌ Re-login failed: \(error.localizedDescription)")
           }
@@ -916,6 +954,15 @@ nonisolated final class APIClient: Sendable {
       }
       throw APIError.networkError(error, url: urlString)
     }
+  }
+
+  /// Creates a task in `urlSession`, which is derived from `serverSession` if there is one.
+  private static func makeTask<T: URLSessionTask>(
+    in urlSession: URLSession, of serverSession: InstanceSession?,
+    _ create: @Sendable (URLSession) -> T
+  ) throws -> T {
+    guard let serverSession else { return create(urlSession) }
+    return try serverSession.makeTask(in: urlSession, create)
   }
 
   private struct DownloadFileResult {
@@ -1149,8 +1196,13 @@ nonisolated final class APIClient: Sendable {
       let result = try await withCheckedThrowingContinuation { continuation in
         Task {
           await state.setContinuation(continuation)
-          let task = downloadSession.downloadTask(with: request)
-          task.resume()
+          do {
+            try Self.makeTask(in: downloadSession, of: serverSession) {
+              $0.downloadTask(with: request)
+            }.resume()
+          } catch {
+            await state.handleComplete(error, response: nil)
+          }
         }
       }
 
@@ -1211,6 +1263,9 @@ nonisolated final class APIClient: Sendable {
             )
           } catch is CancellationError {
             throw CancellationError()
+          } catch APIError.networkError(let error, let url) {
+            // Nobody refused the login, so this must not surface as unauthorized.
+            throw APIError.networkError(error, url: url)
           } catch {
             logger.error("❌ Re-login failed: \(error.localizedDescription)")
           }
@@ -1433,7 +1488,7 @@ nonisolated final class APIClient: Sendable {
     category: RequestCategory = .general,
     session: InstanceSession? = nil
   ) async throws -> T {
-    let session = session ?? self.session
+    let session = session?.latest ?? self.session
     try session.requireActive()
     try throwIfLocalInstance(session: session)
     if !bypassOfflineCheck {
@@ -1469,7 +1524,7 @@ nonisolated final class APIClient: Sendable {
     category: RequestCategory = .general,
     session: InstanceSession? = nil
   ) async throws -> T? {
-    let session = session ?? self.session
+    let session = session?.latest ?? self.session
     try session.requireActive()
     try throwIfLocalInstance(session: session)
     try throwIfOffline()
@@ -1507,7 +1562,7 @@ nonisolated final class APIClient: Sendable {
     headers: [String: String]? = nil,
     session: InstanceSession? = nil
   ) async throws -> (data: Data, contentType: String?, suggestedFilename: String?) {
-    let session = session ?? self.session
+    let session = session?.latest ?? self.session
     try session.requireActive()
     try throwIfLocalInstance(session: session)
     try throwIfOffline()
@@ -1528,7 +1583,7 @@ nonisolated final class APIClient: Sendable {
     headers: [String: String]? = nil,
     session: InstanceSession? = nil
   ) async throws -> (contentType: String?, suggestedFilename: String?) {
-    let session = session ?? self.session
+    let session = session?.latest ?? self.session
     try session.requireActive()
     try throwIfLocalInstance(session: session)
     try throwIfOffline()
@@ -1574,7 +1629,7 @@ nonisolated final class APIClient: Sendable {
     headers: [String: String]? = nil,
     session: InstanceSession? = nil
   ) async throws -> (data: Data, contentType: String?, suggestedFilename: String?) {
-    let session = session ?? self.session
+    let session = session?.latest ?? self.session
     try session.requireActive()
     try throwIfLocalInstance(session: session)
     try throwIfOffline()

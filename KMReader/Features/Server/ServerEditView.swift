@@ -629,8 +629,8 @@ struct ServerEditView: View {
             updated.authMethod = updatedInstance.authMethod
             updated.username = updatedInstance.username
             updated.sessionToken = ""
-            APIClient.shared.endSession()
             AppConfig.current = updated
+            APIClient.shared.moveSession()
           }
         }
 

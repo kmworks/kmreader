@@ -352,8 +352,8 @@ actor OfflineManager {
       return .keepPending
     }
     switch error {
-    case is CancellationError:
-      // The request's session ended (e.g. an endpoint switch on this same server):
+    case is CancellationError, APIError.networkError(AppErrorType.networkCancelled, url: _):
+      // The request's session was replaced (e.g. an endpoint switch on this same server):
       // keep the book and its partial files queued instead of failing it.
       return .keepPending
     case APIError.offline, APIError.noServer, APIError.unauthorized, APIError.tooManyRequests:

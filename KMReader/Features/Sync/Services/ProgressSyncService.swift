@@ -305,10 +305,12 @@ actor ProgressSyncService {
     // case would need intent tracking that we don't have today).
     //
     // Nothing on the server can count as newer than a position queued within the
-    // tolerance, so a page turned just now goes out without asking first.
+    // tolerance, so a page turned just now goes out without asking first. Without
+    // an answer the item stays queued: the upload may still get through, on another
+    // address, and must not regress what this check would have found.
     if item.createdAt.addingTimeInterval(ReadProgress.clockSkewTolerance) < Date(),
-      let serverBook = try? await BookService.getBook(id: item.bookId, session: session),
-      let serverProgress = serverBook.readProgress,
+      let serverProgress = try await BookService.getBook(id: item.bookId, session: session)
+        .readProgress,
       serverProgress.supersedesPosition(queuedAt: item.createdAt)
     {
       logger.info(
@@ -338,6 +340,8 @@ actor ProgressSyncService {
               "💾 Refreshed local EPUB progression from server after stale-skip: book=\(item.bookId)"
             )
           }
+        } catch is CancellationError {
+          throw CancellationError()
         } catch {
           logger.warning(
             "⚠️ Failed to refresh EPUB progression from server after stale-skip for book \(item.bookId): \(error.localizedDescription)"
