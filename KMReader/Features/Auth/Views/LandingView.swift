@@ -24,12 +24,21 @@ struct LandingView: View {
         .font(.largeTitle.weight(.bold))
         .foregroundStyle(.primary)
 
-      // Tagline
-      Text("Your Komga library, ready to read")
-        .font(.title3)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 40)
+      // Tagline, or the reason for being here. It names no server, because a
+      // protected one can be refused while it is still locked.
+      Group {
+        if authViewModel.credentialsWereRefused {
+          Text("You were logged out because the server no longer accepts your saved credentials.")
+            // An iPhone in landscape only has room for one line.
+            .minimumScaleFactor(0.7)
+        } else {
+          Text("Your Komga library, ready to read")
+        }
+      }
+      .font(.title3)
+      .foregroundStyle(.secondary)
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, 40)
 
       Spacer()
 

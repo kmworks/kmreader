@@ -21,6 +21,9 @@ class AuthViewModel {
   var isSwitching = false
   var switchingInstanceId: String?
   private(set) var bootstrapState: BootstrapState
+  /// Whether the server caused the last logout. The welcome page says so, because
+  /// an alert gets lost when a reader or a sheet closes at the same moment.
+  private(set) var credentialsWereRefused = false
 
   init() {
     // Quitting in the middle of a server switch leaves a login without a server.
@@ -137,7 +140,8 @@ class AuthViewModel {
     )
   }
 
-  func logout(clearCurrent: Bool = false) {
+  func logout(clearCurrent: Bool = false, credentialsRefused: Bool = false) {
+    credentialsWereRefused = credentialsRefused
     LocalDeviceAuthenticationService.shared.clearProtectedAccess()
     InstanceLifecycleCoordinator.shared.deactivate()
     let instanceId = AppConfig.current.instanceId
@@ -195,7 +199,7 @@ class AuthViewModel {
         switch apiError {
         case .unauthorized:
           // 401: logout
-          logout()
+          logout(credentialsRefused: true)
           return true  // Server is reachable, just not authorized
         case .networkError:
           if Current.normalizeServerURL(AppConfig.current.serverURL) != attemptedURL {
