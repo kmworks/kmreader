@@ -360,7 +360,7 @@
         )
         insertionIndex += 1
       }
-      if translationPresenter != nil, CoreTextTranslationPresenter.isSupported {
+      if translationPresenter != nil {
         actions.insert(
           UIAction(
             title: String(localized: "Translate"),

@@ -29,7 +29,7 @@
     private var speechSynthesizer: AVSpeechSynthesizer?
 
     var supportsTranslation: Bool {
-      translationPresenter != nil && CoreTextTranslationPresenter.isSupported
+      translationPresenter != nil
     }
 
     var isSpeakingSelection: Bool {
