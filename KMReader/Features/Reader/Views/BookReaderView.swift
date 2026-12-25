@@ -146,6 +146,18 @@ struct BookReaderView: View {
           message: unavailable.message,
           onClose: closeReader
         )
+      } else if current.instanceId.isEmpty {
+        // Mid-switch or logout: keep the session alive so a rollback can restore it.
+        ProgressView()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(PlatformHelper.systemBackgroundColor.readerIgnoresSafeArea())
+      } else if boundSession.active == nil {
+        // Signed in to a different server or account than the one that opened this book.
+        ReaderUnavailableView(
+          icon: "person.crop.circle.badge.exclamationmark",
+          title: "Reading Not Permitted",
+          onClose: closeReader
+        )
       } else if current.isLocal || hasOnlineReadPermission || isBookLocallyReadable == true
         || (isOffline && isBookLocallyReadable != false)
       {

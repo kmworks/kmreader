@@ -82,7 +82,7 @@ struct ReaderContentService {
     let database = await DatabaseOperator.databaseIfConfigured()
     let storedPages: [BookPage]
     let shouldRefreshCachedPages: Bool
-    if let localPages = await database?.fetchPages(id: book.id) {
+    if let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId) {
       storedPages = localPages
       shouldRefreshCachedPages =
         !AppConfig.capabilities.shouldDownloadBeforeReading(

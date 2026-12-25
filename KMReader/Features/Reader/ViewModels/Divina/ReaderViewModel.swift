@@ -111,8 +111,8 @@ class ReaderViewModel {
   private var pagePresentationInvalidationHandlers: [UUID: PagePresentationInvalidationHandler] = [:]
   @ObservationIgnored
   private var pdfPreparationTasks: [String: Task<Void, Never>] = [:]
-  /// Progress belongs to the server the book was opened from, even after a switch.
-  private let instanceId = AppConfig.current.instanceId
+  /// Progress belongs to the login the book was opened from, even after a switch.
+  private let instanceId: String
   @ObservationIgnored
   private var progressDispatchTail: Task<Void, Never>?
   @ObservationIgnored
@@ -261,6 +261,7 @@ class ReaderViewModel {
     incognitoMode: Bool = false
   ) {
     self.contentService = contentService
+    self.instanceId = contentService.instanceId
     self.pageLoadScheduler = ReaderPageLoadScheduler(
       preloadWindow: preloadWindow, boundSession: contentService.boundSession)
     self.soloCoverPageEnabled = soloCoverPage
