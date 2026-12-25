@@ -317,7 +317,8 @@ nonisolated enum LocalDatabase {
         guard fraction < 0.999_999 else { continue }
         let count = max(1, pagesCount)
         let oldPage = min(count - 1, max(0, Int((fraction * Double(count)).rounded(.up)) - 1))
-        let newPage = max(1, min(count - 1, Int(fraction * Double(count) + 1e-6) + 1))
+        let newPage = DatabaseOperator.epubPage(
+          forTotalProgression: fraction, pageCount: count, completed: false)
         guard storedPage == oldPage, newPage != oldPage else { continue }
 
         book.updateReadProgress(
@@ -327,7 +328,9 @@ nonisolated enum LocalDatabase {
             lastModified: existing.lastModified))
         try book.update(db)
 
-        if oldPage == 0 {
+        // Local series metrics already count any unfinished book with a read date as
+        // in progress, so only server series need the unread -> in-progress shift.
+        if oldPage == 0 && instanceId != LocalInstance.instanceId {
           try db.execute(
             sql: """
               UPDATE komga_series
@@ -337,6 +340,22 @@ nonisolated enum LocalDatabase {
               """, arguments: [instanceId, seriesId])
         }
       }
+
+      // Held `.deferred` positions used to also queue a `pending_progress` row, which
+      // a background sync could replay before the remote offer was resolved. Drop only
+      // the matching held snapshot; newer or unrelated queued writes stay.
+      try db.execute(
+        sql: """
+          DELETE FROM pending_progress
+          WHERE EXISTS (
+            SELECT 1 FROM epub_local_positions p
+            WHERE p.instance_id = pending_progress.instance_id
+              AND p.book_id = pending_progress.book_id
+              AND p.needs_upload = 1
+              AND p.modified = pending_progress.created_at
+              AND p.progression = pending_progress.progression_data
+          )
+          """)
     }
 
     try migrator.migrate(writer)

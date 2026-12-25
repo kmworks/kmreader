@@ -373,7 +373,7 @@ extension DatabaseOperator {
       try write { db in
         let compositeId = CompositeID.generate(instanceId: instanceId, id: dto.id)
         if var existing = try KomgaBook.fetchOne(db, key: compositeId) {
-          let queuedAt = try PendingProgress.fetchOne(db, key: compositeId)?.createdAt
+          let queuedAt = try progressQueuedAt(db: db, instanceId: instanceId, bookId: dto.id)
           applyBook(dto: dto, to: &existing, progressQueuedAt: queuedAt)
           try save(existing, db: db)
         } else {
@@ -688,28 +688,26 @@ extension DatabaseOperator {
       guard let currentBook = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else {
         return nil
       }
-      // Page through in chunks so series or read lists past 1000 books still find
-      // the neighbor, without loading the whole list at once.
-      let pageSize = 1000
-      var pageIndex = 0
-      var previous: Book?
-      while true {
-        let books: [Book]
-        if let readListId {
-          books = try fetchReadListBooks(
-            db: db, readListId: readListId, instanceId: instanceId, page: pageIndex, size: pageSize)
-        } else {
-          books = try fetchSeriesBooks(
-            db: db, seriesId: currentBook.seriesId, instanceId: instanceId, page: pageIndex,
-            size: pageSize)
-        }
-        if let currentIndex = books.firstIndex(where: { $0.id == bookId }) {
-          return currentIndex > 0 ? books[currentIndex - 1] : previous
-        }
-        guard books.count == pageSize else { return nil }
-        previous = books.last
-        pageIndex += 1
+      let ordered: [KomgaBook]
+      if let readListId {
+        guard
+          let readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId)
+        else { return nil }
+        let browseOpts = ReadListBookBrowseOptions()
+        let filtered = try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId)
+          .filter { Self.matchesBook($0, readListBrowseOpts: browseOpts) }
+        ordered = readList.ordered ? filtered : Self.sortBooks(filtered, sort: browseOpts.sortString)
+      } else {
+        ordered = Self.filteredBrowseBooks(
+          try fetchBooks(db: db, instanceId: instanceId, seriesId: currentBook.seriesId),
+          libraryIds: nil, searchText: "", browseOpts: BookBrowseOptions()
+        )
       }
+      // Order the records once and convert only the neighbor, so lists past 1000
+      // books still resolve without re-sorting per chunk.
+      guard let currentIndex = ordered.firstIndex(where: { $0.bookId == bookId }), currentIndex > 0
+      else { return nil }
+      return ordered[currentIndex - 1].toBook()
     }
   }
 
@@ -928,16 +926,35 @@ extension DatabaseOperator {
     return progress?.supersedesPosition(queuedAt: queuedAt) ?? false
   }
 
+  /// Latest local position not yet on the server: either queued for upload or held
+  /// (`needs_upload`) until the reader reconciles the remote position.
+  private func progressQueuedAt(db: Database, instanceId: String, bookId: String) throws -> Date? {
+    let pending = try PendingProgress.fetchOne(
+      db, key: CompositeID.generate(instanceId: instanceId, id: bookId))?.createdAt
+    let held = try Date.fetchOne(
+      db,
+      sql: """
+        SELECT modified FROM epub_local_positions
+        WHERE instance_id = ? AND book_id = ? AND needs_upload = 1
+        """, arguments: [instanceId, bookId])
+    return [pending, held].compactMap { $0 }.max()
+  }
+
   private func fetchProgressQueueDates(db: Database, instanceId: String) throws -> [String: Date] {
     let rows = try Row.fetchAll(
       db,
-      sql: "SELECT book_id, created_at FROM pending_progress WHERE instance_id = ?",
-      arguments: [instanceId])
+      sql: """
+        SELECT book_id, created_at AS queued_at FROM pending_progress WHERE instance_id = ?
+        UNION ALL
+        SELECT book_id, modified AS queued_at FROM epub_local_positions
+        WHERE instance_id = ? AND needs_upload = 1
+        """,
+      arguments: [instanceId, instanceId])
     return Dictionary(
       rows.map { row -> (String, Date) in
         let bookId: String = row["book_id"]
-        let createdAt: Date = row["created_at"]
-        return (bookId, createdAt)
+        let queuedAt: Date = row["queued_at"]
+        return (bookId, queuedAt)
       }, uniquingKeysWith: max)
   }
 

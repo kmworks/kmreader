@@ -40,11 +40,8 @@ extension DatabaseOperator {
         let fraction = min(max(Double(progression.locator.locations?.totalProgression ?? 0), 0), 1)
         let completed = fraction >= 0.999_999
         let count = max(1, book.mediaPagesCount)
-        // The page containing the position, counted from 1; only a finished book is on its last page.
-        // `totalProgression` is a Float, so nudge past its rounding error (e.g. Float(0.7) * 10
-        // lands just below 7) before truncating to the page index.
-        let resolvedPage =
-          completed ? count : max(1, min(count - 1, Int(fraction * Double(count) + 1e-6) + 1))
+        let resolvedPage = Self.epubPage(
+          forTotalProgression: fraction, pageCount: count, completed: completed)
         book.updateReadProgress(
           ReadProgress(
             page: resolvedPage, completed: completed,
@@ -69,6 +66,18 @@ extension DatabaseOperator {
       }
       return true
     }
+  }
+
+  /// The 1-based page containing a whole-book fraction; only a finished book is on
+  /// its last page. `totalProgression` is a `Float`, so allow one Float ULP before
+  /// truncating (e.g. `Float(0.7)` times 100 pages lands just below 70).
+  nonisolated static func epubPage(
+    forTotalProgression fraction: Double, pageCount: Int, completed: Bool
+  ) -> Int {
+    let count = max(1, pageCount)
+    guard !completed else { return count }
+    let tolerance = Double(Float(fraction).ulp) * Double(count)
+    return max(1, min(count - 1, Int(fraction * Double(count) + tolerance) + 1))
   }
 
   /// Releases the persisted held snapshot without changing its reading timestamp.
