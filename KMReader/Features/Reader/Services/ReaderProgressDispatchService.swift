@@ -11,7 +11,6 @@ actor ReaderProgressDispatchService {
   /// Names a saved position to upload; the position itself lives in the database.
   private struct ProgressUpload: Sendable {
     let instanceId: String
-    let bookId: String
     let version: UInt64
   }
 
@@ -29,7 +28,6 @@ actor ReaderProgressDispatchService {
 
   private var checkpointWaiters: [CheckpointWaiter] = []
 
-  private var progressVersionSeedByBook: [String: UInt64] = [:]
   private var latestSubmittedProgressVersionByBook: [String: UInt64] = [:]
   private var latestSettledProgressVersionByBook: [String: UInt64] = [:]
 
@@ -196,7 +194,7 @@ actor ReaderProgressDispatchService {
 
   private func enqueueUpload(instanceId: String, bookId: String, trigger: String) {
     let version = nextProgressVersion(for: bookId)
-    pendingUploads[bookId] = ProgressUpload(instanceId: instanceId, bookId: bookId, version: version)
+    pendingUploads[bookId] = ProgressUpload(instanceId: instanceId, version: version)
     startUpload(for: bookId, trigger: trigger)
   }
 
@@ -240,8 +238,7 @@ actor ReaderProgressDispatchService {
   }
 
   private func nextProgressVersion(for bookId: String) -> UInt64 {
-    let nextVersion = (progressVersionSeedByBook[bookId] ?? 0) + 1
-    progressVersionSeedByBook[bookId] = nextVersion
+    let nextVersion = (latestSubmittedProgressVersionByBook[bookId] ?? 0) + 1
     latestSubmittedProgressVersionByBook[bookId] = nextVersion
     return nextVersion
   }

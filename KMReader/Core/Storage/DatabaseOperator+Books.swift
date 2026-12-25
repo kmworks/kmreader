@@ -626,6 +626,12 @@ extension DatabaseOperator {
     }
   }
 
+  func fetchBook(id: String, instanceId: String) async -> Book? {
+    try? read { db in
+      try fetchBookRecord(db: db, id: id, instanceId: instanceId)?.toBook()
+    }
+  }
+
   /// The book after `bookId` in its series, or in `readListId`'s order. With
   /// `skipRead`, the first later book that isn't read, else the plain next book.
   func getNextBook(instanceId: String, bookId: String, readListId: String?, skipRead: Bool) async -> Book? {

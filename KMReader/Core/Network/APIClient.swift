@@ -146,7 +146,6 @@ nonisolated final class APIClient: Sendable {
       headers: headers,
       authToken: authToken,
       authMethod: authMethod,
-      useSessionToken: false,
       timeout: timeout
     )
 
@@ -172,7 +171,6 @@ nonisolated final class APIClient: Sendable {
         method: "POST",
         authToken: current.authToken,
         authMethod: current.authMethod,
-        useSessionToken: false,
         timeout: 3
       )
       if !current.sessionToken.isEmpty {
@@ -224,8 +222,7 @@ nonisolated final class APIClient: Sendable {
       queryItems: queryItems,
       headers: headers,
       authToken: authToken,
-      authMethod: authMethod,
-      useSessionToken: false
+      authMethod: authMethod
     )
 
     // Execute request with temporary session (ephemeral, no persistent cookies)
@@ -457,7 +454,6 @@ nonisolated final class APIClient: Sendable {
     headers: [String: String]? = nil,
     authToken: String? = nil,
     authMethod: AuthenticationMethod? = nil,
-    useSessionToken: Bool = true,
     timeout: TimeInterval? = nil,
     category: RequestCategory = .auth
   ) throws -> URLRequest {
@@ -489,22 +485,14 @@ nonisolated final class APIClient: Sendable {
     configureDefaultHeaders(&request, body: body, headers: headers)
     Self.applyCustomHeaders(endpoint.customHeaders, to: &request)
 
-    // Add auth header based on the authentication method
+    // Login-style requests always authenticate with the explicit credentials, never
+    // the stored session token (logout sets `X-Auth-Token` itself).
     if let token = authToken, !token.isEmpty {
-      let method = authMethod ?? AppConfig.current.authMethod
-
-      // Common logic: Prioritize session token if available and requested
-      let sessionToken = AppConfig.current.sessionToken
-      if useSessionToken && !sessionToken.isEmpty {
-        request.setValue(sessionToken, forHTTPHeaderField: "X-Auth-Token")
-      } else {
-        // Fallback to specific auth headers if session token is not used or available
-        switch method {
-        case .basicAuth:
-          request.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
-        case .apiKey:
-          request.setValue(token, forHTTPHeaderField: "X-API-Key")
-        }
+      switch authMethod ?? AppConfig.current.authMethod {
+      case .basicAuth:
+        request.setValue("Basic \(token)", forHTTPHeaderField: "Authorization")
+      case .apiKey:
+        request.setValue(token, forHTTPHeaderField: "X-API-Key")
       }
     }
 
@@ -520,8 +508,7 @@ nonisolated final class APIClient: Sendable {
       queryItems: [URLQueryItem(name: "remember-me", value: "true")],
       headers: ["X-Auth-Token": ""],
       authToken: session.route.authToken,
-      authMethod: session.route.authMethod,
-      useSessionToken: false
+      authMethod: session.route.authMethod
     )
   }
 

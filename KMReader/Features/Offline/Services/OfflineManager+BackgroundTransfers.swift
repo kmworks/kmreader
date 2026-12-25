@@ -659,7 +659,14 @@ import UniformTypeIdentifiers
           instanceId: info.instanceId,
           status: .failed(error: error.diagnosticDescription)
         )
-      else { return }
+      else {
+        // The slot stays held, so fail any reader waiting on this book instead of
+        // leaving it suspended until the queue is rebuilt.
+        resumeReadingWaiters(
+          instanceId: info.instanceId, bookId: bookId,
+          status: .failed(error: error.diagnosticDescription))
+        return
+      }
       await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
       await refreshQueueStatus(instanceId: info.instanceId)
 

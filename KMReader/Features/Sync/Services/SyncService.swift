@@ -405,7 +405,9 @@ nonisolated enum SyncService {
       let instanceId = session.instanceId
       await database.upsertBook(dto: book, instanceId: instanceId)
       // The stored book can be ahead: progress waiting for upload survives the refresh.
-      return await database.fetchBook(id: bookId) ?? book
+      let stored = await database.fetchBook(id: bookId, instanceId: instanceId)
+      try session.requireActive()
+      return stored ?? book
     } catch APIError.notFound {
       let instanceId = session.instanceId
       let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId)
