@@ -558,12 +558,11 @@ import UniformTypeIdentifiers
 
     /// Whether a background callback still belongs to the live attempt for this book.
     /// Callbacks from a suspended or replaced attempt are dropped before any recovery
-    /// or mutation. A nil `attemptID` comes from a task persisted by an older build.
+    /// or mutation. A nil `attemptID` comes from a task persisted by an older build and
+    /// is accepted only while no newer attempt owns the book.
     private func isCurrentBackgroundCallback(bookId: String, attemptID: UUID?) -> Bool {
       if suspendedBackgroundBookIds.contains(bookId) { return false }
-      if let attemptID, let current = backgroundDownloadAttemptIDs[bookId], current != attemptID {
-        return false
-      }
+      if let current = backgroundDownloadAttemptIDs[bookId] { return current == attemptID }
       return true
     }
 
@@ -577,6 +576,8 @@ import UniformTypeIdentifiers
           await endBackgroundTask(backgroundTaskId)
         }
       }
+      // Re-check after the suspension: a switch during it clears the context.
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       _ = pageNumber
       _ = fileURL
 
@@ -622,6 +623,8 @@ import UniformTypeIdentifiers
           await endBackgroundTask(backgroundTaskId)
         }
       }
+      // Re-check after the suspension: a switch during it clears the context.
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       _ = pageNumber
 
       guard let info = backgroundDownloadInfo[bookId] else {

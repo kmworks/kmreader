@@ -8,9 +8,13 @@ import Foundation
 @MainActor
 struct ReaderContentService {
   private let logger = AppLogger(.reader)
-  private let boundSession = BoundReaderSession()
+  /// Shared with the reader's page loader so every view model created for this reader
+  /// window (including adjacent-book switches) stays on the login that opened it.
+  let boundSession = BoundReaderSession()
 
-  private var instanceId: String { boundSession.instanceId }
+  var instanceId: String { boundSession.instanceId }
+
+  var hasActiveSession: Bool { boundSession.active != nil }
 
   private var activeSession: InstanceSession? { boundSession.active }
 

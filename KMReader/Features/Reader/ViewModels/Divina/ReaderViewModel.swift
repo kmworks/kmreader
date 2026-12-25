@@ -261,7 +261,8 @@ class ReaderViewModel {
     incognitoMode: Bool = false
   ) {
     self.contentService = contentService
-    self.pageLoadScheduler = ReaderPageLoadScheduler(preloadWindow: preloadWindow)
+    self.pageLoadScheduler = ReaderPageLoadScheduler(
+      preloadWindow: preloadWindow, boundSession: contentService.boundSession)
     self.soloCoverPageEnabled = soloCoverPage
     self.forceDualPagePairs = pageLayout == .dual
     self.readingDirection = readingDirection
@@ -1009,8 +1010,9 @@ class ReaderViewModel {
     }
     defer { progressTask.cancel() }
 
+    guard contentService.hasActiveSession else { throw CancellationError() }
     try await OfflineManager.shared.ensureReadableForReading(
-      instanceId: AppConfig.current.instanceId,
+      instanceId: contentService.instanceId,
       info: downloadInfo
     )
 
