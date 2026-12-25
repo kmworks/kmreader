@@ -1142,6 +1142,14 @@
       return chapterIndex >= lastPosition.chapterIndex && pageIndex >= lastPosition.pageIndex
     }
 
+    /// Whether the reader has genuinely landed on a readable final page, so the end
+    /// page may open and the book may be recorded as finished. A failed last chapter
+    /// renders an error placeholder, not an ending.
+    var canFinishBook: Bool {
+      guard navigationRequest == nil, let lastPosition = lastPagePosition() else { return false }
+      return !failedChapterIndexes.contains(lastPosition.chapterIndex)
+    }
+
     func syncEndProgression() {
       guard !incognito else {
         logger.debug("⏭️ [Progress/Epub] Skip end sync: incognito mode enabled")
@@ -1153,6 +1161,10 @@
       }
       guard let lastPosition = lastPagePosition() else {
         logger.debug("⏭️ [Progress/Epub] Skip end sync: last page position unavailable")
+        return
+      }
+      guard !failedChapterIndexes.contains(lastPosition.chapterIndex) else {
+        logger.debug("⏭️ [Progress/Epub] Skip end sync: last chapter failed to render")
         return
       }
 

@@ -130,19 +130,23 @@ actor ProgressSyncService {
       )
       do {
         let outcome = try await syncProgressItem(item, session: session)
-        try await database.deletePendingProgress(matching: item)
 
         switch outcome {
         case .replayed:
+          try await database.deletePendingProgress(matching: item)
           successCount += 1
           logger.debug("🧹 Removed synced pending item id=\(item.id)")
           if item.completed {
             completedBookIds.insert(item.bookId)
           }
         case .skippedStale:
+          try await database.deletePendingProgress(matching: item)
           skippedStaleCount += 1
           logger.debug("🧹 Removed stale pending item id=\(item.id) without replaying to server")
           staleSkippedBookIds.insert(item.bookId)
+        case .skippedUnverified:
+          failureCount += 1
+          logger.debug("⏸️ Kept pending item id=\(item.id) queued: freshness check failed")
         }
       } catch is CancellationError {
         // The instance was left. The item stays queued for the next sign-in.
@@ -287,6 +291,8 @@ actor ProgressSyncService {
   private enum ProgressItemSyncOutcome {
     case replayed
     case skippedStale
+    /// The freshness lookup failed, so the item stays queued for the next sync.
+    case skippedUnverified
   }
 
   private func syncProgressItem(
@@ -308,48 +314,60 @@ actor ProgressSyncService {
     // tolerance, so a page turned just now goes out without asking first. Without
     // an answer the item stays queued: the upload may still get through, on another
     // address, and must not regress what this check would have found.
-    if item.createdAt.addingTimeInterval(ReadProgress.clockSkewTolerance) < Date(),
-      let serverProgress = try await BookService.getBook(id: item.bookId, session: session)
-        .readProgress,
-      serverProgress.supersedesPosition(queuedAt: item.createdAt)
-    {
-      logger.info(
-        "⏭️ Skipping stale pending for book \(item.bookId): server.lastModified=\(serverProgress.lastModified.ISO8601Format()) is newer than pending.createdAt=\(item.createdAt.ISO8601Format()) (+ \(Int(ReadProgress.clockSkewTolerance))s tolerance)"
-      )
+    if item.createdAt.addingTimeInterval(ReadProgress.clockSkewTolerance) < Date() {
+      let serverProgress: ReadProgress?
+      do {
+        serverProgress = try await BookService.getBook(id: item.bookId, session: session).readProgress
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        // A failed lookup says nothing about the position itself: keep it queued rather
+        // than letting the upload error handler treat it as a permanent rejection.
+        guard session.isActive else { throw CancellationError() }
+        logger.info(
+          "⏸️ Could not check server progress for book \(item.bookId): \(error.localizedDescription)"
+        )
+        return .skippedUnverified
+      }
+      if let serverProgress, serverProgress.supersedesPosition(queuedAt: item.createdAt) {
+        logger.info(
+          "⏭️ Skipping stale pending for book \(item.bookId): server.lastModified=\(serverProgress.lastModified.ISO8601Format()) is newer than pending.createdAt=\(item.createdAt.ISO8601Format()) (+ \(Int(ReadProgress.clockSkewTolerance))s tolerance)"
+        )
 
-      // For EPUB pendings, also refresh the local `epubProgressionRaw` locator from
-      // the server. The caller's post-loop `SyncService.syncBook` only refreshes the
-      // Book DTO via `applyBook`, which does not touch `epubProgressionRaw` — that
-      // field is written only by `updateBookEpubProgression`. Without this extra
-      // fetch, the stale local locator would persist after a stale-skip and the
-      // next EPUB resume would use it (especially when the user reopens the book
-      // offline). Best-effort: failures here are logged but do not fail the skip.
-      if item.progressionData != nil {
-        do {
-          try Task.checkCancellation()
-          try session.requireActive()
-          let serverProgression = try await BookService.getWebPubProgression(
-            bookId: item.bookId, session: session
-          )
-          if let database = try? await DatabaseOperator.database() {
-            await database.updateBookEpubProgression(
-              bookId: item.bookId, instanceId: item.instanceId,
-              progression: serverProgression
+        // For EPUB pendings, also refresh the local `epubProgressionRaw` locator from
+        // the server. The caller's post-loop `SyncService.syncBook` only refreshes the
+        // Book DTO via `applyBook`, which does not touch `epubProgressionRaw` — that
+        // field is written only by `updateBookEpubProgression`. Without this extra
+        // fetch, the stale local locator would persist after a stale-skip and the
+        // next EPUB resume would use it (especially when the user reopens the book
+        // offline). Best-effort: failures here are logged but do not fail the skip.
+        if item.progressionData != nil {
+          do {
+            try Task.checkCancellation()
+            try session.requireActive()
+            let serverProgression = try await BookService.getWebPubProgression(
+              bookId: item.bookId, session: session
             )
-            logger.debug(
-              "💾 Refreshed local EPUB progression from server after stale-skip: book=\(item.bookId)"
+            if let database = try? await DatabaseOperator.database() {
+              await database.updateBookEpubProgression(
+                bookId: item.bookId, instanceId: item.instanceId,
+                progression: serverProgression
+              )
+              logger.debug(
+                "💾 Refreshed local EPUB progression from server after stale-skip: book=\(item.bookId)"
+              )
+            }
+          } catch is CancellationError {
+            throw CancellationError()
+          } catch {
+            logger.warning(
+              "⚠️ Failed to refresh EPUB progression from server after stale-skip for book \(item.bookId): \(error.localizedDescription)"
             )
           }
-        } catch is CancellationError {
-          throw CancellationError()
-        } catch {
-          logger.warning(
-            "⚠️ Failed to refresh EPUB progression from server after stale-skip for book \(item.bookId): \(error.localizedDescription)"
-          )
         }
-      }
 
-      return .skippedStale
+        return .skippedStale
+      }
     }
 
     // Check if this is EPUB progression or page-based progress

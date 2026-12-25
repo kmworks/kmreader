@@ -111,8 +111,8 @@ class ReaderViewModel {
   private var pagePresentationInvalidationHandlers: [UUID: PagePresentationInvalidationHandler] = [:]
   @ObservationIgnored
   private var pdfPreparationTasks: [String: Task<Void, Never>] = [:]
-  /// Progress belongs to the server the book was opened from, even after a switch.
-  private let instanceId = AppConfig.current.instanceId
+  /// Progress belongs to the login the book was opened from, even after a switch.
+  private let instanceId: String
   @ObservationIgnored
   private var progressDispatchTail: Task<Void, Never>?
   @ObservationIgnored
@@ -261,7 +261,9 @@ class ReaderViewModel {
     incognitoMode: Bool = false
   ) {
     self.contentService = contentService
-    self.pageLoadScheduler = ReaderPageLoadScheduler(preloadWindow: preloadWindow)
+    self.instanceId = contentService.instanceId
+    self.pageLoadScheduler = ReaderPageLoadScheduler(
+      preloadWindow: preloadWindow, boundSession: contentService.boundSession)
     self.soloCoverPageEnabled = soloCoverPage
     self.forceDualPagePairs = pageLayout == .dual
     self.readingDirection = readingDirection
@@ -946,7 +948,7 @@ class ReaderViewModel {
   private func ensureOfflineReady(book: Book, updatesLoadingState: Bool) async throws {
     let downloadInfo = book.downloadInfo
     if await BookContentStore.shared.isLocallyReadable(
-      instanceId: AppConfig.current.instanceId, bookId: book.id)
+      instanceId: instanceId, bookId: book.id)
     {
       if updatesLoadingState {
         updateLoadingProgress(ReaderLoadingProgress.complete)
@@ -1009,8 +1011,9 @@ class ReaderViewModel {
     }
     defer { progressTask.cancel() }
 
+    guard contentService.hasActiveSession else { throw CancellationError() }
     try await OfflineManager.shared.ensureReadableForReading(
-      instanceId: AppConfig.current.instanceId,
+      instanceId: contentService.instanceId,
       info: downloadInfo
     )
 
@@ -1072,7 +1075,6 @@ class ReaderViewModel {
       return
     }
 
-    let instanceId = AppConfig.current.instanceId
     guard
       let offlinePDFURL = await BookContentStore.shared.pdfURL(
         instanceId: instanceId,
@@ -1119,7 +1121,6 @@ class ReaderViewModel {
       return
     }
 
-    let instanceId = AppConfig.current.instanceId
     let taskKey = Self.pdfPreparationTaskKey(instanceId: instanceId, bookId: book.id)
     guard pdfPreparationTasks[taskKey] == nil else { return }
 

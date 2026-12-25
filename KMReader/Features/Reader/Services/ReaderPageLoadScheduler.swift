@@ -20,6 +20,7 @@ final class ReaderPageLoadScheduler {
   }
 
   private let logger = AppLogger(.reader)
+  private let boundSession: BoundReaderSession
   private let pageImageCache = ImageCache()
   private var preloadWindow: ReaderPreloadWindow
 
@@ -40,8 +41,12 @@ final class ReaderPageLoadScheduler {
   private var preloadTask: Task<Void, Never>?
   private var visiblePageIDs: [ReaderPageID] = []
 
-  init(preloadWindow: ReaderPreloadWindow = ReaderPreloadWindow.balanced) {
+  init(
+    preloadWindow: ReaderPreloadWindow = ReaderPreloadWindow.balanced,
+    boundSession: BoundReaderSession
+  ) {
     self.preloadWindow = preloadWindow
+    self.boundSession = boundSession
 
     #if os(iOS) || os(tvOS)
       MemoryWarningCenter.shared.addListener(self)
@@ -277,7 +282,11 @@ final class ReaderPageLoadScheduler {
         for: pageID
       )
       guard let image else {
-        self.markImageLoadFailed(for: pageID, failure: failure ?? .unknown)
+        // A nil failure means the load was cancelled (e.g. the reader's login ended),
+        // not that the page is broken.
+        if let failure {
+          self.markImageLoadFailed(for: pageID, failure: failure)
+        }
         return nil
       }
 
@@ -476,7 +485,7 @@ final class ReaderPageLoadScheduler {
 
       do {
         if let offlineURL = try await BookContentStore.shared.pageImageURL(
-          instanceId: AppConfig.current.instanceId,
+          instanceId: boundSession.instanceId,
           bookId: currentBookId,
           page: page
         ) {
@@ -492,13 +501,12 @@ final class ReaderPageLoadScheduler {
         return (cachedFileURL, nil)
       }
 
-      let instanceId = AppConfig.current.instanceId
       if let offlinePDFURL = await BookContentStore.shared.pdfURL(
-        instanceId: instanceId,
+        instanceId: boundSession.instanceId,
         bookId: currentBookId
       ) {
         if let renderedURL = await PdfOfflinePreparationService.shared.renderPageIfNeeded(
-          instanceId: instanceId,
+          instanceId: boundSession.instanceId,
           bookId: currentBookId,
           documentURL: offlinePDFURL,
           pageNumber: page.number
@@ -523,10 +531,11 @@ final class ReaderPageLoadScheduler {
       do {
         guard let remoteURL = self.resolvedDownloadURL(for: page, bookId: currentBookId) else {
           self.logger.error("❌ Unable to resolve download URL for page \(page.number) in book \(currentBookId)")
-          return (nil, failure)
+          return (nil, failure ?? .unknown)
         }
 
-        let result = try await BookService.downloadImageResource(at: remoteURL)
+        let result = try await BookService.downloadImageResource(
+          at: remoteURL, session: boundSession.require())
         guard !Task.isCancelled else { return (nil, nil) }
 
         let data = result.data
@@ -549,10 +558,12 @@ final class ReaderPageLoadScheduler {
         self.logger.error(
           "❌ Failed to get file URL after saving page \(page.number) to cache for book \(currentBookId)"
         )
-        return (nil, failure)
+        return (nil, failure ?? .unknown)
+      } catch is CancellationError {
+        return (nil, nil)
       } catch {
         self.logger.error("❌ Failed to download page \(page.number) for book \(currentBookId): \(error)")
-        return (nil, Self.loadFailure(for: error) ?? failure)
+        return (nil, Self.loadFailure(for: error) ?? failure ?? .unknown)
       }
     }
 
@@ -662,7 +673,7 @@ final class ReaderPageLoadScheduler {
       }
 
       let fallbackImage = await loadImageFromFile(fileURL: sourceFileURL)
-      return (fallbackImage, animatedSourceFileURL, nil)
+      return (fallbackImage, animatedSourceFileURL, fallbackImage == nil ? .unknown : nil)
     }
 
     let preferredFileURL = await preferredDisplayImageFileURL(
@@ -681,10 +692,10 @@ final class ReaderPageLoadScheduler {
         "⏭️ [Upscale] Fallback to original file for page \(page.number + 1) because @2x decode failed"
       )
       let fallbackImage = await loadImageFromFile(fileURL: sourceFileURL)
-      return (fallbackImage, animatedSourceFileURL, nil)
+      return (fallbackImage, animatedSourceFileURL, fallbackImage == nil ? .unknown : nil)
     }
 
-    return (nil, animatedSourceFileURL, nil)
+    return (nil, animatedSourceFileURL, .unknown)
   }
 
   private func preferredDisplayImageFileURL(

@@ -325,10 +325,14 @@ nonisolated enum BookService {
     return (data: result.data, contentType: result.contentType)
   }
 
-  static func downloadImageResource(at url: URL) async throws -> (data: Data, contentType: String?) {
+  static func downloadImageResource(
+    at url: URL,
+    session: InstanceSession? = nil
+  ) async throws -> (data: Data, contentType: String?) {
     let result = try await apiClient.requestData(
       url: url,
-      headers: ["Accept": "image/*"]
+      headers: ["Accept": "image/*"],
+      session: session
     )
     return (data: result.data, contentType: result.contentType)
   }

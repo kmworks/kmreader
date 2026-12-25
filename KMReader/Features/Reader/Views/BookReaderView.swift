@@ -10,6 +10,7 @@ struct BookReaderView: View {
   let book: Book
   let incognito: Bool
   let readListContext: ReaderReadListContext?
+  let boundSession: BoundReaderSession
   let readerPresentation: ReaderPresentationManager
   let onClose: (() -> Void)?
 
@@ -145,6 +146,18 @@ struct BookReaderView: View {
           message: unavailable.message,
           onClose: closeReader
         )
+      } else if current.instanceId.isEmpty {
+        // Mid-switch or logout: keep the session alive so a rollback can restore it.
+        ProgressView()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(PlatformHelper.systemBackgroundColor.readerIgnoresSafeArea())
+      } else if boundSession.active == nil {
+        // Signed in to a different server or account than the one that opened this book.
+        ReaderUnavailableView(
+          icon: "person.crop.circle.badge.exclamationmark",
+          title: "Reading Not Permitted",
+          onClose: closeReader
+        )
       } else if current.isLocal || hasOnlineReadPermission || isBookLocallyReadable == true
         || (isOffline && isBookLocallyReadable != false)
       {
@@ -188,6 +201,7 @@ struct BookReaderView: View {
         book: book,
         incognito: incognito,
         readListContext: readListContext,
+        boundSession: boundSession,
         readerPresentation: readerPresentation,
         onClose: closeReader
       )
@@ -198,6 +212,7 @@ struct BookReaderView: View {
           book: book,
           incognito: incognito,
           readListContext: readListContext,
+          boundSession: boundSession,
           readerPresentation: readerPresentation,
           onClose: closeReader
         )
@@ -229,6 +244,7 @@ struct BookReaderView: View {
           sessionID: sessionID,
           book: book,
           incognito: incognito,
+          boundSession: boundSession,
           readerPresentation: readerPresentation,
           onClose: closeReader
         )

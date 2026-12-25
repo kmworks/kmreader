@@ -279,13 +279,21 @@ extension OfflineManager {
     guard instanceId != LocalInstance.instanceId else { return }
     syncTask?.cancel()
     syncTask = nil
-    for bookId in Array(activeTasks.keys) {
+    let suspendedBookIds = Array(activeTasks.keys)
+    for bookId in suspendedBookIds {
       removeActiveTask(bookId)
     }
     readingDownloadRequests = readingDownloadRequests.filter { $0.value.instanceId != instanceId }
     readingDownloadRequestOrder.removeAll { readingDownloadRequests[$0] == nil }
     failReadingWaitersForOffline()
     #if os(iOS)
+      // Cancel the outgoing transfers and drop their contexts before a rollback can
+      // restart the queue, so late callbacks cannot complete the new attempt.
+      suspendedBackgroundBookIds.formUnion(suspendedBookIds)
+      for bookId in suspendedBookIds {
+        clearBackgroundDownloadContext(bookId: bookId)
+        await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
+      }
       // Late callbacks from the outgoing instance no longer update or end the activity.
       await LiveActivityManager.shared.endActivity()
     #endif

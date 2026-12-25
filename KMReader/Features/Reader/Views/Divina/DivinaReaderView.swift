@@ -131,10 +131,11 @@ struct DivinaReaderView: View {
     book: Book,
     incognito: Bool = false,
     readListContext: ReaderReadListContext? = nil,
+    boundSession: BoundReaderSession,
     readerPresentation: ReaderPresentationManager,
     onClose: (() -> Void)? = nil
   ) {
-    let contentService = ReaderContentService()
+    let contentService = ReaderContentService(boundSession: boundSession)
     self.sessionID = sessionID
     self.book = book
     self.incognito = incognito

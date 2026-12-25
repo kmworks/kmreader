@@ -8,11 +8,23 @@ import Foundation
 @MainActor
 struct ReaderContentService {
   private let logger = AppLogger(.reader)
-  /// Bound when the reader flow starts so leaving the server ends its requests
-  /// instead of running them against, or storing them under, the next server.
-  private let session = APIClient.shared.session
+  /// Shared with the reader's page loader so every view model created for this reader
+  /// window (including adjacent-book switches) stays on the login that opened it.
+  let boundSession: BoundReaderSession
 
-  private var instanceId: String { session.instanceId }
+  init(boundSession: BoundReaderSession = BoundReaderSession()) {
+    self.boundSession = boundSession
+  }
+
+  var instanceId: String { boundSession.instanceId }
+
+  var hasActiveSession: Bool { boundSession.active != nil }
+
+  private var activeSession: InstanceSession? { boundSession.active }
+
+  private func requireSession() throws -> InstanceSession {
+    try boundSession.require()
+  }
 
   private var isLocalOnlyContent: Bool {
     !AppConfig.capabilities.canSync
@@ -27,13 +39,13 @@ struct ReaderContentService {
     let database = await DatabaseOperator.databaseIfConfigured()
     if let currentBook = currentBook(), currentBook.id == bookId {
       resolvedBook = currentBook
-    } else if let cachedBook = await database?.fetchBook(id: bookId) {
+    } else if let cachedBook = await database?.fetchBook(id: bookId, instanceId: instanceId) {
       resolvedBook = cachedBook
     } else if fallbackBook.id == bookId {
       resolvedBook = fallbackBook
     }
 
-    if !isLocalOnlyContent {
+    if !isLocalOnlyContent, let session = activeSession {
       if let syncedBook = try? await SyncService.syncBook(bookId: bookId, session: session) {
         resolvedBook = syncedBook
       }
@@ -47,7 +59,7 @@ struct ReaderContentService {
     // Refresh Divina manifest only when online and the book is not downloaded offline.
     if !isLocalOnlyContent, !isBookDownloaded {
       do {
-        let manifest = try await BookService.getBookManifest(id: book.id, session: session)
+        let manifest = try await BookService.getBookManifest(id: book.id, session: requireSession())
         let toc = await ReaderManifestService(bookId: book.id).parseTOC(manifest: manifest)
         let database = await DatabaseOperator.databaseIfConfigured()
         await database?.updateBookTOC(bookId: book.id, instanceId: instanceId, toc: toc)
@@ -60,7 +72,7 @@ struct ReaderContentService {
   func loadSeries(for book: Book) async -> Series? {
     let database = await DatabaseOperator.databaseIfConfigured()
     var series = await database?.fetchSeries(id: book.seriesId)
-    if series == nil && !isLocalOnlyContent {
+    if series == nil, !isLocalOnlyContent, let session = activeSession {
       series = try? await SyncService.syncSeriesDetail(seriesId: book.seriesId, session: session)
     }
     return series
@@ -70,14 +82,14 @@ struct ReaderContentService {
     let database = await DatabaseOperator.databaseIfConfigured()
     let storedPages: [BookPage]
     let shouldRefreshCachedPages: Bool
-    if let localPages = await database?.fetchPages(id: book.id) {
+    if let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId) {
       storedPages = localPages
       shouldRefreshCachedPages =
         !AppConfig.capabilities.shouldDownloadBeforeReading(
           preferOfflineFirst: AppConfig.offlineFirstReading, kind: book.downloadInfo.kind)
         && !isLocalOnlyContent
     } else if !isLocalOnlyContent {
-      storedPages = try await BookService.getBookPages(id: book.id, session: session)
+      storedPages = try await BookService.getBookPages(id: book.id, session: requireSession())
       await database?.updateBookPages(bookId: book.id, instanceId: instanceId, pages: storedPages)
       shouldRefreshCachedPages = false
     } else {
@@ -107,12 +119,12 @@ struct ReaderContentService {
         return nil
       }
 
-      guard let localPages = await database?.fetchPages(id: book.id) else {
+      guard let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId) else {
         return nil
       }
       fetchedPages = localPages
       shouldRefreshCachedPages = false
-    } else if let cachedPages = await database?.fetchPages(id: book.id) {
+    } else if let cachedPages = await database?.fetchPages(id: book.id, instanceId: instanceId) {
       fetchedPages = cachedPages
       shouldRefreshCachedPages = !isLocalOnlyContent
     } else {
@@ -121,7 +133,7 @@ struct ReaderContentService {
       }
 
       do {
-        fetchedPages = try await BookService.getBookPages(id: book.id, session: session)
+        fetchedPages = try await BookService.getBookPages(id: book.id, session: requireSession())
         await database?.updateBookPages(bookId: book.id, instanceId: instanceId, pages: fetchedPages)
         shouldRefreshCachedPages = false
       } catch {
@@ -168,7 +180,7 @@ struct ReaderContentService {
     guard bookChanged || pages.contains(where: { !$0.hasValidDimensions }) else { return nil }
 
     do {
-      let serverPages = try await BookService.getBookPages(id: book.id, session: session)
+      let serverPages = try await BookService.getBookPages(id: book.id, session: requireSession())
       let refreshedPages: [BookPage]
       if bookChanged {
         // A changed file can reuse a page's number and file name for another
@@ -232,7 +244,7 @@ struct ReaderContentService {
       }
       if !isLocalOnlyContent {
         do {
-          let manifest = try await BookService.getBookManifest(id: book.id, session: session)
+          let manifest = try await BookService.getBookManifest(id: book.id, session: requireSession())
           let toc = await ReaderManifestService(bookId: book.id).parseTOC(manifest: manifest)
           await database?.updateBookTOC(bookId: book.id, instanceId: instanceId, toc: toc)
           return toc
@@ -265,6 +277,7 @@ struct ReaderContentService {
     }
 
     do {
+      let session = try requireSession()
       if let readListId {
         try await SyncService.syncAllReadListBooks(readListId: readListId, session: session)
       } else {
@@ -300,7 +313,7 @@ struct ReaderContentService {
       instanceId: instanceId,
       database: database
     )
-    guard session.isActive else { return (nil, nil) }
+    guard activeSession != nil else { return (nil, nil) }
     let resolvedPreviousBook = await resolveAdjacentBook(
       direction: .previous,
       bookId: bookId,
@@ -335,6 +348,7 @@ struct ReaderContentService {
     }
 
     do {
+      let session = try requireSession()
       let resolvedBook: Book?
       switch direction {
       case .previous:

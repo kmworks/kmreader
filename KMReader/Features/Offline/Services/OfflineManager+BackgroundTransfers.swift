@@ -347,6 +347,7 @@ import UniformTypeIdentifiers
         kind: kind
       )
       backgroundDownloadAttemptIDs[bookId] = attemptID
+      suspendedBackgroundBookIds.remove(bookId)
       backgroundDownloadTotalTasks[bookId] = totalTasks
       backgroundDownloadCompletedTasks[bookId] = min(max(completedTasks, 0), totalTasks)
 
@@ -555,15 +556,28 @@ import UniformTypeIdentifiers
       return nil
     }
 
+    /// Whether a background callback still belongs to the live attempt for this book.
+    /// Callbacks from a suspended or replaced attempt are dropped before any recovery
+    /// or mutation. A nil `attemptID` comes from a task persisted by an older build and
+    /// is accepted only while no newer attempt owns the book.
+    private func isCurrentBackgroundCallback(bookId: String, attemptID: UUID?) -> Bool {
+      if suspendedBackgroundBookIds.contains(bookId) { return false }
+      if let current = backgroundDownloadAttemptIDs[bookId] { return current == attemptID }
+      return true
+    }
+
     func handleBackgroundDownloadComplete(
-      bookId: String, pageNumber: Int?, fileURL: URL
+      bookId: String, pageNumber: Int?, fileURL: URL, attemptID: UUID? = nil
     ) async {
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       let backgroundTaskId = await startBackgroundTask()
       defer {
         Task {
           await endBackgroundTask(backgroundTaskId)
         }
       }
+      // Re-check after the suspension: a switch during it clears the context.
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       _ = pageNumber
       _ = fileURL
 
@@ -594,20 +608,24 @@ import UniformTypeIdentifiers
         await finalizeBackgroundDownloadIfReady(
           bookId: bookId,
           info: info,
+          attemptID: attemptID,
           reason: "per-file completion"
         )
       }
     }
 
     func handleBackgroundDownloadFailed(
-      bookId: String, pageNumber: Int?, error: Error
+      bookId: String, pageNumber: Int?, error: Error, attemptID: UUID? = nil
     ) async {
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       let backgroundTaskId = await startBackgroundTask()
       defer {
         Task {
           await endBackgroundTask(backgroundTaskId)
         }
       }
+      // Re-check after the suspension: a switch during it clears the context.
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       _ = pageNumber
 
       guard let info = backgroundDownloadInfo[bookId] else {
@@ -659,7 +677,14 @@ import UniformTypeIdentifiers
           instanceId: info.instanceId,
           status: .failed(error: error.diagnosticDescription)
         )
-      else { return }
+      else {
+        // The slot stays held, so fail any reader waiting on this book instead of
+        // leaving it suspended until the queue is rebuilt.
+        resumeReadingWaiters(
+          instanceId: info.instanceId, bookId: bookId,
+          status: .failed(error: error.diagnosticDescription))
+        return
+      }
       await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
       await refreshQueueStatus(instanceId: info.instanceId)
 
@@ -681,7 +706,8 @@ import UniformTypeIdentifiers
       await syncDownloadQueue(instanceId: info.instanceId)
     }
 
-    func handleAllBackgroundDownloadsComplete(bookId: String) async {
+    func handleAllBackgroundDownloadsComplete(bookId: String, attemptID: UUID? = nil) async {
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       let backgroundTaskId = await startBackgroundTask()
       defer {
         Task {
@@ -700,6 +726,7 @@ import UniformTypeIdentifiers
       await finalizeBackgroundDownloadIfReady(
         bookId: bookId,
         info: info,
+        attemptID: attemptID,
         reason: "all-complete callback"
       )
     }
@@ -707,10 +734,15 @@ import UniformTypeIdentifiers
     func finalizeBackgroundDownloadIfReady(
       bookId: String,
       info: BackgroundDownloadInfo,
+      attemptID: UUID? = nil,
       reason: String
     ) async {
-      let totalTasks = backgroundDownloadTotalTasks[bookId] ?? 0
-      let completedTasks = backgroundDownloadCompletedTasks[bookId] ?? 0
+      // The context may have been cleared by an instance switch while the caller was
+      // suspended; missing counters must not read as a finished download.
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID),
+        let totalTasks = backgroundDownloadTotalTasks[bookId],
+        let completedTasks = backgroundDownloadCompletedTasks[bookId]
+      else { return }
       if totalTasks > 0, completedTasks < totalTasks {
         logger.debug(
           "⏳ Defer \(reason): waiting per-file callbacks for book \(bookId), \(completedTasks)/\(totalTasks)"
