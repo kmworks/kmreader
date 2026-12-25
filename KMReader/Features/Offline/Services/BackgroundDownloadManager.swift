@@ -15,6 +15,8 @@ import OSLog
     let pageNumber: Int?  // nil for file/resource downloads
     let isEpub: Bool
     let destinationPath: String
+    /// Submission attempt that started this task; nil for tasks persisted by older builds.
+    let attemptID: UUID?
   }
 
   /// Manages background downloads that continue when app is backgrounded
@@ -35,8 +37,8 @@ import OSLog
     private var activeAttemptByBook: [String: UUID] = [:]
 
     /// Callbacks for download completion
-    var onDownloadComplete: ((String, Int?, URL) -> Void)?  // bookId, pageNumber?, fileURL
-    var onDownloadFailed: ((String, Int?, Error) -> Void)?  // bookId, pageNumber?, error
+    var onDownloadComplete: ((String, Int?, URL, UUID?) -> Void)?  // bookId, pageNumber?, fileURL, attemptID?
+    var onDownloadFailed: ((String, Int?, Error, UUID?) -> Void)?  // bookId, pageNumber?, error, attemptID?
     var onDownloadProgress: ((String, Int64, Int64?) -> Void)?  // bookId, received, expected
     var onAllDownloadsComplete: ((String) -> Void)?  // bookId
 
@@ -144,11 +146,11 @@ import OSLog
     ) {
       guard activeAttemptByBook[bookId] == attemptID else { return }
       guard !AppConfig.current.isLocal else {
-        onDownloadFailed?(bookId, pageNumber, APIError.noServer)
+        onDownloadFailed?(bookId, pageNumber, APIError.noServer, attemptID)
         return
       }
       guard AppConfig.capabilities.canReadOnline else {
-        onDownloadFailed?(bookId, pageNumber, AppErrorType.downloadPermissionRequired)
+        onDownloadFailed?(bookId, pageNumber, AppErrorType.downloadPermissionRequired, attemptID)
         return
       }
       var request = URLRequest(url: url)
@@ -162,7 +164,8 @@ import OSLog
         instanceId: instanceId,
         pageNumber: pageNumber,
         isEpub: reportByteProgress,
-        destinationPath: destinationPath
+        destinationPath: destinationPath,
+        attemptID: attemptID
       )
 
       activeTasks[task.taskIdentifier] = taskInfo
@@ -334,7 +337,7 @@ import OSLog
       if let moveError {
         logger.error(
           "❌ Failed to move downloaded file: \(moveError.localizedDescription)")
-        onDownloadFailed?(taskInfo.bookId, taskInfo.pageNumber, moveError)
+        onDownloadFailed?(taskInfo.bookId, taskInfo.pageNumber, moveError, taskInfo.attemptID)
       } else {
         if let pageNumber = taskInfo.pageNumber {
           logger.debug("✅ Background page download complete: \(taskInfo.bookId) page \(pageNumber)")
@@ -343,7 +346,7 @@ import OSLog
         } else {
           logger.debug("✅ Background resource download complete: \(taskInfo.bookId)")
         }
-        onDownloadComplete?(taskInfo.bookId, taskInfo.pageNumber, destinationURL)
+        onDownloadComplete?(taskInfo.bookId, taskInfo.pageNumber, destinationURL, taskInfo.attemptID)
       }
 
       // Remove from active tasks
@@ -364,7 +367,7 @@ import OSLog
       logger.error(
         "❌ Background download failed for \(taskInfo.bookId): \(error.localizedDescription)")
 
-      onDownloadFailed?(taskInfo.bookId, taskInfo.pageNumber, error)
+      onDownloadFailed?(taskInfo.bookId, taskInfo.pageNumber, error, taskInfo.attemptID)
 
       activeTasks.removeValue(forKey: taskIdentifier)
       saveTaskInfo()

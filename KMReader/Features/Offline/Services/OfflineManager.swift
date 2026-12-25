@@ -53,6 +53,9 @@ actor OfflineManager {
     )
     var backgroundDownloadInfo: [String: BackgroundDownloadInfo] = [:]
     var backgroundDownloadAttemptIDs: [String: UUID] = [:]
+    /// Books suspended by an instance switch in this session. Late callbacks for them
+    /// are ignored until a new attempt registers, so they cannot restart the queue.
+    var suspendedBackgroundBookIds: Set<String> = []
     var backgroundDownloadTotalTasks: [String: Int] = [:]
     var backgroundDownloadCompletedTasks: [String: Int] = [:]
     var backgroundDownloadFinalizingBooks: Set<String> = []
@@ -105,19 +108,19 @@ actor OfflineManager {
       let manager = await BackgroundDownloadManager.shared
 
       await MainActor.run {
-        manager.onDownloadComplete = { [weak self] bookId, pageNumber, fileURL in
+        manager.onDownloadComplete = { [weak self] bookId, pageNumber, fileURL, attemptID in
           guard let self = self else { return }
           Task {
             await self.handleBackgroundDownloadComplete(
-              bookId: bookId, pageNumber: pageNumber, fileURL: fileURL)
+              bookId: bookId, pageNumber: pageNumber, fileURL: fileURL, attemptID: attemptID)
           }
         }
 
-        manager.onDownloadFailed = { [weak self] bookId, pageNumber, error in
+        manager.onDownloadFailed = { [weak self] bookId, pageNumber, error, attemptID in
           guard let self = self else { return }
           Task {
             await self.handleBackgroundDownloadFailed(
-              bookId: bookId, pageNumber: pageNumber, error: error)
+              bookId: bookId, pageNumber: pageNumber, error: error, attemptID: attemptID)
           }
         }
 

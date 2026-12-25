@@ -289,6 +289,7 @@ extension OfflineManager {
     #if os(iOS)
       // Cancel the outgoing transfers and drop their contexts before a rollback can
       // restart the queue, so late callbacks cannot complete the new attempt.
+      suspendedBackgroundBookIds.formUnion(suspendedBookIds)
       for bookId in suspendedBookIds {
         clearBackgroundDownloadContext(bookId: bookId)
         await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)

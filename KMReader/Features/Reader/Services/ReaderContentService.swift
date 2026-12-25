@@ -8,30 +8,14 @@ import Foundation
 @MainActor
 struct ReaderContentService {
   private let logger = AppLogger(.reader)
-  /// The login this reader flow belongs to. Requests resolve the current session for
-  /// that same login each time, so a refused server switch that keeps this reader open
-  /// keeps working after rollback, while switching servers or replacing the server's
-  /// credentials with another account still refuses its requests.
-  private let boundInstanceId = AppConfig.current.instanceId
-  private let boundAuthMethod = AppConfig.current.authMethod
-  private let boundAuthToken = AppConfig.current.authToken
+  private let boundSession = BoundReaderSession()
 
-  private var instanceId: String { boundInstanceId }
+  private var instanceId: String { boundSession.instanceId }
 
-  private var activeSession: InstanceSession? {
-    let current = APIClient.shared.session
-    guard !boundInstanceId.isEmpty,
-      current.instanceId == boundInstanceId,
-      current.route.authMethod == boundAuthMethod,
-      current.route.authToken == boundAuthToken,
-      current.isActive
-    else { return nil }
-    return current
-  }
+  private var activeSession: InstanceSession? { boundSession.active }
 
   private func requireSession() throws -> InstanceSession {
-    guard let activeSession else { throw CancellationError() }
-    return activeSession
+    try boundSession.require()
   }
 
   private var isLocalOnlyContent: Bool {

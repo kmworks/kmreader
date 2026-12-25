@@ -20,6 +20,7 @@ final class ReaderPageLoadScheduler {
   }
 
   private let logger = AppLogger(.reader)
+  private let boundSession = BoundReaderSession()
   private let pageImageCache = ImageCache()
   private var preloadWindow: ReaderPreloadWindow
 
@@ -526,7 +527,8 @@ final class ReaderPageLoadScheduler {
           return (nil, failure)
         }
 
-        let result = try await BookService.downloadImageResource(at: remoteURL)
+        let result = try await BookService.downloadImageResource(
+          at: remoteURL, session: boundSession.require())
         guard !Task.isCancelled else { return (nil, nil) }
 
         let data = result.data

@@ -347,6 +347,7 @@ import UniformTypeIdentifiers
         kind: kind
       )
       backgroundDownloadAttemptIDs[bookId] = attemptID
+      suspendedBackgroundBookIds.remove(bookId)
       backgroundDownloadTotalTasks[bookId] = totalTasks
       backgroundDownloadCompletedTasks[bookId] = min(max(completedTasks, 0), totalTasks)
 
@@ -555,9 +556,21 @@ import UniformTypeIdentifiers
       return nil
     }
 
+    /// Whether a background callback still belongs to the live attempt for this book.
+    /// Callbacks from a suspended or replaced attempt are dropped before any recovery
+    /// or mutation. A nil `attemptID` comes from a task persisted by an older build.
+    private func isCurrentBackgroundCallback(bookId: String, attemptID: UUID?) -> Bool {
+      if suspendedBackgroundBookIds.contains(bookId) { return false }
+      if let attemptID, let current = backgroundDownloadAttemptIDs[bookId], current != attemptID {
+        return false
+      }
+      return true
+    }
+
     func handleBackgroundDownloadComplete(
-      bookId: String, pageNumber: Int?, fileURL: URL
+      bookId: String, pageNumber: Int?, fileURL: URL, attemptID: UUID? = nil
     ) async {
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       let backgroundTaskId = await startBackgroundTask()
       defer {
         Task {
@@ -600,8 +613,9 @@ import UniformTypeIdentifiers
     }
 
     func handleBackgroundDownloadFailed(
-      bookId: String, pageNumber: Int?, error: Error
+      bookId: String, pageNumber: Int?, error: Error, attemptID: UUID? = nil
     ) async {
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       let backgroundTaskId = await startBackgroundTask()
       defer {
         Task {
