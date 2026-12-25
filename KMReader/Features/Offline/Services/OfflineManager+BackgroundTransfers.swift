@@ -608,6 +608,7 @@ import UniformTypeIdentifiers
         await finalizeBackgroundDownloadIfReady(
           bookId: bookId,
           info: info,
+          attemptID: attemptID,
           reason: "per-file completion"
         )
       }
@@ -731,10 +732,15 @@ import UniformTypeIdentifiers
     func finalizeBackgroundDownloadIfReady(
       bookId: String,
       info: BackgroundDownloadInfo,
+      attemptID: UUID? = nil,
       reason: String
     ) async {
-      let totalTasks = backgroundDownloadTotalTasks[bookId] ?? 0
-      let completedTasks = backgroundDownloadCompletedTasks[bookId] ?? 0
+      // The context may have been cleared by an instance switch while the caller was
+      // suspended; missing counters must not read as a finished download.
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID),
+        let totalTasks = backgroundDownloadTotalTasks[bookId],
+        let completedTasks = backgroundDownloadCompletedTasks[bookId]
+      else { return }
       if totalTasks > 0, completedTasks < totalTasks {
         logger.debug(
           "⏳ Defer \(reason): waiting per-file callbacks for book \(bookId), \(completedTasks)/\(totalTasks)"

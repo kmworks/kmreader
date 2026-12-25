@@ -559,7 +559,7 @@ final class ReaderPageLoadScheduler {
         self.logger.error(
           "❌ Failed to get file URL after saving page \(page.number) to cache for book \(currentBookId)"
         )
-        return (nil, failure)
+        return (nil, failure ?? .unknown)
       } catch is CancellationError {
         return (nil, nil)
       } catch {
@@ -674,7 +674,7 @@ final class ReaderPageLoadScheduler {
       }
 
       let fallbackImage = await loadImageFromFile(fileURL: sourceFileURL)
-      return (fallbackImage, animatedSourceFileURL, nil)
+      return (fallbackImage, animatedSourceFileURL, fallbackImage == nil ? .unknown : nil)
     }
 
     let preferredFileURL = await preferredDisplayImageFileURL(
@@ -693,10 +693,10 @@ final class ReaderPageLoadScheduler {
         "⏭️ [Upscale] Fallback to original file for page \(page.number + 1) because @2x decode failed"
       )
       let fallbackImage = await loadImageFromFile(fileURL: sourceFileURL)
-      return (fallbackImage, animatedSourceFileURL, nil)
+      return (fallbackImage, animatedSourceFileURL, fallbackImage == nil ? .unknown : nil)
     }
 
-    return (nil, animatedSourceFileURL, nil)
+    return (nil, animatedSourceFileURL, .unknown)
   }
 
   private func preferredDisplayImageFileURL(
