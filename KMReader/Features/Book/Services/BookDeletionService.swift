@@ -9,7 +9,6 @@ nonisolated enum BookDeletionService {
   static func deleteBook(_ item: BookDisplayItem) async throws {
     try await deleteBook(
       bookId: item.bookId,
-      instanceId: item.instanceId,
       seriesId: item.seriesId,
       libraryId: item.book.libraryId
     )
@@ -17,22 +16,23 @@ nonisolated enum BookDeletionService {
 
   static func deleteBook(
     _ book: Book,
-    instanceId: String = AppConfig.current.instanceId
+    session: InstanceSession = .current
   ) async throws {
     try await deleteBook(
       bookId: book.id,
-      instanceId: instanceId,
       seriesId: book.seriesId,
-      libraryId: book.libraryId
+      libraryId: book.libraryId,
+      session: session
     )
   }
 
   static func deleteBook(
     bookId: String,
-    instanceId: String = AppConfig.current.instanceId,
     seriesId: String? = nil,
-    libraryId: String? = nil
+    libraryId: String? = nil,
+    session: InstanceSession = .current
   ) async throws {
+    let instanceId = session.instanceId
     let scope = await resolveScope(
       bookId: bookId,
       instanceId: instanceId,
@@ -40,7 +40,8 @@ nonisolated enum BookDeletionService {
       libraryId: libraryId
     )
 
-    try await BookService.deleteBook(bookId: bookId)
+    // Bound to `session`: a switch during the lookup above cancels the delete.
+    try await BookService.deleteBook(bookId: bookId, session: session)
 
     await markBookUnavailable(bookId: bookId, instanceId: instanceId)
     await CacheManager.clearCache(forBookId: bookId)

@@ -616,18 +616,21 @@ struct ServerEditView: View {
           Task {
             let switched = await authViewModel.switchEndpoint(
               updatedInstance.activeEndpoint, of: updatedInstance)
-            if !switched {
-              // Persist the newly saved active route locally even when it is
-              // unreachable right now (e.g. configuring a LAN address remotely).
-              var updated = AppConfig.current
-              updated.setRoute(to: updatedInstance.activeEndpoint)
-              updated.serverDisplayName = updatedInstance.displayName
-              updated.authToken = updatedInstance.authToken
-              updated.authMethod = updatedInstance.authMethod
-              updated.username = updatedInstance.username
-              updated.sessionToken = ""
-              AppConfig.current = updated
+            // The user may have switched servers while the endpoint login ran.
+            guard !switched, AppConfig.current.instanceId == updatedInstance.instanceId else {
+              return
             }
+            // Persist the newly saved active route locally even when it is
+            // unreachable right now (e.g. configuring a LAN address remotely).
+            var updated = AppConfig.current
+            updated.setRoute(to: updatedInstance.activeEndpoint)
+            updated.serverDisplayName = updatedInstance.displayName
+            updated.authToken = updatedInstance.authToken
+            updated.authMethod = updatedInstance.authMethod
+            updated.username = updatedInstance.username
+            updated.sessionToken = ""
+            AppConfig.current = updated
+            APIClient.shared.moveSession()
           }
         }
 

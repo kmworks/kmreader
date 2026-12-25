@@ -105,11 +105,7 @@ struct LibraryMetricsLoader {
   /// A 404 means the metric is genuinely absent (empty result); any other
   /// error is transient and propagates.
   private func actuatorMetric(_ name: MetricName) async throws -> (total: Double?, values: [String: Double]) {
-    let metric: Metric
-    do {
-      metric = try await ManagementService.getMetric(name.rawValue)
-    } catch let error as APIError {
-      guard case .notFound = error else { throw error }
+    guard let metric = try await ManagementService.getMetricOptional(name.rawValue) else {
       return (nil, [:])
     }
     let total = metric.measurements.first(where: { $0.statistic == "VALUE" })?.value
@@ -117,16 +113,16 @@ struct LibraryMetricsLoader {
       return (total, [:])
     }
     var values: [String: Double] = [:]
-    await withTaskGroup(of: (String, Double?).self) { group in
+    try await withThrowingTaskGroup(of: (String, Double?).self) { group in
       for libraryId in libraryTag.values {
         group.addTask {
-          let libraryMetric = try? await ManagementService.getMetric(
+          let libraryMetric = try await ManagementService.getMetricOptional(
             name.rawValue, tags: [MetricTag(key: "library", value: libraryId)])
           let value = libraryMetric?.measurements.first(where: { $0.statistic == "VALUE" })?.value
           return (libraryId, value)
         }
       }
-      for await (libraryId, value) in group {
+      for try await (libraryId, value) in group {
         values[libraryId] = value
       }
     }

@@ -144,23 +144,19 @@ class AuthViewModel {
     credentialsWereRefused = credentialsRefused
     LocalDeviceAuthenticationService.shared.clearProtectedAccess()
     InstanceLifecycleCoordinator.shared.deactivate()
-    let instanceId = AppConfig.current.instanceId
+    let outgoing = AppConfig.current
     let libraryIds = AppConfig.dashboard.libraryIds
-    Task {
-      await DashboardLibrarySelectionStore.persistSelection(libraryIds, instanceId: instanceId)
-      try? await AuthService.logout(clearCurrent: clearCurrent)
-    }
-    // ViewModel-specific cleanup
     AppConfig.isLoggedIn = false
-    AppConfig.showProtectedServers = false
-    if clearCurrent {
-      AppConfig.current = Current()
-    } else {
-      var current = AppConfig.current
-      current.clearUserMetadata()
-      AppConfig.current = current
-    }
+    AppConfig.clearAuthData(clearCurrent: clearCurrent)
+    // Everything still running for this server is cancelled and can no longer
+    // store or report anything.
+    APIClient.shared.endSession()
     bootstrapState = .requiresValidation
+
+    Task {
+      await DashboardLibrarySelectionStore.persistSelection(libraryIds, instanceId: outgoing.instanceId)
+      await AuthService.sendLogout(for: outgoing)
+    }
   }
 
   /// Load current user from server.
@@ -181,7 +177,7 @@ class AuthViewModel {
     // Alongside the user request, so kmrs-private features are known before
     // the first screen asks for them.
     async let profileRefresh: Void = ServerProfileService.refresh(instanceId: attemptedInstanceId)
-    let attemptedURL = Current.normalizeServerURL(AppConfig.current.serverURL)
+    let attemptedSession = APIClient.shared.session
     do {
       let effectiveTimeout = timeout ?? AppConfig.authTimeout
       let user = try await AuthService.getCurrentUser(timeout: effectiveTimeout)
@@ -195,6 +191,11 @@ class AuthViewModel {
       return true
     } catch {
       guard isValidatingCurrentInstance(attemptedInstanceId) else { return false }
+      if attemptedSession.latest !== attemptedSession {
+        // The instance moved to another address while this request was in flight, e.g.
+        // because `APIClient.handleNetworkError` failed over; validate the new route.
+        return await loadCurrentUser(timeout: timeout)
+      }
       if let apiError = error as? APIError {
         switch apiError {
         case .unauthorized:
@@ -202,11 +203,6 @@ class AuthViewModel {
           logout(credentialsRefused: true)
           return true  // Server is reachable, just not authorized
         case .networkError:
-          if Current.normalizeServerURL(AppConfig.current.serverURL) != attemptedURL {
-            // `APIClient.handleNetworkError` already failed over to another
-            // endpoint while this request was in flight; validate the new route.
-            return await loadCurrentUser(timeout: timeout)
-          }
           if await ServerEndpointSwitchService.shared.attemptFailover() {
             await profileRefresh
             guard isValidatingCurrentInstance(attemptedInstanceId) else { return false }
@@ -302,11 +298,13 @@ class AuthViewModel {
     if outgoing.instanceId != instance.instanceId {
       await OfflineManager.shared.suspendForInstanceSwitch(from: outgoing.instanceId)
     }
-    if outgoing.isLocal {
-      APIClient.shared.setAuthToken("")
-      AppConfig.clearAuthData()
-    } else {
-      try? await AuthService.logout()
+    // Clear the outgoing server's published state and end its session before
+    // awaiting anything: its in-flight requests are cancelled, and nothing can
+    // lazily reopen a session for it. A refused switch restores a fresh session.
+    AppConfig.clearAuthData()
+    APIClient.shared.endSession()
+    if !outgoing.isLocal {
+      await AuthService.sendLogout(for: outgoing)
     }
     // Keeps the event cursor: a refused switch comes back to this server.
     await SSEService.shared.disconnect(notify: false)
@@ -379,6 +377,7 @@ class AuthViewModel {
         )
         offlineCurrent.setRoute(to: instance.activeEndpoint)
         AppConfig.current = offlineCurrent
+        APIClient.shared.endSession()
 
         AppConfig.isLoggedIn = true
 
@@ -435,6 +434,7 @@ class AuthViewModel {
     var restored = outgoing
     restored.sessionToken = ""
     AppConfig.current = restored
+    APIClient.shared.endSession()
     await InstanceLifecycleCoordinator.shared.activate(authViewModel: self)
     if AppConfig.connectionState.allowsAutomaticRecovery {
       OfflineRecoveryService.shared.wakeNow()
@@ -460,11 +460,11 @@ class AuthViewModel {
     if outgoingInstanceId != LocalInstance.instanceId {
       await OfflineManager.shared.suspendForInstanceSwitch(from: outgoingInstanceId)
     }
-    if AppConfig.current.isLocal {
-      APIClient.shared.setAuthToken("")
-      AppConfig.clearAuthData()
-    } else {
-      try? await AuthService.logout()
+    let outgoing = AppConfig.current
+    AppConfig.clearAuthData()
+    APIClient.shared.endSession()
+    if !outgoing.isLocal {
+      await AuthService.sendLogout(for: outgoing)
     }
     await SSEService.shared.disconnect(notify: false, resettingCursor: true)
 
@@ -545,6 +545,7 @@ class AuthViewModel {
     )
     newCurrent.setRoute(to: endpoint)
     AppConfig.current = newCurrent
+    APIClient.shared.endSession()
 
     AppConfig.isLoggedIn = true
 

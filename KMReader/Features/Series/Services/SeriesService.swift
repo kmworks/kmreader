@@ -13,7 +13,8 @@ nonisolated enum SeriesService {
     page: Int = 0,
     size: Int = 20,
     browseOpts: SeriesBrowseOptions,
-    searchTerm: String? = nil
+    searchTerm: String? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     let sort = searchTerm?.isEmpty == false ? nil : browseOpts.sortString
     var filters = browseOpts.toSearchFilters()
@@ -29,7 +30,8 @@ nonisolated enum SeriesService {
       search: search,
       page: page,
       size: size,
-      sort: sort
+      sort: sort,
+      session: session
     )
   }
 
@@ -38,7 +40,8 @@ nonisolated enum SeriesService {
     page: Int = 0,
     size: Int = 20,
     sort: String? = nil,
-    unpaged: Bool = false
+    unpaged: Bool = false,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     var queryItems: [URLQueryItem] = []
 
@@ -60,22 +63,26 @@ nonisolated enum SeriesService {
       path: "/api/v1/series/list",
       method: "POST",
       body: jsonData,
-      queryItems: queryItems
+      queryItems: queryItems,
+      session: session
     )
   }
 
-  static func getOneSeries(id: String) async throws -> Series {
-    return try await apiClient.request(path: "/api/v1/series/\(id)")
+  static func getOneSeries(id: String, session: InstanceSession = .current) async throws -> Series {
+    return try await apiClient.request(path: "/api/v1/series/\(id)", session: session)
   }
 
-  static func getSeriesCollections(seriesId: String) async throws -> [SeriesCollection] {
-    return try await apiClient.request(path: "/api/v1/series/\(seriesId)/collections")
+  static func getSeriesCollections(
+    seriesId: String, session: InstanceSession = .current
+  ) async throws -> [SeriesCollection] {
+    return try await apiClient.request(path: "/api/v1/series/\(seriesId)/collections", session: session)
   }
 
   static func getNewSeries(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -90,13 +97,14 @@ nonisolated enum SeriesService {
       }
     }
 
-    return try await apiClient.request(path: "/api/v1/series/new", queryItems: queryItems)
+    return try await apiClient.request(path: "/api/v1/series/new", queryItems: queryItems, session: session)
   }
 
   static func getUpdatedSeries(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -111,7 +119,8 @@ nonisolated enum SeriesService {
       }
     }
 
-    return try await apiClient.request(path: "/api/v1/series/updated", queryItems: queryItems)
+    return try await apiClient.request(
+      path: "/api/v1/series/updated", queryItems: queryItems, session: session)
   }
 
   /// Get thumbnail URL for a series
@@ -121,25 +130,27 @@ nonisolated enum SeriesService {
     return URL(string: baseURL + "/api/v1/series/\(id)/thumbnail")
   }
 
-  static func markAsRead(seriesId: String) async throws {
-    let instanceId = AppConfig.current.instanceId
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(instanceId: instanceId) {
+  static func markAsRead(seriesId: String, session: InstanceSession = .current) async throws {
+    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/v1/series/\(seriesId)/read-progress",
-        method: "POST"
+        method: "POST",
+        session: session
       )
-      await ProgressSyncService.shared.discardPendingProgress(seriesId: seriesId, instanceId: instanceId)
+      await ProgressSyncService.shared.discardPendingProgress(
+        seriesId: seriesId, instanceId: session.instanceId)
     }
   }
 
-  static func markAsUnread(seriesId: String) async throws {
-    let instanceId = AppConfig.current.instanceId
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(instanceId: instanceId) {
+  static func markAsUnread(seriesId: String, session: InstanceSession = .current) async throws {
+    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/v1/series/\(seriesId)/read-progress",
-        method: "DELETE"
+        method: "DELETE",
+        session: session
       )
-      await ProgressSyncService.shared.discardPendingProgress(seriesId: seriesId, instanceId: instanceId)
+      await ProgressSyncService.shared.discardPendingProgress(
+        seriesId: seriesId, instanceId: session.instanceId)
     }
   }
 
@@ -157,19 +168,23 @@ nonisolated enum SeriesService {
     )
   }
 
-  static func deleteSeries(seriesId: String) async throws {
+  static func deleteSeries(seriesId: String, session: InstanceSession = .current) async throws {
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/series/\(seriesId)/file",
-      method: "DELETE"
+      method: "DELETE",
+      session: session
     )
   }
 
-  static func updateSeriesMetadata(seriesId: String, metadata: [String: Any]) async throws {
+  static func updateSeriesMetadata(
+    seriesId: String, metadata: [String: Any], session: InstanceSession = .current
+  ) async throws {
     let jsonData = try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys])
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/series/\(seriesId)/metadata",
       method: "PATCH",
-      body: jsonData
+      body: jsonData,
+      session: session
     )
   }
 }

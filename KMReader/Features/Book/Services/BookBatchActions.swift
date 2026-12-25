@@ -15,6 +15,7 @@ enum BookBatchActions {
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
     let isLocal = AppConfig.current.isLocal
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { bookId in
       if isLocal {
         if read {
@@ -23,16 +24,20 @@ enum BookBatchActions {
           try await LocalBookOrganizer.markAsUnread(bookId: bookId, showsNotification: false)
         }
       } else if read {
-        try await BookService.markAsRead(bookId: bookId)
+        try await BookService.markAsRead(bookId: bookId, session: session)
       } else {
-        try await BookService.markAsUnread(bookId: bookId)
+        try await BookService.markAsUnread(bookId: bookId, session: session)
       }
     }
 
+    // The server was left mid-batch: skip follow-up syncs and notices for it.
+    guard !(outcome.firstError is CancellationError) else { return outcome }
+
     if !isLocal, !outcome.succeeded.isEmpty {
       if let seriesId {
-        _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
-        try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+        _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId, session: session)
+        try? await SyncService.syncAllSeriesBooks(seriesId: seriesId, session: session)
+        guard session.isActive else { return outcome }
         await ContentProjectionNotifier.postSeriesBooksDidChange(
           seriesId: seriesId,
           reason: .readingProgress
@@ -43,8 +48,10 @@ enum BookBatchActions {
           seriesIds: await seriesIds(
             forBookIds: outcome.succeeded,
             instanceId: instanceId
-          )
+          ),
+          session: session
         )
+        guard session.isActive else { return outcome }
         await ContentProjectionNotifier.postBooksAndSeriesDidChange(
           bookIds: outcome.succeeded,
           instanceId: instanceId,
@@ -101,9 +108,12 @@ enum BookBatchActions {
     instanceId: String,
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { bookId in
-      try await BookDeletionService.deleteBook(bookId: bookId, instanceId: instanceId)
+      try await BookDeletionService.deleteBook(bookId: bookId, session: session)
     }
+
+    guard !(outcome.firstError is CancellationError) else { return outcome }
 
     if !outcome.succeeded.isEmpty {
       await DashboardSectionRefreshNotifier.post(

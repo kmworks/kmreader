@@ -173,9 +173,9 @@ struct BookDetailView: View {
           return
         }
         if let book {
-          try await BookDeletionService.deleteBook(book, instanceId: current.instanceId)
+          try await BookDeletionService.deleteBook(book)
         } else {
-          try await BookDeletionService.deleteBook(bookId: bookId, instanceId: current.instanceId)
+          try await BookDeletionService.deleteBook(bookId: bookId)
         }
         ErrorManager.shared.notify(message: String(localized: "notification.book.deleted"))
         dismiss()

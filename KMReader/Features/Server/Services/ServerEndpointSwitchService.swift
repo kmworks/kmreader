@@ -77,6 +77,7 @@ final class ServerEndpointSwitchService {
         updated.serverDisplayName = instance.displayName
         updated.setRoute(to: endpoint)
         AppConfig.current = updated
+        APIClient.shared.moveSession()
       }
       return true
     }
@@ -105,6 +106,7 @@ final class ServerEndpointSwitchService {
       updated.serverDisplayName = instance.displayName
       updated.updateMetadata(from: session.user)
       AppConfig.current = updated
+      APIClient.shared.moveSession()
 
       if AppConfig.isOffline {
         AppConfig.exitOfflineMode()

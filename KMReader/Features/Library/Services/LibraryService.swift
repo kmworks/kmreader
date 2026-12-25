@@ -8,8 +8,8 @@ import Foundation
 nonisolated enum LibraryService {
   private static let apiClient = APIClient.shared
 
-  static func getLibraries() async throws -> [Library] {
-    return try await apiClient.request(path: "/api/v1/libraries")
+  static func getLibraries(session: InstanceSession = .current) async throws -> [Library] {
+    return try await apiClient.request(path: "/api/v1/libraries", session: session)
   }
 
   static func getLibrary(id: String) async throws -> Library {

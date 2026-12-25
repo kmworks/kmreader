@@ -13,6 +13,7 @@ enum SeriesBatchActions {
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
     let isLocal = AppConfig.current.isLocal
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { seriesId in
       if isLocal {
         if read {
@@ -22,18 +23,22 @@ enum SeriesBatchActions {
             seriesId: seriesId, showsNotification: false)
         }
       } else if read {
-        try await SeriesService.markAsRead(seriesId: seriesId)
+        try await SeriesService.markAsRead(seriesId: seriesId, session: session)
       } else {
-        try await SeriesService.markAsUnread(seriesId: seriesId)
+        try await SeriesService.markAsUnread(seriesId: seriesId, session: session)
       }
     }
+
+    // The server was left mid-batch: skip follow-up syncs and notices for it.
+    guard !(outcome.firstError is CancellationError) else { return outcome }
 
     if !isLocal, !outcome.succeeded.isEmpty {
       await withTaskGroup(of: Void.self) { group in
         for seriesId in outcome.succeeded {
           group.addTask {
-            _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
-            try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+            _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId, session: session)
+            try? await SyncService.syncAllSeriesBooks(seriesId: seriesId, session: session)
+            guard session.isActive else { return }
             await ContentProjectionNotifier.postSeriesBooksDidChange(
               seriesId: seriesId,
               reason: .readingProgress
@@ -67,9 +72,12 @@ enum SeriesBatchActions {
     instanceId: String,
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { seriesId in
-      try await SeriesDeletionService.deleteSeries(seriesId: seriesId, instanceId: instanceId)
+      try await SeriesDeletionService.deleteSeries(seriesId: seriesId, session: session)
     }
+
+    guard !(outcome.firstError is CancellationError) else { return outcome }
 
     if !outcome.succeeded.isEmpty {
       await DashboardSectionRefreshNotifier.postSeriesContentChanged(
@@ -99,9 +107,15 @@ enum SeriesBatchActions {
     unreadLimit: Int?,
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { seriesId in
-      // Best-effort refresh: already-synced books can still be queued while offline.
-      _ = try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+      // Best-effort refresh: already-synced books can still be queued while offline,
+      // but leaving the server ends the batch.
+      do {
+        try await SyncService.syncAllSeriesBooks(seriesId: seriesId, session: session)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {}
       let database = try await DatabaseOperator.database()
       if let unreadLimit {
         await database.downloadSeriesUnreadOffline(
@@ -132,9 +146,14 @@ enum SeriesBatchActions {
     limit: Int?,
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { seriesId in
       if policy != .manual {
-        _ = try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+        do {
+          try await SyncService.syncAllSeriesBooks(seriesId: seriesId, session: session)
+        } catch is CancellationError {
+          throw CancellationError()
+        } catch {}
       }
       let database = try await DatabaseOperator.database()
       if let limit {
@@ -164,9 +183,10 @@ enum SeriesBatchActions {
     ids: [String],
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { seriesId in
       do {
-        let series = try await SeriesService.getOneSeries(id: seriesId)
+        let series = try await SeriesService.getOneSeries(id: seriesId, session: session)
         try await KomfActions.submitMatch(
           libraryId: series.libraryId,
           seriesId: seriesId,

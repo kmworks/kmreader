@@ -108,7 +108,7 @@ struct SeriesQueryItemView: View {
         if let item {
           try await SeriesDeletionService.deleteSeries(item)
         } else {
-          try await SeriesDeletionService.deleteSeries(seriesId: seriesId, instanceId: current.instanceId)
+          try await SeriesDeletionService.deleteSeries(seriesId: seriesId)
         }
         ErrorManager.shared.notify(message: String(localized: "notification.series.deleted"))
         await loadItem()

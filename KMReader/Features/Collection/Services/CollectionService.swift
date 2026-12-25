@@ -13,7 +13,8 @@ nonisolated enum CollectionService {
     page: Int = 0,
     size: Int = 20,
     sort: String? = nil,
-    search: String? = nil
+    search: String? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<SeriesCollection> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -35,11 +36,14 @@ nonisolated enum CollectionService {
       queryItems.append(URLQueryItem(name: "search", value: search))
     }
 
-    return try await apiClient.request(path: "/api/v1/collections", queryItems: queryItems)
+    return try await apiClient.request(
+      path: "/api/v1/collections", queryItems: queryItems, session: session)
   }
 
-  static func getCollection(id: String) async throws -> SeriesCollection {
-    return try await apiClient.request(path: "/api/v1/collections/\(id)")
+  static func getCollection(
+    id: String, session: InstanceSession = .current
+  ) async throws -> SeriesCollection {
+    return try await apiClient.request(path: "/api/v1/collections/\(id)", session: session)
   }
 
   static func getCollectionThumbnailURL(id: String) -> URL? {
@@ -54,7 +58,8 @@ nonisolated enum CollectionService {
     size: Int = 20,
     browseOpts: CollectionSeriesBrowseOptions,
     libraryIds: [String]? = nil,
-    ordered: Bool = true
+    ordered: Bool = true,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     // Komga's collection endpoint ignores `sort`; unordered collections query
     // the series search API scoped to the collection so sorting works.
@@ -70,7 +75,8 @@ nonisolated enum CollectionService {
         search: SeriesSearch(condition: SeriesSearch.buildCondition(filters: filters)),
         page: page,
         size: size,
-        sort: remoteOpts.sortString
+        sort: remoteOpts.sortString,
+        session: session
       )
     }
 
@@ -146,7 +152,8 @@ nonisolated enum CollectionService {
 
     return try await apiClient.request(
       path: "/api/v1/collections/\(collectionId)/series",
-      queryItems: queryItems
+      queryItems: queryItems,
+      session: session
     )
   }
 
@@ -223,15 +230,20 @@ nonisolated enum CollectionService {
       return
     }
 
-    let collection = try await getCollection(id: collectionId)
+    // One session across read, patch, and re-sync: leaving the server must not
+    // write this collection's ids onto another one.
+    let session = InstanceSession.current
+    let collection = try await getCollection(id: collectionId, session: session)
     let updatedSeriesIds = collection.seriesIds.filter { !seriesIds.contains($0) }
 
     guard !updatedSeriesIds.isEmpty else {
       throw AppErrorType.operationNotAllowed(message: "Cannot remove all series from collection")
     }
 
-    try await updateCollectionSeriesIds(collectionId: collectionId, seriesIds: updatedSeriesIds)
-    _ = try? await SyncService.syncCollection(id: collectionId)
+    try await updateCollectionSeriesIds(
+      collectionId: collectionId, seriesIds: updatedSeriesIds, session: session)
+    _ = try? await SyncService.syncCollection(id: collectionId, session: session)
+    try session.requireActive()
     await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
   }
 
@@ -252,7 +264,8 @@ nonisolated enum CollectionService {
       return
     }
 
-    let collection = try await getCollection(id: collectionId)
+    let session = InstanceSession.current
+    let collection = try await getCollection(id: collectionId, session: session)
     var updatedSeriesIds = collection.seriesIds
     for seriesId in seriesIds {
       if !updatedSeriesIds.contains(seriesId) {
@@ -260,8 +273,10 @@ nonisolated enum CollectionService {
       }
     }
 
-    try await updateCollectionSeriesIds(collectionId: collectionId, seriesIds: updatedSeriesIds)
-    _ = try? await SyncService.syncCollection(id: collectionId)
+    try await updateCollectionSeriesIds(
+      collectionId: collectionId, seriesIds: updatedSeriesIds, session: session)
+    _ = try? await SyncService.syncCollection(id: collectionId, session: session)
+    try session.requireActive()
     await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
   }
 
@@ -316,13 +331,16 @@ nonisolated enum CollectionService {
     await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
   }
 
-  private static func updateCollectionSeriesIds(collectionId: String, seriesIds: [String]) async throws {
+  private static func updateCollectionSeriesIds(
+    collectionId: String, seriesIds: [String], session: InstanceSession
+  ) async throws {
     let body = ["seriesIds": seriesIds] as [String: Any]
     let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/collections/\(collectionId)",
       method: "PATCH",
-      body: jsonData
+      body: jsonData,
+      session: session
     )
   }
 

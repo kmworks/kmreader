@@ -174,7 +174,7 @@ struct BookQueryItemView: View {
         if let item {
           try await BookDeletionService.deleteBook(item)
         } else {
-          try await BookDeletionService.deleteBook(bookId: bookId, instanceId: current.instanceId)
+          try await BookDeletionService.deleteBook(bookId: bookId)
         }
         ErrorManager.shared.notify(message: String(localized: "notification.book.deleted"))
         await loadItem()

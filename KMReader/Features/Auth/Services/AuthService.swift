@@ -85,25 +85,11 @@ nonisolated enum AuthService {
     )
   }
 
+  /// Best-effort remote logout for a session that has already ended locally.
+  /// Built from the captured `Current` so it can never reach a later sign-in.
   @concurrent
-  static func logout(clearCurrent: Bool = false) async throws {
-    do {
-      // Best effort: local state is cleared either way, so callers such as an
-      // instance switch must not wait out full timeouts and retries.
-      let _: EmptyResponse = try await apiClient.request(
-        path: "/api/logout",
-        method: "POST",
-        timeout: 3,
-        maxRetryCount: 0,
-        category: .general
-      )
-    } catch {
-      // Continue even if logout API fails
-    }
-
-    // Clear local data
-    apiClient.setAuthToken("")
-    await AppConfig.clearAuthData(clearCurrent: clearCurrent)
+  static func sendLogout(for outgoing: Current) async {
+    await apiClient.performLogout(current: outgoing)
   }
 
   static func validate(endpoint: ServerEndpoint) async throws {

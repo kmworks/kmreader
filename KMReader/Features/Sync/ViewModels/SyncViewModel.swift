@@ -26,8 +26,9 @@ final class SyncViewModel {
 
   func syncData(forceFullSync: Bool = false) async {
     guard !isSyncing, !isSyncingReadingProgress else { return }
-    let instanceId = AppConfig.current.instanceId
-    guard !instanceId.isEmpty else { return }
+    let session = APIClient.shared.session
+    guard session.isActive else { return }
+    let instanceId = session.instanceId
 
     isSyncing = true
     stageProgress = SyncStage.initialProgress
@@ -37,17 +38,21 @@ final class SyncViewModel {
 
     let result = await worker.sync(
       request: SyncRequest(
-        instanceId: instanceId,
+        session: session,
         forceFullSync: forceFullSync
       )
     ) { [weak self] progress in
+      guard session.isActive else { return }
       self?.apply(progress)
     }
+
+    guard !result.wasCancelled, session.isActive else { return }
 
     if result.readingProgressSynced {
       AppConfig.setReadingProgressSyncTime(Date(), instanceId: instanceId)
     }
     await ReadListReadingService.shared.sync(instanceId: instanceId)
+    guard session.isActive else { return }
 
     ErrorManager.shared.notify(
       message: result.hasFailures
@@ -75,19 +80,21 @@ final class SyncViewModel {
     showsCompletionNotice: Bool = true
   ) async {
     guard !isSyncing, !isSyncingReadingProgress else { return }
-    let instanceId = AppConfig.current.instanceId
-    guard !instanceId.isEmpty else { return }
+    let session = APIClient.shared.session
+    guard session.isActive else { return }
+    let instanceId = session.instanceId
     guard force || !AppConfig.isOffline else { return }
     guard force || !shouldSkipReadingProgressSync(instanceId: instanceId) else { return }
 
     isSyncingReadingProgress = true
     defer { isSyncingReadingProgress = false }
 
-    let syncSucceeded = await worker.syncReadingProgress(instanceId: instanceId)
+    let syncSucceeded = await worker.syncReadingProgress(session: session)
+    guard session.isActive else { return }
     // Read list continuation is derived from reading progress, so reconcile the
     // read lists being read (and rebuild what they surface) after each pull.
     await ReadListReadingService.shared.sync(instanceId: instanceId)
-    guard syncSucceeded else { return }
+    guard syncSucceeded, session.isActive else { return }
 
     AppConfig.setReadingProgressSyncTime(Date(), instanceId: instanceId)
     guard showsCompletionNotice else { return }

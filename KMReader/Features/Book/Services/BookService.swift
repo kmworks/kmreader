@@ -19,7 +19,8 @@ nonisolated enum BookService {
     page: Int = 0,
     size: Int = 500,
     browseOpts: BookBrowseOptions,
-    libraryIds: [String]? = nil
+    libraryIds: [String]? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     let sort = browseOpts.sortQueryValues
     var filters = browseOpts.toSearchFilters()
@@ -32,26 +33,34 @@ nonisolated enum BookService {
       search: search,
       page: page,
       size: size,
-      sort: sort
+      sort: sort,
+      session: session
     )
   }
 
-  static func getBook(id: String) async throws -> Book {
-    return try await apiClient.request(path: "/api/v1/books/\(id)")
+  static func getBook(id: String, session: InstanceSession = .current) async throws -> Book {
+    return try await apiClient.request(path: "/api/v1/books/\(id)", session: session)
   }
 
-  static func getReadListsForBook(bookId: String) async throws -> [ReadList] {
-    return try await apiClient.request(path: "/api/v1/books/\(bookId)/readlists")
+  static func getReadListsForBook(
+    bookId: String, session: InstanceSession = .current
+  ) async throws -> [ReadList] {
+    return try await apiClient.request(path: "/api/v1/books/\(bookId)/readlists", session: session)
   }
 
-  static func getBookPages(id: String) async throws -> [BookPage] {
-    return try await apiClient.request(path: "/api/v1/books/\(id)/pages")
+  static func getBookPages(
+    id: String, session: InstanceSession = .current
+  ) async throws -> [BookPage] {
+    return try await apiClient.request(path: "/api/v1/books/\(id)/pages", session: session)
   }
 
-  static func getBookManifest(id: String) async throws -> DivinaManifest {
+  static func getBookManifest(
+    id: String, session: InstanceSession = .current
+  ) async throws -> DivinaManifest {
     return try await apiClient.request(
       path: "/api/v1/books/\(id)/manifest",
-      headers: ["Accept": "application/divina+json"]
+      headers: ["Accept": "application/divina+json"],
+      session: session
     )
   }
 
@@ -62,13 +71,16 @@ nonisolated enum BookService {
     )
   }
 
-  static func fetchRemoteWebPubProgression(bookId: String) async -> RemoteEpubProgressionFetchResult {
+  static func fetchRemoteWebPubProgression(
+    bookId: String, session: InstanceSession = .current
+  ) async -> RemoteEpubProgressionFetchResult {
     let requestPath = "/api/v1/books/\(bookId)/progression"
 
     do {
       let response = try await apiClient.requestData(
         path: requestPath,
-        headers: ["Accept": "application/vnd.readium.progression+json"]
+        headers: ["Accept": "application/vnd.readium.progression+json"],
+        session: session
       )
       return decodeRemoteWebPubProgression(bookId: bookId, path: requestPath, data: response.data)
     } catch let apiError as APIError {
@@ -90,8 +102,10 @@ nonisolated enum BookService {
     }
   }
 
-  static func getWebPubProgression(bookId: String) async throws -> R2Progression? {
-    switch await fetchRemoteWebPubProgression(bookId: bookId) {
+  static func getWebPubProgression(
+    bookId: String, session: InstanceSession = .current
+  ) async throws -> R2Progression? {
+    switch await fetchRemoteWebPubProgression(bookId: bookId, session: session) {
     case .available(let progression):
       return progression
     case .missing:
@@ -170,7 +184,8 @@ nonisolated enum BookService {
 
   static func updateWebPubProgression(
     bookId: String,
-    progression: R2Progression
+    progression: R2Progression,
+    session: InstanceSession = .current
   ) async throws {
     logger.debug(
       "📡 [Progress/Epub] Request start: book=\(bookId), href=\(progression.locator.href), progression=\(progression.locator.locations?.progression ?? 0), totalProgression=\(progression.locator.locations?.totalProgression ?? 0)"
@@ -180,7 +195,8 @@ nonisolated enum BookService {
       path: "/api/v1/books/\(bookId)/progression",
       method: "PUT",
       body: data,
-      maxRetryCount: 0
+      maxRetryCount: 0,
+      session: session
     )
     logger.debug("✅ [Progress/Epub] Request completed: book=\(bookId)")
   }
@@ -202,7 +218,8 @@ nonisolated enum BookService {
     page: Int = 0,
     size: Int = 20,
     browseOpts: BookBrowseOptions,
-    searchTerm: String? = nil
+    searchTerm: String? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     let sort = searchTerm?.isEmpty == false ? nil : browseOpts.sortQueryValues
     var filters = browseOpts.toSearchFilters()
@@ -217,7 +234,8 @@ nonisolated enum BookService {
       search: search,
       page: page,
       size: size,
-      sort: sort
+      sort: sort,
+      session: session
     )
   }
 
@@ -226,7 +244,8 @@ nonisolated enum BookService {
     page: Int = 0,
     size: Int = 20,
     sort: [String]? = nil,
-    unpaged: Bool = false
+    unpaged: Bool = false,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     var queryItems: [URLQueryItem] = []
 
@@ -248,14 +267,16 @@ nonisolated enum BookService {
       path: "/api/v1/books/list",
       method: "POST",
       body: jsonData,
-      queryItems: queryItems
+      queryItems: queryItems,
+      session: session
     )
   }
 
   static func getBooksOnDeck(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -269,7 +290,8 @@ nonisolated enum BookService {
       }
     }
 
-    return try await apiClient.request(path: "/api/v1/books/ondeck", queryItems: queryItems)
+    return try await apiClient.request(
+      path: "/api/v1/books/ondeck", queryItems: queryItems, session: session)
   }
 
   /// Get thumbnail URL for a book
@@ -314,7 +336,8 @@ nonisolated enum BookService {
   static func updatePageReadProgress(
     bookId: String,
     page: Int,
-    completed: Bool = false
+    completed: Bool = false,
+    session: InstanceSession = .current
   ) async throws {
     logger.debug(
       "📡 [Progress/Page] Request start: book=\(bookId), page=\(page), completed=\(completed)"
@@ -326,7 +349,8 @@ nonisolated enum BookService {
       path: "/api/v1/books/\(bookId)/read-progress",
       method: "PATCH",
       body: jsonData,
-      maxRetryCount: 0
+      maxRetryCount: 0,
+      session: session
     )
     logger.debug("✅ [Progress/Page] Request completed: book=\(bookId), page=\(page)")
   }
@@ -338,17 +362,21 @@ nonisolated enum BookService {
     )
   }
 
-  static func getNextBook(bookId: String, readListId: String? = nil) async throws -> Book? {
+  static func getNextBook(
+    bookId: String, readListId: String? = nil, session: InstanceSession = .current
+  ) async throws -> Book? {
     do {
       if let readListId = readListId {
         // Use readlist-specific endpoint when readListId is provided
         return try await apiClient.request(
-          path: "/api/v1/readlists/\(readListId)/books/\(bookId)/next"
+          path: "/api/v1/readlists/\(readListId)/books/\(bookId)/next",
+          session: session
         )
       } else {
         // Use series endpoint when no readListId
         return try await apiClient.request(
-          path: "/api/v1/books/\(bookId)/next"
+          path: "/api/v1/books/\(bookId)/next",
+          session: session
         )
       }
     } catch APIError.notFound {
@@ -356,14 +384,17 @@ nonisolated enum BookService {
     }
   }
 
-  static func getPreviousBook(bookId: String, readListId: String? = nil) async throws -> Book? {
+  static func getPreviousBook(
+    bookId: String, readListId: String? = nil, session: InstanceSession = .current
+  ) async throws -> Book? {
     do {
       if let readListId = readListId {
         return try await apiClient.request(
-          path: "/api/v1/readlists/\(readListId)/books/\(bookId)/previous"
+          path: "/api/v1/readlists/\(readListId)/books/\(bookId)/previous",
+          session: session
         )
       } else {
-        return try await apiClient.request(path: "/api/v1/books/\(bookId)/previous")
+        return try await apiClient.request(path: "/api/v1/books/\(bookId)/previous", session: session)
       }
     } catch APIError.notFound {
       return nil
@@ -384,18 +415,18 @@ nonisolated enum BookService {
     )
   }
 
-  static func deleteBook(bookId: String) async throws {
+  static func deleteBook(bookId: String, session: InstanceSession = .current) async throws {
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/books/\(bookId)/file",
-      method: "DELETE"
+      method: "DELETE",
+      session: session
     )
   }
 
-  static func markAsRead(bookId: String) async throws {
-    let instanceId = AppConfig.current.instanceId
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(instanceId: instanceId) {
+  static func markAsRead(bookId: String, session: InstanceSession = .current) async throws {
+    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
       // Fetch the book to get the total page count
-      let book = try await getBook(id: bookId)
+      let book = try await getBook(id: bookId, session: session)
       let lastPage = book.media.pagesCount
 
       // Use PATCH with completed: true and the last page number
@@ -405,27 +436,31 @@ nonisolated enum BookService {
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/v1/books/\(bookId)/read-progress",
         method: "PATCH",
-        body: jsonData
+        body: jsonData,
+        session: session
       )
-      await ProgressSyncService.shared.discardPendingProgress(bookId: bookId, instanceId: instanceId)
+      await ProgressSyncService.shared.discardPendingProgress(
+        bookId: bookId, instanceId: session.instanceId)
     }
   }
 
-  static func markAsUnread(bookId: String) async throws {
-    let instanceId = AppConfig.current.instanceId
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(instanceId: instanceId) {
+  static func markAsUnread(bookId: String, session: InstanceSession = .current) async throws {
+    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/v1/books/\(bookId)/read-progress",
-        method: "DELETE"
+        method: "DELETE",
+        session: session
       )
-      await ProgressSyncService.shared.discardPendingProgress(bookId: bookId, instanceId: instanceId)
+      await ProgressSyncService.shared.discardPendingProgress(
+        bookId: bookId, instanceId: session.instanceId)
     }
   }
 
   static func getRecentlyReadBooks(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     // Get books with READ status, sorted by last read date
     let condition = BookSearch.buildCondition(
@@ -441,14 +476,16 @@ nonisolated enum BookService {
       search: search,
       page: page,
       size: size,
-      sort: ["readProgress.readDate,desc"]
+      sort: ["readProgress.readDate,desc"],
+      session: session
     )
   }
 
   static func getRecentlyAddedBooks(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     // Get books sorted by created date (most recent first)
     // Empty condition means match all books
@@ -462,14 +499,16 @@ nonisolated enum BookService {
       search: search,
       page: page,
       size: size,
-      sort: ["createdDate,desc"]
+      sort: ["createdDate,desc"],
+      session: session
     )
   }
 
   static func getRecentlyReleasedBooks(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     // Get books sorted by release date (most recent first)
     let condition = BookSearch.buildCondition(
@@ -485,16 +524,20 @@ nonisolated enum BookService {
       search: search,
       page: page,
       size: size,
-      sort: ["metadata.releaseDate,desc"]
+      sort: ["metadata.releaseDate,desc"],
+      session: session
     )
   }
 
-  static func updateBookMetadata(bookId: String, metadata: [String: Any]) async throws {
+  static func updateBookMetadata(
+    bookId: String, metadata: [String: Any], session: InstanceSession = .current
+  ) async throws {
     let jsonData = try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys])
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/books/\(bookId)/metadata",
       method: "PATCH",
-      body: jsonData
+      body: jsonData,
+      session: session
     )
   }
 

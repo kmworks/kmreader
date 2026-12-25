@@ -10,7 +10,6 @@ struct BookBatchEditSheet: View {
   let onCompleted: (Set<String>) -> Void
 
   @Environment(\.dismiss) private var dismiss
-  @AppStorage("currentAccount") private var current: Current = .init()
   @State private var selectedTab = 0
   @State private var rows: [String: BookBatchMetadataRow] = [:]
   @State private var isLoading = false
@@ -293,23 +292,31 @@ struct BookBatchEditSheet: View {
   private func saveChanges() {
     guard canSave, validate() else { return }
     let bodies = makeMetadataBodies()
+    let session = APIClient.shared.session
 
     Task {
+      defer { dismiss() }
       let outcome = await batchController.run(ids: bookIds.filter { bodies[$0]?.isEmpty == false }) {
         bookId in
         guard let metadata = bodies[bookId] else { return }
-        try await BookService.updateBookMetadata(bookId: bookId, metadata: metadata)
+        try await BookService.updateBookMetadata(
+          bookId: bookId, metadata: metadata, session: session)
       }
+
+      // The server was left mid-batch: skip follow-up syncs and notices for it.
+      guard !(outcome.firstError is CancellationError) else { return }
 
       if !outcome.succeeded.isEmpty {
         let seriesIds = Set(outcome.succeeded.compactMap { rows[$0]?.book.seriesId })
         await SyncService.syncVisitedItems(
           bookIds: Set(outcome.succeeded),
-          seriesIds: seriesIds
+          seriesIds: seriesIds,
+          session: session
         )
+        guard session.isActive else { return }
         await ContentProjectionNotifier.postBooksAndSeriesDidChange(
           bookIds: outcome.succeeded,
-          instanceId: current.instanceId,
+          instanceId: session.instanceId,
           reason: .content
         )
         await DashboardSectionRefreshNotifier.post(
@@ -333,7 +340,6 @@ struct BookBatchEditSheet: View {
       }
 
       onCompleted(Set(outcome.failed))
-      dismiss()
     }
   }
 

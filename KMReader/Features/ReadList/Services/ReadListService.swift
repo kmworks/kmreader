@@ -13,7 +13,8 @@ nonisolated enum ReadListService {
     page: Int = 0,
     size: Int = 20,
     sort: String? = nil,
-    search: String? = nil
+    search: String? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<ReadList> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -35,11 +36,12 @@ nonisolated enum ReadListService {
       queryItems.append(URLQueryItem(name: "search", value: search))
     }
 
-    return try await apiClient.request(path: "/api/v1/readlists", queryItems: queryItems)
+    return try await apiClient.request(
+      path: "/api/v1/readlists", queryItems: queryItems, session: session)
   }
 
-  static func getReadList(id: String) async throws -> ReadList {
-    return try await apiClient.request(path: "/api/v1/readlists/\(id)")
+  static func getReadList(id: String, session: InstanceSession = .current) async throws -> ReadList {
+    return try await apiClient.request(path: "/api/v1/readlists/\(id)", session: session)
   }
 
   static func getReadListThumbnailURL(id: String) -> URL? {
@@ -54,7 +56,8 @@ nonisolated enum ReadListService {
     size: Int = 20,
     browseOpts: ReadListBookBrowseOptions,
     libraryIds: [String]? = nil,
-    ordered: Bool = true
+    ordered: Bool = true,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     // Komga's read list endpoint ignores `sort`; unordered read lists query
     // the book search API scoped to the read list so sorting works.
@@ -70,7 +73,8 @@ nonisolated enum ReadListService {
         search: BookSearch(condition: BookSearch.buildCondition(filters: filters)),
         page: page,
         size: size,
-        sort: remoteOpts.sortQueryValues
+        sort: remoteOpts.sortQueryValues,
+        session: session
       )
     }
 
@@ -108,7 +112,8 @@ nonisolated enum ReadListService {
 
     return try await apiClient.request(
       path: "/api/v1/readlists/\(readListId)/books",
-      queryItems: queryItems
+      queryItems: queryItems,
+      session: session
     )
   }
 
@@ -188,15 +193,19 @@ nonisolated enum ReadListService {
       return
     }
 
-    let readList = try await getReadList(id: readListId)
+    // One session across read, patch, and re-sync: leaving the server must not
+    // write this list's ids onto another one.
+    let session = InstanceSession.current
+    let readList = try await getReadList(id: readListId, session: session)
     let updatedBookIds = readList.bookIds.filter { !bookIds.contains($0) }
 
     guard !updatedBookIds.isEmpty else {
       throw AppErrorType.operationNotAllowed(message: "Cannot remove all books from read list")
     }
 
-    try await updateReadListBookIds(readListId: readListId, bookIds: updatedBookIds)
-    _ = try? await SyncService.syncReadList(id: readListId)
+    try await updateReadListBookIds(readListId: readListId, bookIds: updatedBookIds, session: session)
+    _ = try? await SyncService.syncReadList(id: readListId, session: session)
+    try session.requireActive()
     await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
   }
 
@@ -216,7 +225,8 @@ nonisolated enum ReadListService {
       return
     }
 
-    let readList = try await getReadList(id: readListId)
+    let session = InstanceSession.current
+    let readList = try await getReadList(id: readListId, session: session)
     var updatedBookIds = readList.bookIds
     for bookId in bookIds {
       if !updatedBookIds.contains(bookId) {
@@ -224,8 +234,9 @@ nonisolated enum ReadListService {
       }
     }
 
-    try await updateReadListBookIds(readListId: readListId, bookIds: updatedBookIds)
-    _ = try? await SyncService.syncReadList(id: readListId)
+    try await updateReadListBookIds(readListId: readListId, bookIds: updatedBookIds, session: session)
+    _ = try? await SyncService.syncReadList(id: readListId, session: session)
+    try session.requireActive()
     await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
   }
 
@@ -276,13 +287,16 @@ nonisolated enum ReadListService {
     await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
   }
 
-  private static func updateReadListBookIds(readListId: String, bookIds: [String]) async throws {
+  private static func updateReadListBookIds(
+    readListId: String, bookIds: [String], session: InstanceSession
+  ) async throws {
     let body = ["bookIds": bookIds] as [String: Any]
     let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/readlists/\(readListId)",
       method: "PATCH",
-      body: jsonData
+      body: jsonData,
+      session: session
     )
   }
 
