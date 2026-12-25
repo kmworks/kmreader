@@ -80,8 +80,13 @@ struct ListsBrowseView: View {
       // the same key so the strips don't re-sync or reset pagination.
       guard authViewModel.hasSettledInstance, initializedLoadKey != loadKey else { return }
       initializedLoadKey = loadKey
-      await reloadAll()
-      initialLoadDone = true
+      // Not awaited: leaving the page cancels `.task`.
+      Task {
+        await reloadAll()
+        if initializedLoadKey == loadKey {
+          initialLoadDone = true
+        }
+      }
     }
     .task(id: current.instanceId) {
       await scopeStore.refresh(instanceId: current.instanceId)

@@ -86,7 +86,10 @@ struct BooksBrowseView: View {
           browseOpts = storedBrowseOpts
         }
         initializedKey = initializationKey
-        await loadBooks(refresh: true)
+        // Not awaited: leaving the page cancels `.task`.
+        Task {
+          await loadBooks(refresh: true)
+        }
       }
       .onChange(of: loadedBookIds, initial: true) { _, ids in
         selection.candidateIds = ids

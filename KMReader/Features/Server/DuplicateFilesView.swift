@@ -78,7 +78,7 @@ struct DuplicateFilesView: View {
     .task {
       if current.isAdmin && !hasLoaded {
         await loadData(refresh: true)
-        hasLoaded = true
+        hasLoaded = !Task.isCancelled
       }
     }
     .refreshable {

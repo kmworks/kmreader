@@ -115,8 +115,9 @@ struct CollectionSeriesListView: View {
     }
     .task(id: collectionId) {
       guard loadedCollectionId != collectionId else { return }
-      loadedCollectionId = collectionId
       await refreshSeries()
+      guard !Task.isCancelled else { return }
+      loadedCollectionId = collectionId
     }
     .onChange(of: browseOpts) {
       selection.clearSelection()

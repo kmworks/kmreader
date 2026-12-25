@@ -216,7 +216,7 @@ struct ServerHistoryView: View {
     .task {
       if current.isAdmin && !hasLoaded {
         await loadHistory(refresh: true)
-        hasLoaded = true
+        hasLoaded = !Task.isCancelled
       }
     }
     .refreshable {

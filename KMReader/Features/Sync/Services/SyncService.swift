@@ -145,9 +145,10 @@ nonisolated enum SyncService {
     page: Int,
     size: Int,
     searchTerm: String?,
-    browseOpts: SeriesBrowseOptions?
+    browseOpts: SeriesBrowseOptions?,
+    session: InstanceSession? = nil
   ) async throws -> Page<Series> {
-    let session = InstanceSession.current
+    let session = session ?? InstanceSession.current
     let database = try await DatabaseOperator.database()
     let result = try await SeriesService.getSeries(
       libraryIds: libraryIds,
@@ -253,9 +254,10 @@ nonisolated enum SyncService {
     page: Int,
     size: Int,
     searchTerm: String?,
-    browseOpts: BookBrowseOptions
+    browseOpts: BookBrowseOptions,
+    session: InstanceSession? = nil
   ) async throws -> Page<Book> {
-    let session = InstanceSession.current
+    let session = session ?? InstanceSession.current
     let database = try await DatabaseOperator.database()
     let result = try await BookService.getBrowseBooks(
       libraryIds: libraryIds,

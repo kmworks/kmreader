@@ -206,8 +206,9 @@ struct ReadListDetailView: View {
     }
     .task {
       guard loadedReadListId != readListId else { return }
-      loadedReadListId = readListId
       await loadReadListDetails()
+      guard !Task.isCancelled else { return }
+      loadedReadListId = readListId
     }
     .onReceive(NotificationCenter.default.publisher(for: .readListProjectionDidChange)) {
       notification in
@@ -233,7 +234,7 @@ extension ReadListDetailView {
     } catch {
       if case APIError.notFound = error {
         dismiss()
-      } else if item == nil {
+      } else if item == nil, !Task.isCancelled {
         hasError = true
         ErrorManager.shared.alert(error: error)
       }

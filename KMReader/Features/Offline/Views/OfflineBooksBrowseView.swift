@@ -60,7 +60,10 @@ struct OfflineBooksBrowseView: View {
         return
       }
       hasInitialized = true
-      await loadBooks(refresh: true)
+      // Not awaited: leaving the page cancels `.task`.
+      Task {
+        await loadBooks(refresh: true)
+      }
     }
     .onChange(of: refreshTrigger) { _, _ in
       Task {

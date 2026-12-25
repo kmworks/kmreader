@@ -147,8 +147,9 @@ struct SmartListDetailView: View {
     #endif
     .task {
       guard loadedSmartListId != smartListId else { return }
-      loadedSmartListId = smartListId
       await loadSmartList()
+      guard !Task.isCancelled else { return }
+      loadedSmartListId = smartListId
     }
     .onReceive(NotificationCenter.default.publisher(for: .smartListsDidChange)) { notification in
       guard notification.userInfo?["smartListId"] as? String == smartListId else { return }
@@ -168,7 +169,7 @@ extension SmartListDetailView {
     } catch {
       if case APIError.notFound = error {
         dismiss()
-      } else if smartList == nil {
+      } else if smartList == nil, !Task.isCancelled {
         hasError = true
         ErrorManager.shared.alert(error: error)
       }

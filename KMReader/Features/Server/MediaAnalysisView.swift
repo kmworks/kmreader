@@ -59,7 +59,7 @@ struct MediaAnalysisView: View {
       if current.isAdmin && !hasLoaded {
         await loadLibraries()
         await loadData(refresh: true)
-        hasLoaded = true
+        hasLoaded = !Task.isCancelled
       }
     }
     .refreshable {

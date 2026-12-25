@@ -300,13 +300,14 @@ struct SeriesDetailView: View {
     }
     .task {
       guard loadedSeriesId != seriesId else { return }
-      loadedSeriesId = seriesId
       #if os(iOS) || os(macOS)
         Task {
           await KomfIntegrationStore.shared.refresh()
         }
       #endif
       await refreshSeriesData()
+      guard !Task.isCancelled else { return }
+      loadedSeriesId = seriesId
     }
     .onChange(of: current) {
       clearReadingTargetForContextChange()
@@ -356,7 +357,7 @@ extension SeriesDetailView {
       } catch {
         if case APIError.notFound = error {
           dismiss()
-        } else if item == nil {
+        } else if item == nil, !Task.isCancelled {
           hasError = true
           ErrorManager.shared.alert(error: error)
         }
