@@ -119,7 +119,7 @@ extension BatchSelectionModel {
       )
       ErrorManager.shared.notify(
         message: String(localized: "notification.readList.booksRemoved"))
-      finish([])
+      finishRemoval(removedIds: Set(ids))
     } catch {
       ErrorManager.shared.alert(error: error)
     }

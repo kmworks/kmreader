@@ -93,7 +93,9 @@ struct SeriesBrowseView: View {
     }
     .onChange(of: selection.reloadID) { _, _ in
       Task {
+        let loadID = viewModel.pagination.loadID
         await viewModel.waitForActiveLoad()
+        guard viewModel.pagination.loadID == loadID else { return }
         await viewModel.revalidateBrowse()
       }
     }

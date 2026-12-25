@@ -138,6 +138,7 @@ struct CollectionSeriesListView: View {
       Task { await revalidateSeries() }
     }
     .onChange(of: selection.reloadID) { _, _ in
+      seriesViewModel.removeItems(withIDs: selection.removedMemberIds)
       Task { await revalidateSeries(waitsForActiveLoad: true) }
     }
   }
@@ -185,14 +186,17 @@ struct CollectionSeriesListView: View {
   /// so the scroll position and loaded pages are preserved. Switching between
   /// ordered and unordered reloads from the first page.
   private func revalidateSeries(waitsForActiveLoad: Bool = false) async {
+    let loadID = seriesViewModel.pagination.loadID
+    if waitsForActiveLoad {
+      await seriesViewModel.waitForActiveLoad()
+      // A full refresh during the wait (e.g. an ordering or filter change) owns the list now.
+      guard seriesViewModel.pagination.loadID == loadID else { return }
+    }
     await loadCollection()
     guard let collectionItem else { return }
     if loadedOrdered != collectionItem.ordered {
       await refreshSeries()
       return
-    }
-    if waitsForActiveLoad {
-      await seriesViewModel.waitForActiveLoad()
     }
     await seriesViewModel.revalidateCollectionSeries(
       collectionId: collectionId,

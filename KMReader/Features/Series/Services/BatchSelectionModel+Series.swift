@@ -143,7 +143,7 @@ extension BatchSelectionModel {
       }
       ErrorManager.shared.notify(
         message: String(localized: "notification.series.removedFromCollection"))
-      finish([])
+      finishRemoval(removedIds: Set(ids))
     } catch {
       ErrorManager.shared.alert(error: error)
     }

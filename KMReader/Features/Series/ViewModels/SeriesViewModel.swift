@@ -603,9 +603,17 @@ class SeriesViewModel {
   }
 
   func removeSeries(id: String) {
+    removeItems(withIDs: [id])
+  }
+
+  /// Drops rows from the loaded window without invalidating it, e.g. members
+  /// just removed from a collection.
+  func removeItems(withIDs ids: Set<String>) {
+    guard !ids.isEmpty else { return }
     withAnimation {
-      if pagination.removeItems(withIDs: [id]), let count = totalCount {
-        totalCount = max(0, count - 1)
+      let before = pagination.items.count
+      if pagination.removeItems(withIDs: ids), let count = totalCount {
+        totalCount = max(0, count - (before - pagination.items.count))
       }
     }
   }
