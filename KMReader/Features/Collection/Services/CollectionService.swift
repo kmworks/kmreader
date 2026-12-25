@@ -40,8 +40,10 @@ nonisolated enum CollectionService {
       path: "/api/v1/collections", queryItems: queryItems, session: session)
   }
 
-  static func getCollection(id: String) async throws -> SeriesCollection {
-    return try await apiClient.request(path: "/api/v1/collections/\(id)")
+  static func getCollection(
+    id: String, session: InstanceSession = .current
+  ) async throws -> SeriesCollection {
+    return try await apiClient.request(path: "/api/v1/collections/\(id)", session: session)
   }
 
   static func getCollectionThumbnailURL(id: String) -> URL? {

@@ -41,7 +41,7 @@ struct CollectionOfflineActions {
     Task {
       let session = APIClient.shared.session
       guard session.instanceId == instanceId, session.isActive else { return }
-      _ = try? await SyncService.syncCollection(id: collectionId)
+      _ = try? await SyncService.syncCollection(id: collectionId, session: session)
       var syncError: Error?
       do {
         try await SyncService.syncAllCollectionSeries(collectionId: collectionId, session: session)

@@ -13,7 +13,8 @@ nonisolated enum SeriesService {
     page: Int = 0,
     size: Int = 20,
     browseOpts: SeriesBrowseOptions,
-    searchTerm: String? = nil
+    searchTerm: String? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     let sort = searchTerm?.isEmpty == false ? nil : browseOpts.sortString
     var filters = browseOpts.toSearchFilters()
@@ -29,7 +30,8 @@ nonisolated enum SeriesService {
       search: search,
       page: page,
       size: size,
-      sort: sort
+      sort: sort,
+      session: session
     )
   }
 
@@ -70,14 +72,17 @@ nonisolated enum SeriesService {
     return try await apiClient.request(path: "/api/v1/series/\(id)", session: session)
   }
 
-  static func getSeriesCollections(seriesId: String) async throws -> [SeriesCollection] {
-    return try await apiClient.request(path: "/api/v1/series/\(seriesId)/collections")
+  static func getSeriesCollections(
+    seriesId: String, session: InstanceSession = .current
+  ) async throws -> [SeriesCollection] {
+    return try await apiClient.request(path: "/api/v1/series/\(seriesId)/collections", session: session)
   }
 
   static func getNewSeries(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -92,13 +97,14 @@ nonisolated enum SeriesService {
       }
     }
 
-    return try await apiClient.request(path: "/api/v1/series/new", queryItems: queryItems)
+    return try await apiClient.request(path: "/api/v1/series/new", queryItems: queryItems, session: session)
   }
 
   static func getUpdatedSeries(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -113,7 +119,8 @@ nonisolated enum SeriesService {
       }
     }
 
-    return try await apiClient.request(path: "/api/v1/series/updated", queryItems: queryItems)
+    return try await apiClient.request(
+      path: "/api/v1/series/updated", queryItems: queryItems, session: session)
   }
 
   /// Get thumbnail URL for a series

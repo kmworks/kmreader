@@ -35,8 +35,9 @@ enum BookBatchActions {
 
     if !isLocal, !outcome.succeeded.isEmpty {
       if let seriesId {
-        _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
-        try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+        _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId, session: session)
+        try? await SyncService.syncAllSeriesBooks(seriesId: seriesId, session: session)
+        guard session.isActive else { return outcome }
         await ContentProjectionNotifier.postSeriesBooksDidChange(
           seriesId: seriesId,
           reason: .readingProgress
@@ -47,8 +48,10 @@ enum BookBatchActions {
           seriesIds: await seriesIds(
             forBookIds: outcome.succeeded,
             instanceId: instanceId
-          )
+          ),
+          session: session
         )
+        guard session.isActive else { return outcome }
         await ContentProjectionNotifier.postBooksAndSeriesDidChange(
           bookIds: outcome.succeeded,
           instanceId: instanceId,

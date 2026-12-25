@@ -105,7 +105,8 @@ nonisolated enum SmartListService {
     search: BookSearch,
     page: Int = 0,
     size: Int = 20,
-    sort: [String]? = nil
+    sort: [String]? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -123,7 +124,8 @@ nonisolated enum SmartListService {
       path: "/api/v1/smart-lists/\(smartListId)/books",
       method: "POST",
       body: jsonData,
-      queryItems: queryItems
+      queryItems: queryItems,
+      session: session
     )
   }
 
@@ -132,7 +134,8 @@ nonisolated enum SmartListService {
     search: SeriesSearch,
     page: Int = 0,
     size: Int = 20,
-    sort: [String]? = nil
+    sort: [String]? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -150,7 +153,8 @@ nonisolated enum SmartListService {
       path: "/api/v1/smart-lists/\(smartListId)/series",
       method: "POST",
       body: jsonData,
-      queryItems: queryItems
+      queryItems: queryItems,
+      session: session
     )
   }
 

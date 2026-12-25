@@ -40,8 +40,8 @@ nonisolated enum ReadListService {
       path: "/api/v1/readlists", queryItems: queryItems, session: session)
   }
 
-  static func getReadList(id: String) async throws -> ReadList {
-    return try await apiClient.request(path: "/api/v1/readlists/\(id)")
+  static func getReadList(id: String, session: InstanceSession = .current) async throws -> ReadList {
+    return try await apiClient.request(path: "/api/v1/readlists/\(id)", session: session)
   }
 
   static func getReadListThumbnailURL(id: String) -> URL? {

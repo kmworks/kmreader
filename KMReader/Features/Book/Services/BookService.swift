@@ -42,8 +42,10 @@ nonisolated enum BookService {
     return try await apiClient.request(path: "/api/v1/books/\(id)", session: session)
   }
 
-  static func getReadListsForBook(bookId: String) async throws -> [ReadList] {
-    return try await apiClient.request(path: "/api/v1/books/\(bookId)/readlists")
+  static func getReadListsForBook(
+    bookId: String, session: InstanceSession = .current
+  ) async throws -> [ReadList] {
+    return try await apiClient.request(path: "/api/v1/books/\(bookId)/readlists", session: session)
   }
 
   static func getBookPages(id: String) async throws -> [BookPage] {
@@ -211,7 +213,8 @@ nonisolated enum BookService {
     page: Int = 0,
     size: Int = 20,
     browseOpts: BookBrowseOptions,
-    searchTerm: String? = nil
+    searchTerm: String? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     let sort = searchTerm?.isEmpty == false ? nil : browseOpts.sortQueryValues
     var filters = browseOpts.toSearchFilters()
@@ -226,7 +229,8 @@ nonisolated enum BookService {
       search: search,
       page: page,
       size: size,
-      sort: sort
+      sort: sort,
+      session: session
     )
   }
 
@@ -266,7 +270,8 @@ nonisolated enum BookService {
   static func getBooksOnDeck(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -280,7 +285,8 @@ nonisolated enum BookService {
       }
     }
 
-    return try await apiClient.request(path: "/api/v1/books/ondeck", queryItems: queryItems)
+    return try await apiClient.request(
+      path: "/api/v1/books/ondeck", queryItems: queryItems, session: session)
   }
 
   /// Get thumbnail URL for a book
@@ -441,7 +447,8 @@ nonisolated enum BookService {
   static func getRecentlyReadBooks(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     // Get books with READ status, sorted by last read date
     let condition = BookSearch.buildCondition(
@@ -457,14 +464,16 @@ nonisolated enum BookService {
       search: search,
       page: page,
       size: size,
-      sort: ["readProgress.readDate,desc"]
+      sort: ["readProgress.readDate,desc"],
+      session: session
     )
   }
 
   static func getRecentlyAddedBooks(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     // Get books sorted by created date (most recent first)
     // Empty condition means match all books
@@ -478,14 +487,16 @@ nonisolated enum BookService {
       search: search,
       page: page,
       size: size,
-      sort: ["createdDate,desc"]
+      sort: ["createdDate,desc"],
+      session: session
     )
   }
 
   static func getRecentlyReleasedBooks(
     libraryIds: [String]? = nil,
     page: Int = 0,
-    size: Int = 20
+    size: Int = 20,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     // Get books sorted by release date (most recent first)
     let condition = BookSearch.buildCondition(
@@ -501,7 +512,8 @@ nonisolated enum BookService {
       search: search,
       page: page,
       size: size,
-      sort: ["metadata.releaseDate,desc"]
+      sort: ["metadata.releaseDate,desc"],
+      session: session
     )
   }
 

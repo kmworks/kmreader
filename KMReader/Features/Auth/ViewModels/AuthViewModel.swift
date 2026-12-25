@@ -298,14 +298,15 @@ class AuthViewModel {
     if outgoing.instanceId != instance.instanceId {
       await OfflineManager.shared.suspendForInstanceSwitch(from: outgoing.instanceId)
     }
-    // End the outgoing session before talking to the target: its in-flight
-    // requests are cancelled and any later work for it fails instead of
-    // reaching the target. A refused switch restores a fresh session.
+    // End the outgoing session and clear its published state before awaiting
+    // anything: nothing can lazily reopen a session for the server being left,
+    // and its in-flight requests are cancelled. A refused switch restores a
+    // fresh session.
     APIClient.shared.endSession()
+    AppConfig.clearAuthData()
     if !outgoing.isLocal {
       await AuthService.sendLogout(for: outgoing)
     }
-    AppConfig.clearAuthData()
     // Keeps the event cursor: a refused switch comes back to this server.
     await SSEService.shared.disconnect(notify: false)
 
@@ -376,6 +377,7 @@ class AuthViewModel {
           protected: instance.protected
         )
         offlineCurrent.setRoute(to: instance.activeEndpoint)
+        APIClient.shared.endSession()
         AppConfig.current = offlineCurrent
 
         AppConfig.isLoggedIn = true
@@ -432,6 +434,7 @@ class AuthViewModel {
     else { return }
     var restored = outgoing
     restored.sessionToken = ""
+    APIClient.shared.endSession()
     AppConfig.current = restored
     await InstanceLifecycleCoordinator.shared.activate(authViewModel: self)
     if AppConfig.connectionState.allowsAutomaticRecovery {
@@ -460,10 +463,10 @@ class AuthViewModel {
     }
     let outgoing = AppConfig.current
     APIClient.shared.endSession()
+    AppConfig.clearAuthData()
     if !outgoing.isLocal {
       await AuthService.sendLogout(for: outgoing)
     }
-    AppConfig.clearAuthData()
     await SSEService.shared.disconnect(notify: false, resettingCursor: true)
 
     AppConfig.current = Current(
@@ -542,6 +545,7 @@ class AuthViewModel {
       protected: finalProtected
     )
     newCurrent.setRoute(to: endpoint)
+    APIClient.shared.endSession()
     AppConfig.current = newCurrent
 
     AppConfig.isLoggedIn = true

@@ -62,28 +62,21 @@ nonisolated final class APIClient: Sendable {
 
   // MARK: - Server Session Lifecycle
 
-  /// The session for the active instance. Lazily follows `AppConfig.current`:
-  /// a different instance, route, or credential set replaces (and invalidates)
-  /// the previous session, so cold launch, rollback, and endpoint switches all
-  /// settle on a session that matches the published server.
+  /// The session for the active instance, created on first use after launch or
+  /// after `endSession()`. It is never replaced behind callers' backs: every
+  /// transition that publishes a new server, route, or credential set calls
+  /// `endSession()` first, so the next request opens a fresh session for it.
   var session: InstanceSession {
-    let current = AppConfig.current
-    let route = InstanceSession.Route(current)
-    let (resolved, previous) = activeSession.withLock { active -> (InstanceSession, InstanceSession?) in
-      if let active, active.isActive, active.instanceId == current.instanceId, active.route == route {
-        return (active, nil)
-      }
+    activeSession.withLock { active in
+      if let active, active.isActive { return active }
       let created = InstanceSession(
-        current: current,
+        current: AppConfig.current,
         configuration: Self.makeSessionConfiguration(),
         delegate: CustomHeaderRedirectDelegate()
       )
-      let previous = active
       active = created
-      return (created, previous)
+      return created
     }
-    previous?.invalidate()
-    return resolved
   }
 
   /// Ends the active session, cancelling everything it still has in flight.
@@ -160,13 +153,15 @@ nonisolated final class APIClient: Sendable {
       if !current.sessionToken.isEmpty {
         request.setValue(current.sessionToken, forHTTPHeaderField: "X-Auth-Token")
       }
-      let _: EmptyResponse = try await performEphemeral(request)
+      let _: EmptyResponse = try await performEphemeral(request, maxRetryCount: 0)
     } catch {
       // Local state is already cleared; the server expires the session on its own.
     }
   }
 
-  private func performEphemeral<T: Decodable>(_ request: URLRequest) async throws -> T {
+  private func performEphemeral<T: Decodable>(
+    _ request: URLRequest, maxRetryCount: Int? = nil
+  ) async throws -> T {
     let tempSession = URLSession(
       configuration: {
         let config = URLSessionConfiguration.ephemeral
@@ -179,7 +174,8 @@ nonisolated final class APIClient: Sendable {
       delegateQueue: nil)
     defer { tempSession.finishTasksAndInvalidate() }
     let (data, httpResponse) = try await executeRequest(
-      request, urlSession: tempSession, isTemporary: true, requestCategory: .auth)
+      request, urlSession: tempSession, isTemporary: true, requestCategory: .auth,
+      maxRetryCount: maxRetryCount)
     return try decodeResponse(data: data, httpResponse: httpResponse, request: request)
   }
 
@@ -802,8 +798,10 @@ nonisolated final class APIClient: Sendable {
             if let onProgress {
               onProgress(0, expectedBytes)
             }
+            var retryRequest = request
+            Self.applyAuthHeaders(session: serverSession, to: &retryRequest)
             return try await executeRequest(
-              request,
+              retryRequest,
               serverSession: serverSession,
               isTemporary: false,
               requestCategory: requestCategory,
@@ -1199,8 +1197,10 @@ nonisolated final class APIClient: Sendable {
 
             logger.info("✅ Re-login successful, retrying original file download...")
             onProgress?(0, result.expectedBytes)
+            var retryRequest = request
+            Self.applyAuthHeaders(session: serverSession, to: &retryRequest)
             return try await executeDownloadRequest(
-              request,
+              retryRequest,
               destinationURL: destinationURL,
               serverSession: serverSession,
               isTemporary: false,
