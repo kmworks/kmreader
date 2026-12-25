@@ -358,10 +358,15 @@ nonisolated enum LocalDatabase {
                   SELECT COUNT(*) FROM komga_books b
                   WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
                     AND b.progress_completed = 0 AND b.progress_read_date IS NOT NULL),
-                books_unread_count = MAX(0, (
-                  SELECT COUNT(*) FROM komga_books b
-                  WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
-                    AND b.progress_completed IS NOT 1 AND b.progress_read_date IS NULL))
+                books_unread_count = MAX(0,
+                  (SELECT COUNT(*) FROM komga_books b
+                   WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id)
+                  - (SELECT COUNT(*) FROM komga_books b
+                     WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
+                       AND b.progress_completed = 1)
+                  - (SELECT COUNT(*) FROM komga_books b
+                     WHERE b.instance_id = komga_series.instance_id AND b.series_id = komga_series.series_id
+                       AND b.progress_completed = 0 AND b.progress_read_date IS NOT NULL))
             WHERE komga_series.instance_id = ? AND komga_series.series_id = ?
             """,
           arguments: [LocalInstance.instanceId, seriesId])
