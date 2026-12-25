@@ -50,6 +50,10 @@ final class BatchSelectionModel {
 
   /// Bumped after a completed mutation so the owning list reloads its content.
   private(set) var reloadID = UUID()
+  /// Members confirmed removed from their read list or collection in the mutation
+  /// that bumped `reloadID`. The list evicts them at once so a failed reload can
+  /// never offer them for selection again.
+  private(set) var removedMemberIds: Set<String> = []
 
   var isActive: Bool {
     mode != nil
@@ -103,6 +107,16 @@ final class BatchSelectionModel {
   /// Keeps failed items selected for retry, exits when everything succeeded,
   /// and notifies the owning list to reload. Ignored if the session already exited.
   func finish(_ failedIds: Set<String>) {
+    finish(failedIds, removedIds: [])
+  }
+
+  /// Finishes a read-list or collection member removal, recording the removed
+  /// IDs so the owning list evicts them before it reloads.
+  func finishRemoval(removedIds: Set<String>) {
+    finish([], removedIds: removedIds)
+  }
+
+  private func finish(_ failedIds: Set<String>, removedIds: Set<String>) {
     guard mode != nil else { return }
     withAnimation(.appCurve(0.25)) {
       selectedIds = failedIds
@@ -110,6 +124,7 @@ final class BatchSelectionModel {
         mode = nil
       }
     }
+    self.removedMemberIds = removedIds
     reloadID = UUID()
   }
 }

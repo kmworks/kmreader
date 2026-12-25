@@ -99,8 +99,12 @@ struct BooksListViewForSeries: View {
     }
     .onChange(of: selection.reloadID) { _, _ in
       Task {
+        let loadID = bookViewModel.pagination.loadID
+        await bookViewModel.waitForActiveLoad()
+        // A full refresh during the wait (e.g. a filter change) owns the list now.
+        guard bookViewModel.pagination.loadID == loadID else { return }
         await loadAllSeriesBookIds()
-        await refreshBooks(refresh: true)
+        await bookViewModel.revalidateSeriesBooks(seriesId: seriesId, browseOpts: browseOpts)
       }
     }
   }

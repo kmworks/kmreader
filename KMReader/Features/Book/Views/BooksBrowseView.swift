@@ -93,7 +93,10 @@ struct BooksBrowseView: View {
       }
       .onChange(of: selection.reloadID) { _, _ in
         Task {
-          await loadBooks(refresh: true)
+          let loadID = viewModel.pagination.loadID
+          await viewModel.waitForActiveLoad()
+          guard viewModel.pagination.loadID == loadID else { return }
+          await viewModel.revalidateBrowse()
         }
       }
       .onChange(of: refreshTrigger) { _, _ in

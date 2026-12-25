@@ -144,7 +144,8 @@ struct BooksListViewForReadList: View {
       Task { await revalidateBooks() }
     }
     .onChange(of: selection.reloadID) { _, _ in
-      Task { await refreshBooks() }
+      bookViewModel.removeItems(withIDs: selection.removedMemberIds)
+      Task { await revalidateBooks(waitsForActiveLoad: true) }
     }
   }
 
@@ -190,7 +191,13 @@ struct BooksListViewForReadList: View {
   /// Projection-change-driven refresh: revalidates the loaded window in place
   /// so the scroll position and loaded pages are preserved. Switching between
   /// ordered and unordered reloads from the first page.
-  private func revalidateBooks() async {
+  private func revalidateBooks(waitsForActiveLoad: Bool = false) async {
+    let loadID = bookViewModel.pagination.loadID
+    if waitsForActiveLoad {
+      await bookViewModel.waitForActiveLoad()
+      // A full refresh during the wait (e.g. an ordering or filter change) owns the list now.
+      guard bookViewModel.pagination.loadID == loadID else { return }
+    }
     await loadReadList()
     guard let readListItem else { return }
     if loadedOrdered != readListItem.ordered {
