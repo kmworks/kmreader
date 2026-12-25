@@ -4,7 +4,7 @@ Rules that must not be violated when working in this repository. For architectur
 
 ## Project
 
-**KMReader** is a native SwiftUI client for [Komga](https://github.com/gotson/komga). iOS 17.5+ / macOS 14+ / tvOS 17+, Swift 6, Xcode 15+. There are no XCTest targets: validate with builds and manual testing.
+**KMReader** is a native SwiftUI client for [Komga](https://github.com/gotson/komga). iOS 17.5+ / macOS 14.4+ / tvOS 17+, Swift 6, Xcode 15+. There are no XCTest targets: validate with builds and manual testing.
 
 ## Commands
 
