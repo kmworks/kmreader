@@ -1008,9 +1008,10 @@
           return
         }
 
-        if shouldCommit, pageTurnDirectionOffset(for: translation.x) == 1, isAtLastPage() {
-          openEndPage()
-        } else if abs(rubberOffset) > Metrics.boundaryFeedbackMinimumOffset {
+        let openedEndPage =
+          shouldCommit && pageTurnDirectionOffset(for: translation.x) == 1 && isAtLastPage()
+          && openEndPage()
+        if !openedEndPage, abs(rubberOffset) > Metrics.boundaryFeedbackMinimumOffset {
           // A rubber-banded drag with no page to land on is a boundary hit.
           HapticFeedback.light()
         }
@@ -1214,10 +1215,16 @@
       }
 
       /// Until its layout is done, the last chapter counts as a single page, so
-      /// ending the book there would mark it as finished too early.
-      private func openEndPage() {
-        guard currentController?.layout.pageCount != nil else { return }
+      /// ending the book there would mark it as finished too early. A pending
+      /// navigation must land first as well, or saving the finished state is
+      /// rejected while the request is still in flight.
+      @discardableResult
+      private func openEndPage() -> Bool {
+        guard currentController?.layout.pageCount != nil,
+          parent.viewModel.navigationRequest == nil
+        else { return false }
         parent.onEndReached()
+        return true
       }
 
       // MARK: - UIGestureRecognizerDelegate
