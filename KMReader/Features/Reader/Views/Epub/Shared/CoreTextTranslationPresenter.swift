@@ -3,12 +3,12 @@
   import Foundation
 
   /// Bridges UIKit/AppKit CoreText selection actions to SwiftUI's system
-  /// translation popover (`.translationPresentation`, iOS 17.4+ / macOS 14.4+).
+  /// translation popover (`.translationPresentation`, macOS 14.4+; always on iOS).
   @MainActor
   @Observable
   final class CoreTextTranslationPresenter {
     static var isSupported: Bool {
-      if #available(iOS 17.4, macOS 14.4, *) { return true }
+      if #available(macOS 14.4, *) { return true }
       return false
     }
 

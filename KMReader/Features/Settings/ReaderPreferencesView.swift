@@ -136,7 +136,7 @@ struct ReaderPreferencesView: View {
           }
         }
 
-        if PlatformHelper.isPad, #available(iOS 17.5, *) {
+        if PlatformHelper.isPad {
           Section(header: Text(String(localized: "reader.pencil.section"))) {
             Toggle(isOn: $pencilSqueezeEnabled) {
               VStack(alignment: .leading, spacing: 4) {
