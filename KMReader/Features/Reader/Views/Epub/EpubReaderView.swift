@@ -203,6 +203,7 @@
           && scenePhase == .active
           && viewModel.hasContent
           && viewModel.footnote == nil
+          && !viewModel.translationPresenter.isPresented
       }
 
       private var isVolumeButtonCaptureEnabled: Bool {

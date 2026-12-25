@@ -80814,61 +80814,61 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erfordert Apple Pencil Pro unter iPadOS 17.5 oder neuer. Pencil-Gesten sind deaktiviert, wenn die jeweilige Aktion in den Apple-Pencil-Systemeinstellungen auf „Ignorieren“ gesetzt ist."
+            "value" : "Drücken erfordert Apple Pencil Pro, Doppeltippen funktioniert mit Apple Pencil (2. Generation) oder neuer – jeweils ab iPadOS 17.5. Gesten sind wirkungslos, wenn die entsprechende Aktion in den Apple-Pencil-Systemeinstellungen auf „Ignorieren“ steht."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Requires Apple Pencil Pro on iPadOS 17.5 or later. Pencil gestures are disabled when the corresponding action is set to Ignore in system Apple Pencil settings."
+            "value" : "Squeeze requires Apple Pencil Pro; double-tap works with Apple Pencil (2nd generation) or later, both on iPadOS 17.5 or later. Gestures do nothing when the matching action is set to Ignore in system Apple Pencil settings."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Requiere Apple Pencil Pro con iPadOS 17.5 o posterior. Los gestos del Pencil se desactivan si la acción correspondiente está establecida en «Ignorar» en los ajustes del sistema."
+            "value" : "Apretar requiere Apple Pencil Pro; el doble toque funciona con Apple Pencil (2.ª generación) o posterior, ambos en iPadOS 17.5 o posterior. Los gestos no hacen nada si la acción correspondiente está en Ignorar en los ajustes de Apple Pencil del sistema."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nécessite Apple Pencil Pro sous iPadOS 17.5 ou ultérieur. Les gestes du Pencil sont désactivés si l'action correspondante est réglée sur « Ignorer » dans les réglages système."
+            "value" : "Presser nécessite un Apple Pencil Pro ; le double toucher fonctionne avec l’Apple Pencil (2e génération) ou ultérieur, sous iPadOS 17.5 ou ultérieur. Les gestes sont sans effet si l’action correspondante est réglée sur Ignorer dans les réglages Apple Pencil du système."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Richiede Apple Pencil Pro con iPadOS 17.5 o successivo. I gesti Pencil sono disattivati se l'azione corrispondente è impostata su «Ignora» nelle impostazioni di sistema."
+            "value" : "Stringi richiede Apple Pencil Pro; il doppio tocco funziona con Apple Pencil (2ª generazione) o successiva, entrambi su iPadOS 17.5 o successivo. I gesti non hanno effetto se l’azione corrispondente è impostata su Ignora nelle impostazioni di sistema di Apple Pencil."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPadOS 17.5 以降と Apple Pencil Pro が必要です。システムの Apple Pencil 設定で該当アクションが「無視」に設定されている場合、ジェスチャーは無効になります。"
+            "value" : "にぎる操作には Apple Pencil Pro が必要です。ダブルタップは Apple Pencil（第2世代）以降で使用でき、いずれも iPadOS 17.5 以降が必要です。システムの Apple Pencil 設定で該当アクションが「無視」の場合、ジェスチャーは機能しません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPadOS 17.5 이상 및 Apple Pencil Pro가 필요합니다. 시스템 Apple Pencil 설정에서 해당 동작이 '무시'로 설정되어 있으면 제스처가 비활성화됩니다."
+            "value" : "쥐어짜기는 Apple Pencil Pro가 필요하며, 이중 탭은 Apple Pencil(2세대) 이상에서 작동합니다. 모두 iPadOS 17.5 이상이 필요합니다. 시스템 Apple Pencil 설정에서 해당 동작이 무시로 설정되어 있으면 제스처가 작동하지 않습니다."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Требуется Apple Pencil Pro под iPadOS 17.5 или новее. Жесты отключаются, если соответствующее действие в системных настройках Apple Pencil установлено в «Игнорировать»."
+            "value" : "Сжатие требует Apple Pencil Pro; двойное касание работает с Apple Pencil (2-го поколения) и новее — на iPadOS 17.5 и новее. Жесты не срабатывают, если соответствующее действие отключено («Игнорировать») в системных настройках Apple Pencil."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需要 iPadOS 17.5 及更高版本与 Apple Pencil Pro。若系统「Apple Pencil」设置中对应动作设为「忽略」，则手势不会生效。"
+            "value" : "挤压需要 Apple Pencil Pro；双击适用于 Apple Pencil（第 2 代）及更新机型，均需 iPadOS 17.5 或更高版本。若系统「Apple Pencil」设置中对应动作设为「忽略」，手势不会生效。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "需要 iPadOS 17.5 以上與 Apple Pencil Pro。若系統「Apple Pencil」設定中對應動作設為「忽略」，則手勢不會生效。"
+            "value" : "擠壓需要 Apple Pencil Pro；點兩下適用於 Apple Pencil（第 2 代）或後續機型，均需 iPadOS 17.5 或以上版本。若系統「Apple Pencil」設定中對應動作設為「忽略」，手勢不會生效。"
           }
         }
       }

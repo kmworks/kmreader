@@ -49,7 +49,7 @@
     }
 
     static func dismantleUIView(_ uiView: PencilInteractionView, coordinator: Coordinator) {
-      coordinator.invalidateTimers()
+      coordinator.dismantle()
       if #available(iOS 17.5, *) {
         uiView.setInteractionEnabled(false)
       }
@@ -57,6 +57,16 @@
 
     @MainActor
     final class Coordinator: NSObject {
+      /// Explicit squeeze state so single, double, and long squeezes stay mutually
+      /// exclusive even when `.began` is skipped or a long press is released late.
+      private enum SqueezeState: Equatable {
+        case idle
+        /// First squeeze released; waiting out the double-squeeze window.
+        case awaitingSecondPress
+        /// Pressed; `isSecond` marks a press that began inside the window.
+        case pressing(isSecond: Bool)
+      }
+
       private var isEnabled = false
       private var squeezeEnabled = false
       private var singleSqueezeAction: ReaderPencilAction = .off
@@ -66,13 +76,14 @@
       private var doubleTapAction: ReaderPencilAction = .off
       private var onAction: ((ReaderPencilAction) -> Void)?
 
-      private var squeezeTimer: Timer?
-      private var longSqueezeTimer: Timer?
-      private var squeezeStartTime: Date?
-      private var pendingDoubleSqueeze = false
+      private var squeezeState: SqueezeState = .idle
+      private var pressStart: ContinuousClock.Instant?
+      private var consumedLongPress = false
+      private var windowTask: Task<Void, Never>?
+      private var longPressTask: Task<Void, Never>?
 
-      private let doubleSqueezeInterval: TimeInterval = 0.3
-      private let longSqueezeThreshold: TimeInterval = 0.5
+      private let doubleSqueezeInterval: Duration = .milliseconds(300)
+      private let longSqueezeThreshold: Duration = .milliseconds(500)
 
       nonisolated override init() {}
 
@@ -94,85 +105,121 @@
         self.doubleTapEnabled = doubleTapEnabled
         self.doubleTapAction = doubleTapAction
         self.onAction = onAction
-        if !isEnabled {
-          invalidateTimers()
+        if !isEnabled || !squeezeEnabled {
+          resetSqueeze()
         }
       }
 
-      func invalidateTimers() {
-        squeezeTimer?.invalidate()
-        squeezeTimer = nil
-        longSqueezeTimer?.invalidate()
-        longSqueezeTimer = nil
-        squeezeStartTime = nil
-        pendingDoubleSqueeze = false
+      func dismantle() {
+        isEnabled = false
+        onAction = nil
+        resetSqueeze()
       }
 
       func handleSqueezeBegan() {
         guard isEnabled, squeezeEnabled else { return }
-        // A second press starting inside the double-squeeze window replaces the
-        // pending single-squeeze timer, even if this press is held longer.
-        pendingDoubleSqueeze = squeezeTimer != nil
-        squeezeTimer?.invalidate()
-        squeezeTimer = nil
-        squeezeStartTime = Date()
-        longSqueezeTimer?.invalidate()
-        longSqueezeTimer = nil
-        guard longSqueezeAction != .off else { return }
-        longSqueezeTimer = Timer.scheduledTimer(
-          withTimeInterval: longSqueezeThreshold,
-          repeats: false
-        ) { [weak self] _ in
-          Task { @MainActor in
-            guard let self else { return }
-            self.longSqueezeTimer = nil
-            self.squeezeStartTime = nil
-            self.pendingDoubleSqueeze = false
-            self.dispatch(self.longSqueezeAction)
-          }
+        // A second press starting inside the window replaces the pending single,
+        // even if this press is held past the long-squeeze threshold.
+        let isSecond = squeezeState == .awaitingSecondPress
+        windowTask?.cancel()
+        windowTask = nil
+        longPressTask?.cancel()
+        squeezeState = .pressing(isSecond: isSecond)
+        pressStart = .now
+        consumedLongPress = false
+        guard longSqueezeAction != .off else {
+          longPressTask = nil
+          return
+        }
+        let threshold = longSqueezeThreshold
+        longPressTask = Task { @MainActor [weak self] in
+          try? await Task.sleep(for: threshold)
+          guard !Task.isCancelled, let self, case .pressing = self.squeezeState else { return }
+          self.longPressTask = nil
+          self.pressStart = nil
+          self.consumedLongPress = true
+          self.squeezeState = .idle
+          self.dispatch(self.longSqueezeAction)
         }
       }
 
       func handleSqueezeEnded() {
         guard isEnabled, squeezeEnabled else { return }
-        // A quick squeeze can arrive as `.ended` without a preceding `.began`;
-        // treat it as a short press instead of dropping it.
-        let duration = squeezeStartTime.map { Date().timeIntervalSince($0) } ?? 0
-        squeezeStartTime = nil
-        longSqueezeTimer?.invalidate()
-        longSqueezeTimer = nil
+        longPressTask?.cancel()
+        longPressTask = nil
 
-        if duration >= longSqueezeThreshold {
-          // The long squeeze timer already dispatched its action (or long
-          // squeeze is off and an over-threshold hold triggers nothing).
-          pendingDoubleSqueeze = false
+        // The long action already fired for this press; release must not also
+        // schedule a single or double squeeze.
+        if consumedLongPress {
+          consumedLongPress = false
+          pressStart = nil
+          squeezeState = .idle
           return
         }
 
-        if pendingDoubleSqueeze {
-          pendingDoubleSqueeze = false
+        let isSecond: Bool
+        let elapsed: Duration
+        switch squeezeState {
+        case .pressing(let second):
+          isSecond = second
+          elapsed = pressStart.map { ContinuousClock.now - $0 } ?? .zero
+        case .awaitingSecondPress:
+          // A discrete `.ended`-only squeeze inside the window is the second press.
+          isSecond = true
+          elapsed = .zero
+        case .idle:
+          // A quick squeeze can arrive as `.ended` without a preceding `.began`.
+          isSecond = false
+          elapsed = .zero
+        }
+        pressStart = nil
+
+        // If release crosses the threshold before the sleeping task ran (e.g. while
+        // the main thread was busy), fire the long action here instead.
+        if elapsed >= longSqueezeThreshold, longSqueezeAction != .off {
+          windowTask?.cancel()
+          windowTask = nil
+          squeezeState = .idle
+          dispatch(longSqueezeAction)
+          return
+        }
+
+        if isSecond {
+          windowTask?.cancel()
+          windowTask = nil
+          squeezeState = .idle
           dispatch(doubleSqueezeAction)
-        } else {
-          squeezeTimer = Timer.scheduledTimer(
-            withTimeInterval: doubleSqueezeInterval,
-            repeats: false
-          ) { [weak self] _ in
-            Task { @MainActor in
-              guard let self else { return }
-              self.squeezeTimer = nil
-              self.dispatch(self.singleSqueezeAction)
-            }
-          }
+          return
+        }
+
+        squeezeState = .awaitingSecondPress
+        let interval = doubleSqueezeInterval
+        windowTask = Task { @MainActor [weak self] in
+          try? await Task.sleep(for: interval)
+          guard !Task.isCancelled, let self, self.squeezeState == .awaitingSecondPress else { return }
+          self.windowTask = nil
+          self.squeezeState = .idle
+          self.dispatch(self.singleSqueezeAction)
         }
       }
 
       func handleSqueezeCancelled() {
-        invalidateTimers()
+        resetSqueeze()
       }
 
       func handleDoubleTap() {
         guard isEnabled, doubleTapEnabled else { return }
         dispatch(doubleTapAction)
+      }
+
+      private func resetSqueeze() {
+        windowTask?.cancel()
+        windowTask = nil
+        longPressTask?.cancel()
+        longPressTask = nil
+        squeezeState = .idle
+        pressStart = nil
+        consumedLongPress = false
       }
 
       private func dispatch(_ action: ReaderPencilAction) {

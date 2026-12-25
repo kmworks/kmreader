@@ -182,6 +182,8 @@ struct ReaderPreferencesView: View {
               .font(.caption)
               .foregroundStyle(.secondary)
           }
+          .animation(.appCurve(), value: pencilSqueezeEnabled)
+          .animation(.appCurve(), value: pencilDoubleTapEnabled)
         }
       #endif
 

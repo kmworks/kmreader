@@ -35,7 +35,7 @@ struct DivinaControlsOverlayView: View {
   let showPageDimensionWarning: Bool
 
   @Namespace private var progressBarNamespace
-  @State private var showingPageDimensionWarning = false
+  @Binding var showingPageDimensionWarning: Bool
   @State private var pageDimensionWarningDismissed = false
 
   #if os(tvOS)
