@@ -40,8 +40,9 @@ extension DatabaseOperator {
         let fraction = min(max(Double(progression.locator.locations?.totalProgression ?? 0), 0), 1)
         let completed = fraction >= 0.999_999
         let count = max(1, book.mediaPagesCount)
+        // The page containing the position, counted from 1; only a finished book is on its last page.
         let resolvedPage =
-          completed ? count : min(count - 1, max(0, Int((fraction * Double(count)).rounded(.up)) - 1))
+          completed ? count : max(1, min(count - 1, Int(fraction * Double(count)) + 1))
         book.updateReadProgress(
           ReadProgress(
             page: resolvedPage, completed: completed,
