@@ -22565,7 +22565,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fumetti aggiunti di recente"
+            "value" : "Libri aggiunti di recente"
           }
         },
         "ja" : {
@@ -22757,7 +22757,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Libri aggiunti di recente"
+            "value" : "Libri usciti di recente"
           }
         },
         "ja" : {
