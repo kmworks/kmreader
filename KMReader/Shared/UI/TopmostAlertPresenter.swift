@@ -66,8 +66,11 @@
 
       override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if !didSelectAction {
-          onDismissedWithoutAction?()
+        // A button's action runs only after this callback, so judge once it had its turn.
+        DispatchQueue.main.async { [self] in
+          if !didSelectAction {
+            onDismissedWithoutAction?()
+          }
         }
       }
     }
@@ -128,6 +131,8 @@
           {
             presentedAlert = nil
           }
+          presentedAlert?.title = title
+          presentedAlert?.message = message
           presentIfNeeded()
         } else {
           dismissIfNeeded()

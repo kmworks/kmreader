@@ -1117,6 +1117,19 @@ struct DivinaReaderView: View {
       if viewModel.hasPages {
         loadedReaderContent(useDualPage: useDualPage, screenSize: screenSize)
           .readerLoadingContent(isVisible: showsLoadedContent)
+      } else if !viewModel.isLoading, let loadErrorMessage = viewModel.loadErrorMessage {
+        ReaderUnavailableView(
+          icon: AppIcon.loadError,
+          title: "Failed to load media",
+          message: loadErrorMessage,
+          onRetry: {
+            Task {
+              await loadBook(bookId: currentBookId, preserveReaderOptions: false)
+            }
+          },
+          onClose: closeReader
+        )
+        .transition(ReaderLoadingTransition.content)
       } else if !viewModel.isLoading {
         ReaderUnavailableView(
           icon: AppIcon.loadError,

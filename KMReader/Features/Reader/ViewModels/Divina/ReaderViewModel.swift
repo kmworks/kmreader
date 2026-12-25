@@ -30,6 +30,8 @@ class ReaderViewModel {
   var loadingTitle = String(localized: "Loading book...")
   var loadingDetail = String(localized: "Resolving page metadata")
   var loadingProgress: Double?
+  /// Why the last book load failed, for the reader's error page.
+  private(set) var loadErrorMessage: String?
   var isDismissing = false
   /// Offline readiness of the next book relative to the segment being read.
   /// Surfaced on the end page so a slow download never looks like a dead tap,
@@ -784,6 +786,7 @@ class ReaderViewModel {
   }
 
   private func resetStateForBookLoad() {
+    loadErrorMessage = nil
     pageLoadScheduler.resetForBookLoad()
     soloPages.removeAll()
     soloPagesByBookId.removeAll()
@@ -939,7 +942,9 @@ class ReaderViewModel {
       await ensureTableOfContentsLoaded(for: book)
       startBackgroundOfflinePDFPreparationIfNeeded(book: book)
     } catch {
-      ErrorManager.shared.alert(error: error)
+      if ErrorManager.shared.shouldShowError(error) {
+        loadErrorMessage = ErrorManager.shared.handleError(error)
+      }
     }
 
     isLoading = false
