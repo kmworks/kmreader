@@ -78,6 +78,7 @@
 
       private var squeezeState: SqueezeState = .idle
       private var pressStart: ContinuousClock.Instant?
+      private var windowDeadline: ContinuousClock.Instant?
       private var consumedLongPress = false
       private var windowTask: Task<Void, Never>?
       private var longPressTask: Task<Void, Never>?
@@ -118,11 +119,13 @@
 
       func handleSqueezeBegan() {
         guard isEnabled, squeezeEnabled else { return }
+        flushExpiredWindowIfNeeded()
         // A second press starting inside the window replaces the pending single,
         // even if this press is held past the long-squeeze threshold.
         let isSecond = squeezeState == .awaitingSecondPress
         windowTask?.cancel()
         windowTask = nil
+        windowDeadline = nil
         longPressTask?.cancel()
         squeezeState = .pressing(isSecond: isSecond)
         pressStart = .now
@@ -145,6 +148,7 @@
 
       func handleSqueezeEnded() {
         guard isEnabled, squeezeEnabled else { return }
+        flushExpiredWindowIfNeeded()
         longPressTask?.cancel()
         longPressTask = nil
 
@@ -174,11 +178,13 @@
         }
         pressStart = nil
 
-        // If release crosses the threshold before the sleeping task ran (e.g. while
-        // the main thread was busy), fire the long action here instead.
-        if elapsed >= longSqueezeThreshold, longSqueezeAction != .off {
+        // A hold past the threshold is always a long squeeze — even when the long
+        // action is Off, it must not fall through to a page turn. If release beats
+        // the sleeping task (e.g. while the main thread was busy), fire it here.
+        if elapsed >= longSqueezeThreshold {
           windowTask?.cancel()
           windowTask = nil
+          windowDeadline = nil
           squeezeState = .idle
           dispatch(longSqueezeAction)
           return
@@ -187,17 +193,20 @@
         if isSecond {
           windowTask?.cancel()
           windowTask = nil
+          windowDeadline = nil
           squeezeState = .idle
           dispatch(doubleSqueezeAction)
           return
         }
 
-        squeezeState = .awaitingSecondPress
         let interval = doubleSqueezeInterval
+        squeezeState = .awaitingSecondPress
+        windowDeadline = ContinuousClock.now + interval
         windowTask = Task { @MainActor [weak self] in
           try? await Task.sleep(for: interval)
           guard !Task.isCancelled, let self, self.squeezeState == .awaitingSecondPress else { return }
           self.windowTask = nil
+          self.windowDeadline = nil
           self.squeezeState = .idle
           self.dispatch(self.singleSqueezeAction)
         }
@@ -212,9 +221,25 @@
         dispatch(doubleTapAction)
       }
 
+      /// If the main actor delayed `windowTask` past its deadline, emit the expired
+      /// single squeeze now so the incoming gesture starts fresh instead of pairing
+      /// with a stale window.
+      private func flushExpiredWindowIfNeeded() {
+        guard squeezeState == .awaitingSecondPress,
+          let windowDeadline,
+          ContinuousClock.now >= windowDeadline
+        else { return }
+        windowTask?.cancel()
+        windowTask = nil
+        self.windowDeadline = nil
+        squeezeState = .idle
+        dispatch(singleSqueezeAction)
+      }
+
       private func resetSqueeze() {
         windowTask?.cancel()
         windowTask = nil
+        windowDeadline = nil
         longPressTask?.cancel()
         longPressTask = nil
         squeezeState = .idle
@@ -273,7 +298,9 @@
       didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze
     ) {
       // Respect the system-wide preference to ignore pencil squeezes (HIG).
-      guard UIPencilInteraction.preferredSqueezeAction != .ignore else { return }
+      guard window?.isKeyWindow == true,
+        UIPencilInteraction.preferredSqueezeAction != .ignore
+      else { return }
       switch squeeze.phase {
       case .began:
         coordinator?.handleSqueezeBegan()
@@ -296,7 +323,9 @@
       didReceiveTap tap: UIPencilInteraction.Tap
     ) {
       // Respect the system-wide preference to ignore pencil double taps (HIG).
-      guard UIPencilInteraction.preferredTapAction != .ignore else { return }
+      guard window?.isKeyWindow == true,
+        UIPencilInteraction.preferredTapAction != .ignore
+      else { return }
       coordinator?.handleDoubleTap()
     }
   }
