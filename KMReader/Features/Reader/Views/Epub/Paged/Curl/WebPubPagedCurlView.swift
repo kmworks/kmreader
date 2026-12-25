@@ -1069,7 +1069,7 @@
           guard let self, let step = self.parent.viewModel.pageTurnStep(for: action) else { return }
           if step > 0 {
             if self.isAtLastPage() {
-              self.parent.onEndReached()
+              self.openEndPage()
             } else {
               self.parent.viewModel.goToNextPage()
             }
@@ -1127,6 +1127,19 @@
         return currentPageIndex >= pageCount - 1
       }
 
+      /// Until its layout is done, the last chapter counts as a single page, so
+      /// ending the book there would mark it as finished too early. A pending
+      /// navigation must land first as well, or saving the finished state is
+      /// rejected while the request is still in flight.
+      @discardableResult
+      private func openEndPage() -> Bool {
+        guard currentChapterController?.layout.pageCount != nil,
+          parent.viewModel.navigationRequest == nil
+        else { return false }
+        parent.onEndReached()
+        return true
+      }
+
       // MARK: - UIGestureRecognizerDelegate
 
       @objc func handleInternalPanState(_ recognizer: UIPanGestureRecognizer) {
@@ -1172,15 +1185,7 @@
         }
 
         let isAtFirstPage = current.chapterIndex == 0 && currentPageIndex <= 0
-        let lastChapterIndex = parent.viewModel.chapterCount - 1
-        let atLastPage: Bool = {
-          if current.chapterIndex == lastChapterIndex {
-            let storedCount = parent.viewModel.chapterPageCount(at: lastChapterIndex) ?? 1
-            let pageCount = max(storedCount, current.totalPagesInChapter)
-            return currentPageIndex >= pageCount - 1
-          }
-          return false
-        }()
+        let atLastPage = isAtLastPage()
 
         // For tap gestures, check tap location
         if let tapGesture = gestureRecognizer as? UITapGestureRecognizer {
@@ -1202,7 +1207,7 @@
           }
 
           if atLastPage && isNextTap {
-            parent.onEndReached()
+            openEndPage()
             return false
           }
         } else if let panGesture = gestureRecognizer as? UIPanGestureRecognizer {
@@ -1219,7 +1224,7 @@
 
           if horizontalGestureSignalIsForward(directionSignal) {
             if atLastPage {
-              parent.onEndReached()
+              openEndPage()
               return false
             }
           } else if isAtFirstPage {
