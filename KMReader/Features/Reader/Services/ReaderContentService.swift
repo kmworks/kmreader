@@ -8,19 +8,24 @@ import Foundation
 @MainActor
 struct ReaderContentService {
   private let logger = AppLogger(.reader)
-  /// The instance this reader flow belongs to. Requests resolve the current session
-  /// for that instance each time, so a refused server switch that keeps this reader
-  /// open keeps working on the restored session, while switching to another server
-  /// still refuses its requests.
+  /// The login this reader flow belongs to. Requests resolve the current session for
+  /// that same login each time, so a refused server switch that keeps this reader open
+  /// keeps working after rollback, while switching servers or replacing the server's
+  /// credentials with another account still refuses its requests.
   private let boundInstanceId = AppConfig.current.instanceId
+  private let boundAuthMethod = AppConfig.current.authMethod
+  private let boundAuthToken = AppConfig.current.authToken
 
   private var instanceId: String { boundInstanceId }
 
   private var activeSession: InstanceSession? {
     let current = APIClient.shared.session
-    guard !boundInstanceId.isEmpty, current.instanceId == boundInstanceId, current.isActive else {
-      return nil
-    }
+    guard !boundInstanceId.isEmpty,
+      current.instanceId == boundInstanceId,
+      current.route.authMethod == boundAuthMethod,
+      current.route.authToken == boundAuthToken,
+      current.isActive
+    else { return nil }
     return current
   }
 
@@ -42,7 +47,7 @@ struct ReaderContentService {
     let database = await DatabaseOperator.databaseIfConfigured()
     if let currentBook = currentBook(), currentBook.id == bookId {
       resolvedBook = currentBook
-    } else if let cachedBook = await database?.fetchBook(id: bookId) {
+    } else if let cachedBook = await database?.fetchBook(id: bookId, instanceId: instanceId) {
       resolvedBook = cachedBook
     } else if fallbackBook.id == bookId {
       resolvedBook = fallbackBook

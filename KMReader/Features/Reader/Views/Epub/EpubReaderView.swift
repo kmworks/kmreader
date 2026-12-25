@@ -639,7 +639,7 @@
     }
 
     private func showEndPage() {
-      guard !showingEndPage else { return }
+      guard !showingEndPage, viewModel.canFinishBook else { return }
       #if os(iOS)
         viewModel.closeImageViewer()
       #endif

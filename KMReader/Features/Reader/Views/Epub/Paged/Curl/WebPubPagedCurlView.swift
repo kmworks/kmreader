@@ -1133,7 +1133,8 @@
       /// rejected while the request is still in flight.
       @discardableResult
       private func openEndPage() -> Bool {
-        guard currentChapterController?.layout.pageCount != nil,
+        // A failed layout also reports a page count, so require real content.
+        guard currentChapterController?.layout.isContent == true,
           parent.viewModel.navigationRequest == nil
         else { return false }
         parent.onEndReached()

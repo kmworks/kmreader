@@ -145,6 +145,7 @@ actor ProgressSyncService {
           logger.debug("🧹 Removed stale pending item id=\(item.id) without replaying to server")
           staleSkippedBookIds.insert(item.bookId)
         case .skippedUnverified:
+          failureCount += 1
           logger.debug("⏸️ Kept pending item id=\(item.id) queued: freshness check failed")
         }
       } catch is CancellationError {
