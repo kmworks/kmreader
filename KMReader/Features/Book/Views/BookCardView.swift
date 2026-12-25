@@ -148,16 +148,18 @@ struct BookCardView: View {
       Text(mediaStatus.label)
         .foregroundColor(mediaStatus.color)
     } else {
-      if item.progress > 0 && item.progress < 1 {
+      if !item.isCompleted && item.progress > 0 && item.progress < 1 {
         Text(item.progress, format: .percent.precision(.fractionLength(0)))
         Text("•")
       }
-      if item.progress == 1 {
+      // Completion is a flag, not page / pageCount: the last page of an unfinished
+      // book (or a single-chapter EPUB) also reaches 100%.
+      if item.isCompleted {
         Image(systemName: ReadStatus.read.icon)
           .foregroundColor(overlay ? CardOverlayTextStyle.standard.secondaryColor : .secondary)
           .font(overlay ? .caption2 : .system(tertiaryTextStyle))
       }
-      Text(item.progress == 1 ? item.completedMetaText : "\(item.mediaPagesCount) pages")
+      Text(item.isCompleted ? item.completedMetaText : "\(item.mediaPagesCount) pages")
         .lineLimit(1)
     }
   }

@@ -1908,11 +1908,9 @@
         location.pageCount > 0
         ? (Double(location.pageIndex) + 0.5) / Double(location.pageCount)
         : nil
-      let pageTotalProgress =
-        totalProgression(
-          location: location,
-          chapterProgress: Double(location.pageIndex) / Double(max(1, location.pageCount))
-        ) ?? 0
+      // Page-start fraction in both the weighted and fallback paths, so the saved
+      // page derived from it is this page and only `hasReachedEnd` completes the book.
+      let pageTotalProgress = seekFraction(chapterIndex: chapterIndex, pageIndex: pageIndex) ?? 0
       let chapterProgress = hasReachedEnd ? 1 : pageChapterProgress
       let totalProgressionValue = hasReachedEnd ? 1 : pageTotalProgress
 
