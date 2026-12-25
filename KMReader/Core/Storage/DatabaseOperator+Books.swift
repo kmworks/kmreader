@@ -688,17 +688,28 @@ extension DatabaseOperator {
       guard let currentBook = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else {
         return nil
       }
-      let books: [Book]
-      if let readListId {
-        books = try fetchReadListBooks(db: db, readListId: readListId, instanceId: instanceId, page: 0, size: 1000)
-      } else {
-        books = try fetchSeriesBooks(
-          db: db, seriesId: currentBook.seriesId, instanceId: instanceId, page: 0, size: 1000)
+      // Page through in chunks so series or read lists past 1000 books still find
+      // the neighbor, without loading the whole list at once.
+      let pageSize = 1000
+      var pageIndex = 0
+      var previous: Book?
+      while true {
+        let books: [Book]
+        if let readListId {
+          books = try fetchReadListBooks(
+            db: db, readListId: readListId, instanceId: instanceId, page: pageIndex, size: pageSize)
+        } else {
+          books = try fetchSeriesBooks(
+            db: db, seriesId: currentBook.seriesId, instanceId: instanceId, page: pageIndex,
+            size: pageSize)
+        }
+        if let currentIndex = books.firstIndex(where: { $0.id == bookId }) {
+          return currentIndex > 0 ? books[currentIndex - 1] : previous
+        }
+        guard books.count == pageSize else { return nil }
+        previous = books.last
+        pageIndex += 1
       }
-      guard let currentIndex = books.firstIndex(where: { $0.id == bookId }), currentIndex > 0 else {
-        return nil
-      }
-      return books[currentIndex - 1]
     }
   }
 

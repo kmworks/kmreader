@@ -285,6 +285,60 @@ nonisolated enum LocalDatabase {
       }
     }
 
+    migrator.registerMigration("00022_repair_zero_based_epub_progress") { db in
+      // Before 1-based EPUB pages, `saveLocalEpubProgression` stored `page - 1` (down
+      // to 0, which reads as unread). Repair only rows the device itself wrote — the
+      // book's read date still equals its local position's timestamp and its page
+      // still matches the old formula — so server-sourced progress is never touched.
+      let rows = try Row.fetchAll(
+        db,
+        sql: """
+          SELECT b.id AS id, b.series_id AS series_id, b.instance_id AS instance_id,
+                 b.media_pages_count AS pages_count, b.progress_page AS progress_page,
+                 p.progression AS progression
+          FROM epub_local_positions p
+          JOIN komga_books b ON b.instance_id = p.instance_id AND b.book_id = p.book_id
+          WHERE b.progress_completed = 0 AND b.progress_read_date = p.modified
+          """)
+      let decoder = R2ProgressionCodec.makeDecoder()
+      for row in rows {
+        let id: String = row["id"]
+        let seriesId: String = row["series_id"]
+        let instanceId: String = row["instance_id"]
+        let pagesCount: Int = row["pages_count"]
+        let storedPage: Int? = row["progress_page"]
+        let progressionData: Data = row["progression"]
+        guard
+          let progression = try? decoder.decode(R2Progression.self, from: progressionData),
+          var book = try KomgaBook.fetchOne(db, key: id),
+          let existing = book.readProgress
+        else { continue }
+        let fraction = min(max(Double(progression.locator.locations?.totalProgression ?? 0), 0), 1)
+        guard fraction < 0.999_999 else { continue }
+        let count = max(1, pagesCount)
+        let oldPage = min(count - 1, max(0, Int((fraction * Double(count)).rounded(.up)) - 1))
+        let newPage = max(1, min(count - 1, Int(fraction * Double(count) + 1e-6) + 1))
+        guard storedPage == oldPage, newPage != oldPage else { continue }
+
+        book.updateReadProgress(
+          ReadProgress(
+            page: newPage, completed: false,
+            readDate: existing.readDate, created: existing.created,
+            lastModified: existing.lastModified))
+        try book.update(db)
+
+        if oldPage == 0 {
+          try db.execute(
+            sql: """
+              UPDATE komga_series
+              SET books_unread_count = MAX(0, books_unread_count - 1),
+                  books_in_progress_count = books_in_progress_count + 1
+              WHERE instance_id = ? AND series_id = ?
+              """, arguments: [instanceId, seriesId])
+        }
+      }
+    }
+
     try migrator.migrate(writer)
   }
 

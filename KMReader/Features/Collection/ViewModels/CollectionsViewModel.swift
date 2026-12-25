@@ -97,6 +97,7 @@ class CollectionsViewModel {
         )
 
         guard loadID == pagination.loadID else { return }
+        serverPage = result.nextServerPage
         totalCount = result.totalElements
         if pagination.currentPage == 0 {
           applyPage(ids: pinnedIds + result.ids, moreAvailable: result.moreAvailable)
@@ -124,29 +125,32 @@ class CollectionsViewModel {
     searchText: String,
     sort: String?,
     pinnedSet: Set<String>
-  ) async throws -> (ids: [String], moreAvailable: Bool, totalElements: Int) {
+  ) async throws -> (ids: [String], moreAvailable: Bool, totalElements: Int, nextServerPage: Int) {
+    // Advance a local cursor and let the caller commit it with validated results, so
+    // a superseded load cannot skip pages for the next query.
+    var pageIndex = serverPage
     var page = try await SyncService.syncCollections(
       libraryIds: libraryIds,
-      page: serverPage,
+      page: pageIndex,
       size: pagination.pageSize,
       sort: sort,
       search: searchText.isEmpty ? nil : searchText
     )
     let totalElements = page.totalElements
-    serverPage += 1
+    pageIndex += 1
     var ids = page.content.map { $0.id }.filter { !pinnedSet.contains($0) }
     while ids.isEmpty && !page.last {
       page = try await SyncService.syncCollections(
         libraryIds: libraryIds,
-        page: serverPage,
+        page: pageIndex,
         size: pagination.pageSize,
         sort: sort,
         search: searchText.isEmpty ? nil : searchText
       )
-      serverPage += 1
+      pageIndex += 1
       ids = page.content.map { $0.id }.filter { !pinnedSet.contains($0) }
     }
-    return (ids, !page.last, totalElements)
+    return (ids, !page.last, totalElements, pageIndex)
   }
 
   private func applyPage(ids: [String], moreAvailable: Bool) {

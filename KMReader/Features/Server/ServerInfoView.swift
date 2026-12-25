@@ -391,10 +391,18 @@ struct ServerInfoView: View {
     }
   }
 
-  /// kmrs reports milliseconds, Spring seconds.
+  /// kmrs reports milliseconds, Spring seconds. An unknown unit or a non-positive
+  /// timestamp is omitted rather than rendered as 1970 or a far-future date.
   private static func startTime(from metric: Metric) -> Date? {
-    guard let value = metric.value("VALUE") else { return nil }
-    return Date(timeIntervalSince1970: metric.baseUnit == "milliseconds" ? value / 1000 : value)
+    guard let value = metric.value("VALUE"), value > 0 else { return nil }
+    switch metric.baseUnit {
+    case "milliseconds":
+      return Date(timeIntervalSince1970: value / 1000)
+    case "seconds", nil:
+      return Date(timeIntervalSince1970: value)
+    default:
+      return nil
+    }
   }
 
   /// kmrs reports percent directly; Spring's gauge is a 0-1 ratio with no

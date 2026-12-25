@@ -41,8 +41,10 @@ extension DatabaseOperator {
         let completed = fraction >= 0.999_999
         let count = max(1, book.mediaPagesCount)
         // The page containing the position, counted from 1; only a finished book is on its last page.
+        // `totalProgression` is a Float, so nudge past its rounding error (e.g. Float(0.7) * 10
+        // lands just below 7) before truncating to the page index.
         let resolvedPage =
-          completed ? count : max(1, min(count - 1, Int(fraction * Double(count)) + 1))
+          completed ? count : max(1, min(count - 1, Int(fraction * Double(count) + 1e-6) + 1))
         book.updateReadProgress(
           ReadProgress(
             page: resolvedPage, completed: completed,
@@ -56,7 +58,10 @@ extension DatabaseOperator {
             oldStatus: previous, newStatus: current)
         }
       }
-      if mode != .localOnly {
+      // Only `.synced` queues an upload now. `.deferred` records its intent in
+      // `needs_upload` and `releaseLocalEpubProgression` queues it once the remote
+      // position is reconciled, so a background sync cannot upload it early.
+      if mode == .synced {
         let pending = PendingProgress(
           instanceId: instanceId, bookId: bookId,
           page: page, completed: false, progressionData: data, createdAt: progression.modified)
