@@ -2726,7 +2726,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "パスワードの确认"
+            "value" : "パスワードの確認"
           }
         },
         "ko" : {
@@ -3430,7 +3430,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別のタイトル"
+            "value" : "別のタイトルを追加"
           }
         },
         "ko" : {
@@ -7144,7 +7144,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "本当に Komga を停止しますか？"
+            "value" : "ログアウトしますか？"
           }
         },
         "ko" : {
@@ -18922,7 +18922,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コレクション"
+            "value" : "接続"
           }
         },
         "ko" : {
@@ -20459,7 +20459,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コレクションを削除"
+            "value" : "コレクションを作成"
           }
         },
         "ko" : {
@@ -20587,7 +20587,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "読書リストを削除"
+            "value" : "読書リストを作成"
           }
         },
         "ko" : {
@@ -25067,7 +25067,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "シリーズを削除"
+            "value" : "サーバーを削除"
           }
         },
         "ko" : {
@@ -25259,7 +25259,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "利用不可"
+            "value" : "削除済み"
           }
         },
         "ko" : {
@@ -26603,7 +26603,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "なし"
+            "value" : "完了"
           }
         },
         "ko" : {
@@ -48001,7 +48001,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "昨年"
+            "value" : "過去1年"
           }
         },
         "ko" : {
@@ -59139,7 +59139,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "書名"
+            "value" : "名前"
           }
         },
         "ko" : {
@@ -61315,7 +61315,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "シリーズが見つかりません"
+            "value" : "ライブラリが見つかりません"
           }
         },
         "ko" : {
@@ -62532,7 +62532,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リーディングリストが見つかりません"
+            "value" : "読書リストが見つかりません"
           }
         },
         "ko" : {
@@ -64068,7 +64068,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "通知"
+            "value" : "著作権表示"
           }
         },
         "ko" : {
@@ -73160,7 +73160,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Outdated"
+            "value" : "再分析が必要"
           }
         },
         "ko" : {
@@ -76556,7 +76556,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リーダービューを准备中"
+            "value" : "リーダービューを準備中"
           }
         },
         "ko" : {
@@ -83148,7 +83148,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "処理中"
+            "value" : "読書中"
           }
         },
         "ko" : {
@@ -83212,7 +83212,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "読み込み"
+            "value" : "既読"
           }
         },
         "ko" : {
@@ -89676,7 +89676,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コレクションを削除"
+            "value" : "コレクションを選択"
           }
         },
         "ko" : {
@@ -89804,7 +89804,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "読書リストを削除"
+            "value" : "読書リストを選択"
           }
         },
         "ko" : {
@@ -90956,7 +90956,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "書名"
+            "value" : "名前"
           }
         },
         "ko" : {
@@ -91404,7 +91404,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "サーバ"
+            "value" : "サーバー"
           }
         },
         "ko" : {
@@ -91980,7 +91980,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "サーバ"
+            "value" : "サーバーのURL"
           }
         },
         "ko" : {
@@ -92492,7 +92492,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "サーバ"
+            "value" : "サーバー"
           }
         },
         "ko" : {
@@ -100047,7 +100047,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "書名"
+            "value" : "名前"
           }
         },
         "ko" : {
@@ -112343,7 +112343,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Unknown"
+            "value" : "不明"
           }
         },
         "ko" : {
