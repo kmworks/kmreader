@@ -10,7 +10,7 @@ import Foundation
 /// so a reader preserved across a refused server switch works again after rollback,
 /// while switching servers or replacing the server's credentials refuses its requests.
 @MainActor
-struct BoundReaderSession {
+struct BoundReaderSession: Equatable {
   let instanceId: String
   private let authMethod: AuthenticationMethod
   private let authToken: String

@@ -49,6 +49,7 @@ import SwiftUI
             book: session.book,
             incognito: session.incognito,
             readListContext: session.readListContext,
+            boundSession: session.boundSession,
             readerPresentation: readerPresentation,
             onClose: { readerPresentation.closeReader() }
           )

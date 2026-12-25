@@ -135,10 +135,10 @@ actor OfflineManager {
           }
         }
 
-        manager.onAllDownloadsComplete = { [weak self] bookId in
+        manager.onAllDownloadsComplete = { [weak self] bookId, attemptID in
           guard let self = self else { return }
           Task {
-            await self.handleAllBackgroundDownloadsComplete(bookId: bookId)
+            await self.handleAllBackgroundDownloadsComplete(bookId: bookId, attemptID: attemptID)
           }
         }
       }

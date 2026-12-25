@@ -10,6 +10,7 @@ struct BookReaderView: View {
   let book: Book
   let incognito: Bool
   let readListContext: ReaderReadListContext?
+  let boundSession: BoundReaderSession
   let readerPresentation: ReaderPresentationManager
   let onClose: (() -> Void)?
 
@@ -188,6 +189,7 @@ struct BookReaderView: View {
         book: book,
         incognito: incognito,
         readListContext: readListContext,
+        boundSession: boundSession,
         readerPresentation: readerPresentation,
         onClose: closeReader
       )
@@ -198,6 +200,7 @@ struct BookReaderView: View {
           book: book,
           incognito: incognito,
           readListContext: readListContext,
+          boundSession: boundSession,
           readerPresentation: readerPresentation,
           onClose: closeReader
         )
@@ -229,6 +232,7 @@ struct BookReaderView: View {
           sessionID: sessionID,
           book: book,
           incognito: incognito,
+          boundSession: boundSession,
           readerPresentation: readerPresentation,
           onClose: closeReader
         )

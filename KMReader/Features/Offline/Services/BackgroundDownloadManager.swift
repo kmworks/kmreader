@@ -40,7 +40,7 @@ import OSLog
     var onDownloadComplete: ((String, Int?, URL, UUID?) -> Void)?  // bookId, pageNumber?, fileURL, attemptID?
     var onDownloadFailed: ((String, Int?, Error, UUID?) -> Void)?  // bookId, pageNumber?, error, attemptID?
     var onDownloadProgress: ((String, Int64, Int64?) -> Void)?  // bookId, received, expected
-    var onAllDownloadsComplete: ((String) -> Void)?  // bookId
+    var onAllDownloadsComplete: ((String, UUID?) -> Void)?  // bookId, attemptID?
 
     private lazy var backgroundSession: URLSession = {
       let config = URLSessionConfiguration.background(withIdentifier: sessionIdentifier)
@@ -355,7 +355,7 @@ import OSLog
 
       // Check if all downloads for this book are complete
       if !hasActiveDownloads(forBookId: taskInfo.bookId) {
-        onAllDownloadsComplete?(taskInfo.bookId)
+        onAllDownloadsComplete?(taskInfo.bookId, taskInfo.attemptID)
       }
     }
 

@@ -706,7 +706,8 @@ import UniformTypeIdentifiers
       await syncDownloadQueue(instanceId: info.instanceId)
     }
 
-    func handleAllBackgroundDownloadsComplete(bookId: String) async {
+    func handleAllBackgroundDownloadsComplete(bookId: String, attemptID: UUID? = nil) async {
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       let backgroundTaskId = await startBackgroundTask()
       defer {
         Task {
@@ -725,6 +726,7 @@ import UniformTypeIdentifiers
       await finalizeBackgroundDownloadIfReady(
         bookId: bookId,
         info: info,
+        attemptID: attemptID,
         reason: "all-complete callback"
       )
     }

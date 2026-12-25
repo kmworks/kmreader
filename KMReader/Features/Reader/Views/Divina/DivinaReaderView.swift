@@ -16,9 +16,7 @@ struct DivinaReaderView: View {
   let incognito: Bool
   let readListContext: ReaderReadListContext?
   let readerPresentation: ReaderPresentationManager
-  /// Session-scoped so SwiftUI reconstruction (e.g. when credentials change) keeps
-  /// the login that opened this reader window.
-  @State private var contentService: ReaderContentService
+  private let contentService: ReaderContentService
   let onClose: (() -> Void)?
 
   @Environment(\.dismiss) private var dismiss
@@ -133,16 +131,17 @@ struct DivinaReaderView: View {
     book: Book,
     incognito: Bool = false,
     readListContext: ReaderReadListContext? = nil,
+    boundSession: BoundReaderSession,
     readerPresentation: ReaderPresentationManager,
     onClose: (() -> Void)? = nil
   ) {
-    let contentService = ReaderContentService()
+    let contentService = ReaderContentService(boundSession: boundSession)
     self.sessionID = sessionID
     self.book = book
     self.incognito = incognito
     self.readListContext = readListContext
     self.readerPresentation = readerPresentation
-    self._contentService = State(initialValue: contentService)
+    self.contentService = contentService
     self.onClose = onClose
     self._currentBookId = State(initialValue: book.id)
     self._currentBook = State(initialValue: book)

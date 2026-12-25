@@ -10,7 +10,11 @@ struct ReaderContentService {
   private let logger = AppLogger(.reader)
   /// Shared with the reader's page loader so every view model created for this reader
   /// window (including adjacent-book switches) stays on the login that opened it.
-  let boundSession = BoundReaderSession()
+  let boundSession: BoundReaderSession
+
+  init(boundSession: BoundReaderSession = BoundReaderSession()) {
+    self.boundSession = boundSession
+  }
 
   var instanceId: String { boundSession.instanceId }
 
