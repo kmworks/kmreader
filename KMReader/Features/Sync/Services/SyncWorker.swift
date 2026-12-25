@@ -225,6 +225,9 @@ actor SyncWorker {
         page += 1
       }
 
+      // Never advance the marker for a session that ended mid-sync, or the
+      // remaining changes would be skipped when the user comes back.
+      try session.requireActive()
       if let latestServerReadDate {
         AppConfig.setRecentlyReadRecordTime(latestServerReadDate, instanceId: instanceId)
       }
@@ -332,6 +335,7 @@ actor SyncWorker {
           )
         }
       case .retryableFailure(let error):
+        if error is CancellationError { throw CancellationError() }
         logger.warning(
           "⚠️ Failed to refresh EPUB progression for book \(checkpoint.bookId): \(error.localizedDescription)"
         )

@@ -48,14 +48,19 @@ nonisolated enum BookService {
     return try await apiClient.request(path: "/api/v1/books/\(bookId)/readlists", session: session)
   }
 
-  static func getBookPages(id: String) async throws -> [BookPage] {
-    return try await apiClient.request(path: "/api/v1/books/\(id)/pages")
+  static func getBookPages(
+    id: String, session: InstanceSession = .current
+  ) async throws -> [BookPage] {
+    return try await apiClient.request(path: "/api/v1/books/\(id)/pages", session: session)
   }
 
-  static func getBookManifest(id: String) async throws -> DivinaManifest {
+  static func getBookManifest(
+    id: String, session: InstanceSession = .current
+  ) async throws -> DivinaManifest {
     return try await apiClient.request(
       path: "/api/v1/books/\(id)/manifest",
-      headers: ["Accept": "application/divina+json"]
+      headers: ["Accept": "application/divina+json"],
+      session: session
     )
   }
 
@@ -357,17 +362,21 @@ nonisolated enum BookService {
     )
   }
 
-  static func getNextBook(bookId: String, readListId: String? = nil) async throws -> Book? {
+  static func getNextBook(
+    bookId: String, readListId: String? = nil, session: InstanceSession = .current
+  ) async throws -> Book? {
     do {
       if let readListId = readListId {
         // Use readlist-specific endpoint when readListId is provided
         return try await apiClient.request(
-          path: "/api/v1/readlists/\(readListId)/books/\(bookId)/next"
+          path: "/api/v1/readlists/\(readListId)/books/\(bookId)/next",
+          session: session
         )
       } else {
         // Use series endpoint when no readListId
         return try await apiClient.request(
-          path: "/api/v1/books/\(bookId)/next"
+          path: "/api/v1/books/\(bookId)/next",
+          session: session
         )
       }
     } catch APIError.notFound {
@@ -375,14 +384,17 @@ nonisolated enum BookService {
     }
   }
 
-  static func getPreviousBook(bookId: String, readListId: String? = nil) async throws -> Book? {
+  static func getPreviousBook(
+    bookId: String, readListId: String? = nil, session: InstanceSession = .current
+  ) async throws -> Book? {
     do {
       if let readListId = readListId {
         return try await apiClient.request(
-          path: "/api/v1/readlists/\(readListId)/books/\(bookId)/previous"
+          path: "/api/v1/readlists/\(readListId)/books/\(bookId)/previous",
+          session: session
         )
       } else {
-        return try await apiClient.request(path: "/api/v1/books/\(bookId)/previous")
+        return try await apiClient.request(path: "/api/v1/books/\(bookId)/previous", session: session)
       }
     } catch APIError.notFound {
       return nil

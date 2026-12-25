@@ -919,6 +919,7 @@ nonisolated final class APIClient: Sendable {
       logger.error("❌ Network error for \(urlString): \(appError.description)")
       if !isTemporary, requestCategory != .download, let serverSession {
         await handleNetworkError(appError, serverSession: serverSession, requestCategory: requestCategory)
+        try serverSession.requireActive()
       }
       throw APIError.networkError(appError, url: urlString)
     } catch let nsError as NSError where nsError.domain == NSURLErrorDomain {
@@ -927,6 +928,7 @@ nonisolated final class APIClient: Sendable {
       logger.error("❌ Network error for \(urlString): \(appError.description)")
       if !isTemporary, requestCategory != .download, let serverSession {
         await handleNetworkError(nsError, serverSession: serverSession, requestCategory: requestCategory)
+        try serverSession.requireActive()
       }
       throw APIError.networkError(appError, url: urlString)
     } catch {
@@ -951,6 +953,7 @@ nonisolated final class APIClient: Sendable {
       logger.error("❌ Network error for \(urlString): \(error.localizedDescription)")
       if !isTemporary, requestCategory != .download, let serverSession {
         await handleNetworkError(error, serverSession: serverSession, requestCategory: requestCategory)
+        try serverSession.requireActive()
       }
       throw APIError.networkError(error, url: urlString)
     }
@@ -1348,6 +1351,7 @@ nonisolated final class APIClient: Sendable {
       logger.error("❌ Network error for \(urlString): \(appError.description)")
       if !isTemporary, requestCategory != .download, let serverSession {
         await handleNetworkError(appError, serverSession: serverSession, requestCategory: requestCategory)
+        try serverSession.requireActive()
       }
       throw APIError.networkError(appError, url: urlString)
     } catch let nsError as NSError where nsError.domain == NSURLErrorDomain {
@@ -1357,6 +1361,7 @@ nonisolated final class APIClient: Sendable {
       logger.error("❌ Network error for \(urlString): \(appError.description)")
       if !isTemporary, requestCategory != .download, let serverSession {
         await handleNetworkError(nsError, serverSession: serverSession, requestCategory: requestCategory)
+        try serverSession.requireActive()
       }
       throw APIError.networkError(appError, url: urlString)
     } catch {
@@ -1382,6 +1387,7 @@ nonisolated final class APIClient: Sendable {
       logger.error("❌ Network error for \(urlString): \(error.localizedDescription)")
       if !isTemporary, requestCategory != .download, let serverSession {
         await handleNetworkError(error, serverSession: serverSession, requestCategory: requestCategory)
+        try serverSession.requireActive()
       }
       throw APIError.networkError(error, url: urlString)
     }
@@ -1488,8 +1494,7 @@ nonisolated final class APIClient: Sendable {
     category: RequestCategory = .general,
     session: InstanceSession? = nil
   ) async throws -> T {
-    let session = session?.latest ?? self.session
-    try session.requireActive()
+    let session = try (session ?? self.session).requireLatestActive()
     try throwIfLocalInstance(session: session)
     if !bypassOfflineCheck {
       try throwIfOffline()
@@ -1524,8 +1529,7 @@ nonisolated final class APIClient: Sendable {
     category: RequestCategory = .general,
     session: InstanceSession? = nil
   ) async throws -> T? {
-    let session = session?.latest ?? self.session
-    try session.requireActive()
+    let session = try (session ?? self.session).requireLatestActive()
     try throwIfLocalInstance(session: session)
     try throwIfOffline()
 
@@ -1562,8 +1566,7 @@ nonisolated final class APIClient: Sendable {
     headers: [String: String]? = nil,
     session: InstanceSession? = nil
   ) async throws -> (data: Data, contentType: String?, suggestedFilename: String?) {
-    let session = session?.latest ?? self.session
-    try session.requireActive()
+    let session = try (session ?? self.session).requireLatestActive()
     try throwIfLocalInstance(session: session)
     try throwIfOffline()
 
@@ -1583,8 +1586,7 @@ nonisolated final class APIClient: Sendable {
     headers: [String: String]? = nil,
     session: InstanceSession? = nil
   ) async throws -> (contentType: String?, suggestedFilename: String?) {
-    let session = session?.latest ?? self.session
-    try session.requireActive()
+    let session = try (session ?? self.session).requireLatestActive()
     try throwIfLocalInstance(session: session)
     try throwIfOffline()
 
@@ -1629,8 +1631,7 @@ nonisolated final class APIClient: Sendable {
     headers: [String: String]? = nil,
     session: InstanceSession? = nil
   ) async throws -> (data: Data, contentType: String?, suggestedFilename: String?) {
-    let session = session?.latest ?? self.session
-    try session.requireActive()
+    let session = try (session ?? self.session).requireLatestActive()
     try throwIfLocalInstance(session: session)
     try throwIfOffline()
 

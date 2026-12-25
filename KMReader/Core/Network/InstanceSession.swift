@@ -99,23 +99,39 @@ nonisolated final class InstanceSession: Sendable {
     self.urlSession = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
   }
 
+  /// Follows the successor chain, reading each node's invalidation flag and
+  /// successor in one lock acquisition so a concurrent `moveSession()` can't
+  /// split them and report an active session as ended.
+  private var resolved: (session: InstanceSession, isInvalidated: Bool) {
+    var session = self
+    while true {
+      let (isInvalidated, successor) = session.state.withLock { ($0.isInvalidated, $0.successor) }
+      guard isInvalidated, let successor else { return (session, isInvalidated) }
+      session = successor
+    }
+  }
+
   /// The session that runs this one's further requests: itself, unless the
   /// instance moved to another address in the meantime.
   var latest: InstanceSession {
-    var session = self
-    while let successor = session.state.withLock({ $0.successor }) {
-      session = successor
-    }
-    return session
+    resolved.session
   }
 
   /// Whether this session's instance is still signed in, on whatever address.
   var isActive: Bool {
-    !instanceId.isEmpty && latest.state.withLock { !$0.isInvalidated }
+    !instanceId.isEmpty && !resolved.isInvalidated
   }
 
   func requireActive() throws {
     guard isActive else { throw CancellationError() }
+  }
+
+  /// Resolves the session to run on and checks it is active in one step, so work
+  /// that captured an earlier session keeps going across an address change.
+  func requireLatestActive() throws -> InstanceSession {
+    let (session, isInvalidated) = resolved
+    guard !instanceId.isEmpty, !isInvalidated else { throw CancellationError() }
+    return session
   }
 
   /// Cancels everything in flight and starts no further request here. Without a

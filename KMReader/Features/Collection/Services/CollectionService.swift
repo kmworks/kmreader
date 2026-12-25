@@ -230,15 +230,20 @@ nonisolated enum CollectionService {
       return
     }
 
-    let collection = try await getCollection(id: collectionId)
+    // One session across read, patch, and re-sync: leaving the server must not
+    // write this collection's ids onto another one.
+    let session = InstanceSession.current
+    let collection = try await getCollection(id: collectionId, session: session)
     let updatedSeriesIds = collection.seriesIds.filter { !seriesIds.contains($0) }
 
     guard !updatedSeriesIds.isEmpty else {
       throw AppErrorType.operationNotAllowed(message: "Cannot remove all series from collection")
     }
 
-    try await updateCollectionSeriesIds(collectionId: collectionId, seriesIds: updatedSeriesIds)
-    _ = try? await SyncService.syncCollection(id: collectionId)
+    try await updateCollectionSeriesIds(
+      collectionId: collectionId, seriesIds: updatedSeriesIds, session: session)
+    _ = try? await SyncService.syncCollection(id: collectionId, session: session)
+    try session.requireActive()
     await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
   }
 
@@ -259,7 +264,8 @@ nonisolated enum CollectionService {
       return
     }
 
-    let collection = try await getCollection(id: collectionId)
+    let session = InstanceSession.current
+    let collection = try await getCollection(id: collectionId, session: session)
     var updatedSeriesIds = collection.seriesIds
     for seriesId in seriesIds {
       if !updatedSeriesIds.contains(seriesId) {
@@ -267,8 +273,10 @@ nonisolated enum CollectionService {
       }
     }
 
-    try await updateCollectionSeriesIds(collectionId: collectionId, seriesIds: updatedSeriesIds)
-    _ = try? await SyncService.syncCollection(id: collectionId)
+    try await updateCollectionSeriesIds(
+      collectionId: collectionId, seriesIds: updatedSeriesIds, session: session)
+    _ = try? await SyncService.syncCollection(id: collectionId, session: session)
+    try session.requireActive()
     await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
   }
 
@@ -323,13 +331,16 @@ nonisolated enum CollectionService {
     await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
   }
 
-  private static func updateCollectionSeriesIds(collectionId: String, seriesIds: [String]) async throws {
+  private static func updateCollectionSeriesIds(
+    collectionId: String, seriesIds: [String], session: InstanceSession
+  ) async throws {
     let body = ["seriesIds": seriesIds] as [String: Any]
     let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/collections/\(collectionId)",
       method: "PATCH",
-      body: jsonData
+      body: jsonData,
+      session: session
     )
   }
 
