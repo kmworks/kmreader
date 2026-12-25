@@ -13,7 +13,8 @@ nonisolated enum CollectionService {
     page: Int = 0,
     size: Int = 20,
     sort: String? = nil,
-    search: String? = nil
+    search: String? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<SeriesCollection> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -35,7 +36,8 @@ nonisolated enum CollectionService {
       queryItems.append(URLQueryItem(name: "search", value: search))
     }
 
-    return try await apiClient.request(path: "/api/v1/collections", queryItems: queryItems)
+    return try await apiClient.request(
+      path: "/api/v1/collections", queryItems: queryItems, session: session)
   }
 
   static func getCollection(id: String) async throws -> SeriesCollection {
@@ -54,7 +56,8 @@ nonisolated enum CollectionService {
     size: Int = 20,
     browseOpts: CollectionSeriesBrowseOptions,
     libraryIds: [String]? = nil,
-    ordered: Bool = true
+    ordered: Bool = true,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     // Komga's collection endpoint ignores `sort`; unordered collections query
     // the series search API scoped to the collection so sorting works.
@@ -70,7 +73,8 @@ nonisolated enum CollectionService {
         search: SeriesSearch(condition: SeriesSearch.buildCondition(filters: filters)),
         page: page,
         size: size,
-        sort: remoteOpts.sortString
+        sort: remoteOpts.sortString,
+        session: session
       )
     }
 
@@ -146,7 +150,8 @@ nonisolated enum CollectionService {
 
     return try await apiClient.request(
       path: "/api/v1/collections/\(collectionId)/series",
-      queryItems: queryItems
+      queryItems: queryItems,
+      session: session
     )
   }
 

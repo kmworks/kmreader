@@ -38,7 +38,8 @@ nonisolated enum SeriesService {
     page: Int = 0,
     size: Int = 20,
     sort: String? = nil,
-    unpaged: Bool = false
+    unpaged: Bool = false,
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     var queryItems: [URLQueryItem] = []
 
@@ -60,12 +61,13 @@ nonisolated enum SeriesService {
       path: "/api/v1/series/list",
       method: "POST",
       body: jsonData,
-      queryItems: queryItems
+      queryItems: queryItems,
+      session: session
     )
   }
 
-  static func getOneSeries(id: String) async throws -> Series {
-    return try await apiClient.request(path: "/api/v1/series/\(id)")
+  static func getOneSeries(id: String, session: InstanceSession = .current) async throws -> Series {
+    return try await apiClient.request(path: "/api/v1/series/\(id)", session: session)
   }
 
   static func getSeriesCollections(seriesId: String) async throws -> [SeriesCollection] {
@@ -121,25 +123,27 @@ nonisolated enum SeriesService {
     return URL(string: baseURL + "/api/v1/series/\(id)/thumbnail")
   }
 
-  static func markAsRead(seriesId: String) async throws {
-    let instanceId = AppConfig.current.instanceId
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(instanceId: instanceId) {
+  static func markAsRead(seriesId: String, session: InstanceSession = .current) async throws {
+    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/v1/series/\(seriesId)/read-progress",
-        method: "POST"
+        method: "POST",
+        session: session
       )
-      await ProgressSyncService.shared.discardPendingProgress(seriesId: seriesId, instanceId: instanceId)
+      await ProgressSyncService.shared.discardPendingProgress(
+        seriesId: seriesId, instanceId: session.instanceId)
     }
   }
 
-  static func markAsUnread(seriesId: String) async throws {
-    let instanceId = AppConfig.current.instanceId
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(instanceId: instanceId) {
+  static func markAsUnread(seriesId: String, session: InstanceSession = .current) async throws {
+    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/v1/series/\(seriesId)/read-progress",
-        method: "DELETE"
+        method: "DELETE",
+        session: session
       )
-      await ProgressSyncService.shared.discardPendingProgress(seriesId: seriesId, instanceId: instanceId)
+      await ProgressSyncService.shared.discardPendingProgress(
+        seriesId: seriesId, instanceId: session.instanceId)
     }
   }
 
@@ -157,10 +161,11 @@ nonisolated enum SeriesService {
     )
   }
 
-  static func deleteSeries(seriesId: String) async throws {
+  static func deleteSeries(seriesId: String, session: InstanceSession = .current) async throws {
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/series/\(seriesId)/file",
-      method: "DELETE"
+      method: "DELETE",
+      session: session
     )
   }
 

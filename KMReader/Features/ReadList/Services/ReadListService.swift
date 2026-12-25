@@ -13,7 +13,8 @@ nonisolated enum ReadListService {
     page: Int = 0,
     size: Int = 20,
     sort: String? = nil,
-    search: String? = nil
+    search: String? = nil,
+    session: InstanceSession = .current
   ) async throws -> Page<ReadList> {
     var queryItems = [
       URLQueryItem(name: "page", value: "\(page)"),
@@ -35,7 +36,8 @@ nonisolated enum ReadListService {
       queryItems.append(URLQueryItem(name: "search", value: search))
     }
 
-    return try await apiClient.request(path: "/api/v1/readlists", queryItems: queryItems)
+    return try await apiClient.request(
+      path: "/api/v1/readlists", queryItems: queryItems, session: session)
   }
 
   static func getReadList(id: String) async throws -> ReadList {
@@ -54,7 +56,8 @@ nonisolated enum ReadListService {
     size: Int = 20,
     browseOpts: ReadListBookBrowseOptions,
     libraryIds: [String]? = nil,
-    ordered: Bool = true
+    ordered: Bool = true,
+    session: InstanceSession = .current
   ) async throws -> Page<Book> {
     // Komga's read list endpoint ignores `sort`; unordered read lists query
     // the book search API scoped to the read list so sorting works.
@@ -70,7 +73,8 @@ nonisolated enum ReadListService {
         search: BookSearch(condition: BookSearch.buildCondition(filters: filters)),
         page: page,
         size: size,
-        sort: remoteOpts.sortQueryValues
+        sort: remoteOpts.sortQueryValues,
+        session: session
       )
     }
 
@@ -108,7 +112,8 @@ nonisolated enum ReadListService {
 
     return try await apiClient.request(
       path: "/api/v1/readlists/\(readListId)/books",
-      queryItems: queryItems
+      queryItems: queryItems,
+      session: session
     )
   }
 

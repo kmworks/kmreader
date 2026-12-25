@@ -144,27 +144,19 @@ class AuthViewModel {
     credentialsWereRefused = credentialsRefused
     LocalDeviceAuthenticationService.shared.clearProtectedAccess()
     InstanceLifecycleCoordinator.shared.deactivate()
-    let instanceId = AppConfig.current.instanceId
+    let outgoing = AppConfig.current
     let libraryIds = AppConfig.dashboard.libraryIds
-    Task {
-      await APIClient.shared.cancelRequests()
-      await DashboardLibrarySelectionStore.persistSelection(libraryIds, instanceId: instanceId)
-      // `current.instanceId` is cleared below; only run while no new sign-in took over.
-      try? await AuthService.logout(clearCurrent: clearCurrent, expectedInstanceId: "")
-    }
-    // ViewModel-specific cleanup
+    // End the session first: everything still running for this server is
+    // cancelled and can no longer store or report anything.
+    APIClient.shared.endSession()
     AppConfig.isLoggedIn = false
-    AppConfig.showProtectedServers = false
-    if clearCurrent {
-      AppConfig.current = Current()
-    } else {
-      // The address and credentials stay for the logout request.
-      var current = AppConfig.current
-      current.clearUserMetadata()
-      current.instanceId = ""
-      AppConfig.current = current
-    }
+    AppConfig.clearAuthData(clearCurrent: clearCurrent)
     bootstrapState = .requiresValidation
+
+    Task {
+      await DashboardLibrarySelectionStore.persistSelection(libraryIds, instanceId: outgoing.instanceId)
+      await AuthService.sendLogout(for: outgoing)
+    }
   }
 
   /// Load current user from server.
@@ -306,12 +298,14 @@ class AuthViewModel {
     if outgoing.instanceId != instance.instanceId {
       await OfflineManager.shared.suspendForInstanceSwitch(from: outgoing.instanceId)
     }
-    if outgoing.isLocal {
-      APIClient.shared.setAuthToken("")
-      AppConfig.clearAuthData()
-    } else {
-      try? await AuthService.logout()
+    // End the outgoing session before talking to the target: its in-flight
+    // requests are cancelled and any later work for it fails instead of
+    // reaching the target. A refused switch restores a fresh session.
+    APIClient.shared.endSession()
+    if !outgoing.isLocal {
+      await AuthService.sendLogout(for: outgoing)
     }
+    AppConfig.clearAuthData()
     // Keeps the event cursor: a refused switch comes back to this server.
     await SSEService.shared.disconnect(notify: false)
 
@@ -464,12 +458,12 @@ class AuthViewModel {
     if outgoingInstanceId != LocalInstance.instanceId {
       await OfflineManager.shared.suspendForInstanceSwitch(from: outgoingInstanceId)
     }
-    if AppConfig.current.isLocal {
-      APIClient.shared.setAuthToken("")
-      AppConfig.clearAuthData()
-    } else {
-      try? await AuthService.logout()
+    let outgoing = AppConfig.current
+    APIClient.shared.endSession()
+    if !outgoing.isLocal {
+      await AuthService.sendLogout(for: outgoing)
     }
+    AppConfig.clearAuthData()
     await SSEService.shared.disconnect(notify: false, resettingCursor: true)
 
     AppConfig.current = Current(

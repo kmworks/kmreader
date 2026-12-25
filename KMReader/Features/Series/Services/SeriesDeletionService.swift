@@ -9,36 +9,35 @@ nonisolated enum SeriesDeletionService {
   static func deleteSeries(_ item: SeriesDisplayItem) async throws {
     try await deleteSeries(
       seriesId: item.seriesId,
-      instanceId: item.instanceId,
       libraryId: item.series.libraryId
     )
   }
 
   static func deleteSeries(
     _ series: Series,
-    instanceId: String = AppConfig.current.instanceId
+    session: InstanceSession = .current
   ) async throws {
     try await deleteSeries(
       seriesId: series.id,
-      instanceId: instanceId,
-      libraryId: series.libraryId
+      libraryId: series.libraryId,
+      session: session
     )
   }
 
   static func deleteSeries(
     seriesId: String,
-    instanceId: String = AppConfig.current.instanceId,
-    libraryId: String? = nil
+    libraryId: String? = nil,
+    session: InstanceSession = .current
   ) async throws {
+    let instanceId = session.instanceId
     let resolvedLibraryId = await resolveLibraryId(
       seriesId: seriesId,
       instanceId: instanceId,
       libraryId: libraryId
     )
 
-    // The lookup above suspends; a server switch meanwhile must not redirect the delete.
-    guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
-    try await SeriesService.deleteSeries(seriesId: seriesId)
+    // Bound to `session`: a switch during the lookup above cancels the delete.
+    try await SeriesService.deleteSeries(seriesId: seriesId, session: session)
 
     await markSeriesUnavailable(seriesId: seriesId, instanceId: instanceId)
     let markedBookIds = await markSeriesBooksUnavailable(seriesId: seriesId, instanceId: instanceId)

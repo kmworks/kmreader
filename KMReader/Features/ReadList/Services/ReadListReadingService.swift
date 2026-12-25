@@ -216,9 +216,9 @@ final class ReadListReadingService {
   }
 
   private func uploadPendingChanges(instanceId: String, database: DatabaseOperator) async {
-    // Pushes go to the current server; a switch mid-flight must not write the
-    // previous server's state to it.
-    guard instanceId == AppConfig.current.instanceId else { return }
+    // Bound to the current session: leaving the server cancels every further write.
+    let session = APIClient.shared.session
+    guard session.instanceId == instanceId, session.isActive else { return }
     let pending = await database.fetchReadListReadingStates(instanceId: instanceId).filter(\.needsUpload)
     let updated = pending.filter { !$0.isStopped }
     let stopped = pending.filter(\.isStopped)
@@ -232,8 +232,8 @@ final class ReadListReadingService {
     }
     if !settings.isEmpty {
       do {
-        try await ClientSettingsService.saveUserSettings(settings)
-        guard instanceId == AppConfig.current.instanceId else { return }
+        try await ClientSettingsService.saveUserSettings(settings, session: session)
+        try session.requireActive()
         await database.markReadListReadingUploaded(updated)
       } catch is CancellationError {
         return
@@ -244,11 +244,9 @@ final class ReadListReadingService {
 
     let stoppedKeys = stopped.compactMap { Self.settingKey(forReadListId: $0.readListId) }
     if !stoppedKeys.isEmpty {
-      // Re-check after the upload above: a switch must not send deletes to the next server.
-      guard instanceId == AppConfig.current.instanceId else { return }
       do {
-        try await ClientSettingsService.deleteUserSettings(keys: stoppedKeys)
-        guard instanceId == AppConfig.current.instanceId else { return }
+        try await ClientSettingsService.deleteUserSettings(keys: stoppedKeys, session: session)
+        try session.requireActive()
         await database.deleteStoppedReadListReadingStates(
           readListIds: stopped.map(\.readListId),
           instanceId: instanceId

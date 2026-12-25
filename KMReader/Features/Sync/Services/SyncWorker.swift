@@ -15,6 +15,7 @@ actor SyncWorker {
     request: SyncRequest,
     onProgress: @escaping SyncProgressHandler
   ) async -> SyncResult {
+    let session = request.session
     var hasFailures = false
 
     do {
@@ -32,40 +33,44 @@ actor SyncWorker {
 
       let cancelledResult = SyncResult(hasFailures: false, readingProgressSynced: false, wasCancelled: true)
 
-      guard isCurrent(request.instanceId) else { return cancelledResult }
+      guard session.isActive else { return cancelledResult }
       if !(await syncLibraries(
         instanceId: request.instanceId,
         database: database,
+        session: session,
         onProgress: onProgress
       )) {
         hasFailures = true
       }
 
-      guard isCurrent(request.instanceId) else { return cancelledResult }
+      guard session.isActive else { return cancelledResult }
       if !(await syncAllCollections(
         instanceId: request.instanceId,
         database: database,
+        session: session,
         onProgress: onProgress
       )) {
         hasFailures = true
       }
 
-      guard isCurrent(request.instanceId) else { return cancelledResult }
+      guard session.isActive else { return cancelledResult }
       var seriesSyncSucceeded = await syncSeriesIncremental(
         instanceId: request.instanceId,
         since: lastSyncedAt.series,
         database: database,
+        session: session,
         onProgress: onProgress
       )
-      guard isCurrent(request.instanceId) else { return cancelledResult }
+      guard session.isActive else { return cancelledResult }
       if seriesSyncSucceeded && request.forceFullSync {
         seriesSyncSucceeded = await reconcileSeriesDeletions(
           instanceId: request.instanceId,
           database: database,
+          session: session,
           onProgress: onProgress
         )
       }
-      guard isCurrent(request.instanceId) else { return cancelledResult }
+      guard session.isActive else { return cancelledResult }
       if !seriesSyncSucceeded {
         hasFailures = true
       } else {
@@ -80,31 +85,34 @@ actor SyncWorker {
         }
       }
 
-      guard isCurrent(request.instanceId) else { return cancelledResult }
+      guard session.isActive else { return cancelledResult }
       if !(await syncAllReadLists(
         instanceId: request.instanceId,
         database: database,
+        session: session,
         onProgress: onProgress
       )) {
         hasFailures = true
       }
 
-      guard isCurrent(request.instanceId) else { return cancelledResult }
+      guard session.isActive else { return cancelledResult }
       var booksSyncSucceeded = await syncBooksIncremental(
         instanceId: request.instanceId,
         since: lastSyncedAt.books,
         database: database,
+        session: session,
         onProgress: onProgress
       )
-      guard isCurrent(request.instanceId) else { return cancelledResult }
+      guard session.isActive else { return cancelledResult }
       if booksSyncSucceeded && request.forceFullSync {
         booksSyncSucceeded = await reconcileBookDeletions(
           instanceId: request.instanceId,
           database: database,
+          session: session,
           onProgress: onProgress
         )
       }
-      guard isCurrent(request.instanceId) else { return cancelledResult }
+      guard session.isActive else { return cancelledResult }
       if !booksSyncSucceeded {
         hasFailures = true
       } else {
@@ -119,9 +127,9 @@ actor SyncWorker {
         }
       }
 
-      guard isCurrent(request.instanceId) else { return cancelledResult }
-      let readingProgressSynced = await syncReadingProgress(instanceId: request.instanceId)
-      guard isCurrent(request.instanceId) else { return cancelledResult }
+      guard session.isActive else { return cancelledResult }
+      let readingProgressSynced = await syncReadingProgress(session: session)
+      guard session.isActive else { return cancelledResult }
 
       if hasFailures {
         logger.warning("⚠️ Sync completed with errors for instance: \(request.instanceId)")
@@ -138,23 +146,14 @@ actor SyncWorker {
       return SyncResult(
         hasFailures: true,
         readingProgressSynced: false,
-        wasCancelled: !isCurrent(request.instanceId)
+        wasCancelled: !session.isActive
       )
     }
   }
 
-  /// Whether the sync still belongs to the active instance. Once it doesn't, every
-  /// further request would reach the next server and every write would use its data.
-  private func isCurrent(_ instanceId: String) -> Bool {
-    !instanceId.isEmpty && AppConfig.current.instanceId == instanceId
-  }
-
-  private func requireCurrent(_ instanceId: String) throws {
-    guard isCurrent(instanceId) else { throw CancellationError() }
-  }
-
-  func syncReadingProgress(instanceId: String) async -> Bool {
-    guard !instanceId.isEmpty else { return false }
+  func syncReadingProgress(session: InstanceSession) async -> Bool {
+    guard session.isActive else { return false }
+    let instanceId = session.instanceId
     guard let database = await DatabaseOperator.databaseIfConfigured() else {
       logger.error("❌ Failed to get database operator for reading progress sync")
       return false
@@ -173,14 +172,13 @@ actor SyncWorker {
 
     do {
       while shouldContinue {
-        try requireCurrent(instanceId)
         let result = try await BookService.getBooksList(
           search: BookSearch(condition: nil),
           page: page,
           size: pageSize,
-          sort: ["readProgress.readDate,desc"]
+          sort: ["readProgress.readDate,desc"],
+          session: session
         )
-        try requireCurrent(instanceId)
 
         let books = result.content
         guard !books.isEmpty else { break }
@@ -219,7 +217,8 @@ actor SyncWorker {
           try await refreshDownloadedEpubProgressions(
             books: booksToSync,
             instanceId: instanceId,
-            database: database
+            database: database,
+            session: session
           )
         }
 
@@ -247,7 +246,7 @@ actor SyncWorker {
       )
       return true
     } catch {
-      if error is CancellationError || !isCurrent(instanceId) { return false }
+      if error is CancellationError || !session.isActive { return false }
       logger.warning("⚠️ Failed to sync latest recently-read progress: \(error)")
       return false
     }
@@ -266,7 +265,8 @@ actor SyncWorker {
   private func refreshDownloadedEpubProgressions(
     books: [Book],
     instanceId: String,
-    database: DatabaseOperator
+    database: DatabaseOperator,
+    session: InstanceSession
   ) async throws {
     let inProgress = books.filter { $0.isInProgress }
     guard !inProgress.isEmpty else { return }
@@ -297,9 +297,7 @@ actor SyncWorker {
         continue
       }
 
-      try requireCurrent(instanceId)
-      let remote = await BookService.fetchRemoteWebPubProgression(bookId: checkpoint.bookId)
-      try requireCurrent(instanceId)
+      let remote = await BookService.fetchRemoteWebPubProgression(bookId: checkpoint.bookId, session: session)
       switch remote {
       case .available(let progression):
         await database.updateBookEpubProgression(
@@ -317,7 +315,6 @@ actor SyncWorker {
           page > 0
           ? await EpubPageProgressionMapper.shared.progression(bookId: checkpoint.bookId, page: page)
           : nil
-        try requireCurrent(instanceId)
         if let mapped {
           await database.updateBookEpubProgression(
             bookId: checkpoint.bookId,
@@ -353,13 +350,12 @@ actor SyncWorker {
   private func syncLibraries(
     instanceId: String,
     database: DatabaseOperator,
+    session: InstanceSession,
     onProgress: SyncProgressHandler
   ) async -> Bool {
     await report(.libraries, progress: 0.0, onProgress: onProgress)
     do {
-      try requireCurrent(instanceId)
-      let libraries = try await LibraryService.getLibraries()
-      try requireCurrent(instanceId)
+      let libraries = try await LibraryService.getLibraries(session: session)
       let libraryInfos = libraries.map { LibraryInfo(id: $0.id, name: $0.name) }
       try await database.replaceLibraries(libraryInfos, for: instanceId)
       await SyncService.postSidebarProjectionDidChange(instanceId: instanceId)
@@ -367,7 +363,7 @@ actor SyncWorker {
       await report(.libraries, progress: 1.0, onProgress: onProgress)
       return true
     } catch {
-      if error is CancellationError || !isCurrent(instanceId) { return false }
+      if error is CancellationError || !session.isActive { return false }
       logger.error("❌ Failed to sync libraries: \(error)")
       await report(.libraries, progress: 1.0, onProgress: onProgress)
       return false
@@ -377,6 +373,7 @@ actor SyncWorker {
   private func syncAllCollections(
     instanceId: String,
     database: DatabaseOperator,
+    session: InstanceSession,
     onProgress: SyncProgressHandler
   ) async -> Bool {
     await report(.collections, progress: 0.0, onProgress: onProgress)
@@ -387,12 +384,11 @@ actor SyncWorker {
       var remoteCollectionIds = Set<String>()
 
       while hasMore {
-        try requireCurrent(instanceId)
         let result: Page<SeriesCollection> = try await CollectionService.getCollections(
           page: page,
-          size: syncPageSize
+          size: syncPageSize,
+          session: session
         )
-        try requireCurrent(instanceId)
         remoteCollectionIds.formUnion(result.content.map(\.id))
         await database.upsertCollections(result.content, instanceId: instanceId)
 
@@ -407,7 +403,6 @@ actor SyncWorker {
         )
       }
 
-      try requireCurrent(instanceId)
       let deletedCollectionIds = await database.deleteCollectionsNotIn(
         remoteCollectionIds,
         instanceId: instanceId
@@ -420,7 +415,7 @@ actor SyncWorker {
       logger.info("📂 Synced collections")
       return true
     } catch {
-      if error is CancellationError || !isCurrent(instanceId) { return false }
+      if error is CancellationError || !session.isActive { return false }
       logger.error("❌ Failed to sync collections: \(error)")
       await report(.collections, progress: 1.0, onProgress: onProgress)
       return false
@@ -431,6 +426,7 @@ actor SyncWorker {
     instanceId: String,
     since: Date,
     database: DatabaseOperator,
+    session: InstanceSession,
     onProgress: SyncProgressHandler
   ) async -> Bool {
     await report(
@@ -444,14 +440,13 @@ actor SyncWorker {
       var shouldContinue = true
 
       while shouldContinue {
-        try requireCurrent(instanceId)
         let result = try await SeriesService.getSeriesList(
           search: SeriesSearch(condition: nil),
           page: page,
           size: syncPageSize,
-          sort: "lastModified,desc"
+          sort: "lastModified,desc",
+          session: session
         )
-        try requireCurrent(instanceId)
 
         var itemsToSync: [Series] = []
         for series in result.content {
@@ -486,7 +481,7 @@ actor SyncWorker {
       logger.info("📚 Synced series incrementally")
       return true
     } catch {
-      if error is CancellationError || !isCurrent(instanceId) { return false }
+      if error is CancellationError || !session.isActive { return false }
       logger.error("❌ Failed to sync series: \(error)")
       await report(
         .series,
@@ -501,6 +496,7 @@ actor SyncWorker {
   private func reconcileSeriesDeletions(
     instanceId: String,
     database: DatabaseOperator,
+    session: InstanceSession,
     onProgress: SyncProgressHandler
   ) async -> Bool {
     await report(
@@ -510,10 +506,9 @@ actor SyncWorker {
       onProgress: onProgress
     )
     do {
-      try requireCurrent(instanceId)
       let localCount = await database.fetchTotalSeriesCount(instanceId: instanceId)
       do {
-        let remoteCount = try await fetchRemoteSeriesCountForDeletionReconcile()
+        let remoteCount = try await fetchRemoteSeriesCountForDeletionReconcile(session: session)
         if localCount <= remoteCount {
           logger.debug(
             "⏭️ Skipped series reconcile: localCount=\(localCount), remoteCount=\(remoteCount)"
@@ -536,9 +531,9 @@ actor SyncWorker {
 
       let remoteSeriesIds = try await fetchAllSeriesIdsForDeletionReconcile(
         instanceId: instanceId,
+        session: session,
         onProgress: onProgress
       )
-      try requireCurrent(instanceId)
       let deletedCount = await database.deleteSeriesNotIn(
         remoteSeriesIds,
         instanceId: instanceId
@@ -548,7 +543,7 @@ actor SyncWorker {
       }
       return true
     } catch {
-      if error is CancellationError || !isCurrent(instanceId) { return false }
+      if error is CancellationError || !session.isActive { return false }
       logger.error("❌ Failed to reconcile stale series: \(error)")
       return false
     }
@@ -557,6 +552,7 @@ actor SyncWorker {
   private func syncAllReadLists(
     instanceId: String,
     database: DatabaseOperator,
+    session: InstanceSession,
     onProgress: SyncProgressHandler
   ) async -> Bool {
     await report(.readLists, progress: 0.0, onProgress: onProgress)
@@ -568,12 +564,11 @@ actor SyncWorker {
       var automaticPolicyReadListIds = Set<String>()
 
       while hasMore {
-        try requireCurrent(instanceId)
         let result: Page<ReadList> = try await ReadListService.getReadLists(
           page: page,
-          size: syncPageSize
+          size: syncPageSize,
+          session: session
         )
-        try requireCurrent(instanceId)
         remoteReadListIds.formUnion(result.content.map(\.id))
         let pagePolicyReadListIds = await database.upsertReadLists(result.content, instanceId: instanceId)
         automaticPolicyReadListIds.formUnion(pagePolicyReadListIds)
@@ -589,9 +584,7 @@ actor SyncWorker {
         )
       }
 
-      try requireCurrent(instanceId)
-      await SyncService.syncAutomaticReadListBooks(Array(automaticPolicyReadListIds), instanceId: instanceId)
-      try requireCurrent(instanceId)
+      await SyncService.syncAutomaticReadListBooks(Array(automaticPolicyReadListIds), session: session)
       let deletedReadListIds = await database.deleteReadListsNotIn(
         remoteReadListIds,
         instanceId: instanceId
@@ -604,7 +597,7 @@ actor SyncWorker {
       logger.info("📖 Synced read lists")
       return true
     } catch {
-      if error is CancellationError || !isCurrent(instanceId) { return false }
+      if error is CancellationError || !session.isActive { return false }
       logger.error("❌ Failed to sync read lists: \(error)")
       await report(.readLists, progress: 1.0, onProgress: onProgress)
       return false
@@ -615,6 +608,7 @@ actor SyncWorker {
     instanceId: String,
     since: Date,
     database: DatabaseOperator,
+    session: InstanceSession,
     onProgress: SyncProgressHandler
   ) async -> Bool {
     await report(
@@ -628,14 +622,13 @@ actor SyncWorker {
       var shouldContinue = true
 
       while shouldContinue {
-        try requireCurrent(instanceId)
         let result = try await BookService.getBooksList(
           search: BookSearch(condition: nil),
           page: page,
           size: syncPageSize,
-          sort: ["lastModified,desc"]
+          sort: ["lastModified,desc"],
+          session: session
         )
-        try requireCurrent(instanceId)
 
         var itemsToSync: [Book] = []
         for book in result.content {
@@ -670,7 +663,7 @@ actor SyncWorker {
       logger.info("📖 Synced books incrementally")
       return true
     } catch {
-      if error is CancellationError || !isCurrent(instanceId) { return false }
+      if error is CancellationError || !session.isActive { return false }
       logger.error("❌ Failed to sync books: \(error)")
       await report(
         .books,
@@ -685,6 +678,7 @@ actor SyncWorker {
   private func reconcileBookDeletions(
     instanceId: String,
     database: DatabaseOperator,
+    session: InstanceSession,
     onProgress: SyncProgressHandler
   ) async -> Bool {
     await report(
@@ -694,10 +688,9 @@ actor SyncWorker {
       onProgress: onProgress
     )
     do {
-      try requireCurrent(instanceId)
       let localCount = await database.fetchTotalBooksCount(instanceId: instanceId)
       do {
-        let remoteCount = try await fetchRemoteBookCountForDeletionReconcile()
+        let remoteCount = try await fetchRemoteBookCountForDeletionReconcile(session: session)
         if localCount <= remoteCount {
           logger.debug(
             "⏭️ Skipped book reconcile: localCount=\(localCount), remoteCount=\(remoteCount)"
@@ -720,9 +713,9 @@ actor SyncWorker {
 
       let remoteBookIds = try await fetchAllBookIdsForDeletionReconcile(
         instanceId: instanceId,
+        session: session,
         onProgress: onProgress
       )
-      try requireCurrent(instanceId)
       let deletedCount = await database.deleteBooksNotIn(
         remoteBookIds,
         instanceId: instanceId
@@ -742,42 +735,45 @@ actor SyncWorker {
       }
       return true
     } catch {
-      if error is CancellationError || !isCurrent(instanceId) { return false }
+      if error is CancellationError || !session.isActive { return false }
       logger.error("❌ Failed to reconcile stale books: \(error)")
       return false
     }
   }
 
-  private func fetchRemoteSeriesCountForDeletionReconcile() async throws -> Int {
+  private func fetchRemoteSeriesCountForDeletionReconcile(session: InstanceSession) async throws -> Int {
     let result = try await SeriesService.getSeriesList(
       search: SeriesSearch(condition: nil),
       page: 0,
       size: 1,
-      sort: "lastModified,desc"
+      sort: "lastModified,desc",
+      session: session
     )
     return result.totalElements
   }
 
-  private func fetchRemoteBookCountForDeletionReconcile() async throws -> Int {
+  private func fetchRemoteBookCountForDeletionReconcile(session: InstanceSession) async throws -> Int {
     let result = try await BookService.getBooksList(
       search: BookSearch(condition: nil),
       page: 0,
       size: 1,
-      sort: ["lastModified,desc"]
+      sort: ["lastModified,desc"],
+      session: session
     )
     return result.totalElements
   }
 
   private func fetchAllSeriesIdsForDeletionReconcile(
     instanceId: String,
+    session: InstanceSession,
     onProgress: SyncProgressHandler
   ) async throws -> Set<String> {
-    try requireCurrent(instanceId)
     do {
       let result = try await SeriesService.getSeriesList(
         search: SeriesSearch(condition: nil),
         sort: "lastModified,desc",
-        unpaged: true
+        unpaged: true,
+        session: session
       )
       await report(
         .series,
@@ -796,12 +792,12 @@ actor SyncWorker {
     var hasMore = true
     var ids = Set<String>()
     while hasMore {
-      try requireCurrent(instanceId)
       let result = try await SeriesService.getSeriesList(
         search: SeriesSearch(condition: nil),
         page: page,
         size: syncPageSize,
-        sort: "lastModified,desc"
+        sort: "lastModified,desc",
+        session: session
       )
       ids.formUnion(result.content.map(\.id))
       hasMore = !result.last
@@ -818,14 +814,15 @@ actor SyncWorker {
 
   private func fetchAllBookIdsForDeletionReconcile(
     instanceId: String,
+    session: InstanceSession,
     onProgress: SyncProgressHandler
   ) async throws -> Set<String> {
-    try requireCurrent(instanceId)
     do {
       let result = try await BookService.getBooksList(
         search: BookSearch(condition: nil),
         sort: ["lastModified,desc"],
-        unpaged: true
+        unpaged: true,
+        session: session
       )
       await report(
         .books,
@@ -844,12 +841,12 @@ actor SyncWorker {
     var hasMore = true
     var ids = Set<String>()
     while hasMore {
-      try requireCurrent(instanceId)
       let result = try await BookService.getBooksList(
         search: BookSearch(condition: nil),
         page: page,
         size: syncPageSize,
-        sort: ["lastModified,desc"]
+        sort: ["lastModified,desc"],
+        session: session
       )
       ids.formUnion(result.content.map(\.id))
       hasMore = !result.last

@@ -39,18 +39,18 @@ struct CollectionOfflineActions {
 
   private func download(mode: DatabaseOperator.OfflineQueueMode) {
     Task {
+      let session = APIClient.shared.session
+      guard session.instanceId == instanceId, session.isActive else { return }
       _ = try? await SyncService.syncCollection(id: collectionId)
       var syncError: Error?
       do {
-        try await SyncService.syncAllCollectionSeries(collectionId: collectionId, instanceId: instanceId)
+        try await SyncService.syncAllCollectionSeries(collectionId: collectionId, session: session)
       } catch is CancellationError {
         return
       } catch {
         syncError = error
       }
-      guard AppConfig.current.instanceId == instanceId,
-        let database = try? await DatabaseOperator.database()
-      else { return }
+      guard session.isActive, let database = try? await DatabaseOperator.database() else { return }
       let seriesIds =
         (try? await database.fetchCollectionDisplayItem(
           collectionId: collectionId, instanceId: instanceId))?.seriesIds ?? []
@@ -61,9 +61,8 @@ struct CollectionOfflineActions {
         func submitNext() {
           guard let seriesId = iterator.next() else { return }
           group.addTask {
-            guard AppConfig.current.instanceId == instanceId else { return nil }
             do {
-              try await SyncService.syncAllSeriesBooks(seriesId: seriesId)
+              try await SyncService.syncAllSeriesBooks(seriesId: seriesId, session: session)
               return nil
             } catch {
               return error
@@ -80,7 +79,7 @@ struct CollectionOfflineActions {
           submitNext()
         }
       }
-      guard AppConfig.current.instanceId == instanceId else { return }
+      guard session.isActive else { return }
       do {
         let queuedCount = try await database.downloadCollectionOffline(
           collectionId: collectionId, instanceId: instanceId, mode: mode

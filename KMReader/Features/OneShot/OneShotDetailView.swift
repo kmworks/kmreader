@@ -375,12 +375,9 @@ struct OneshotDetailView: View {
           return
         }
         if let series = seriesItem?.series {
-          try await SeriesDeletionService.deleteSeries(series, instanceId: current.instanceId)
+          try await SeriesDeletionService.deleteSeries(series)
         } else {
-          try await SeriesDeletionService.deleteSeries(
-            seriesId: seriesId,
-            instanceId: current.instanceId
-          )
+          try await SeriesDeletionService.deleteSeries(seriesId: seriesId)
         }
         ErrorManager.shared.notify(message: String(localized: "notification.series.deleted"))
         dismiss()

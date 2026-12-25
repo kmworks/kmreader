@@ -85,32 +85,11 @@ nonisolated enum AuthService {
     )
   }
 
-  /// Ends the session remotely and clears local auth data. `expectedInstanceId`
-  /// pins the session this logout belongs to (pass `""` when the caller already
-  /// cleared `current.instanceId`): if another sign-in has taken over by the time
-  /// this runs, neither the request nor the cleanup touches it.
+  /// Best-effort remote logout for a session that has already ended locally.
+  /// Built from the captured `Current` so it can never reach a later sign-in.
   @concurrent
-  static func logout(clearCurrent: Bool = false, expectedInstanceId: String? = nil) async throws {
-    let expected = expectedInstanceId ?? AppConfig.current.instanceId
-    guard AppConfig.current.instanceId == expected else { return }
-    do {
-      // Best effort: local state is cleared either way, so callers such as an
-      // instance switch must not wait out full timeouts and retries.
-      let _: EmptyResponse = try await apiClient.request(
-        path: "/api/logout",
-        method: "POST",
-        timeout: 3,
-        maxRetryCount: 0,
-        category: .general
-      )
-    } catch {
-      // Continue even if logout API fails
-    }
-
-    // Clear local data, unless it already belongs to the next sign-in
-    guard AppConfig.current.instanceId == expected else { return }
-    apiClient.setAuthToken("")
-    await AppConfig.clearAuthData(clearCurrent: clearCurrent)
+  static func sendLogout(for outgoing: Current) async {
+    await apiClient.performLogout(current: outgoing)
   }
 
   static func validate(endpoint: ServerEndpoint) async throws {

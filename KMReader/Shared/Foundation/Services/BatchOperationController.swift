@@ -26,7 +26,6 @@ final class BatchOperationController {
     totalCount = ids.count
     defer { isRunning = false }
 
-    let instanceId = AppConfig.current.instanceId
     var succeeded: [String] = []
     var failed: [String] = []
     var firstError: Error?
@@ -34,12 +33,11 @@ final class BatchOperationController {
     for (index, id) in ids.enumerated() {
       do {
         try Task.checkCancellation()
-        // Leaving the server ends the batch; the remaining items must not reach the next one.
-        guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
         try await operation(id)
         succeeded.append(id)
       } catch is CancellationError {
-        // Also thrown once the server was left: the remaining items must not reach the next one.
+        // Also thrown once the operation's server session ended: stop here so the
+        // remaining items never run.
         return BatchOperationOutcome(
           succeeded: succeeded,
           failed: failed + ids.dropFirst(index),

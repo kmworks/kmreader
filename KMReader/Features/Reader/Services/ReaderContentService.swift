@@ -260,12 +260,15 @@ struct ReaderContentService {
       return cachedBooks.contains(where: { $0.id == book.id }) ? cachedBooks : [book]
     }
 
+    let session = APIClient.shared.session
     do {
       if let readListId {
-        try await SyncService.syncAllReadListBooks(readListId: readListId, instanceId: instanceId)
+        try await SyncService.syncAllReadListBooks(readListId: readListId, session: session)
       } else {
-        try await SyncService.syncAllSeriesBooks(seriesId: book.seriesId)
+        try await SyncService.syncAllSeriesBooks(seriesId: book.seriesId, session: session)
       }
+    } catch is CancellationError {
+      return cachedBooks.contains(where: { $0.id == book.id }) ? cachedBooks : [book]
     } catch {
       logger.warning("⚠️ Failed to refresh book navigation for \(book.id): \(error)")
     }

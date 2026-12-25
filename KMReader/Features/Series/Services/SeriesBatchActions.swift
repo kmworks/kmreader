@@ -13,6 +13,7 @@ enum SeriesBatchActions {
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
     let isLocal = AppConfig.current.isLocal
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { seriesId in
       if isLocal {
         if read {
@@ -22,9 +23,9 @@ enum SeriesBatchActions {
             seriesId: seriesId, showsNotification: false)
         }
       } else if read {
-        try await SeriesService.markAsRead(seriesId: seriesId)
+        try await SeriesService.markAsRead(seriesId: seriesId, session: session)
       } else {
-        try await SeriesService.markAsUnread(seriesId: seriesId)
+        try await SeriesService.markAsUnread(seriesId: seriesId, session: session)
       }
     }
 
@@ -70,8 +71,9 @@ enum SeriesBatchActions {
     instanceId: String,
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { seriesId in
-      try await SeriesDeletionService.deleteSeries(seriesId: seriesId, instanceId: instanceId)
+      try await SeriesDeletionService.deleteSeries(seriesId: seriesId, session: session)
     }
 
     guard !(outcome.firstError is CancellationError) else { return outcome }

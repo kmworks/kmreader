@@ -15,6 +15,7 @@ enum BookBatchActions {
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
     let isLocal = AppConfig.current.isLocal
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { bookId in
       if isLocal {
         if read {
@@ -23,9 +24,9 @@ enum BookBatchActions {
           try await LocalBookOrganizer.markAsUnread(bookId: bookId, showsNotification: false)
         }
       } else if read {
-        try await BookService.markAsRead(bookId: bookId)
+        try await BookService.markAsRead(bookId: bookId, session: session)
       } else {
-        try await BookService.markAsUnread(bookId: bookId)
+        try await BookService.markAsUnread(bookId: bookId, session: session)
       }
     }
 
@@ -104,8 +105,9 @@ enum BookBatchActions {
     instanceId: String,
     using controller: BatchOperationController
   ) async -> BatchOperationOutcome {
+    let session = APIClient.shared.session
     let outcome = await controller.run(ids: ids) { bookId in
-      try await BookDeletionService.deleteBook(bookId: bookId, instanceId: instanceId)
+      try await BookDeletionService.deleteBook(bookId: bookId, session: session)
     }
 
     guard !(outcome.firstError is CancellationError) else { return outcome }

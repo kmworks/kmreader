@@ -104,6 +104,8 @@ final class ServerEndpointSwitchService {
       updated.sessionToken = session.sessionToken
       updated.serverDisplayName = instance.displayName
       updated.updateMetadata(from: session.user)
+      // End the old address's session so its in-flight requests stop here.
+      APIClient.shared.endSession()
       AppConfig.current = updated
 
       if AppConfig.isOffline {

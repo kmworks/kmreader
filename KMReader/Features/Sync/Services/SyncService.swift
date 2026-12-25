@@ -77,6 +77,8 @@ nonisolated enum SyncService {
   }
 
   static func syncReadLists(instanceId: String) async {
+    let session = APIClient.shared.session
+    guard session.instanceId == instanceId, session.isActive else { return }
     do {
       let database = try await DatabaseOperator.database()
       var page = 0
@@ -85,14 +87,16 @@ nonisolated enum SyncService {
       var automaticPolicyReadListIds = Set<String>()
       while hasMore {
         let result: Page<ReadList> = try await ReadListService.getReadLists(
-          page: page, size: syncPageSize)
+          page: page, size: syncPageSize, session: session)
+        try session.requireActive()
         remoteReadListIds.formUnion(result.content.map(\.id))
         let pagePolicyReadListIds = await database.upsertReadLists(result.content, instanceId: instanceId)
         automaticPolicyReadListIds.formUnion(pagePolicyReadListIds)
         hasMore = !result.last
         page += 1
       }
-      await syncAutomaticReadListBooks(Array(automaticPolicyReadListIds), instanceId: instanceId)
+      await syncAutomaticReadListBooks(Array(automaticPolicyReadListIds), session: session)
+      guard session.isActive else { return }
       let deletedReadListIds = await database.deleteReadListsNotIn(
         remoteReadListIds,
         instanceId: instanceId
@@ -151,15 +155,17 @@ nonisolated enum SyncService {
     return result
   }
 
-  static func syncSeriesDetail(seriesId: String) async throws -> Series {
+  static func syncSeriesDetail(
+    seriesId: String, session: InstanceSession = .current
+  ) async throws -> Series {
     let database = try await DatabaseOperator.database()
     do {
-      let series = try await SeriesService.getOneSeries(id: seriesId)
-      let instanceId = AppConfig.current.instanceId
-      await database.upsertSeries(dto: series, instanceId: instanceId)
+      let series = try await SeriesService.getOneSeries(id: seriesId, session: session)
+      try session.requireActive()
+      await database.upsertSeries(dto: series, instanceId: session.instanceId)
       return series
     } catch APIError.notFound {
-      let instanceId = AppConfig.current.instanceId
+      let instanceId = session.instanceId
       let item = try? await database.fetchSeriesDisplayItem(seriesId: seriesId, instanceId: instanceId)
       await database.deleteSeries(id: seriesId, instanceId: instanceId)
       await ContentProjectionNotifier.postSeriesDidChange(
@@ -289,22 +295,25 @@ nonisolated enum SyncService {
     return result
   }
 
-  /// Sync all books for a series (all pages) - used before offline policy operations
-  static func syncAllSeriesBooks(seriesId: String) async throws {
+  /// Sync all books for a series (all pages) - used before offline policy operations.
+  /// Bound to `session`: leaving the server cancels the next page.
+  static func syncAllSeriesBooks(
+    seriesId: String, session: InstanceSession = .current
+  ) async throws {
     let database = try await DatabaseOperator.database()
-    let instanceId = AppConfig.current.instanceId
     var page = 0
     var hasMore = true
 
     while hasMore {
-      guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
       let result = try await BookService.getBooks(
         seriesId: seriesId,
         page: page,
         size: syncPageSize,
-        browseOpts: BookBrowseOptions()
+        browseOpts: BookBrowseOptions(),
+        session: session
       )
-      await database.upsertBooks(result.content, instanceId: instanceId)
+      try session.requireActive()
+      await database.upsertBooks(result.content, instanceId: session.instanceId)
       hasMore = !result.last
       page += 1
     }
@@ -312,22 +321,21 @@ nonisolated enum SyncService {
   }
 
   /// Sync all series for a collection (all pages) - used before queueing its downloads.
-  /// Aborts if the active instance changes so one server's pages never land in another's cache.
+  /// Bound to `session`: leaving the server cancels the next page.
   static func syncAllCollectionSeries(
-    collectionId: String, instanceId: String = AppConfig.current.instanceId
+    collectionId: String, session: InstanceSession = .current
   ) async throws {
     var page = 0
     var hasMore = true
 
     while hasMore {
-      guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
       let result = try await syncCollectionSeries(
         collectionId: collectionId,
         page: page,
         size: syncPageSize,
         browseOpts: CollectionSeriesBrowseOptions(),
         libraryIds: nil,
-        instanceId: instanceId
+        session: session
       )
       hasMore = !result.last
       page += 1
@@ -335,41 +343,48 @@ nonisolated enum SyncService {
     logger.info("📚 Synced all series for collection \(collectionId)")
   }
 
-  /// Sync all books for a readlist (all pages) - used before offline policy operations
-  static func syncAllReadListBooks(readListId: String, instanceId: String = AppConfig.current.instanceId) async throws {
+  /// Sync all books for a readlist (all pages) - used before offline policy operations.
+  /// Bound to `session`: leaving the server cancels the next page.
+  static func syncAllReadListBooks(
+    readListId: String, session: InstanceSession = .current
+  ) async throws {
     let database = try await DatabaseOperator.database()
     var page = 0
     var hasMore = true
     var bookIds: [String] = []
 
     while hasMore {
-      guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
       let result = try await ReadListService.getReadListBooks(
         readListId: readListId,
         page: page,
         size: syncPageSize,
         browseOpts: ReadListBookBrowseOptions(),
-        libraryIds: nil
+        libraryIds: nil,
+        session: session
       )
-      await database.upsertBooks(result.content, instanceId: instanceId)
+      try session.requireActive()
+      await database.upsertBooks(result.content, instanceId: session.instanceId)
       bookIds.append(contentsOf: result.content.map(\.id))
       hasMore = !result.last
       page += 1
     }
-    await database.replaceReadListBookIds(readListId: readListId, instanceId: instanceId, bookIds: bookIds)
+    try session.requireActive()
+    await database.replaceReadListBookIds(
+      readListId: readListId, instanceId: session.instanceId, bookIds: bookIds)
     logger.info("📖 Synced all books for readlist \(readListId)")
   }
 
-  static func syncBook(bookId: String) async throws -> Book {
+  static func syncBook(bookId: String, session: InstanceSession = .current) async throws -> Book {
     let database = try await DatabaseOperator.database()
     do {
-      let book = try await BookService.getBook(id: bookId)
-      let instanceId = AppConfig.current.instanceId
+      let book = try await BookService.getBook(id: bookId, session: session)
+      try session.requireActive()
+      let instanceId = session.instanceId
       await database.upsertBook(dto: book, instanceId: instanceId)
       // The stored book can be ahead: progress waiting for upload survives the refresh.
       return await database.fetchBook(id: bookId) ?? book
     } catch APIError.notFound {
-      let instanceId = AppConfig.current.instanceId
+      let instanceId = session.instanceId
       let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId)
       await database.deleteBook(id: bookId, instanceId: instanceId)
       await ContentProjectionNotifier.postBookAndSeriesDidChange(
@@ -495,7 +510,7 @@ nonisolated enum SyncService {
     browseOpts: CollectionSeriesBrowseOptions,
     libraryIds: [String]?,
     ordered: Bool = true,
-    instanceId: String = AppConfig.current.instanceId
+    session: InstanceSession = .current
   ) async throws -> Page<Series> {
     let database = try await DatabaseOperator.database()
     let result = try await CollectionService.getCollectionSeries(
@@ -504,10 +519,11 @@ nonisolated enum SyncService {
       size: size,
       browseOpts: browseOpts,
       libraryIds: libraryIds,
-      ordered: ordered
+      ordered: ordered,
+      session: session
     )
-    guard AppConfig.current.instanceId == instanceId else { throw CancellationError() }
-    await database.upsertSeriesList(result.content, instanceId: instanceId)
+    try session.requireActive()
+    await database.upsertSeriesList(result.content, instanceId: session.instanceId)
     return result
   }
 
@@ -635,11 +651,11 @@ nonisolated enum SyncService {
 
   static func syncAutomaticReadListBooks(
     _ readListIds: [String],
-    instanceId: String = AppConfig.current.instanceId
+    session: InstanceSession = .current
   ) async {
     for readListId in Set(readListIds).sorted() {
       do {
-        try await syncAllReadListBooks(readListId: readListId, instanceId: instanceId)
+        try await syncAllReadListBooks(readListId: readListId, session: session)
       } catch is CancellationError {
         return
       } catch {
