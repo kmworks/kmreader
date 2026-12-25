@@ -77,14 +77,16 @@
       private var onAction: ((ReaderPencilAction) -> Void)?
 
       private var squeezeState: SqueezeState = .idle
-      private var pressStart: ContinuousClock.Instant?
-      private var windowDeadline: ContinuousClock.Instant?
+      /// Event timestamps (`UIPencilInteraction.Squeeze.timestamp`, system uptime),
+      /// so classification never depends on main-actor delivery delays.
+      private var pressStart: TimeInterval?
+      private var windowDeadline: TimeInterval?
       private var consumedLongPress = false
       private var windowTask: Task<Void, Never>?
       private var longPressTask: Task<Void, Never>?
 
-      private let doubleSqueezeInterval: Duration = .milliseconds(300)
-      private let longSqueezeThreshold: Duration = .milliseconds(500)
+      private let doubleSqueezeInterval: TimeInterval = 0.3
+      private let longSqueezeThreshold: TimeInterval = 0.5
 
       nonisolated override init() {}
 
@@ -117,9 +119,9 @@
         resetSqueeze()
       }
 
-      func handleSqueezeBegan() {
+      func handleSqueezeBegan(at timestamp: TimeInterval) {
         guard isEnabled, squeezeEnabled else { return }
-        flushExpiredWindowIfNeeded()
+        flushExpiredWindowIfNeeded(at: timestamp)
         // A second press starting inside the window replaces the pending single,
         // even if this press is held past the long-squeeze threshold.
         let isSecond = squeezeState == .awaitingSecondPress
@@ -128,15 +130,15 @@
         windowDeadline = nil
         longPressTask?.cancel()
         squeezeState = .pressing(isSecond: isSecond)
-        pressStart = .now
+        pressStart = timestamp
         consumedLongPress = false
         guard longSqueezeAction != .off else {
           longPressTask = nil
           return
         }
-        let threshold = longSqueezeThreshold
+        let delay = max(0, timestamp + longSqueezeThreshold - ProcessInfo.processInfo.systemUptime)
         longPressTask = Task { @MainActor [weak self] in
-          try? await Task.sleep(for: threshold)
+          try? await Task.sleep(for: .seconds(delay))
           guard !Task.isCancelled, let self, case .pressing = self.squeezeState else { return }
           self.longPressTask = nil
           self.pressStart = nil
@@ -146,9 +148,9 @@
         }
       }
 
-      func handleSqueezeEnded() {
+      func handleSqueezeEnded(at timestamp: TimeInterval) {
         guard isEnabled, squeezeEnabled else { return }
-        flushExpiredWindowIfNeeded()
+        flushExpiredWindowIfNeeded(at: timestamp)
         longPressTask?.cancel()
         longPressTask = nil
 
@@ -162,19 +164,19 @@
         }
 
         let isSecond: Bool
-        let elapsed: Duration
+        let elapsed: TimeInterval
         switch squeezeState {
         case .pressing(let second):
           isSecond = second
-          elapsed = pressStart.map { ContinuousClock.now - $0 } ?? .zero
+          elapsed = pressStart.map { max(0, timestamp - $0) } ?? 0
         case .awaitingSecondPress:
           // A discrete `.ended`-only squeeze inside the window is the second press.
           isSecond = true
-          elapsed = .zero
+          elapsed = 0
         case .idle:
           // A quick squeeze can arrive as `.ended` without a preceding `.began`.
           isSecond = false
-          elapsed = .zero
+          elapsed = 0
         }
         pressStart = nil
 
@@ -199,11 +201,12 @@
           return
         }
 
-        let interval = doubleSqueezeInterval
+        let deadline = timestamp + doubleSqueezeInterval
         squeezeState = .awaitingSecondPress
-        windowDeadline = ContinuousClock.now + interval
+        windowDeadline = deadline
+        let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
         windowTask = Task { @MainActor [weak self] in
-          try? await Task.sleep(for: interval)
+          try? await Task.sleep(for: .seconds(delay))
           guard !Task.isCancelled, let self, self.squeezeState == .awaitingSecondPress else { return }
           self.windowTask = nil
           self.windowDeadline = nil
@@ -224,10 +227,10 @@
       /// If the main actor delayed `windowTask` past its deadline, emit the expired
       /// single squeeze now so the incoming gesture starts fresh instead of pairing
       /// with a stale window.
-      private func flushExpiredWindowIfNeeded() {
+      private func flushExpiredWindowIfNeeded(at timestamp: TimeInterval) {
         guard squeezeState == .awaitingSecondPress,
           let windowDeadline,
-          ContinuousClock.now >= windowDeadline
+          timestamp > windowDeadline
         else { return }
         windowTask?.cancel()
         windowTask = nil
@@ -303,12 +306,12 @@
       else { return }
       switch squeeze.phase {
       case .began:
-        coordinator?.handleSqueezeBegan()
+        coordinator?.handleSqueezeBegan(at: squeeze.timestamp)
       case .changed:
         // Pressure updates while held: keep the long-squeeze timer running.
         break
       case .ended:
-        coordinator?.handleSqueezeEnded()
+        coordinator?.handleSqueezeEnded(at: squeeze.timestamp)
       case .cancelled:
         coordinator?.handleSqueezeCancelled()
       @unknown default:
