@@ -67,6 +67,18 @@ struct KeyboardHelpOverlay: View {
   }
 
   private var card: some View {
+    // Only scroll when the rows outgrow a small screen or large text sizes, so a
+    // card that fits still lets taps outside it reach the dismiss backdrop.
+    ViewThatFits(in: .vertical) {
+      cardContent
+      ScrollView {
+        cardContent
+      }
+      .scrollBounceBehavior(.basedOnSize)
+    }
+  }
+
+  private var cardContent: some View {
     VStack(spacing: 20) {
       Text("Keyboard Shortcuts")
         .font(.title2)

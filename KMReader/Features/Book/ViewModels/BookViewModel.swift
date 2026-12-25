@@ -466,9 +466,10 @@ class BookViewModel {
   func revalidateBrowseBooks(for reasons: Set<ContentProjectionChangeReason>) async {
     guard let query = lastBrowseQuery else { return }
     let changesMembership =
-      AppConfig.current.isLocal
-      ? reasons.contains(.content)
-      : query.browseOpts.downloadFilter != .all && reasons.contains(.downloadStatus)
+      (AppConfig.current.isLocal
+        ? reasons.contains(.content)
+        : query.browseOpts.downloadFilter != .all && reasons.contains(.downloadStatus))
+      || (reasons.contains(.readingProgress) && query.browseOpts.isSensitiveToReadingProgress)
     guard changesMembership else { return }
     // Don't drop a catalog change that lands mid-load (e.g. during load-more):
     // coalesce it and revalidate the whole loaded window once the load finishes.

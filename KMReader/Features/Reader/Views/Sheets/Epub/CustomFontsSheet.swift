@@ -139,9 +139,9 @@
                       .foregroundStyle(.secondary)
                     }
                   }
+                  .textSelectionIfAvailable()
                   Spacer()
                 }
-                .textSelectionIfAvailable()
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                   Button(role: .destructive) {
                     HapticFeedback.medium()

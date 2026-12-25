@@ -29,6 +29,10 @@ nonisolated struct SeriesBrowseOptions: Equatable, RawRepresentable, Sendable {
     return "\(sortField.rawValue),\(sortDirection.rawValue)"
   }
 
+  var isSensitiveToReadingProgress: Bool {
+    sortField == .dateRead || !includeReadStatuses.isEmpty || !excludeReadStatuses.isEmpty
+  }
+
   var filtersCleared: SeriesBrowseOptions {
     var options = self
     options.includeReadStatuses = []

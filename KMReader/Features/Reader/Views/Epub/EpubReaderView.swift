@@ -1187,6 +1187,7 @@
       )
       .opacity(showKeyboardHelp ? 1.0 : 0.0)
       .allowsHitTesting(showKeyboardHelp)
+      .accessibilityHidden(!showKeyboardHelp)
       .animation(.appCurve(), value: showKeyboardHelp)
     }
 
