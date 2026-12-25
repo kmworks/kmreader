@@ -142,6 +142,12 @@ enum AppConfig {
 
   // MARK: - Apple Pencil
 
+  /// Opt-in: attaching a squeeze delegate overrides the iPadOS system squeeze action.
+  static nonisolated var pencilSqueezeEnabled: Bool {
+    get { UserDefaults.standard.bool(forKey: "pencilSqueezeEnabled") }
+    set { UserDefaults.standard.set(newValue, forKey: "pencilSqueezeEnabled") }
+  }
+
   static nonisolated var pencilSqueezeSingleAction: ReaderPencilAction {
     get { pencilAction(forKey: "pencilSqueezeSingleAction", default: .nextPage) }
     set { setPencilAction(newValue, forKey: "pencilSqueezeSingleAction") }

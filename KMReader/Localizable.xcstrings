@@ -81513,6 +81513,70 @@
         }
       }
     },
+    "reader.pencilSqueeze.caption" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eigene Aktionen beim Drücken des Apple Pencil Pro verwenden. Überschreibt die Systemeinstellung für Drücken."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use custom actions when squeezing Apple Pencil Pro. Overrides the system Squeeze setting."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa acciones personalizadas al apretar el Apple Pencil Pro. Anula el ajuste Apretar del sistema."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser des actions personnalisées lorsque vous pressez l’Apple Pencil Pro. Remplace le réglage système Presser."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa azioni personalizzate quando stringi Apple Pencil Pro. Sostituisce l’impostazione di sistema Stringi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil Pro をにぎったときのカスタム動作を使用します。システムの「にぎる」設定を上書きします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Pencil Pro를 쥐어짤 때 사용자 지정 동작을 사용합니다. 시스템 쥐어짜기 설정을 덮어씁니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать свои действия при сжатии Apple Pencil Pro. Переопределяет системную настройку сжатия."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "挤压 Apple Pencil Pro 时执行自定义动作，将覆盖系统「挤压」设置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擠壓 Apple Pencil Pro 時執行自訂動作，將覆蓋系統「擠壓」設定。"
+          }
+        }
+      }
+    },
     "reader.pencilSqueeze.double" : {
       "localizations" : {
         "de" : {
@@ -81701,6 +81765,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "單次擠壓"
+          }
+        }
+      }
+    },
+    "reader.pencilSqueeze.title" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pencil drücken"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Squeeze Pencil"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apretar el Pencil"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Presser le Pencil"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stringi Pencil"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pencil をにぎる"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pencil 쥐어짜기"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сжатие Pencil"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "挤压笔身"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擠壓筆身"
           }
         }
       }

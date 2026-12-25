@@ -7,6 +7,8 @@
   import SwiftUI
 
   struct ReaderApplePencilInputModifier: ViewModifier {
+    @AppStorage("pencilSqueezeEnabled")
+    private var squeezeEnabled: Bool = AppConfig.pencilSqueezeEnabled
     @AppStorage("pencilSqueezeSingleAction")
     private var singleSqueezeAction: ReaderPencilAction = AppConfig.pencilSqueezeSingleAction
     @AppStorage("pencilSqueezeDoubleAction")
@@ -21,9 +23,12 @@
     let onAction: (ReaderPencilAction) -> Void
 
     func body(content: Content) -> some View {
+      // Attach UIPencilInteraction only when the user opted in to at least one
+      // gesture, so readers never override the system Pencil actions by default.
       content.background(
         ApplePencilInteractionHandler(
-          isEnabled: isEnabled,
+          isEnabled: isEnabled && (squeezeEnabled || doubleTapEnabled),
+          squeezeEnabled: squeezeEnabled,
           singleSqueezeAction: singleSqueezeAction,
           doubleSqueezeAction: doubleSqueezeAction,
           longSqueezeAction: longSqueezeAction,

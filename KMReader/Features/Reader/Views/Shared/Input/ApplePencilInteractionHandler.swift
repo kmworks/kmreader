@@ -11,6 +11,7 @@
   /// Rendered as a transparent, non-hit-testing background view.
   struct ApplePencilInteractionHandler: UIViewRepresentable {
     let isEnabled: Bool
+    let squeezeEnabled: Bool
     let singleSqueezeAction: ReaderPencilAction
     let doubleSqueezeAction: ReaderPencilAction
     let longSqueezeAction: ReaderPencilAction
@@ -34,6 +35,7 @@
     func updateUIView(_ uiView: PencilInteractionView, context: Context) {
       context.coordinator.update(
         isEnabled: isEnabled,
+        squeezeEnabled: squeezeEnabled,
         singleSqueezeAction: singleSqueezeAction,
         doubleSqueezeAction: doubleSqueezeAction,
         longSqueezeAction: longSqueezeAction,
@@ -56,6 +58,7 @@
     @MainActor
     final class Coordinator: NSObject {
       private var isEnabled = false
+      private var squeezeEnabled = false
       private var singleSqueezeAction: ReaderPencilAction = .off
       private var doubleSqueezeAction: ReaderPencilAction = .off
       private var longSqueezeAction: ReaderPencilAction = .off
@@ -71,10 +74,11 @@
       private let doubleSqueezeInterval: TimeInterval = 0.3
       private let longSqueezeThreshold: TimeInterval = 0.5
 
-      nonisolated init() {}
+      nonisolated override init() {}
 
       func update(
         isEnabled: Bool,
+        squeezeEnabled: Bool,
         singleSqueezeAction: ReaderPencilAction,
         doubleSqueezeAction: ReaderPencilAction,
         longSqueezeAction: ReaderPencilAction,
@@ -83,6 +87,7 @@
         onAction: @escaping (ReaderPencilAction) -> Void
       ) {
         self.isEnabled = isEnabled
+        self.squeezeEnabled = squeezeEnabled
         self.singleSqueezeAction = singleSqueezeAction
         self.doubleSqueezeAction = doubleSqueezeAction
         self.longSqueezeAction = longSqueezeAction
@@ -104,7 +109,7 @@
       }
 
       func handleSqueezeBegan() {
-        guard isEnabled else { return }
+        guard isEnabled, squeezeEnabled else { return }
         // A second press starting inside the double-squeeze window replaces the
         // pending single-squeeze timer, even if this press is held longer.
         pendingDoubleSqueeze = squeezeTimer != nil
@@ -129,8 +134,10 @@
       }
 
       func handleSqueezeEnded() {
-        guard isEnabled, let startTime = squeezeStartTime else { return }
-        let duration = Date().timeIntervalSince(startTime)
+        guard isEnabled, squeezeEnabled else { return }
+        // A quick squeeze can arrive as `.ended` without a preceding `.began`;
+        // treat it as a short press instead of dropping it.
+        let duration = squeezeStartTime.map { Date().timeIntervalSince($0) } ?? 0
         squeezeStartTime = nil
         longSqueezeTimer?.invalidate()
         longSqueezeTimer = nil
@@ -223,9 +230,14 @@
       switch squeeze.phase {
       case .began:
         coordinator?.handleSqueezeBegan()
+      case .changed:
+        // Pressure updates while held: keep the long-squeeze timer running.
+        break
       case .ended:
         coordinator?.handleSqueezeEnded()
-      default:
+      case .cancelled:
+        coordinator?.handleSqueezeCancelled()
+      @unknown default:
         coordinator?.handleSqueezeCancelled()
       }
     }

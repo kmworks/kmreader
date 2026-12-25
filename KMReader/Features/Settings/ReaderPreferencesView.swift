@@ -17,6 +17,8 @@ struct ReaderPreferencesView: View {
   #if os(iOS)
     @AppStorage("enableReaderLiveActivity") private var enableReaderLiveActivity: Bool = true
     @AppStorage("volumeButtonPageTurnEnabled") private var volumeButtonPageTurnEnabled: Bool = false
+    @AppStorage("pencilSqueezeEnabled")
+    private var pencilSqueezeEnabled: Bool = AppConfig.pencilSqueezeEnabled
     @AppStorage("pencilSqueezeSingleAction")
     private var pencilSqueezeSingleAction: ReaderPencilAction = AppConfig.pencilSqueezeSingleAction
     @AppStorage("pencilSqueezeDoubleAction")
@@ -134,20 +136,31 @@ struct ReaderPreferencesView: View {
           }
         }
 
-        if #available(iOS 17.5, *) {
+        if PlatformHelper.isPad, #available(iOS 17.5, *) {
           Section(header: Text(String(localized: "reader.pencil.section"))) {
-            pencilActionPicker(
-              title: String(localized: "reader.pencilSqueeze.single"),
-              selection: $pencilSqueezeSingleAction
-            )
-            pencilActionPicker(
-              title: String(localized: "reader.pencilSqueeze.double"),
-              selection: $pencilSqueezeDoubleAction
-            )
-            pencilActionPicker(
-              title: String(localized: "reader.pencilSqueeze.long"),
-              selection: $pencilSqueezeLongAction
-            )
+            Toggle(isOn: $pencilSqueezeEnabled) {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(String(localized: "reader.pencilSqueeze.title"))
+                Text(String(localized: "reader.pencilSqueeze.caption"))
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+            }
+
+            if pencilSqueezeEnabled {
+              pencilActionPicker(
+                title: String(localized: "reader.pencilSqueeze.single"),
+                selection: $pencilSqueezeSingleAction
+              )
+              pencilActionPicker(
+                title: String(localized: "reader.pencilSqueeze.double"),
+                selection: $pencilSqueezeDoubleAction
+              )
+              pencilActionPicker(
+                title: String(localized: "reader.pencilSqueeze.long"),
+                selection: $pencilSqueezeLongAction
+              )
+            }
 
             Toggle(isOn: $pencilDoubleTapEnabled) {
               VStack(alignment: .leading, spacing: 4) {
