@@ -91,6 +91,12 @@
     }
 
     #if os(iOS)
+      private var isPencilCaptureEnabled: Bool {
+        isKeyboardCaptureEnabled
+          && scenePhase == .active
+          && viewModel.pageCount > 0
+      }
+
       private var isVolumeButtonCaptureEnabled: Bool {
         volumeButtonPageTurnEnabled
           && isKeyboardCaptureEnabled
@@ -258,6 +264,10 @@
       #endif
       #if os(iOS)
         .readerDismissGesture(readingDirection: readingDirection)
+        .readerApplePencilInput(
+          isEnabled: isPencilCaptureEnabled,
+          onAction: handlePencilAction
+        )
       #endif
     }
 
@@ -778,6 +788,26 @@
             showMangaTranslationSettings: {}
           )
         )
+      }
+    #endif
+
+    #if os(iOS)
+      private func handlePencilAction(_ action: ReaderPencilAction) {
+        guard isPencilCaptureEnabled else { return }
+        switch action {
+        case .off:
+          break
+        case .nextPage:
+          goToNextPage()
+        case .previousPage:
+          goToPreviousPage()
+        case .toggleControls:
+          toggleControls()
+        case .showTableOfContents:
+          if !viewModel.tableOfContents.isEmpty { showingTOCSheet = true }
+        case .showPageJump:
+          if viewModel.pageCount > 0 { showingPageJumpSheet = true }
+        }
       }
     #endif
 

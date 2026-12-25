@@ -198,6 +198,14 @@
     }
 
     #if os(iOS)
+      private var isPencilCaptureEnabled: Bool {
+        isKeyboardCaptureEnabled
+          && scenePhase == .active
+          && viewModel.hasContent
+          && viewModel.footnote == nil
+          && !viewModel.translationPresenter.isPresented
+      }
+
       private var isVolumeButtonCaptureEnabled: Bool {
         volumeButtonPageTurnEnabled
           && isKeyboardCaptureEnabled
@@ -379,6 +387,10 @@
         }
         #if os(iOS)
           .readerDismissGesture(readingDirection: dismissGestureReadingDirection)
+          .readerApplePencilInput(
+            isEnabled: isPencilCaptureEnabled,
+            onAction: handlePencilAction
+          )
         #endif
         .background(
           KeyboardEventHandler(
@@ -1231,6 +1243,26 @@
             showBookmarks: { showingBookmarksSheet = true }
           )
         )
+      }
+    #endif
+
+    #if os(iOS)
+      private func handlePencilAction(_ action: ReaderPencilAction) {
+        guard isPencilCaptureEnabled else { return }
+        switch action {
+        case .off:
+          break
+        case .nextPage:
+          goToNextEpubPage()
+        case .previousPage:
+          goToPreviousEpubPage()
+        case .toggleControls:
+          toggleControls()
+        case .showTableOfContents:
+          if !viewModel.tableOfContents.isEmpty { showingChapterSheet = true }
+        case .showPageJump:
+          break
+        }
       }
     #endif
 

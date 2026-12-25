@@ -17,6 +17,17 @@ struct ReaderPreferencesView: View {
   #if os(iOS)
     @AppStorage("enableReaderLiveActivity") private var enableReaderLiveActivity: Bool = true
     @AppStorage("volumeButtonPageTurnEnabled") private var volumeButtonPageTurnEnabled: Bool = false
+    @AppStorage("pencilSqueezeEnabled")
+    private var pencilSqueezeEnabled: Bool = AppConfig.pencilSqueezeEnabled
+    @AppStorage("pencilSqueezeSingleAction")
+    private var pencilSqueezeSingleAction: ReaderPencilAction = AppConfig.pencilSqueezeSingleAction
+    @AppStorage("pencilSqueezeDoubleAction")
+    private var pencilSqueezeDoubleAction: ReaderPencilAction = AppConfig.pencilSqueezeDoubleAction
+    @AppStorage("pencilSqueezeLongAction")
+    private var pencilSqueezeLongAction: ReaderPencilAction = AppConfig.pencilSqueezeLongAction
+    @AppStorage("pencilDoubleTapEnabled") private var pencilDoubleTapEnabled: Bool = false
+    @AppStorage("pencilDoubleTapAction")
+    private var pencilDoubleTapAction: ReaderPencilAction = AppConfig.pencilDoubleTapAction
   #endif
   #if os(iOS) || os(tvOS)
     @AppStorage("keepScreenAwakeWhileReading") private var keepScreenAwakeWhileReading: Bool = false
@@ -124,6 +135,56 @@ struct ReaderPreferencesView: View {
             }
           }
         }
+
+        if PlatformHelper.isPad, #available(iOS 17.5, *) {
+          Section(header: Text(String(localized: "reader.pencil.section"))) {
+            Toggle(isOn: $pencilSqueezeEnabled) {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(String(localized: "reader.pencilSqueeze.title"))
+                Text(String(localized: "reader.pencilSqueeze.caption"))
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+            }
+
+            if pencilSqueezeEnabled {
+              pencilActionPicker(
+                title: String(localized: "reader.pencilSqueeze.single"),
+                selection: $pencilSqueezeSingleAction
+              )
+              pencilActionPicker(
+                title: String(localized: "reader.pencilSqueeze.double"),
+                selection: $pencilSqueezeDoubleAction
+              )
+              pencilActionPicker(
+                title: String(localized: "reader.pencilSqueeze.long"),
+                selection: $pencilSqueezeLongAction
+              )
+            }
+
+            Toggle(isOn: $pencilDoubleTapEnabled) {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(String(localized: "reader.pencilDoubleTap.title"))
+                Text(String(localized: "reader.pencilDoubleTap.caption"))
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+            }
+
+            if pencilDoubleTapEnabled {
+              pencilActionPicker(
+                title: String(localized: "reader.pencilDoubleTap.action"),
+                selection: $pencilDoubleTapAction
+              )
+            }
+
+            Text(String(localized: "reader.pencil.footer"))
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+          .animation(.appCurve(), value: pencilSqueezeEnabled)
+          .animation(.appCurve(), value: pencilDoubleTapEnabled)
+        }
       #endif
 
       Section(header: Text(String(localized: "Screen"))) {
@@ -188,4 +249,21 @@ struct ReaderPreferencesView: View {
     if value == 1 { return String(localized: "1 page") }
     return String(localized: "\(value) pages")
   }
+
+  #if os(iOS)
+    @ViewBuilder
+    private func pencilActionPicker(
+      title: String,
+      selection: Binding<ReaderPencilAction>
+    ) -> some View {
+      Picker(selection: selection) {
+        ForEach(ReaderPencilAction.allCases) { action in
+          Text(action.displayName).tag(action)
+        }
+      } label: {
+        Text(title)
+      }
+      .pickerStyle(.menu)
+    }
+  #endif
 }
