@@ -10,6 +10,7 @@ import SwiftUI
     @State private var errorManager = ErrorManager.shared
 
     var body: some View {
+      let displayedError = errorManager.currentError
       VStack(alignment: .center) {
         Spacer()
         NotificationToastStack()
@@ -22,19 +23,19 @@ import SwiftUI
         TopmostAlertPresenter(
           isPresented: errorManager.hasAlert,
           title: String(localized: "error.title"),
-          message: errorManager.currentError?.description ?? String(localized: "error.unknown"),
+          message: displayedError?.description ?? String(localized: "error.unknown"),
           confirmTitle: String(localized: "Copy"),
           cancelTitle: String(localized: "OK"),
-          onConfirm: copyError,
-          onCancel: errorManager.vanishError,
-          onExternalDismiss: errorManager.vanishError
+          onConfirm: { copyError(displayedError) },
+          onCancel: { errorManager.vanishError(id: displayedError?.id) },
+          onExternalDismiss: { errorManager.vanishError(id: displayedError?.id) }
         )
       }
     }
 
-    private func copyError() {
-      PlatformHelper.generalPasteboard.string = errorManager.currentError?.description
-      errorManager.vanishError()
+    private func copyError(_ error: AppError?) {
+      PlatformHelper.generalPasteboard.string = error?.description
+      errorManager.vanishError(id: error?.id)
       errorManager.notify(message: String(localized: "notification.copied"))
     }
   }

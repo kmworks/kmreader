@@ -65,6 +65,9 @@ struct DivinaReaderView: View {
   private let logger = AppLogger(.reader)
 
   @State private var currentBookId: String
+  /// Bumped by the error page's Retry so reloads run through `.task(id:)` and
+  /// cancel any superseded load instead of racing it.
+  @State private var bookLoadGeneration = 0
   @State private var viewModel: ReaderViewModel
   @State private var showingControls = false
   // Captures `shouldShowControls` on the active → non-active scene-phase
@@ -126,6 +129,12 @@ struct DivinaReaderView: View {
     @State private var lastTVRemoteSelectTimestamp: TimeInterval = 0
     @State private var tvRemoteCaptureGeneration: Int = 0
   #endif
+
+  /// Identity of the book-load `.task`: a new book or an explicit retry.
+  private struct BookLoadID: Hashable {
+    let bookId: String
+    let generation: Int
+  }
 
   init(
     sessionID: UUID,
@@ -964,7 +973,7 @@ struct DivinaReaderView: View {
         viewModel.setMangaTranslationEnabled(false)
       }
     }
-    .task(id: currentBookId) {
+    .task(id: BookLoadID(bookId: currentBookId, generation: bookLoadGeneration)) {
       readerPresentation.registerFlushHandler(for: sessionID) {
         viewModel.flushProgress()
       }
@@ -982,7 +991,9 @@ struct DivinaReaderView: View {
         resetReaderPreferencesForCurrentBook()
       }
       await loadBook(bookId: currentBookId, preserveReaderOptions: preserveReaderOptions)
-      preserveReaderOptions = false
+      if !Task.isCancelled {
+        preserveReaderOptions = false
+      }
     }
     .onChange(of: currentBook?.id) { _, _ in
       updateHandoff()
@@ -1123,9 +1134,7 @@ struct DivinaReaderView: View {
           title: "Failed to load media",
           message: loadErrorMessage,
           onRetry: {
-            Task {
-              await loadBook(bookId: currentBookId, preserveReaderOptions: false)
-            }
+            bookLoadGeneration &+= 1
           },
           onClose: closeReader
         )
@@ -1643,6 +1652,7 @@ struct DivinaReaderView: View {
       currentBook: { currentBook },
       fallbackBook: book
     )
+    guard !Task.isCancelled, currentBookId == bookId else { return }
     if let resolvedBook {
       currentBook = resolvedBook
       seriesId = resolvedBook.seriesId
@@ -1664,8 +1674,10 @@ struct DivinaReaderView: View {
 
     if let activeBook = currentBook {
       await contentService.refreshManifestIfNeeded(for: activeBook)
+      guard !Task.isCancelled, currentBookId == bookId else { return }
 
       if let series = await contentService.loadSeries(for: activeBook) {
+        guard !Task.isCancelled, currentBookId == bookId else { return }
         currentSeries = series
         let preferredDirection: ReadingDirection
         if AppConfig.forceDefaultReadingDirection {
@@ -1716,8 +1728,10 @@ struct DivinaReaderView: View {
 
     let resumePageNumber = viewModel.currentPage?.number ?? initialPageNumber
 
-    guard let activeBook = currentBook, activeBook.id == bookId else {
-      viewModel.isLoading = false
+    guard !Task.isCancelled, let activeBook = currentBook, activeBook.id == bookId else {
+      if !Task.isCancelled {
+        viewModel.isLoading = false
+      }
       return
     }
 
@@ -1734,6 +1748,7 @@ struct DivinaReaderView: View {
       previousBook: nil,
       nextBook: nil
     )
+    guard !Task.isCancelled else { return }
 
     // Only preload pages if pages are available
     if !viewModel.hasPages {

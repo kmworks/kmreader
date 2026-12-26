@@ -62,6 +62,10 @@
 
     final class AlertController: UIAlertController {
       var didSelectAction = false
+      /// Rebound alongside `title`/`message` when a newer value replaces the
+      /// visible alert, so its buttons always act on the text the user sees.
+      var onConfirm: (() -> Void)?
+      var onCancel: (() -> Void)?
       var onDismissedWithoutAction: (() -> Void)?
 
       override func viewDidDisappear(_ animated: Bool) {
@@ -125,14 +129,18 @@
 
       private func updatePresentation() {
         if isPresented {
-          if let alert = presentedAlert,
-            alert.presentingViewController == nil,
-            !alert.isBeingPresented
-          {
-            presentedAlert = nil
+          if let alert = presentedAlert {
+            if alert.isBeingDismissed || (alert.presentingViewController == nil && !alert.isBeingPresented) {
+              // On its way out: leave it untouched and let `presentIfNeeded`
+              // present the new value once the dismissal finishes.
+              presentedAlert = nil
+            } else {
+              alert.title = title
+              alert.message = message
+              alert.onConfirm = onConfirm
+              alert.onCancel = onCancel
+            }
           }
-          presentedAlert?.title = title
-          presentedAlert?.message = message
           presentIfNeeded()
         } else {
           dismissIfNeeded()
@@ -161,6 +169,8 @@
         }
 
         let alert = AlertController(title: title, message: message, preferredStyle: .alert)
+        alert.onConfirm = onConfirm
+        alert.onCancel = onCancel
         alert.onDismissedWithoutAction = { [weak self, weak alert] in
           guard let self, let alert, self.presentedAlert === alert else { return }
           self.presentedAlert = nil
@@ -170,15 +180,21 @@
         }
         alert.addAction(
           UIAlertAction(title: confirmTitle, style: .default) { [weak self, weak alert] _ in
-            alert?.didSelectAction = true
-            self?.presentedAlert = nil
-            self?.onConfirm()
+            guard let alert else { return }
+            alert.didSelectAction = true
+            if self?.presentedAlert === alert {
+              self?.presentedAlert = nil
+            }
+            alert.onConfirm?()
           })
         alert.addAction(
           UIAlertAction(title: cancelTitle, style: .cancel) { [weak self, weak alert] _ in
-            alert?.didSelectAction = true
-            self?.presentedAlert = nil
-            self?.onCancel()
+            guard let alert else { return }
+            alert.didSelectAction = true
+            if self?.presentedAlert === alert {
+              self?.presentedAlert = nil
+            }
+            alert.onCancel?()
           })
         presentedAlert = alert
 

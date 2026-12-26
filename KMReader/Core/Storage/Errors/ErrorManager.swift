@@ -63,6 +63,13 @@ class ErrorManager {
     hasAlert = false
   }
 
+  /// Dismiss the alert only while `id` is still the displayed error, so an
+  /// error raised during the previous alert's dismissal is never discarded.
+  func vanishError(id: UUID?) {
+    guard let id, currentError?.id == id else { return }
+    vanishError()
+  }
+
   /// Show a notification message (non-blocking).
   /// Without an explicit `duration` the lifetime follows the text length:
   /// 3s for short messages, up to 8s for long ones.

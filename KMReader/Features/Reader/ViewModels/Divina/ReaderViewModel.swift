@@ -947,7 +947,10 @@ class ReaderViewModel {
       }
     }
 
-    isLoading = false
+    // A cancelled load was superseded by a newer one that owns `isLoading` now.
+    if !Task.isCancelled {
+      isLoading = false
+    }
   }
 
   private func ensureOfflineReady(book: Book, updatesLoadingState: Bool) async throws {
