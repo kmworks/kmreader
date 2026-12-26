@@ -8,8 +8,8 @@
 
 **Native SwiftUI Komga client for iOS, macOS, and tvOS.**
 
-[![iOS](https://img.shields.io/badge/iOS-17.0+-blue.svg)](https://www.apple.com/ios/)
-[![macOS](https://img.shields.io/badge/macOS-14.0+-blue.svg)](https://www.apple.com/macos/)
+[![iOS](https://img.shields.io/badge/iOS-17.5+-blue.svg)](https://www.apple.com/ios/)
+[![macOS](https://img.shields.io/badge/macOS-14.4+-blue.svg)](https://www.apple.com/macos/)
 [![tvOS](https://img.shields.io/badge/tvOS-17.0+-blue.svg)](https://www.apple.com/tv/)
 [![Swift](https://img.shields.io/badge/Swift-6.0+-orange.svg)](https://swift.org/)
 [![Xcode](https://img.shields.io/badge/Xcode-15.0+-blue.svg)](https://developer.apple.com/xcode/)
@@ -82,7 +82,7 @@ Learn how to use KMReader beyond the feature list:
 
 - Komga 1.20.0+
 - Xcode 15.0+
-- iOS 17.0+, macOS 14.0+, tvOS 17.0+
+- iOS 17.5+, macOS 14.4+, tvOS 17.0+
 
 ### Build and run
 

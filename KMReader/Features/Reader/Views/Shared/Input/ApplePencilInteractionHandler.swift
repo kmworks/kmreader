@@ -26,9 +26,7 @@
     func makeUIView(context: Context) -> PencilInteractionView {
       let view = PencilInteractionView()
       view.coordinator = context.coordinator
-      if #available(iOS 17.5, *) {
-        view.setInteractionEnabled(isEnabled)
-      }
+      view.setInteractionEnabled(isEnabled)
       return view
     }
 
@@ -43,16 +41,12 @@
         doubleTapAction: doubleTapAction,
         onAction: onAction
       )
-      if #available(iOS 17.5, *) {
-        uiView.setInteractionEnabled(isEnabled)
-      }
+      uiView.setInteractionEnabled(isEnabled)
     }
 
     static func dismantleUIView(_ uiView: PencilInteractionView, coordinator: Coordinator) {
       coordinator.dismantle()
-      if #available(iOS 17.5, *) {
-        uiView.setInteractionEnabled(false)
-      }
+      uiView.setInteractionEnabled(false)
     }
 
     @MainActor
@@ -275,7 +269,6 @@
         nil
       }
 
-      @available(iOS 17.5, *)
       func setInteractionEnabled(_ enabled: Bool) {
         if enabled {
           guard interaction == nil else { return }
@@ -295,7 +288,6 @@
 
   extension ApplePencilInteractionHandler.PencilInteractionView: UIPencilInteractionDelegate {
     @MainActor
-    @available(iOS 17.5, *)
     func pencilInteraction(
       _ interaction: UIPencilInteraction,
       didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze
@@ -320,7 +312,6 @@
     }
 
     @MainActor
-    @available(iOS 17.5, *)
     func pencilInteraction(
       _ interaction: UIPencilInteraction,
       didReceiveTap tap: UIPencilInteraction.Tap
