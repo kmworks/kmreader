@@ -350,38 +350,55 @@ extension DatabaseOperator {
 
   /// Clears all reading progress so the book returns to the unread state
   /// (matching Komga's `DELETE /api/v1/books/{id}/read-progress`).
-  func clearReadingProgress(bookId: String) {
-    let instanceId = AppConfig.current.instanceId
+  func clearReadingProgress(bookId: String, instanceId: String) {
     do {
       try write { db in
-        guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
-        let oldStatus = readingStatus(
-          progressCompleted: book.progressCompleted,
-          progressPage: book.progressPage
-        )
-        book.updateReadProgress(nil)
-        book.epubProgressionRaw = nil
-        try save(book, db: db)
-        try PendingProgress
-          .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
-          .deleteAll(db)
-        try db.execute(
-          sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
-          arguments: [instanceId, bookId]
-        )
-
-        if oldStatus != 0 {
-          updateSeriesReadingCounts(
-            db: db,
-            seriesId: book.seriesId,
-            instanceId: instanceId,
-            oldStatus: oldStatus,
-            newStatus: 0
-          )
-        }
+        guard let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
+        try clearReadingProgress(db: db, book: book)
       }
     } catch {
       logger.error("Failed to clear reading progress: \(error)")
+    }
+  }
+
+  func clearReadingProgress(seriesId: String, instanceId: String) {
+    do {
+      try write { db in
+        for book in try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId) {
+          try clearReadingProgress(db: db, book: book)
+        }
+      }
+    } catch {
+      logger.error("Failed to clear reading progress of series: \(error)")
+    }
+  }
+
+  /// The EPUB device position goes too: the reader prefers it over the server's.
+  func clearReadingProgress(db: Database, book: KomgaBook) throws {
+    var book = book
+    let oldStatus = readingStatus(
+      progressCompleted: book.progressCompleted,
+      progressPage: book.progressPage
+    )
+    book.updateReadProgress(nil)
+    book.epubProgressionRaw = nil
+    try save(book, db: db)
+    try PendingProgress
+      .filter(Column("instance_id") == book.instanceId && Column("book_id") == book.bookId)
+      .deleteAll(db)
+    try db.execute(
+      sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
+      arguments: [book.instanceId, book.bookId]
+    )
+
+    if oldStatus != 0 {
+      updateSeriesReadingCounts(
+        db: db,
+        seriesId: book.seriesId,
+        instanceId: book.instanceId,
+        oldStatus: oldStatus,
+        newStatus: 0
+      )
     }
   }
 }

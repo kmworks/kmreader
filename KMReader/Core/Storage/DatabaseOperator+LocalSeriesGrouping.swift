@@ -119,36 +119,22 @@ extension DatabaseOperator {
     try write { db in
       let books = try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
       for var book in books {
+        guard completed else {
+          try clearReadingProgress(db: db, book: book)
+          continue
+        }
         let oldStatus = readingStatus(
           progressCompleted: book.progressCompleted, progressPage: book.progressPage)
-        let newStatus: Int
-        if completed {
-          guard oldStatus != 2 else { continue }
-          let page = max(1, book.mediaPagesCount)
-          book.updateReadProgress(
-            ReadProgress(
-              page: page, completed: true, readDate: Date(),
-              created: book.readProgress?.created ?? Date(), lastModified: Date()))
-          newStatus = 2
-        } else {
-          guard oldStatus != 0 || book.epubProgressionRaw != nil else { continue }
-          book.updateReadProgress(nil)
-          book.epubProgressionRaw = nil
-          try PendingProgress
-            .filter(Column("instance_id") == instanceId && Column("book_id") == book.bookId)
-            .deleteAll(db)
-          try db.execute(
-            sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
-            arguments: [instanceId, book.bookId]
-          )
-          newStatus = 0
-        }
+        guard oldStatus != 2 else { continue }
+        let page = max(1, book.mediaPagesCount)
+        book.updateReadProgress(
+          ReadProgress(
+            page: page, completed: true, readDate: Date(),
+            created: book.readProgress?.created ?? Date(), lastModified: Date()))
         try save(book, db: db)
-        if oldStatus != newStatus {
-          updateSeriesReadingCounts(
-            db: db, seriesId: seriesId, instanceId: instanceId,
-            oldStatus: oldStatus, newStatus: newStatus)
-        }
+        updateSeriesReadingCounts(
+          db: db, seriesId: seriesId, instanceId: instanceId,
+          oldStatus: oldStatus, newStatus: 2)
       }
     }
   }
