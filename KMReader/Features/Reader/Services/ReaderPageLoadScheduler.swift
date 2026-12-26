@@ -48,6 +48,10 @@ final class ReaderPageLoadScheduler {
   /// Set under memory pressure so pruning is not immediately undone by queued
   /// lookahead; cleared once the reader moves to another page.
   private var speculativePreloadSuppressed = false
+  /// Active on-screen `preloadImage(for:)` callers per page. Tracked separately
+  /// from `visiblePageIDs` because Webtoon never reports its full visible set,
+  /// so memory-pressure cancellation must not abort an on-screen load.
+  private var directLoadCounts: [ReaderPageID: Int] = [:]
   private var visiblePageIDs: [ReaderPageID] = []
 
   /// Minimum spacing between preload passes. Requests arriving inside the
@@ -206,9 +210,9 @@ final class ReaderPageLoadScheduler {
         if delay > 0 {
           self.preloadWorkerIsThrottling = true
           try? await Task.sleep(for: .seconds(delay))
-          self.preloadWorkerIsThrottling = false
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, self.preloadWorkerToken == token else { return }
+        self.preloadWorkerIsThrottling = false
 
         // Requests that arrived during the sleep fold into this pass.
         self.preloadRequested = false
@@ -248,7 +252,7 @@ final class ReaderPageLoadScheduler {
         guard let pageID = nextPendingPageID(from: &pending) else { break }
         inFlight += 1
         group.addTask { [weak self] in
-          _ = await self?.preloadImage(for: pageID)
+          await self?.preloadSpeculativeImage(for: pageID)
         }
       }
 
@@ -266,7 +270,7 @@ final class ReaderPageLoadScheduler {
           guard let pageID = nextPendingPageID(from: &pending) else { break }
           inFlight += 1
           group.addTask { [weak self] in
-            _ = await self?.preloadImage(for: pageID)
+            await self?.preloadSpeculativeImage(for: pageID)
           }
         }
       }
@@ -367,12 +371,14 @@ final class ReaderPageLoadScheduler {
     }
 
     // Stop queued and in-flight lookahead so it cannot immediately refill what
-    // this prune just released; visible pages keep loading directly.
+    // this prune just released; on-screen loads keep running.
     cancelPreloadWorker()
     speculativePreloadSuppressed = true
-    cancelTrackedTasksOutsideWindow(&downloadingTasks, keeping: keepPageIDs)
-    cancelTrackedTasksOutsideWindow(&upscalingTasks, keeping: keepPageIDs)
-    cancelTrackedTasksOutsideWindow(&preloadingImageTasks, keeping: keepPageIDs)
+    var protectedPageIDs = keepPageIDs
+    protectedPageIDs.formUnion(directLoadCounts.keys)
+    cancelTrackedTasksOutsideWindow(&downloadingTasks, keeping: protectedPageIDs)
+    cancelTrackedTasksOutsideWindow(&upscalingTasks, keeping: protectedPageIDs)
+    cancelTrackedTasksOutsideWindow(&preloadingImageTasks, keeping: protectedPageIDs)
 
     let imageKeysToRemove = preloadedImagesByID.keys.filter { !keepPageIDs.contains($0) }
     for key in imageKeysToRemove {
@@ -412,7 +418,34 @@ final class ReaderPageLoadScheduler {
     await prepareAnimatedPagePlaybackURL(pageIndex: pageIndex)
   }
 
+  /// Loads a page that is on screen now. Registered as direct demand so memory
+  /// pressure never cancels it, even in Webtoon where `visiblePageIDs` is
+  /// incomplete.
   func preloadImage(for pageID: ReaderPageID) async -> PlatformImage? {
+    directLoadCounts[pageID, default: 0] += 1
+    defer {
+      let remaining = (directLoadCounts[pageID] ?? 1) - 1
+      if remaining > 0 {
+        directLoadCounts[pageID] = remaining
+      } else {
+        directLoadCounts.removeValue(forKey: pageID)
+      }
+    }
+    return await loadImage(for: pageID)
+  }
+
+  /// Lookahead load for a page that is not on screen yet. Checked on the main
+  /// actor so a task cancelled before it starts registers no new work, and
+  /// skipped while memory pressure suppresses lookahead or after a failure.
+  func preloadSpeculativeImage(for pageID: ReaderPageID) async {
+    guard !Task.isCancelled,
+      !speculativePreloadSuppressed,
+      isSpeculativePreloadCandidate(pageID)
+    else { return }
+    _ = await loadImage(for: pageID)
+  }
+
+  private func loadImage(for pageID: ReaderPageID) async -> PlatformImage? {
     if let cached = preloadedImagesByID[pageID] {
       return cached
     }

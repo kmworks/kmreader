@@ -1164,7 +1164,7 @@
         Task(priority: .utility) { @MainActor [weak self] in
           guard let viewModel = self?.viewModel else { return }
           for pageID in pageIDs {
-            _ = await viewModel.preloadImage(for: pageID)
+            await viewModel.preloadSpeculativeImage(for: pageID)
           }
         }
       }
