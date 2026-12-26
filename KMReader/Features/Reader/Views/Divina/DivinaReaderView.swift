@@ -65,8 +65,8 @@ struct DivinaReaderView: View {
   private let logger = AppLogger(.reader)
 
   @State private var currentBookId: String
-  /// Bumped by the error page's Retry so reloads run through `.task(id:)` and
-  /// cancel any superseded load instead of racing it.
+  /// Bumped by the error page's Retry and by opening another book, so reloads run
+  /// through `.task(id:)` and cancel any superseded load instead of racing it.
   @State private var bookLoadGeneration = 0
   @State private var viewModel: ReaderViewModel
   @State private var showingControls = false
@@ -2372,9 +2372,11 @@ struct DivinaReaderView: View {
       "Opening adjacent book from \(currentBookId) to \(bookId), flush current progress first"
     )
     viewModel.flushProgress()
-    // Updating currentBookId triggers the .task(id: currentBookId) reload.
     preserveReaderOptions = true
+    // Reading on into a neighbour keeps `currentBookId`, so the chosen book can be the
+    // one it already names: only the generation always triggers the reload.
     currentBookId = bookId
+    bookLoadGeneration &+= 1
     viewModel.cancelMangaTranslation()
     viewModel = ReaderViewModel(
       contentService: contentService,
@@ -2386,6 +2388,7 @@ struct DivinaReaderView: View {
       preloadWindow: divinaPreloadProfile.window,
       incognitoMode: incognito
     )
+    applyDualPagePresentationMode(usesDualPagePresentation)
     hideTapZoneOverlay()
     hideKeyboardHelp()
   }
