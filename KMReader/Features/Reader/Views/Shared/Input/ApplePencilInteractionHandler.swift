@@ -59,9 +59,9 @@
         case awaitingSecondPress
         /// Pressed; `isSecond` marks a press that began inside the window.
         case pressing(isSecond: Bool)
-        /// Press began or was interrupted while suppressed; its release is
-        /// consumed so lifting suppression mid-hold never fires a single squeeze.
-        case suppressed
+        /// Press still held whose release must be swallowed: its long action
+        /// already fired, or it began / was interrupted while suppressed.
+        case consumingRelease
       }
 
       private var isEnabled = false
@@ -79,7 +79,6 @@
       /// so classification never depends on main-actor delivery delays.
       private var pressStart: TimeInterval?
       private var windowDeadline: TimeInterval?
-      private var consumedLongPress = false
       private var windowTask: Task<Void, Never>?
       private var longPressTask: Task<Void, Never>?
 
@@ -123,15 +122,17 @@
         guard isTextSelectionActive != active else { return }
         isTextSelectionActive = active
         guard active else { return }
-        let wasPressing: Bool
-        if case .pressing = squeezeState {
-          wasPressing = true
-        } else {
-          wasPressing = false
+        let holdsRelease: Bool
+        switch squeezeState {
+        case .pressing, .consumingRelease:
+          holdsRelease = true
+        case .idle, .awaitingSecondPress:
+          holdsRelease = false
         }
         resetSqueeze()
-        if wasPressing {
-          squeezeState = .suppressed
+        // A press held across selection changes keeps swallowing its release.
+        if holdsRelease {
+          squeezeState = .consumingRelease
         }
       }
 
@@ -139,7 +140,7 @@
         guard isEnabled, squeezeEnabled else { return }
         guard !isTextSelectionActive else {
           resetSqueeze()
-          squeezeState = .suppressed
+          squeezeState = .consumingRelease
           return
         }
         flushExpiredWindowIfNeeded(at: timestamp)
@@ -152,7 +153,6 @@
         longPressTask?.cancel()
         squeezeState = .pressing(isSecond: isSecond)
         pressStart = timestamp
-        consumedLongPress = false
         guard longSqueezeAction != .off else {
           longPressTask = nil
           return
@@ -163,8 +163,7 @@
           guard !Task.isCancelled, let self, case .pressing = self.squeezeState else { return }
           self.longPressTask = nil
           self.pressStart = nil
-          self.consumedLongPress = true
-          self.squeezeState = .idle
+          self.squeezeState = .consumingRelease
           self.dispatch(self.longSqueezeAction)
         }
       }
@@ -179,21 +178,13 @@
         longPressTask?.cancel()
         longPressTask = nil
 
-        // The long action already fired for this press; release must not also
-        // schedule a single or double squeeze.
-        if consumedLongPress {
-          consumedLongPress = false
-          pressStart = nil
-          squeezeState = .idle
-          return
-        }
-
         let isSecond: Bool
         let elapsed: TimeInterval
         switch squeezeState {
-        case .suppressed:
-          // Consume the release of a press that began or was interrupted while
-          // suppressed, even if suppression lifted before the Pencil came up.
+        case .consumingRelease:
+          // The long action already fired or the press was suppressed; swallow
+          // the release even if suppression lifted before the Pencil came up.
+          pressStart = nil
           squeezeState = .idle
           return
         case .pressing(let second):
@@ -277,7 +268,6 @@
         longPressTask = nil
         squeezeState = .idle
         pressStart = nil
-        consumedLongPress = false
       }
 
       private func dispatch(_ action: ReaderPencilAction) {
