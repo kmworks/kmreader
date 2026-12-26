@@ -29,6 +29,9 @@
     private var lastDragWord: NSRange?
     private var keepsSelectionOnMenuDismiss = false
     private var didPostSelectionBegin = false
+    /// Captured when selection begins: by dismissal the view may already have
+    /// left its window, and only the originating window should be notified.
+    private weak var notificationWindow: UIWindow?
     private var isClearingSelection = false
     private var isMenuPresented = false
     private var touchOnHandle = false
@@ -222,7 +225,8 @@
       }
       if didPostSelectionBegin {
         didPostSelectionBegin = false
-        NotificationCenter.default.post(name: .readerTextSelectionDidDismiss, object: nil)
+        NotificationCenter.default.post(name: .readerTextSelectionDidDismiss, object: notificationWindow)
+        notificationWindow = nil
       }
       if hadSelection {
         onActiveChange?(false)
@@ -689,7 +693,8 @@
     private func postSelectionDidBeginIfNeeded() {
       guard !didPostSelectionBegin else { return }
       didPostSelectionBegin = true
-      NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: nil)
+      notificationWindow = contentView?.window
+      NotificationCenter.default.post(name: .readerTextSelectionDidBegin, object: notificationWindow)
     }
 
     private func tearDownInteraction() {

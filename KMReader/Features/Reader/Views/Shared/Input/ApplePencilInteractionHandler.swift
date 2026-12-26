@@ -59,6 +59,9 @@
         case awaitingSecondPress
         /// Pressed; `isSecond` marks a press that began inside the window.
         case pressing(isSecond: Bool)
+        /// Press began or was interrupted while suppressed; its release is
+        /// consumed so lifting suppression mid-hold never fires a single squeeze.
+        case suppressed
       }
 
       private var isEnabled = false
@@ -119,13 +122,26 @@
       func setTextSelectionActive(_ active: Bool) {
         guard isTextSelectionActive != active else { return }
         isTextSelectionActive = active
-        if active {
-          resetSqueeze()
+        guard active else { return }
+        let wasPressing: Bool
+        if case .pressing = squeezeState {
+          wasPressing = true
+        } else {
+          wasPressing = false
+        }
+        resetSqueeze()
+        if wasPressing {
+          squeezeState = .suppressed
         }
       }
 
       func handleSqueezeBegan(at timestamp: TimeInterval) {
-        guard isEnabled, squeezeEnabled, !isTextSelectionActive else { return }
+        guard isEnabled, squeezeEnabled else { return }
+        guard !isTextSelectionActive else {
+          resetSqueeze()
+          squeezeState = .suppressed
+          return
+        }
         flushExpiredWindowIfNeeded(at: timestamp)
         // A second press starting inside the window replaces the pending single,
         // even if this press is held past the long-squeeze threshold.
@@ -154,7 +170,11 @@
       }
 
       func handleSqueezeEnded(at timestamp: TimeInterval) {
-        guard isEnabled, squeezeEnabled, !isTextSelectionActive else { return }
+        guard isEnabled, squeezeEnabled else { return }
+        guard !isTextSelectionActive else {
+          resetSqueeze()
+          return
+        }
         flushExpiredWindowIfNeeded(at: timestamp)
         longPressTask?.cancel()
         longPressTask = nil
@@ -171,6 +191,11 @@
         let isSecond: Bool
         let elapsed: TimeInterval
         switch squeezeState {
+        case .suppressed:
+          // Consume the release of a press that began or was interrupted while
+          // suppressed, even if suppression lifted before the Pencil came up.
+          squeezeState = .idle
+          return
         case .pressing(let second):
           isSecond = second
           elapsed = pressStart.map { max(0, timestamp - $0) } ?? 0
@@ -285,18 +310,19 @@
         NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidBegin, object: nil)
         NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidDismiss, object: nil)
         coordinator?.setTextSelectionActive(false)
-        guard window != nil else { return }
+        // Notifications carry the selection surface's window so other reader windows keep Pencil input.
+        guard let window else { return }
         NotificationCenter.default.addObserver(
           self,
           selector: #selector(handleTextSelectionDidBegin),
           name: .readerTextSelectionDidBegin,
-          object: nil
+          object: window
         )
         NotificationCenter.default.addObserver(
           self,
           selector: #selector(handleTextSelectionDidDismiss),
           name: .readerTextSelectionDidDismiss,
-          object: nil
+          object: window
         )
       }
 

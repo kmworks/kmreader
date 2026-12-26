@@ -280,18 +280,19 @@ extension Notification.Name {
       NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidBegin, object: nil)
       NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidDismiss, object: nil)
       isTextSelectionActive = false
-      if window != nil {
+      if let window {
+        // Notifications carry the selection surface's window so other reader windows keep their shortcuts.
         NotificationCenter.default.addObserver(
           self,
           selector: #selector(handleTextSelectionDidBegin),
           name: .readerTextSelectionDidBegin,
-          object: nil
+          object: window
         )
         NotificationCenter.default.addObserver(
           self,
           selector: #selector(handleTextSelectionDidDismiss),
           name: .readerTextSelectionDidDismiss,
-          object: nil
+          object: window
         )
       }
       scheduleResponderStateUpdate()
