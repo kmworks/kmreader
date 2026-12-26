@@ -449,6 +449,9 @@ final class ReaderPageLoadScheduler {
     if let cached = preloadedImagesByID[pageID] {
       return cached
     }
+    // A recorded failure is terminal until `retryImageLoad` clears it: neither
+    // visible nor speculative callers may restart the load implicitly.
+    guard failedImageLoadsByID[pageID] == nil else { return nil }
 
     guard let pageIndex = pageIndex(for: pageID) else {
       return nil

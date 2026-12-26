@@ -764,6 +764,7 @@
           cell.readerBackground = readerBackground
           cell.onRetry = { [weak self] in
             Task { @MainActor [weak self] in
+              self?.viewModel?.retryImageLoad(for: pageID)
               await self?.loadImage(for: pageID)
             }
           }
