@@ -63,6 +63,13 @@ class ErrorManager {
     hasAlert = false
   }
 
+  /// Dismiss the alert only while `id` is still the displayed error, so an
+  /// error raised during the previous alert's dismissal is never discarded.
+  func vanishError(id: UUID?) {
+    guard let id, currentError?.id == id else { return }
+    vanishError()
+  }
+
   /// Show a notification message (non-blocking).
   /// Without an explicit `duration` the lifetime follows the text length:
   /// 3s for short messages, up to 8s for long ones.
@@ -234,7 +241,7 @@ class ErrorManager {
 
   func shouldShowError(_ error: Error) -> Bool {
     // A cancelled task (e.g. a request superseded by a server switch) is not a failure.
-    if error is CancellationError {
+    if isCancellation(error) {
       return false
     }
 
@@ -252,24 +259,6 @@ class ErrorManager {
       default:
         break
       }
-
-      if case .networkError(let underlyingError, url: _) = apiError {
-        // Check if underlying error is cancelled
-        if underlyingError is CancellationError {
-          return false
-        }
-        if let appError = underlyingError as? AppErrorType,
-          case .networkCancelled = appError
-        {
-          return false
-        }
-        if let nsError = underlyingError as NSError?,
-          nsError.domain == NSURLErrorDomain,
-          nsError.code == NSURLErrorCancelled
-        {
-          return false
-        }
-      }
     }
 
     // Convert NSError to AppErrorType and check
@@ -279,6 +268,28 @@ class ErrorManager {
     }
 
     return true
+  }
+
+  /// True when the error only reports a cancelled task or request. Unlike
+  /// `shouldShowError`, offline and no-server errors are not filtered out, so
+  /// inline error pages can still explain why a load failed.
+  func isCancellation(_ error: Error) -> Bool {
+    if error is CancellationError {
+      return true
+    }
+    if let appError = error as? AppErrorType, case .networkCancelled = appError {
+      return true
+    }
+    if case APIError.networkError(let underlyingError, url: _) = error {
+      return isCancellation(underlyingError)
+    }
+    if let nsError = error as NSError?,
+      nsError.domain == NSURLErrorDomain,
+      nsError.code == NSURLErrorCancelled
+    {
+      return true
+    }
+    return false
   }
 }
 

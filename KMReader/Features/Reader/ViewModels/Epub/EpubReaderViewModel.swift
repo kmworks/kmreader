@@ -427,7 +427,6 @@
       } catch {
         let message = error.diagnosticDescription
         errorMessage = message
-        ErrorManager.shared.alert(error: error)
         loadingStage = .idle
         isLoading = false
         logger.error("WebPub load failed for book \(bookId): \(error.diagnosticDescription)")
