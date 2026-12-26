@@ -1522,6 +1522,13 @@ class ReaderViewModel {
     notifyPagePresentationInvalidation(.all)
   }
 
+  /// Border cropping changes displayed geometry without changing view items, so
+  /// pages re-prepare and translation re-runs against the new crop key.
+  func updateBorderCropMode() {
+    notifyPagePresentationInvalidation(.all)
+    syncMangaTranslationPage()
+  }
+
   func updateDualPagePresentationMode(_ isUsingDualPageMode: Bool) {
     guard isActuallyUsingDualPageMode != isUsingDualPageMode else { return }
 

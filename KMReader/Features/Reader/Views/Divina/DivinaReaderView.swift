@@ -953,6 +953,7 @@ struct DivinaReaderView: View {
       refreshPanelModeCurrentPage()
     }
     .onChange(of: divinaPageBorderCropMode) {
+      viewModel.updateBorderCropMode()
       refreshPanelModeCurrentPage()
     }
     .onChange(of: divinaPreloadProfile) { _, newValue in
