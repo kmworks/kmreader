@@ -78,12 +78,13 @@ struct ListsBrowseView: View {
     .task(id: loadKey) {
       // Returning from a pushed child re-fires this task; skip re-fires for
       // the same key so the strips don't re-sync or reset pagination.
-      guard authViewModel.hasSettledInstance, initializedLoadKey != loadKey else { return }
-      initializedLoadKey = loadKey
+      let key = loadKey
+      guard authViewModel.hasSettledInstance, initializedLoadKey != key else { return }
+      initializedLoadKey = key
       // Not awaited: leaving the page cancels `.task`.
       Task {
         await reloadAll()
-        if initializedLoadKey == loadKey {
+        if initializedLoadKey == key {
           initialLoadDone = true
         }
       }
