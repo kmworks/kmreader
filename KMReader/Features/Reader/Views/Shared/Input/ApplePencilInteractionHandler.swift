@@ -59,10 +59,14 @@
         case awaitingSecondPress
         /// Pressed; `isSecond` marks a press that began inside the window.
         case pressing(isSecond: Bool)
+        /// Press still held whose release must be swallowed: its long action
+        /// already fired, or it began / was interrupted while suppressed.
+        case consumingRelease
       }
 
       private var isEnabled = false
       private var squeezeEnabled = false
+      private var isTextSelectionActive = false
       private var singleSqueezeAction: ReaderPencilAction = .off
       private var doubleSqueezeAction: ReaderPencilAction = .off
       private var longSqueezeAction: ReaderPencilAction = .off
@@ -75,7 +79,6 @@
       /// so classification never depends on main-actor delivery delays.
       private var pressStart: TimeInterval?
       private var windowDeadline: TimeInterval?
-      private var consumedLongPress = false
       private var windowTask: Task<Void, Never>?
       private var longPressTask: Task<Void, Never>?
 
@@ -113,8 +116,33 @@
         resetSqueeze()
       }
 
+      /// Mirrors `KeyboardEventHandler`: while CoreText text selection is active,
+      /// gestures stay suppressed so a squeeze never turns the page out from under it.
+      func setTextSelectionActive(_ active: Bool) {
+        guard isTextSelectionActive != active else { return }
+        isTextSelectionActive = active
+        guard active else { return }
+        let holdsRelease: Bool
+        switch squeezeState {
+        case .pressing, .consumingRelease:
+          holdsRelease = true
+        case .idle, .awaitingSecondPress:
+          holdsRelease = false
+        }
+        resetSqueeze()
+        // A press held across selection changes keeps swallowing its release.
+        if holdsRelease {
+          squeezeState = .consumingRelease
+        }
+      }
+
       func handleSqueezeBegan(at timestamp: TimeInterval) {
         guard isEnabled, squeezeEnabled else { return }
+        guard !isTextSelectionActive else {
+          resetSqueeze()
+          squeezeState = .consumingRelease
+          return
+        }
         flushExpiredWindowIfNeeded(at: timestamp)
         // A second press starting inside the window replaces the pending single,
         // even if this press is held past the long-squeeze threshold.
@@ -125,7 +153,6 @@
         longPressTask?.cancel()
         squeezeState = .pressing(isSecond: isSecond)
         pressStart = timestamp
-        consumedLongPress = false
         guard longSqueezeAction != .off else {
           longPressTask = nil
           return
@@ -136,30 +163,30 @@
           guard !Task.isCancelled, let self, case .pressing = self.squeezeState else { return }
           self.longPressTask = nil
           self.pressStart = nil
-          self.consumedLongPress = true
-          self.squeezeState = .idle
+          self.squeezeState = .consumingRelease
           self.dispatch(self.longSqueezeAction)
         }
       }
 
       func handleSqueezeEnded(at timestamp: TimeInterval) {
         guard isEnabled, squeezeEnabled else { return }
+        guard !isTextSelectionActive else {
+          resetSqueeze()
+          return
+        }
         flushExpiredWindowIfNeeded(at: timestamp)
         longPressTask?.cancel()
         longPressTask = nil
 
-        // The long action already fired for this press; release must not also
-        // schedule a single or double squeeze.
-        if consumedLongPress {
-          consumedLongPress = false
-          pressStart = nil
-          squeezeState = .idle
-          return
-        }
-
         let isSecond: Bool
         let elapsed: TimeInterval
         switch squeezeState {
+        case .consumingRelease:
+          // The long action already fired or the press was suppressed; swallow
+          // the release even if suppression lifted before the Pencil came up.
+          pressStart = nil
+          squeezeState = .idle
+          return
         case .pressing(let second):
           isSecond = second
           elapsed = pressStart.map { max(0, timestamp - $0) } ?? 0
@@ -214,7 +241,7 @@
       }
 
       func handleDoubleTap() {
-        guard isEnabled, doubleTapEnabled else { return }
+        guard isEnabled, doubleTapEnabled, !isTextSelectionActive else { return }
         dispatch(doubleTapAction)
       }
 
@@ -241,11 +268,10 @@
         longPressTask = nil
         squeezeState = .idle
         pressStart = nil
-        consumedLongPress = false
       }
 
       private func dispatch(_ action: ReaderPencilAction) {
-        guard isEnabled, action != .off else { return }
+        guard isEnabled, !isTextSelectionActive, action != .off else { return }
         onAction?(action)
       }
     }
@@ -267,6 +293,35 @@
 
       override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         nil
+      }
+
+      override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidBegin, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidDismiss, object: nil)
+        coordinator?.setTextSelectionActive(false)
+        // Notifications carry the selection surface's window so other reader windows keep Pencil input.
+        guard let window else { return }
+        NotificationCenter.default.addObserver(
+          self,
+          selector: #selector(handleTextSelectionDidBegin),
+          name: .readerTextSelectionDidBegin,
+          object: window
+        )
+        NotificationCenter.default.addObserver(
+          self,
+          selector: #selector(handleTextSelectionDidDismiss),
+          name: .readerTextSelectionDidDismiss,
+          object: window
+        )
+      }
+
+      @objc private func handleTextSelectionDidBegin() {
+        coordinator?.setTextSelectionActive(true)
+      }
+
+      @objc private func handleTextSelectionDidDismiss() {
+        coordinator?.setTextSelectionActive(false)
       }
 
       func setInteractionEnabled(_ enabled: Bool) {

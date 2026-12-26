@@ -148,6 +148,12 @@ enum AppConfig {
     set { UserDefaults.standard.set(newValue, forKey: "pencilSqueezeEnabled") }
   }
 
+  /// Opt-in: attaching a tap delegate overrides the iPadOS system double-tap action.
+  static nonisolated var pencilDoubleTapEnabled: Bool {
+    get { UserDefaults.standard.bool(forKey: "pencilDoubleTapEnabled") }
+    set { UserDefaults.standard.set(newValue, forKey: "pencilDoubleTapEnabled") }
+  }
+
   static nonisolated var pencilSqueezeSingleAction: ReaderPencilAction {
     get { pencilAction(forKey: "pencilSqueezeSingleAction", default: .nextPage) }
     set { setPencilAction(newValue, forKey: "pencilSqueezeSingleAction") }
