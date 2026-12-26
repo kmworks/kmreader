@@ -953,9 +953,7 @@ struct DivinaReaderView: View {
       refreshPanelModeCurrentPage()
     }
     .onChange(of: divinaPageBorderCropMode) {
-      // Re-prepare visible pages so the new crop mode applies to the current
-      // page immediately instead of only to pages loaded afterwards.
-      viewModel.notifyPagePresentationInvalidation(.all)
+      viewModel.updateBorderCropMode()
       refreshPanelModeCurrentPage()
     }
     .onChange(of: divinaPreloadProfile) { _, newValue in
