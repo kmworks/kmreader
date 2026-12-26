@@ -165,6 +165,18 @@ nonisolated enum SyncService {
     return result
   }
 
+  /// Passes only when a 404 is the server's own answer, so nothing stored on the device is
+  /// deleted because a proxy answered for a stopped server.
+  private static func confirmNotFound(session: InstanceSession) async throws {
+    let isAnswering = await ServerEndpointProbeService.isServerAnswering(session)
+    try Task.checkCancellation()
+    try session.requireActive()
+    guard isAnswering else {
+      throw APIError.httpError(
+        code: 404, message: "The server itself did not answer", url: nil, response: nil, request: nil)
+    }
+  }
+
   static func syncSeriesDetail(
     seriesId: String, session: InstanceSession = .current
   ) async throws -> Series {
@@ -175,6 +187,7 @@ nonisolated enum SyncService {
       await database.upsertSeries(dto: series, instanceId: session.instanceId)
       return series
     } catch APIError.notFound {
+      try await confirmNotFound(session: session)
       let instanceId = session.instanceId
       let item = try? await database.fetchSeriesDisplayItem(seriesId: seriesId, instanceId: instanceId)
       await database.deleteSeries(id: seriesId, instanceId: instanceId)
@@ -409,6 +422,7 @@ nonisolated enum SyncService {
       try session.requireActive()
       return stored ?? book
     } catch APIError.notFound {
+      try await confirmNotFound(session: session)
       let instanceId = session.instanceId
       let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId)
       await database.deleteBook(id: bookId, instanceId: instanceId)
@@ -518,7 +532,7 @@ nonisolated enum SyncService {
       await postSidebarProjectionDidChange(instanceId: instanceId)
       return collection
     } catch APIError.notFound {
-      try session.requireActive()
+      try await confirmNotFound(session: session)
       await database.deleteCollection(id: id, instanceId: instanceId)
       await ContentProjectionNotifier.postCollectionDidChange(collectionId: id, refreshDelay: 0)
       await postSidebarProjectionDidChange(instanceId: instanceId)
@@ -609,7 +623,7 @@ nonisolated enum SyncService {
       }
       return readList
     } catch APIError.notFound {
-      try session.requireActive()
+      try await confirmNotFound(session: session)
       await database.deleteReadList(id: id, instanceId: instanceId)
       await ContentProjectionNotifier.postReadListDidChange(readListId: id, refreshDelay: 0)
       await postSidebarProjectionDidChange(instanceId: instanceId)

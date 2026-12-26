@@ -387,20 +387,10 @@ actor OfflineManager {
     }
   }
 
-  /// One failed request can't tell a missing or broken book from a stopped server, since a proxy
-  /// may answer in its place, even with "not found" for everything. Uses the stateless endpoint
-  /// probe so polling never triggers re-login, failover, or offline tracking.
+  /// Uses the stateless endpoint probe so polling never triggers re-login, failover, or
+  /// offline tracking.
   func isServerAnswering() async -> Bool {
-    let current = AppConfig.current
-    let status = await ServerEndpointProbeService.probe(
-      endpoint: current.endpoint,
-      authToken: current.authToken,
-      authMethod: current.authMethod,
-      sessionToken: current.authMethod == .apiKey ? current.sessionToken : nil,
-      timeout: AppConfig.authTimeout
-    )
-    if case .reachable = status { return true }
-    return false
+    await ServerEndpointProbeService.isServerAnswering(.current)
   }
 
   /// Leaves the book queued after a failure that wasn't its own, and the queue waiting.

@@ -10,6 +10,21 @@ import Foundation
 nonisolated enum ServerEndpointProbeService {
   private static let logger = AppLogger(.api)
 
+  /// Whether the server of `session` itself answers and accepts the login. One failed request
+  /// can't tell: a proxy may answer for a stopped server, even with "not found" for everything.
+  static func isServerAnswering(_ session: InstanceSession) async -> Bool {
+    let session = session.latest
+    let status = await probe(
+      endpoint: session.route.endpoint,
+      authToken: session.route.authToken,
+      authMethod: session.route.authMethod,
+      sessionToken: session.route.authMethod == .apiKey ? session.sessionToken : nil,
+      timeout: AppConfig.authTimeout
+    )
+    if case .reachable = status { return true }
+    return false
+  }
+
   static func probe(
     endpoint: ServerEndpoint,
     authToken: String,
