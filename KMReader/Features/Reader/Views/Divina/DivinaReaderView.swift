@@ -1676,8 +1676,9 @@ struct DivinaReaderView: View {
       await contentService.refreshManifestIfNeeded(for: activeBook)
       guard !Task.isCancelled, currentBookId == bookId else { return }
 
-      if let series = await contentService.loadSeries(for: activeBook) {
-        guard !Task.isCancelled, currentBookId == bookId else { return }
+      let series = await contentService.loadSeries(for: activeBook)
+      guard !Task.isCancelled, currentBookId == bookId else { return }
+      if let series {
         currentSeries = series
         let preferredDirection: ReadingDirection
         if AppConfig.forceDefaultReadingDirection {
