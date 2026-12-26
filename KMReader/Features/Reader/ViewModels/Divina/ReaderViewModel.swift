@@ -1329,6 +1329,10 @@ class ReaderViewModel {
     await pageLoadScheduler.preloadImage(for: pageID)
   }
 
+  func preloadSpeculativeImage(for pageID: ReaderPageID) async {
+    await pageLoadScheduler.preloadSpeculativeImage(for: pageID)
+  }
+
   func clearPreloadedImages() {
     pageLoadScheduler.clearPreloadedImages()
   }

@@ -37,9 +37,33 @@ final class ReaderPageLoadScheduler {
   private var downloadingTasks: [ReaderPageID: TrackedTaskRecord<(url: URL?, failure: ReaderPageLoadFailure?)>] = [:]
   private var upscalingTasks: [ReaderPageID: TrackedTaskRecord<URL?>] = [:]
   private var preloadingImageTasks: [ReaderPageID: TrackedTaskRecord<PlatformImage?>] = [:]
-  private var lastPreloadRequestTime: Date?
-  private var preloadTask: Task<Void, Never>?
+  private var lastPreloadStartTime: Date?
+  private var preloadWorkerTask: Task<Void, Never>?
+  /// Identifies the live worker so a cancelled worker resuming late cannot
+  /// clear the handle of its replacement.
+  private var preloadWorkerToken: UUID?
+  private var preloadWorkerIsThrottling = false
+  private var preloadRequested = false
+  private var preloadBypassRequested = false
+  /// Set under memory pressure so pruning is not immediately undone by queued
+  /// lookahead; cleared once the reader moves to another page.
+  private var speculativePreloadSuppressed = false
+  /// Active on-screen `preloadImage(for:)` callers per page. Tracked separately
+  /// from `visiblePageIDs` because Webtoon never reports its full visible set,
+  /// so memory-pressure cancellation must not abort an on-screen load.
+  private var directLoadCounts: [ReaderPageID: Int] = [:]
   private var visiblePageIDs: [ReaderPageID] = []
+
+  /// Minimum spacing between preload passes. Requests arriving inside the
+  /// window coalesce into one trailing pass instead of being dropped, so fast
+  /// page turns never leave the new position without lookahead.
+  private static let preloadThrottleInterval: TimeInterval = 0.3
+
+  /// Software-decoded formats (WebP) take several times longer than hardware
+  /// JPEG, so lookahead decodes a few pages at once instead of serially.
+  private var maxConcurrentPreloads: Int {
+    preloadWindow == .lowMemory ? 2 : 3
+  }
 
   init(
     preloadWindow: ReaderPreloadWindow = ReaderPreloadWindow.balanced,
@@ -60,9 +84,9 @@ final class ReaderPageLoadScheduler {
   func updatePreloadWindow(_ preloadWindow: ReaderPreloadWindow) {
     guard self.preloadWindow != preloadWindow else { return }
     self.preloadWindow = preloadWindow
-    preloadTask?.cancel()
-    preloadTask = nil
-    lastPreloadRequestTime = nil
+    cancelPreloadWorker()
+    lastPreloadStartTime = nil
+    speculativePreloadSuppressed = false
 
     let keepPageIDs = prioritizedPageIDs(around: visiblePageIDs)
     if !keepPageIDs.isEmpty {
@@ -89,11 +113,16 @@ final class ReaderPageLoadScheduler {
   }
 
   func updateCurrentPageID(_ pageID: ReaderPageID?) {
+    let resolved: ReaderPageID?
     if let pageID, readerPageIndexByID[pageID] != nil {
-      currentPageID = pageID
+      resolved = pageID
     } else {
-      currentPageID = readerPages.first?.id
+      resolved = readerPages.first?.id
     }
+    if resolved != currentPageID {
+      speculativePreloadSuppressed = false
+    }
+    currentPageID = resolved
   }
 
   func getPageImageFileURL(pageID: ReaderPageID) async -> URL? {
@@ -128,52 +157,174 @@ final class ReaderPageLoadScheduler {
   }
 
   func prioritizeVisiblePageLoads(for pageIDs: [ReaderPageID]) {
+    if pageIDs != visiblePageIDs {
+      speculativePreloadSuppressed = false
+    }
     visiblePageIDs = pageIDs
 
     let keepPageIDs = prioritizedPageIDs(around: pageIDs)
     guard !keepPageIDs.isEmpty else { return }
 
-    preloadTask?.cancel()
-    preloadTask = nil
-    lastPreloadRequestTime = nil
-
     cancelTrackedTasksOutsideWindow(&downloadingTasks, keeping: keepPageIDs)
     cancelTrackedTasksOutsideWindow(&upscalingTasks, keeping: keepPageIDs)
     cancelTrackedTasksOutsideWindow(&preloadingImageTasks, keeping: keepPageIDs)
+    requestPreload(bypassThrottle: true)
   }
 
   func preloadPages(bypassThrottle: Bool = false) async {
-    let now = Date()
-    if !bypassThrottle,
-      let last = lastPreloadRequestTime,
-      now.timeIntervalSince(last) < 0.3
-    {
-      return
+    requestPreload(bypassThrottle: bypassThrottle)
+  }
+
+  private func requestPreload(bypassThrottle: Bool) {
+    guard !speculativePreloadSuppressed else { return }
+    preloadRequested = true
+    if bypassThrottle {
+      preloadBypassRequested = true
     }
-    lastPreloadRequestTime = now
+    if preloadWorkerTask != nil {
+      // A visible-page request must not wait out a pending throttle sleep.
+      guard bypassThrottle, preloadWorkerIsThrottling else { return }
+      cancelPreloadWorker()
+      preloadRequested = true
+      preloadBypassRequested = true
+    }
 
-    let pagesToPreload = pageWindowEntries(
-      around: currentPageID,
-      before: preloadWindow.preloadBefore,
-      after: preloadWindow.preloadAfter
-    )
-    guard !pagesToPreload.isEmpty else { return }
-
-    preloadTask?.cancel()
-    let pageIDsToPreload = pagesToPreload.map(\.pageID)
-    preloadTask = Task { [weak self] in
+    let token = UUID()
+    preloadWorkerToken = token
+    preloadWorkerTask = Task { [weak self] in
       guard let self else { return }
-
-      for pageID in pageIDsToPreload {
-        guard !Task.isCancelled else { return }
-        if self.preloadedImage(for: pageID) != nil { continue }
-        _ = await self.preloadImage(for: pageID)
+      defer {
+        if self.preloadWorkerToken == token {
+          self.preloadWorkerToken = nil
+          self.preloadWorkerTask = nil
+          self.preloadWorkerIsThrottling = false
+        }
       }
 
-      if !Task.isCancelled {
+      while !Task.isCancelled, self.preloadRequested {
+        let bypass = self.preloadBypassRequested
+        self.preloadRequested = false
+        self.preloadBypassRequested = false
+
+        let delay = bypass ? 0 : self.remainingThrottleDelay()
+        if delay > 0 {
+          self.preloadWorkerIsThrottling = true
+          try? await Task.sleep(for: .seconds(delay))
+        }
+        guard !Task.isCancelled, self.preloadWorkerToken == token else { return }
+        self.preloadWorkerIsThrottling = false
+
+        // Requests that arrived during the sleep fold into this pass.
+        self.preloadRequested = false
+        self.preloadBypassRequested = false
+        self.lastPreloadStartTime = Date()
+        await self.runPreloadPass()
+        guard !Task.isCancelled else { return }
+        // Prune after every pass so sustained page turns cannot outgrow the keep window.
         self.cleanupDistantImagesAroundCurrentPage()
       }
     }
+  }
+
+  private func remainingThrottleDelay() -> TimeInterval {
+    guard let last = lastPreloadStartTime else { return 0 }
+    return max(0, Self.preloadThrottleInterval - Date().timeIntervalSince(last))
+  }
+
+  private func cancelPreloadWorker() {
+    preloadWorkerToken = nil
+    preloadWorkerTask?.cancel()
+    preloadWorkerTask = nil
+    preloadWorkerIsThrottling = false
+    preloadRequested = false
+    preloadBypassRequested = false
+  }
+
+  private func runPreloadPass() async {
+    let anchorPageID = currentPageID
+    var pending = prioritizedPreloadPageIDs().filter { isSpeculativePreloadCandidate($0) }[...]
+    guard !pending.isEmpty else { return }
+
+    let limit = maxConcurrentPreloads
+    await withTaskGroup(of: Void.self) { group in
+      var inFlight = 0
+      while inFlight < limit {
+        guard let pageID = nextPendingPageID(from: &pending) else { break }
+        inFlight += 1
+        group.addTask { [weak self] in
+          await self?.preloadSpeculativeImage(for: pageID)
+        }
+      }
+
+      while inFlight > 0 {
+        guard await group.next() != nil else { break }
+        inFlight -= 1
+        // The reader moved: drop stale lookahead and let the outer loop rebuild
+        // priorities around the new position. In-flight decodes that are still
+        // relevant keep running and dedupe via `preloadingImageTasks`.
+        guard !Task.isCancelled, currentPageID == anchorPageID else {
+          group.cancelAll()
+          return
+        }
+        while inFlight < limit {
+          guard let pageID = nextPendingPageID(from: &pending) else { break }
+          inFlight += 1
+          group.addTask { [weak self] in
+            await self?.preloadSpeculativeImage(for: pageID)
+          }
+        }
+      }
+    }
+  }
+
+  private func nextPendingPageID(from pending: inout ArraySlice<ReaderPageID>) -> ReaderPageID? {
+    while let pageID = pending.popFirst() {
+      if isSpeculativePreloadCandidate(pageID) { return pageID }
+    }
+    return nil
+  }
+
+  /// Failed pages stay out of speculative lookahead; they reload only through
+  /// `retryImageLoad`, which clears the recorded failure first.
+  private func isSpeculativePreloadCandidate(_ pageID: ReaderPageID) -> Bool {
+    preloadedImagesByID[pageID] == nil && failedImageLoadsByID[pageID] == nil
+  }
+
+  /// Preload order around the committed position: visible pages first, then
+  /// forward pages (the direction readers overwhelmingly move), then backward
+  /// pages. Software-decoded WebP makes this ordering visible — decoding the
+  /// backward half of the window first stalls the very next page turn.
+  private func prioritizedPreloadPageIDs() -> [ReaderPageID] {
+    guard let centerID = currentPageID, let centerIndex = pageIndex(for: centerID), !readerPages.isEmpty
+    else { return [] }
+
+    var ordered: [ReaderPageID] = []
+    var seen: Set<ReaderPageID> = []
+    func append(_ pageID: ReaderPageID) {
+      guard seen.insert(pageID).inserted else { return }
+      ordered.append(pageID)
+    }
+
+    for pageID in visiblePageIDs {
+      append(pageID)
+    }
+    append(centerID)
+
+    let lastIndex = readerPages.count - 1
+    let forwardEnd = min(centerIndex + preloadWindow.preloadAfter, lastIndex)
+    if centerIndex + 1 <= forwardEnd {
+      for index in (centerIndex + 1)...forwardEnd {
+        append(readerPages[index].id)
+      }
+    }
+
+    let backwardStart = max(centerIndex - preloadWindow.preloadBefore, 0)
+    if centerIndex - 1 >= backwardStart {
+      for index in stride(from: centerIndex - 1, through: backwardStart, by: -1) {
+        append(readerPages[index].id)
+      }
+    }
+    return ordered
   }
 
   func cleanupDistantImagesAroundCurrentPage() {
@@ -219,6 +370,16 @@ final class ReaderPageLoadScheduler {
       keepPageIDs.insert(currentPageID)
     }
 
+    // Stop queued and in-flight lookahead so it cannot immediately refill what
+    // this prune just released; on-screen loads keep running.
+    cancelPreloadWorker()
+    speculativePreloadSuppressed = true
+    var protectedPageIDs = keepPageIDs
+    protectedPageIDs.formUnion(directLoadCounts.keys)
+    cancelTrackedTasksOutsideWindow(&downloadingTasks, keeping: protectedPageIDs)
+    cancelTrackedTasksOutsideWindow(&upscalingTasks, keeping: protectedPageIDs)
+    cancelTrackedTasksOutsideWindow(&preloadingImageTasks, keeping: protectedPageIDs)
+
     let imageKeysToRemove = preloadedImagesByID.keys.filter { !keepPageIDs.contains($0) }
     for key in imageKeysToRemove {
       clearPreloadedImage(for: key)
@@ -257,10 +418,40 @@ final class ReaderPageLoadScheduler {
     await prepareAnimatedPagePlaybackURL(pageIndex: pageIndex)
   }
 
+  /// Loads a page that is on screen now. Registered as direct demand so memory
+  /// pressure never cancels it, even in Webtoon where `visiblePageIDs` is
+  /// incomplete.
   func preloadImage(for pageID: ReaderPageID) async -> PlatformImage? {
+    directLoadCounts[pageID, default: 0] += 1
+    defer {
+      let remaining = (directLoadCounts[pageID] ?? 1) - 1
+      if remaining > 0 {
+        directLoadCounts[pageID] = remaining
+      } else {
+        directLoadCounts.removeValue(forKey: pageID)
+      }
+    }
+    return await loadImage(for: pageID)
+  }
+
+  /// Lookahead load for a page that is not on screen yet. Checked on the main
+  /// actor so a task cancelled before it starts registers no new work, and
+  /// skipped while memory pressure suppresses lookahead or after a failure.
+  func preloadSpeculativeImage(for pageID: ReaderPageID) async {
+    guard !Task.isCancelled,
+      !speculativePreloadSuppressed,
+      isSpeculativePreloadCandidate(pageID)
+    else { return }
+    _ = await loadImage(for: pageID)
+  }
+
+  private func loadImage(for pageID: ReaderPageID) async -> PlatformImage? {
     if let cached = preloadedImagesByID[pageID] {
       return cached
     }
+    // A recorded failure is terminal until `retryImageLoad` clears it: neither
+    // visible nor speculative callers may restart the load implicitly.
+    guard failedImageLoadsByID[pageID] == nil else { return nil }
 
     guard let pageIndex = pageIndex(for: pageID) else {
       return nil
@@ -301,9 +492,9 @@ final class ReaderPageLoadScheduler {
   }
 
   func clearPreloadedImages() {
-    preloadTask?.cancel()
-    preloadTask = nil
-    lastPreloadRequestTime = nil
+    cancelPreloadWorker()
+    lastPreloadStartTime = nil
+    speculativePreloadSuppressed = false
 
     for (_, taskRecord) in downloadingTasks {
       taskRecord.task.cancel()
@@ -665,7 +856,15 @@ final class ReaderPageLoadScheduler {
     }
     guard !Task.isCancelled else { return (nil, nil, nil) }
 
-    let isAnimated = Self.detectAnimatedState(for: page, fileURL: sourceFileURL)
+    // Header-only probe, but it still opens the file: keep it off the main actor.
+    let isAnimated: Bool
+    if page.isAnimatedImageCandidate {
+      isAnimated = await Task.detached(priority: .userInitiated) {
+        AnimatedImageSupport.isAnimatedImageFile(at: sourceFileURL)
+      }.value
+    } else {
+      isAnimated = false
+    }
     let animatedSourceFileURL = isAnimated ? sourceFileURL : nil
     if isAnimated {
       if let posterImage = await loadPosterImageFromAnimatedFile(fileURL: sourceFileURL) {

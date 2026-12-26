@@ -810,11 +810,16 @@
 
         guard !pageIDs.isEmpty else { return }
 
-        parent.viewModel.prioritizeVisiblePageLoads(for: item.pageIDs)
+        let visiblePageIDs = item.pageIDs
+        parent.viewModel.prioritizeVisiblePageLoads(for: visiblePageIDs)
 
         for pageID in pageIDs {
           guard !Task.isCancelled else { return }
-          _ = await parent.viewModel.preloadImage(for: pageID)
+          if visiblePageIDs.contains(pageID) {
+            _ = await parent.viewModel.preloadImage(for: pageID)
+          } else {
+            await parent.viewModel.preloadSpeculativeImage(for: pageID)
+          }
         }
       }
 

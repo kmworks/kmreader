@@ -764,6 +764,7 @@
           cell.readerBackground = readerBackground
           cell.onRetry = { [weak self] in
             Task { @MainActor [weak self] in
+              self?.viewModel?.retryImageLoad(for: pageID)
               await self?.loadImage(for: pageID)
             }
           }
@@ -1081,7 +1082,7 @@
         Task(priority: .utility) { @MainActor [weak self] in
           guard let viewModel = self?.viewModel else { return }
           for pageID in pageIDs {
-            _ = await viewModel.preloadImage(for: pageID)
+            await viewModel.preloadSpeculativeImage(for: pageID)
           }
         }
       }
