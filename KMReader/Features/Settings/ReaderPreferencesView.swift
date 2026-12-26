@@ -25,7 +25,8 @@ struct ReaderPreferencesView: View {
     private var pencilSqueezeDoubleAction: ReaderPencilAction = AppConfig.pencilSqueezeDoubleAction
     @AppStorage("pencilSqueezeLongAction")
     private var pencilSqueezeLongAction: ReaderPencilAction = AppConfig.pencilSqueezeLongAction
-    @AppStorage("pencilDoubleTapEnabled") private var pencilDoubleTapEnabled: Bool = false
+    @AppStorage("pencilDoubleTapEnabled")
+    private var pencilDoubleTapEnabled: Bool = AppConfig.pencilDoubleTapEnabled
     @AppStorage("pencilDoubleTapAction")
     private var pencilDoubleTapAction: ReaderPencilAction = AppConfig.pencilDoubleTapAction
   #endif

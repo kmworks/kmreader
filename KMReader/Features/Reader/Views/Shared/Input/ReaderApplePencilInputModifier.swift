@@ -15,7 +15,8 @@
     private var doubleSqueezeAction: ReaderPencilAction = AppConfig.pencilSqueezeDoubleAction
     @AppStorage("pencilSqueezeLongAction")
     private var longSqueezeAction: ReaderPencilAction = AppConfig.pencilSqueezeLongAction
-    @AppStorage("pencilDoubleTapEnabled") private var doubleTapEnabled: Bool = false
+    @AppStorage("pencilDoubleTapEnabled")
+    private var doubleTapEnabled: Bool = AppConfig.pencilDoubleTapEnabled
     @AppStorage("pencilDoubleTapAction")
     private var doubleTapAction: ReaderPencilAction = AppConfig.pencilDoubleTapAction
 
@@ -23,11 +24,11 @@
     let onAction: (ReaderPencilAction) -> Void
 
     func body(content: Content) -> some View {
-      // Attach UIPencilInteraction only when the user opted in to at least one
-      // gesture, so readers never override the system Pencil actions by default.
+      // Attach UIPencilInteraction only on iPad and when the user opted in to at
+      // least one gesture, so readers never override the system Pencil actions by default.
       content.background(
         ApplePencilInteractionHandler(
-          isEnabled: isEnabled && (squeezeEnabled || doubleTapEnabled),
+          isEnabled: PlatformHelper.isPad && isEnabled && (squeezeEnabled || doubleTapEnabled),
           squeezeEnabled: squeezeEnabled,
           singleSqueezeAction: singleSqueezeAction,
           doubleSqueezeAction: doubleSqueezeAction,

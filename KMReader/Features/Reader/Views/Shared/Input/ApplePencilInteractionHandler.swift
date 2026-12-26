@@ -63,6 +63,7 @@
 
       private var isEnabled = false
       private var squeezeEnabled = false
+      private var isTextSelectionActive = false
       private var singleSqueezeAction: ReaderPencilAction = .off
       private var doubleSqueezeAction: ReaderPencilAction = .off
       private var longSqueezeAction: ReaderPencilAction = .off
@@ -113,8 +114,18 @@
         resetSqueeze()
       }
 
+      /// Mirrors `KeyboardEventHandler`: while CoreText text selection is active,
+      /// gestures stay suppressed so a squeeze never turns the page out from under it.
+      func setTextSelectionActive(_ active: Bool) {
+        guard isTextSelectionActive != active else { return }
+        isTextSelectionActive = active
+        if active {
+          resetSqueeze()
+        }
+      }
+
       func handleSqueezeBegan(at timestamp: TimeInterval) {
-        guard isEnabled, squeezeEnabled else { return }
+        guard isEnabled, squeezeEnabled, !isTextSelectionActive else { return }
         flushExpiredWindowIfNeeded(at: timestamp)
         // A second press starting inside the window replaces the pending single,
         // even if this press is held past the long-squeeze threshold.
@@ -143,7 +154,7 @@
       }
 
       func handleSqueezeEnded(at timestamp: TimeInterval) {
-        guard isEnabled, squeezeEnabled else { return }
+        guard isEnabled, squeezeEnabled, !isTextSelectionActive else { return }
         flushExpiredWindowIfNeeded(at: timestamp)
         longPressTask?.cancel()
         longPressTask = nil
@@ -214,7 +225,7 @@
       }
 
       func handleDoubleTap() {
-        guard isEnabled, doubleTapEnabled else { return }
+        guard isEnabled, doubleTapEnabled, !isTextSelectionActive else { return }
         dispatch(doubleTapAction)
       }
 
@@ -245,7 +256,7 @@
       }
 
       private func dispatch(_ action: ReaderPencilAction) {
-        guard isEnabled, action != .off else { return }
+        guard isEnabled, !isTextSelectionActive, action != .off else { return }
         onAction?(action)
       }
     }
@@ -267,6 +278,34 @@
 
       override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         nil
+      }
+
+      override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidBegin, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .readerTextSelectionDidDismiss, object: nil)
+        coordinator?.setTextSelectionActive(false)
+        guard window != nil else { return }
+        NotificationCenter.default.addObserver(
+          self,
+          selector: #selector(handleTextSelectionDidBegin),
+          name: .readerTextSelectionDidBegin,
+          object: nil
+        )
+        NotificationCenter.default.addObserver(
+          self,
+          selector: #selector(handleTextSelectionDidDismiss),
+          name: .readerTextSelectionDidDismiss,
+          object: nil
+        )
+      }
+
+      @objc private func handleTextSelectionDidBegin() {
+        coordinator?.setTextSelectionActive(true)
+      }
+
+      @objc private func handleTextSelectionDidDismiss() {
+        coordinator?.setTextSelectionActive(false)
       }
 
       func setInteractionEnabled(_ enabled: Bool) {
