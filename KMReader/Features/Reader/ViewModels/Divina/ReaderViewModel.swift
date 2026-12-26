@@ -942,7 +942,7 @@ class ReaderViewModel {
       await ensureTableOfContentsLoaded(for: book)
       startBackgroundOfflinePDFPreparationIfNeeded(book: book)
     } catch {
-      if ErrorManager.shared.shouldShowError(error) {
+      if !ErrorManager.shared.isCancellation(error) {
         loadErrorMessage = ErrorManager.shared.handleError(error)
       }
     }
