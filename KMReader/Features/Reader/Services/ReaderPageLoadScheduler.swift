@@ -39,7 +39,15 @@ final class ReaderPageLoadScheduler {
   private var preloadingImageTasks: [ReaderPageID: TrackedTaskRecord<PlatformImage?>] = [:]
   private var lastPreloadStartTime: Date?
   private var preloadWorkerTask: Task<Void, Never>?
+  /// Identifies the live worker so a cancelled worker resuming late cannot
+  /// clear the handle of its replacement.
+  private var preloadWorkerToken: UUID?
+  private var preloadWorkerIsThrottling = false
   private var preloadRequested = false
+  private var preloadBypassRequested = false
+  /// Set under memory pressure so pruning is not immediately undone by queued
+  /// lookahead; cleared once the reader moves to another page.
+  private var speculativePreloadSuppressed = false
   private var visiblePageIDs: [ReaderPageID] = []
 
   /// Minimum spacing between preload passes. Requests arriving inside the
@@ -72,10 +80,9 @@ final class ReaderPageLoadScheduler {
   func updatePreloadWindow(_ preloadWindow: ReaderPreloadWindow) {
     guard self.preloadWindow != preloadWindow else { return }
     self.preloadWindow = preloadWindow
-    preloadWorkerTask?.cancel()
-    preloadWorkerTask = nil
-    preloadRequested = false
+    cancelPreloadWorker()
     lastPreloadStartTime = nil
+    speculativePreloadSuppressed = false
 
     let keepPageIDs = prioritizedPageIDs(around: visiblePageIDs)
     if !keepPageIDs.isEmpty {
@@ -102,11 +109,16 @@ final class ReaderPageLoadScheduler {
   }
 
   func updateCurrentPageID(_ pageID: ReaderPageID?) {
+    let resolved: ReaderPageID?
     if let pageID, readerPageIndexByID[pageID] != nil {
-      currentPageID = pageID
+      resolved = pageID
     } else {
-      currentPageID = readerPages.first?.id
+      resolved = readerPages.first?.id
     }
+    if resolved != currentPageID {
+      speculativePreloadSuppressed = false
+    }
+    currentPageID = resolved
   }
 
   func getPageImageFileURL(pageID: ReaderPageID) async -> URL? {
@@ -141,6 +153,9 @@ final class ReaderPageLoadScheduler {
   }
 
   func prioritizeVisiblePageLoads(for pageIDs: [ReaderPageID]) {
+    if pageIDs != visiblePageIDs {
+      speculativePreloadSuppressed = false
+    }
     visiblePageIDs = pageIDs
 
     let keepPageIDs = prioritizedPageIDs(around: pageIDs)
@@ -157,45 +172,80 @@ final class ReaderPageLoadScheduler {
   }
 
   private func requestPreload(bypassThrottle: Bool) {
+    guard !speculativePreloadSuppressed else { return }
     preloadRequested = true
-    guard preloadWorkerTask == nil else { return }
-
-    let delay: TimeInterval
     if bypassThrottle {
-      delay = 0
-    } else if let last = lastPreloadStartTime {
-      delay = max(0, Self.preloadThrottleInterval - Date().timeIntervalSince(last))
-    } else {
-      delay = 0
+      preloadBypassRequested = true
+    }
+    if preloadWorkerTask != nil {
+      // A visible-page request must not wait out a pending throttle sleep.
+      guard bypassThrottle, preloadWorkerIsThrottling else { return }
+      cancelPreloadWorker()
+      preloadRequested = true
+      preloadBypassRequested = true
     }
 
+    let token = UUID()
+    preloadWorkerToken = token
     preloadWorkerTask = Task { [weak self] in
       guard let self else { return }
-      if delay > 0 {
-        try? await Task.sleep(for: .seconds(delay))
+      defer {
+        if self.preloadWorkerToken == token {
+          self.preloadWorkerToken = nil
+          self.preloadWorkerTask = nil
+          self.preloadWorkerIsThrottling = false
+        }
       }
+
       while !Task.isCancelled, self.preloadRequested {
+        let bypass = self.preloadBypassRequested
         self.preloadRequested = false
+        self.preloadBypassRequested = false
+
+        let delay = bypass ? 0 : self.remainingThrottleDelay()
+        if delay > 0 {
+          self.preloadWorkerIsThrottling = true
+          try? await Task.sleep(for: .seconds(delay))
+          self.preloadWorkerIsThrottling = false
+        }
+        guard !Task.isCancelled else { return }
+
+        // Requests that arrived during the sleep fold into this pass.
+        self.preloadRequested = false
+        self.preloadBypassRequested = false
         self.lastPreloadStartTime = Date()
         await self.runPreloadPass()
-      }
-      self.preloadWorkerTask = nil
-      if !Task.isCancelled {
+        guard !Task.isCancelled else { return }
+        // Prune after every pass so sustained page turns cannot outgrow the keep window.
         self.cleanupDistantImagesAroundCurrentPage()
       }
     }
   }
 
+  private func remainingThrottleDelay() -> TimeInterval {
+    guard let last = lastPreloadStartTime else { return 0 }
+    return max(0, Self.preloadThrottleInterval - Date().timeIntervalSince(last))
+  }
+
+  private func cancelPreloadWorker() {
+    preloadWorkerToken = nil
+    preloadWorkerTask?.cancel()
+    preloadWorkerTask = nil
+    preloadWorkerIsThrottling = false
+    preloadRequested = false
+    preloadBypassRequested = false
+  }
+
   private func runPreloadPass() async {
     let anchorPageID = currentPageID
-    var pending = prioritizedPreloadPageIDs().filter { preloadedImage(for: $0) == nil }[...]
+    var pending = prioritizedPreloadPageIDs().filter { isSpeculativePreloadCandidate($0) }[...]
     guard !pending.isEmpty else { return }
 
     let limit = maxConcurrentPreloads
     await withTaskGroup(of: Void.self) { group in
       var inFlight = 0
       while inFlight < limit {
-        guard let pageID = Self.nextPendingPageID(from: &pending, preloaded: preloadedImagesByID) else { break }
+        guard let pageID = nextPendingPageID(from: &pending) else { break }
         inFlight += 1
         group.addTask { [weak self] in
           _ = await self?.preloadImage(for: pageID)
@@ -213,7 +263,7 @@ final class ReaderPageLoadScheduler {
           return
         }
         while inFlight < limit {
-          guard let pageID = Self.nextPendingPageID(from: &pending, preloaded: preloadedImagesByID) else { break }
+          guard let pageID = nextPendingPageID(from: &pending) else { break }
           inFlight += 1
           group.addTask { [weak self] in
             _ = await self?.preloadImage(for: pageID)
@@ -223,14 +273,17 @@ final class ReaderPageLoadScheduler {
     }
   }
 
-  private static func nextPendingPageID(
-    from pending: inout ArraySlice<ReaderPageID>,
-    preloaded: [ReaderPageID: PlatformImage]
-  ) -> ReaderPageID? {
+  private func nextPendingPageID(from pending: inout ArraySlice<ReaderPageID>) -> ReaderPageID? {
     while let pageID = pending.popFirst() {
-      if preloaded[pageID] == nil { return pageID }
+      if isSpeculativePreloadCandidate(pageID) { return pageID }
     }
     return nil
+  }
+
+  /// Failed pages stay out of speculative lookahead; they reload only through
+  /// `retryImageLoad`, which clears the recorded failure first.
+  private func isSpeculativePreloadCandidate(_ pageID: ReaderPageID) -> Bool {
+    preloadedImagesByID[pageID] == nil && failedImageLoadsByID[pageID] == nil
   }
 
   /// Preload order around the committed position: visible pages first, then
@@ -312,6 +365,14 @@ final class ReaderPageLoadScheduler {
     if keepPageIDs.isEmpty, let currentPageID {
       keepPageIDs.insert(currentPageID)
     }
+
+    // Stop queued and in-flight lookahead so it cannot immediately refill what
+    // this prune just released; visible pages keep loading directly.
+    cancelPreloadWorker()
+    speculativePreloadSuppressed = true
+    cancelTrackedTasksOutsideWindow(&downloadingTasks, keeping: keepPageIDs)
+    cancelTrackedTasksOutsideWindow(&upscalingTasks, keeping: keepPageIDs)
+    cancelTrackedTasksOutsideWindow(&preloadingImageTasks, keeping: keepPageIDs)
 
     let imageKeysToRemove = preloadedImagesByID.keys.filter { !keepPageIDs.contains($0) }
     for key in imageKeysToRemove {
@@ -395,10 +456,9 @@ final class ReaderPageLoadScheduler {
   }
 
   func clearPreloadedImages() {
-    preloadWorkerTask?.cancel()
-    preloadWorkerTask = nil
-    preloadRequested = false
+    cancelPreloadWorker()
     lastPreloadStartTime = nil
+    speculativePreloadSuppressed = false
 
     for (_, taskRecord) in downloadingTasks {
       taskRecord.task.cancel()
