@@ -150,7 +150,6 @@
         isLoading = false
       } catch {
         errorMessage = error.localizedDescription
-        ErrorManager.shared.alert(error: error)
         loadingStage = .idle
         isLoading = false
         logger.error("PDF load failed for book \(book.id): \(error.localizedDescription)")
