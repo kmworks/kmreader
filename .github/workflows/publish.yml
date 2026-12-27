@@ -177,17 +177,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Restore SPM and compilation caches
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
-          key: release-${{ runner.arch }}-${{ matrix.platform }}-${{ github.run_id }}
-          restore-keys: |
-            release-${{ runner.arch }}-${{ matrix.platform }}-
-            release-${{ runner.arch }}-
-
+      # Shares the runner's persistent APFS cache disk with CI, so release builds reuse warm caches.
       - name: Prepare App Store Connect API key
         id: prepare
         env:
