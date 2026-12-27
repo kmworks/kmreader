@@ -20,7 +20,7 @@ extension DatabaseOperator {
 
   func setLocalReadStatus(_ target: ReadStatusTarget, completed: Bool) throws {
     try projectReadStatus(target, completed: completed, instanceId: LocalInstance.instanceId)
-    ReaderProgressSource.retire(instanceId: LocalInstance.instanceId, bookIds: target.bookIds)
+    ReaderProgressVisit.retire(instanceId: LocalInstance.instanceId, bookIds: target.bookIds)
   }
 
   func projectReadStatus(_ target: ReadStatusTarget, completed: Bool, instanceId: String) throws {

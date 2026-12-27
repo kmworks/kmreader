@@ -255,7 +255,7 @@
       if currentSubPageIndex > 0 {
         let page = currentSubPageIndex - 1
         scrollToPage(page, animated: animatePageTransitions)
-        commitPage(page, origin: .navigation)
+        commitPage(page, origin: .input)
         return
       }
       if chapterIndex > 0 {
@@ -267,7 +267,7 @@
       if currentSubPageIndex < totalPagesInChapter - 1 {
         let page = currentSubPageIndex + 1
         scrollToPage(page, animated: animatePageTransitions)
-        commitPage(page, origin: .navigation)
+        commitPage(page, origin: .input)
         return
       }
       if chapterIndex < max(0, parent.viewModel.chapterCount - 1) {

@@ -53,7 +53,7 @@
     @State private var showingDetailSheet = false
     @State private var searchQuery = ""
     @State private var targetPageNumber: Int?
-    @State private var navigationToken = UUID()
+    @State private var navigationToken = ReaderNavigationAction()
     @State private var keyboardHelpTimer: Timer?
     @State private var showKeyboardHelp = false
 
@@ -171,9 +171,7 @@
       )
       .iPadIgnoresSafeArea()
       .task(id: book.id) {
-        readerPresentation.registerFlushHandler(for: sessionID) {
-          viewModel.flushProgress()
-        }
+        guard readerPresentation.registerProgressOwner(viewModel, for: sessionID) else { return }
         await loadBook()
       }
       .onAppear {
@@ -203,15 +201,6 @@
         // visible while the user is actively flipping pages and only fades
         // after a real pause.
         resetAutoHideAfterResumeIfPending()
-      }
-      .onChange(of: viewModel.documentURL) { _, newURL in
-        guard newURL != nil else { return }
-        guard viewModel.pageCount > 0 else { return }
-
-        let targetPage = documentInitialPage
-        DispatchQueue.main.async {
-          forcePageNavigation(to: targetPage)
-        }
       }
       .onDisappear {
         logger.debug(
@@ -610,15 +599,8 @@
       let clamped = max(1, min(page, viewModel.pageCount))
       guard clamped != viewModel.currentPageNumber else { return }
       targetPageNumber = clamped
-      navigationToken = UUID()
+      navigationToken = ReaderNavigationAction()
       showingControls = false
-    }
-
-    private func forcePageNavigation(to page: Int) {
-      guard viewModel.pageCount > 0 else { return }
-      let clamped = max(1, min(page, viewModel.pageCount))
-      targetPageNumber = clamped
-      navigationToken = UUID()
     }
 
     private func closeReader() {

@@ -30,9 +30,9 @@
       self.destination = destination
     }
 
-    func finishInteractiveNavigation(in viewModel: EpubReaderViewModel) {
+    func finishInteractiveNavigation(_ action: ReaderNavigationAction, in viewModel: EpubReaderViewModel) {
       viewModel.commitInteractiveNavigation(
-        chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout, destination: destination)
+        action, chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout, destination: destination)
       if let request = viewModel.navigationRequest {
         prepareNavigation(request)
       } else {

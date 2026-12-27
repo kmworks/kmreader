@@ -137,7 +137,8 @@
       var onZoomRequest: ((ReaderPageID, CGPoint) -> Void)?
       weak var scrollController: WebtoonScrollController?
       var lastPagesCount: Int = 0
-      var isUserScrolling: Bool = false
+      private var scrollAction: ReaderNavigationAction?
+      var isUserScrolling: Bool { scrollAction != nil }
       var animatedScroll: WebtoonScrollEngine.Update?
       var pageWidth: CGFloat = 0
       var readerBackground: ReaderBackground = .system
@@ -439,7 +440,7 @@
               focusedPageID: targetPageID
             )
             if viewModel.captureCurrentPositionAnchor() != committedAnchor {
-              viewModel.updateCurrentPosition(anchor: committedAnchor)
+              viewModel.updateCurrentPosition(anchor: committedAnchor.withAction(navigationTarget.action))
             }
             clearNavigationTargetIfMatching(navigationTarget)
           } else {
@@ -853,13 +854,13 @@
 
       func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         cancelDeferredMaintenance()
-        isUserScrolling = true
+        scrollAction = ReaderNavigationAction()
         animatedScroll = nil
       }
 
       func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if isUserScrolling {
-          updateCurrentPage(.tracking)
+        if let scrollAction {
+          updateCurrentPage(.tracking(scrollAction))
         }
       }
 
@@ -879,8 +880,9 @@
         finalizeScrollInteraction(animatedScroll)
       }
 
-      private func finalizeScrollInteraction(_ update: WebtoonScrollEngine.Update = .navigation) {
-        isUserScrolling = false
+      private func finalizeScrollInteraction(_ requested: WebtoonScrollEngine.Update? = nil) {
+        guard let update = requested ?? scrollAction.map(WebtoonScrollEngine.Update.navigation) else { return }
+        scrollAction = nil
         updateCurrentPage(update)
         applyPendingMeasuredLayoutUpdatesIfNeeded()
         scheduleDeferredPendingReloadIfNeeded()
@@ -1115,13 +1117,14 @@
         cancelDeferredMaintenance()
         preheatPages(at: targetOffset, in: collectionView)
         let shouldAnimate = AppConfig.animateTapTurns
-        animatedScroll = shouldAnimate ? .navigation : nil
+        let update = WebtoonScrollEngine.Update.navigation(ReaderNavigationAction())
+        animatedScroll = shouldAnimate ? update : nil
         collectionView.setContentOffset(
           CGPoint(x: 0, y: targetOffset),
           animated: shouldAnimate
         )
         if !shouldAnimate {
-          finalizeScrollInteraction()
+          finalizeScrollInteraction(update)
         }
       }
 

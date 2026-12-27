@@ -183,7 +183,7 @@
       }
 
       private struct TurnSession {
-        let isInteractive: Bool
+        let action: ReaderNavigationAction?
         let navigationID: UUID
         let target: TurnTarget
         let targetShell: CurlPageShellViewController
@@ -556,6 +556,7 @@
           return
         }
         let requestID = parent.viewModel.navigationID
+        let action = isInteractive ? ReaderNavigationAction() : nil
         let targetShell = CurlPageShellViewController()
         // Pre-size so the hosted web view never passes through a zero-size layout,
         // which would trigger a throwaway re-pagination.
@@ -566,7 +567,7 @@
           mirror: PageCurlBacksideViewController.MirroredSnapshot?
         ) -> TurnSession {
           TurnSession(
-            isInteractive: isInteractive,
+            action: action,
             navigationID: requestID,
             target: target,
             targetShell: targetShell,
@@ -856,7 +857,7 @@
           chapterIndex: session.target.chapterIndex,
           pageIndex: session.target.controller.currentSubPageIndex,
           notify: true,
-          isInteractive: session.isInteractive,
+          action: session.action,
           navigationID: session.navigationID
         )
       }
@@ -879,7 +880,8 @@
       }
 
       func commitLocation(
-        chapterIndex: Int, pageIndex: Int, notify: Bool, isInteractive: Bool = false, navigationID: UUID? = nil
+        chapterIndex: Int, pageIndex: Int, notify: Bool, action: ReaderNavigationAction? = nil,
+        navigationID: UUID? = nil
       ) {
         let requestID = navigationID ?? currentChapterController?.navigationID ?? parent.viewModel.navigationID
         currentChapterIndex = chapterIndex
@@ -894,7 +896,7 @@
           }
           return
         }
-        if isInteractive {
+        if let action {
           guard parent.viewModel.navigationID == requestID,
             let controller = currentChapterController, controller.chapterIndex == chapterIndex
           else {
@@ -902,7 +904,7 @@
             reconfigureHosts()
             return
           }
-          controller.finishInteractiveNavigation(in: parent.viewModel)
+          controller.finishInteractiveNavigation(action, in: parent.viewModel)
           return
         }
         Task { @MainActor in
@@ -1018,7 +1020,7 @@
         previousViewControllers: [UIViewController],
         transitionCompleted completed: Bool
       ) {
-        guard let session = turnSession, session.isInteractive else { return }
+        guard let session = turnSession, session.action != nil else { return }
         isAnimating = false
         if completed {
           commitTurnSession(session, in: pageViewController)
@@ -1156,7 +1158,7 @@
           parent.viewModel.setControlsVisible(false)
         case .ended, .cancelled, .failed:
           // A dataSource prefetch that never became a curl leaves a session behind.
-          if !isAnimating, let session = turnSession, session.isInteractive {
+          if !isAnimating, let session = turnSession, session.action != nil {
             cancelTurnSession(session)
           }
         default:

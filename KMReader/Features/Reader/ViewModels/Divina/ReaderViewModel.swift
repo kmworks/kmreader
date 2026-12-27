@@ -8,7 +8,7 @@ import SwiftUI
 
 @MainActor
 @Observable
-class ReaderViewModel {
+class ReaderViewModel: ReaderProgressOwner {
   var readerPages: [ReaderPage] = []
   private(set) var segments: [ReaderSegment] = []
   var soloPages: [Int] = []
@@ -795,6 +795,7 @@ class ReaderViewModel {
     navigationTarget = nil
     cancelMangaTranslation()
     nextBookOfflineState = nil
+    closeProgress()
     progressSessions.removeAll()
     readerPagesVersion &+= 1
   }
@@ -819,7 +820,7 @@ class ReaderViewModel {
       return
     }
 
-    prepareProgressSession(for: nextBook)
+    guard await prepareProgressSession(for: nextBook) else { return }
     guard let fetchedPages = await fetchSegmentPages(for: nextBook, purpose: .nextPreload) else {
       regenerateViewState()
       return
@@ -863,7 +864,7 @@ class ReaderViewModel {
       return
     }
 
-    prepareProgressSession(for: previousBook)
+    guard await prepareProgressSession(for: previousBook) else { return }
     guard let fetchedPages = await fetchSegmentPages(for: previousBook, purpose: .previousPreload) else {
       regenerateViewState()
       return
@@ -886,14 +887,8 @@ class ReaderViewModel {
     regenerateViewState(preserving: positionAnchor)
   }
 
-  func beginReading(bookId: String) -> ReaderProgressSource {
-    ReaderProgressSource(instanceId: instanceId, bookId: bookId)
-  }
-
   func loadPages(
     book: Book,
-    source: ReaderProgressSource,
-    initialPageNumber: Int? = nil,
     previousBook: Book? = nil,
     nextBook: Book? = nil
   ) async {
@@ -903,10 +898,14 @@ class ReaderViewModel {
     loadingDetail = String(localized: "Resolving page metadata")
     loadingProgress = nil
 
+    let retainedPage = currentPageID?.bookId == book.id ? currentPageID?.pageNumber : nil
     resetStateForBookLoad()
-    progressSessions[book.id] = ReaderProgressSession(source: source, wasInProgress: book.isInProgress)
-
     do {
+      let opening = try await DatabaseOperator.database().openReadingPosition(instanceId: instanceId, bookId: book.id)
+      try Task.checkCancellation()
+      let source = opening.source
+      let initialPageNumber = retainedPage ?? (incognitoMode ? nil : opening.resumePage)
+      progressSessions[book.id] = ReaderProgressSession(opening)
       if AppConfig.capabilities.shouldDownloadBeforeReading(
         preferOfflineFirst: AppConfig.offlineFirstReading,
         kind: book.downloadInfo.kind)
@@ -1336,25 +1335,36 @@ class ReaderViewModel {
     pageLoadScheduler.clearPreloadedImages()
   }
 
-  private func prepareProgressSession(for book: Book) {
-    guard progressSessions[book.id] == nil else { return }
-    progressSessions[book.id] = ReaderProgressSession(
-      source: beginReading(bookId: book.id), wasInProgress: book.isInProgress)
+  private func prepareProgressSession(for book: Book) async -> Bool {
+    if progressSessions[book.id] != nil { return true }
+    do {
+      let opening = try await DatabaseOperator.database().openReadingPosition(instanceId: instanceId, bookId: book.id)
+      guard !Task.isCancelled else { return false }
+      if progressSessions[book.id] == nil { progressSessions[book.id] = ReaderProgressSession(opening) }
+      return true
+    } catch {
+      logger.error("Failed to open adjacent reading position: \(error)")
+      return false
+    }
   }
 
-  private func commitNavigation(from previous: ReaderPageID?, to page: ReaderPageID) {
+  private func commitNavigation(_ action: ReaderNavigationAction, from previous: ReaderPageID?, to page: ReaderPageID) {
     guard !incognitoMode, let previous, let session = progressSessions[page.bookId],
       let last = lastPageID(forSegmentBookId: page.bookId),
       let count = segmentPageRangeByBookId[page.bookId]?.count
     else { return }
     let sameBook = previous.bookId == page.bookId
     session.navigate(
-      to: page.pageNumber, from: sameBook ? previous.pageNumber : nil,
+      action, to: page.pageNumber, from: sameBook ? previous.pageNumber : nil,
       enteringBackwards: !sameBook && isSegmentBook(page.bookId, before: previous.bookId),
       finalPage: last.pageNumber, pageCount: count
     ) { [weak self] in
       self?.scheduleRemainingUnreadCountRefresh(forSegmentBookId: page.bookId)
     }
+  }
+
+  func closeProgress() {
+    progressSessions.values.forEach { $0.close() }
   }
 
   @discardableResult
@@ -1523,6 +1533,7 @@ class ReaderViewModel {
       return
     }
     navigationTarget = ReaderPositionAnchor(
+      action: ReaderNavigationAction(),
       item: item,
       focusedPageID: pageID,
       preferredSplitPart: preferredSplitPart(for: item, pageID: pageID)
@@ -1556,6 +1567,7 @@ class ReaderViewModel {
       focusedPageID = viewItem.pageID
     }
     navigationTarget = ReaderPositionAnchor(
+      action: ReaderNavigationAction(),
       item: viewItem,
       focusedPageID: focusedPageID,
       preferredSplitPart: explicitSplitPart ?? preferredSplitPart(for: viewItem, pageID: focusedPageID)
@@ -1587,6 +1599,7 @@ class ReaderViewModel {
       let departureEdge: ReaderSpreadEdge = isForward ? .end : .start
       if !restingEdges.contains(departureEdge) {
         navigationTarget = ReaderPositionAnchor(
+          action: ReaderNavigationAction(),
           item: item,
           focusedPageID: item.pageID,
           preferredSplitPart: departureEdge.splitPart
@@ -1624,23 +1637,6 @@ class ReaderViewModel {
     return viewItem(at: anchorIndex + offset)
   }
 
-  func updateCurrentPosition(pageID: ReaderPageID?) {
-    guard let pageID else {
-      currentPageID = nil
-      currentViewItemID = nil
-      splitPartPreference = nil
-      syncPageLoadSchedulerCurrentPage()
-      return
-    }
-    updateCurrentPosition(
-      anchor: ReaderPositionAnchor(
-        item: nil,
-        focusedPageID: pageID,
-        preferredSplitPart: splitPartPreference(forPageID: pageID)
-      )
-    )
-  }
-
   private func resolvedCurrentPageID(
     for viewItem: ReaderViewItem?,
     preferredPageID: ReaderPageID?
@@ -1650,24 +1646,6 @@ class ReaderViewModel {
       return preferredPageID
     }
     return viewItem.pageID
-  }
-
-  func updateCurrentPosition(viewItem: ReaderViewItem?) {
-    guard let viewItem else {
-      currentViewItemID = nil
-      currentPageID = nil
-      splitPartPreference = nil
-      syncPageLoadSchedulerCurrentPage()
-      return
-    }
-    let focusedPageID = currentPageID ?? viewItem.pageID
-    updateCurrentPosition(
-      anchor: ReaderPositionAnchor(
-        item: viewItem,
-        focusedPageID: focusedPageID,
-        preferredSplitPart: preferredSplitPart(for: viewItem, pageID: focusedPageID)
-      )
-    )
   }
 
   func captureCurrentPositionAnchor() -> ReaderPositionAnchor {
@@ -1699,6 +1677,7 @@ class ReaderViewModel {
       return nil
     }
     return ReaderPositionAnchor(
+      action: anchor.action,
       item: resolvedItem,
       focusedPageID: resolvedCurrentPageID(
         for: resolvedItem,
@@ -1710,7 +1689,7 @@ class ReaderViewModel {
 
   func updateCurrentPosition(anchor: ReaderPositionAnchor) {
     guard let resolvedAnchor = matchingPositionAnchor(for: anchor) else { return }
-    assignCurrentPosition(resolvedAnchor, isRestoration: false)
+    assignCurrentPosition(resolvedAnchor, action: anchor.action)
   }
 
   func restoreCurrentPosition(anchor: ReaderPositionAnchor) {
@@ -1721,16 +1700,16 @@ class ReaderViewModel {
       syncPageLoadSchedulerCurrentPage()
       return
     }
-    assignCurrentPosition(resolvedAnchor, isRestoration: true)
+    assignCurrentPosition(resolvedAnchor, action: nil)
   }
 
-  private func assignCurrentPosition(_ anchor: ReaderPositionAnchor, isRestoration: Bool) {
+  private func assignCurrentPosition(_ anchor: ReaderPositionAnchor, action: ReaderNavigationAction?) {
     let previousPage = currentPageID
     let enteringEnd = anchor.item?.isEnd == true && currentViewItemID?.isEnd != true
     currentViewItemID = anchor.item
     currentPageID = anchor.focusedPageID
-    if !isRestoration, let pageID = anchor.focusedPageID, pageID != previousPage || enteringEnd {
-      commitNavigation(from: previousPage, to: pageID)
+    if let action, let pageID = anchor.focusedPageID, pageID != previousPage || enteringEnd {
+      commitNavigation(action, from: previousPage, to: pageID)
     }
     updateSplitPartPreference(for: anchor)
     syncPageLoadSchedulerCurrentPage()

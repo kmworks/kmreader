@@ -7,13 +7,20 @@ extension DatabaseOperator {
     try validate(snapshot)
     guard !books.isEmpty || !series.isEmpty else { return }
     try write { db in
-      if !books.isEmpty { try mergeBooks(books, from: snapshot, db: db) }
+      if !books.isEmpty { _ = try mergeBooks(books, from: snapshot, db: db) }
       if !series.isEmpty { try mergeSeries(series, from: snapshot, db: db) }
     }
   }
 
-  func finishReadingProgressScan(_ date: Date?, from snapshot: CatalogSnapshot) throws {
+  func finishReadingProgressScan(_ date: Date?, deferred: Set<String>, from snapshot: CatalogSnapshot) throws {
     try validate(snapshot)
+    if !deferred.isEmpty {
+      let queued = try read { db in try fetchProgressQueueDates(db: db, instanceId: snapshot.instanceId) }
+      // A queue entry disappeared during the scan. Restart with a fresh snapshot
+      // so a rejected upload cannot leave the server position behind the marker.
+      guard deferred.isSubset(of: queued.keys) else { throw CatalogSnapshot.Invalidated() }
+      return
+    }
     if let date { AppConfig.setRecentlyReadRecordTime(date, instanceId: snapshot.instanceId) }
   }
 
@@ -40,7 +47,12 @@ extension DatabaseOperator {
     )
   }
 
-  private func mergeBooks(_ books: [Book], from snapshot: CatalogSnapshot, db: Database) throws {
+  func applyReadingProgress(_ books: [Book], from snapshot: CatalogSnapshot) throws -> Set<String> {
+    try validate(snapshot)
+    return try write { db in try mergeBooks(books, from: snapshot, db: db) }
+  }
+
+  private func mergeBooks(_ books: [Book], from snapshot: CatalogSnapshot, db: Database) throws -> Set<String> {
     let instanceId = snapshot.instanceId
     let existingBooks = try fetchBooksByIds(db: db, ids: books.map(\.id), instanceId: instanceId)
     let existingById = Dictionary(uniqueKeysWithValues: existingBooks.map { ($0.bookId, $0) })
@@ -52,75 +64,48 @@ extension DatabaseOperator {
       queuedDates = try fetchProgressQueueDates(db: db, instanceId: instanceId)
     }
 
+    var deferred = Set<String>()
+    var changedSeries = Set<String>()
+    var changes: [String: SeriesReadingCounts] = [:]
     for book in books {
-      var record =
-        existingById[book.id]
-        ?? makeBook(book, instanceId: instanceId)
+      let previous = existingById[book.id]
+      var record = previous ?? makeBook(book, instanceId: instanceId)
       applyBook(dto: book, to: &record)
       if acceptsServerProgress(book, from: snapshot, queuedAt: queuedDates[book.id]) {
         record.updateReadProgress(book.readProgress)
+      } else {
+        deferred.insert(book.id)
       }
       try save(record, db: db)
-    }
-  }
-
-  func applyReadingProgress(_ books: [Book], from snapshot: CatalogSnapshot) throws {
-    try validate(snapshot)
-    let instanceId = snapshot.instanceId
-    try write { db in
-      let queuedDates = try fetchProgressQueueDates(db: db, instanceId: instanceId)
-      for book in books {
-        let compositeId = CompositeID.generate(instanceId: instanceId, id: book.id)
-        if var existing = try KomgaBook.fetchOne(db, key: compositeId) {
-          let oldSeriesId = existing.seriesId
-          let oldStatus = readingStatus(
-            progressCompleted: existing.progressCompleted,
-            progressPage: existing.progressPage
-          )
-          if acceptsServerProgress(book, from: snapshot, queuedAt: queuedDates[book.id]) {
-            existing.updateReadProgress(book.readProgress)
-          }
-          if existing.seriesId != book.seriesId { existing.seriesId = book.seriesId }
-          if existing.libraryId != book.libraryId { existing.libraryId = book.libraryId }
-          if existing.seriesTitle != book.seriesTitle { existing.seriesTitle = book.seriesTitle }
-          try save(existing, db: db)
-          let newStatus = readingStatus(
-            progressCompleted: existing.progressCompleted,
-            progressPage: existing.progressPage
-          )
-          if oldSeriesId == existing.seriesId {
-            try updateSeriesReadingCounts(
-              db: db,
-              seriesId: existing.seriesId,
-              instanceId: instanceId,
-              oldStatus: oldStatus,
-              newStatus: newStatus
-            )
-          } else {
-            try updateSeriesReadingCounts(
-              db: db,
-              seriesId: oldSeriesId,
-              instanceId: instanceId,
-              oldStatus: oldStatus,
-              newStatus: -1
-            )
-            try updateSeriesReadingCounts(
-              db: db,
-              seriesId: existing.seriesId,
-              instanceId: instanceId,
-              oldStatus: -1,
-              newStatus: newStatus
-            )
-          }
-        } else {
-          var newBook = makeBook(book, instanceId: instanceId)
-          if acceptsServerProgress(book, from: snapshot, queuedAt: queuedDates[book.id]) {
-            newBook.updateReadProgress(book.readProgress)
-          }
-          try save(newBook, db: db)
-        }
+      let id = record.seriesId
+      guard let previous, previous.seriesId == id, previous.isUnavailable == record.isUnavailable else {
+        changedSeries.insert(id)
+        if let previous { changedSeries.insert(previous.seriesId) }
+        continue
+      }
+      let old = readingStatus(progressCompleted: previous.progressCompleted, progressPage: previous.progressPage)
+      let new = readingStatus(progressCompleted: record.progressCompleted, progressPage: record.progressPage)
+      if !record.isUnavailable, old != new {
+        changedSeries.insert(id)
+        changes[id, default: SeriesReadingCounts()].add(status: old, count: -1)
+        changes[id, default: SeriesReadingCounts()].add(status: new, count: 1)
       }
     }
+
+    let parents = try fetchSeriesByIds(db: db, ids: Array(changedSeries), instanceId: instanceId)
+    let known = try cachedReadingCounts(db: db, instanceId: instanceId, seriesIds: Set(parents.map(\.seriesId)))
+    for var series in parents {
+      let id = series.seriesId
+      var counts = SeriesReadingCounts(series)
+      if let delta = changes[id] {
+        counts.read += delta.read
+        counts.inProgress += delta.inProgress
+        counts.unread += delta.unread
+      }
+      counts.apply(to: &series, known: known[id] ?? SeriesReadingCounts())
+      try save(series, db: db)
+    }
+    return deferred
   }
 
   private func mergeSeries(_ seriesList: [Series], from snapshot: CatalogSnapshot, db: Database) throws {
@@ -137,6 +122,11 @@ extension DatabaseOperator {
             UNION ALL SELECT book_id FROM epub_local_positions WHERE instance_id = ? AND needs_upload = 1
           )
           """, arguments: [instanceId, instanceId, instanceId]))
+    let protected = Set(
+      seriesList.map(\.id).filter {
+        pendingSeries.contains($0) || progressRevisions[instanceId]?.accepts(seriesId: $0, from: snapshot) == false
+      })
+    let known = try cachedReadingCounts(db: db, instanceId: instanceId, seriesIds: protected)
     for series in seriesList {
       var record =
         existingById[series.id]
@@ -159,12 +149,15 @@ extension DatabaseOperator {
           oneshot: series.oneshot
         )
       applySeries(dto: series, to: &record)
-      if !pendingSeries.contains(series.id),
-        progressRevisions[instanceId]?.accepts(seriesId: series.id, from: snapshot) != false
-      {
-        record.booksReadCount = series.booksReadCount
-        record.booksUnreadCount = series.booksUnreadCount
-        record.booksInProgressCount = series.booksInProgressCount
+      let remote = SeriesReadingCounts(
+        read: series.booksReadCount, inProgress: series.booksInProgressCount, unread: series.booksUnreadCount)
+      if protected.contains(series.id) {
+        let baseline = existingById[series.id].flatMap {
+          $0.booksCount == series.booksCount ? SeriesReadingCounts($0) : nil
+        }
+        (baseline ?? remote).apply(to: &record, known: known[series.id] ?? SeriesReadingCounts())
+      } else {
+        remote.apply(to: &record, known: SeriesReadingCounts())
       }
       try save(record, db: db)
     }

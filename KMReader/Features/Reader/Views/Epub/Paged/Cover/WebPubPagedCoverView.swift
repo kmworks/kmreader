@@ -73,13 +73,17 @@
         let subPageIndex: Int
         let isCrossChapter: Bool
         let isForward: Bool
+        var destination: EpubNavigationDestination {
+          isCrossChapter && !isForward ? .lastPage : .page(subPageIndex)
+        }
       }
 
+      private var panAction: ReaderNavigationAction?
       private(set) var session: SlideSession?
 
       struct SlideSession {
         let direction: SlideDirection
-        let isInteractive: Bool
+        let action: ReaderNavigationAction?
         let navigationID: UUID
         let target: TurnTarget
         let originPage: Int
@@ -531,7 +535,8 @@
       }
 
       func commitLocation(
-        chapterIndex: Int, pageIndex: Int, notify: Bool, isInteractive: Bool = false, navigationID: UUID? = nil
+        chapterIndex: Int, pageIndex: Int, notify: Bool, action: ReaderNavigationAction? = nil,
+        navigationID: UUID? = nil
       ) {
         let requestID = navigationID ?? currentController?.navigationID ?? parent.viewModel.navigationID
         currentChapterIndex = chapterIndex
@@ -545,7 +550,7 @@
           }
           return
         }
-        if isInteractive {
+        if let action {
           guard parent.viewModel.navigationID == requestID,
             let controller = currentController, controller.chapterIndex == chapterIndex
           else {
@@ -553,7 +558,7 @@
             reconfigureHosts()
             return
           }
-          controller.finishInteractiveNavigation(in: parent.viewModel)
+          controller.finishInteractiveNavigation(action, in: parent.viewModel)
           return
         }
         Task { @MainActor in
@@ -628,7 +633,7 @@
 
         session = SlideSession(
           direction: direction,
-          isInteractive: isInteractive,
+          action: isInteractive ? panAction : nil,
           navigationID: parent.viewModel.navigationID,
           target: target,
           originPage: currentPageIndex,
@@ -821,6 +826,9 @@
           detachRefreshSweep(from: session.overlay)
           session.overlay.removeFromSuperview()
           self.session = nil
+          if session.action != nil {
+            target.host.prepareInteractiveDestination(target.destination)
+          }
           if target.isCrossChapter {
             installDeck(
               around: target.host,
@@ -839,7 +847,7 @@
             chapterIndex: target.chapterIndex,
             pageIndex: target.subPageIndex,
             notify: true,
-            isInteractive: session.isInteractive,
+            action: session.action,
             navigationID: session.navigationID
           )
         } else {
@@ -947,6 +955,7 @@
 
         switch recognizer.state {
         case .began:
+          panAction = ReaderNavigationAction()
           currentController?.clearTextSelection()
           parent.viewModel.setControlsVisible(false)
         case .changed:

@@ -5,7 +5,7 @@
 
   @MainActor
   @Observable
-  class PdfReaderViewModel {
+  class PdfReaderViewModel: ReaderProgressOwner {
     var isLoading: Bool = true
     var errorMessage: String?
     var loadingStage: PdfLoadingStage = .fetchingMetadata
@@ -47,7 +47,7 @@
       isSearching = false
       searchResults = []
       tableOfContents = []
-      progressSession = nil
+      closeProgress()
     }
 
     func updateDownloadProgress(notification: Notification) {
@@ -75,16 +75,12 @@
       bookId = book.id
       instanceId = AppConfig.current.instanceId
       downloadInfo = book.downloadInfo
-      progressSession = ReaderProgressSession<Int>(
-        source: ReaderProgressSource(instanceId: instanceId, bookId: book.id), wasInProgress: book.isInProgress)
-      if book.isCompleted {
-        initialPageNumber = 1
-      } else {
-        initialPageNumber = max(1, book.readProgress?.page ?? 1)
-      }
-      currentPageNumber = initialPageNumber
-
       do {
+        let opening = try await DatabaseOperator.database().openReadingPosition(instanceId: instanceId, bookId: book.id)
+        try Task.checkCancellation()
+        progressSession = ReaderProgressSession(opening)
+        initialPageNumber = incognito ? 1 : max(1, opening.resumePage ?? 1)
+        currentPageNumber = initialPageNumber
         guard let downloadInfo else {
           throw AppErrorType.missingRequiredData(
             message: "Missing book metadata for offline download."
@@ -128,6 +124,7 @@
           )
         }
 
+        if !opening.source.isCurrent { initialPageNumber = 1 }
         documentURL = offlineURL
         pageCount = max(0, document.pageCount)
         if pageCount > 0 {
@@ -168,7 +165,7 @@
       let previous = currentPageNumber
       pageCount = normalizedTotal
       currentPageNumber = normalizedPage
-      guard previous != normalizedPage, origin == .navigation else { return }
+      guard previous != normalizedPage, case .navigation(let action) = origin else { return }
       guard !bookId.isEmpty else { return }
       guard normalizedTotal > 0 else { return }
       #if os(iOS)
@@ -185,7 +182,12 @@
       }
 
       progressSession?.navigate(
-        to: normalizedPage, from: previous, finalPage: normalizedTotal, pageCount: normalizedTotal)
+        action, to: normalizedPage, from: previous, finalPage: normalizedTotal, pageCount: normalizedTotal)
+    }
+
+    func closeProgress() {
+      progressSession?.close()
+      progressSession = nil
     }
 
     @discardableResult

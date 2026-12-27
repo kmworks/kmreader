@@ -1,32 +1,22 @@
-import Foundation
-import os
-
-/// A reader and its queued saves share one source until a manual status change.
-/// Only a new navigation can replace a retired source. The registry retains no readers.
+/// Immutable permission carried by a committed save, including across reader dismissal.
 nonisolated final class ReaderProgressSource: Sendable {
-  private static let active = OSAllocatedUnfairLock(
-    initialState: [UUID: (instance: String, book: String)]())
-  private let id = UUID()
-  let instanceId: String
-  let bookId: String
+  private let visit: ReaderProgressVisit
+  private let revision: UInt64
+  var instanceId: String { visit.instanceId }
+  var bookId: String { visit.bookId }
+  var isCurrent: Bool { revision == visit.revision }
+  var isOpen: Bool { visit.accepts(revision) }
 
-  init(instanceId: String, bookId: String) {
-    self.instanceId = instanceId
-    self.bookId = bookId
-    Self.active.withLock { $0[id] = (instanceId, bookId) }
+  init(visit: ReaderProgressVisit) {
+    self.visit = visit
+    revision = visit.revision
   }
 
-  deinit {
-    Self.active.withLock { $0[id] = nil }
-  }
+  func close() { visit.close() }
 
-  var isCurrent: Bool { Self.active.withLock { $0[id] != nil } }
-
-  static func retire(instanceId: String, bookIds: Set<String>) {
-    active.withLock { sources in
-      sources = sources.filter { _, source in
-        source.instance != instanceId || !bookIds.contains(source.book)
-      }
-    }
+  func accepting(_ action: ReaderNavigationAction) -> ReaderProgressSource? {
+    let candidate = isCurrent ? self : ReaderProgressSource(visit: visit)
+    guard candidate.revision <= action.revision, candidate.isOpen else { return nil }
+    return candidate
   }
 }

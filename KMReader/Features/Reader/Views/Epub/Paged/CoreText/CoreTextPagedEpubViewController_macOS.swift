@@ -524,7 +524,7 @@
       let target = currentPageIndex + offset
       if displayLists.indices.contains(target) {
         presentPage(at: target, animated: animatePageTransitions)
-        commitPage(at: target, origin: .navigation)
+        commitPage(at: target, origin: .input)
         return
       }
       let targetChapter = currentChapterIndex + offset

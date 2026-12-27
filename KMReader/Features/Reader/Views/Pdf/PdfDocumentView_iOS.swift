@@ -9,7 +9,7 @@
     let readingDirection: ReadingDirection
     let initialPageNumber: Int
     let targetPageNumber: Int?
-    let navigationToken: UUID
+    let navigationToken: ReaderNavigationAction
     let onPageChange: (Int, Int, PdfPagePositioning.Origin) -> Void
     let onSingleTap: (CGPoint) -> Void
 
@@ -21,7 +21,8 @@
     }
 
     func makeUIView(context: Context) -> PDFView {
-      let pdfView = PDFView()
+      let pdfView = ReaderPDFView()
+      pdfView.coordinator = context.coordinator
       pdfView.autoScales = true
       pdfView.displaysPageBreaks = false
       pdfView.backgroundColor = .clear
@@ -45,7 +46,8 @@
       } else if context.coordinator.lastNavigationToken != navigationToken {
         context.coordinator.lastNavigationToken = navigationToken
         if let targetPageNumber {
-          context.coordinator.positioning = PdfPagePositioning(page: targetPageNumber, origin: .navigation)
+          context.coordinator.positioning = .pending(
+            page: targetPageNumber, origin: .navigation(navigationToken))
           context.coordinator.position(in: pdfView)
         }
       }
@@ -62,7 +64,7 @@
       }
 
       if pdfView.document != nil {
-        coordinator.positioning = PdfPagePositioning(
+        coordinator.positioning = .pending(
           page: PdfPagePositioning.displayedPage(in: pdfView) ?? initialPageNumber, origin: .presentation)
       }
       let displayMode: PDFDisplayMode
@@ -111,12 +113,12 @@
       var onPageChange: (Int, Int, PdfPagePositioning.Origin) -> Void
       var onSingleTap: (CGPoint) -> Void
       var loadedDocumentURL: URL?
-      var lastNavigationToken: UUID?
+      var lastNavigationToken: ReaderNavigationAction?
       var lastResolvedPagePresentation: PdfPagePresentation?
       var lastResolvedReadingDirection: ReadingDirection?
       var lastResolvedSoloCoverPage: Bool?
       private weak var observedPDFView: PDFView?
-      var positioning: PdfPagePositioning?
+      var positioning = PdfPagePositioning.idle
       private weak var singleTapRecognizer: UITapGestureRecognizer?
       private weak var doubleTapRecognizer: UITapGestureRecognizer?
       private weak var longPressRecognizer: UILongPressGestureRecognizer?

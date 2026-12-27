@@ -12,22 +12,24 @@ final class ReaderProgressSession<Position> {
   @ObservationIgnored private var enteredBackwards = false
   @ObservationIgnored private(set) var pendingSave: Task<Void, Never>?
 
-  init(source: ReaderProgressSource, wasInProgress: Bool) {
-    self.source = source
-    gate = ReaderProgressRecordingGate(wasInProgress: wasInProgress)
+  init(_ opening: ReaderOpeningPosition) {
+    source = opening.source
+    gate = ReaderProgressRecordingGate(wasInProgress: opening.isInProgress)
   }
+
+  func close() { source.close() }
 
   func establishStart(_ position: Position) {
     if start == nil { start = position }
   }
 
-  @discardableResult
-  func beginNavigation(from position: Position) -> Bool {
-    guard !source.isCurrent else {
+  func beginNavigation(_ action: ReaderNavigationAction, from position: Position) -> Bool {
+    guard let accepted = source.accepting(action) else { return false }
+    guard accepted !== source else {
       establishStart(position)
-      return false
+      return true
     }
-    source = ReaderProgressSource(instanceId: source.instanceId, bookId: source.bookId)
+    source = accepted
     gate = ReaderProgressRecordingGate(wasInProgress: false)
     start = position
     enteredBackwards = false
@@ -35,7 +37,7 @@ final class ReaderProgressSession<Position> {
   }
 
   func admit(distance: Int, completed: Bool, pageCount: Int?) -> Bool {
-    guard source.isCurrent,
+    guard source.isOpen,
       gate.allowsRecording(distance: distance, completed: completed, pageCount: pageCount)
     else { return false }
     gate.markRecorded()
@@ -43,13 +45,13 @@ final class ReaderProgressSession<Position> {
   }
 
   func choose(_ position: Position) {
-    guard source.isCurrent else { return }
+    guard source.isOpen else { return }
     start = position
     gate.markRecorded()
   }
 
   func enqueue(_ save: @escaping @MainActor (ReaderProgressSource) async -> Void) {
-    guard source.isCurrent else { return }
+    guard source.isOpen else { return }
     pendingSave = Task { [pendingSave, source] in
       await pendingSave?.value
       await save(source)
@@ -59,10 +61,10 @@ final class ReaderProgressSession<Position> {
 
 extension ReaderProgressSession where Position == Int {
   func navigate(
-    to page: Int, from previous: Int?, enteringBackwards: Bool = false,
+    _ action: ReaderNavigationAction, to page: Int, from previous: Int?, enteringBackwards: Bool = false,
     finalPage: Int, pageCount: Int, onCompletion: (@MainActor () -> Void)? = nil
   ) {
-    beginNavigation(from: previous ?? page)
+    guard beginNavigation(action, from: previous ?? page) else { return }
     if previous == nil {
       if enteringBackwards || enteredBackwards {
         start = page

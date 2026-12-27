@@ -1086,7 +1086,7 @@
         return
       }
       let axisSign: CGFloat = isHorizontalScrollAxis ? -1 : 1
-      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .navigation)
+      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .input)
     }
 
     private func navigateChapter(offset: Int) {
@@ -1101,7 +1101,10 @@
       reloadChapter(preservePosition: true)
     }
 
+    private var scrollOrigin: EpubPositionOrigin = .layout
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      scrollOrigin = .input
       viewModel.setControlsVisible(false)
     }
 
@@ -1110,7 +1113,7 @@
       selectionController.visibleRectDidChange()
       updateDocumentVisibleRect()
       if scrollView.isDragging || scrollView.isDecelerating {
-        updatePageFromScroll(origin: .navigation)
+        updatePageFromScroll(origin: scrollOrigin)
       }
       requestViewportLayoutIfNeeded()
     }

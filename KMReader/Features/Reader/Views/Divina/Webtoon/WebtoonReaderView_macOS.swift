@@ -150,7 +150,8 @@
       var onZoomRequest: ((ReaderPageID, CGPoint) -> Void)?
       weak var scrollController: WebtoonScrollController?
       var lastPagesCount: Int = 0
-      var isUserScrolling: Bool = false
+      private var scrollAction: ReaderNavigationAction?
+      var isUserScrolling: Bool { scrollAction != nil }
       var isProgrammaticScrolling: Bool = false
       var pageWidth: CGFloat = 0
       var readerBackground: ReaderBackground = .system
@@ -481,7 +482,7 @@
               focusedPageID: targetPageID
             )
             if viewModel.captureCurrentPositionAnchor() != committedAnchor {
-              viewModel.updateCurrentPosition(anchor: committedAnchor)
+              viewModel.updateCurrentPosition(anchor: committedAnchor.withAction(navigationTarget.action))
             }
             clearNavigationTargetIfMatching(navigationTarget)
           } else {
@@ -652,7 +653,7 @@
 
       private func finishScroll(_ update: WebtoonScrollEngine.Update) {
         isProgrammaticScrolling = false
-        isUserScrolling = false
+        scrollAction = nil
         updateCurrentPage(update)
         applyPendingMeasuredLayoutUpdatesIfNeeded()
         scheduleDeferredPendingReloadIfNeeded()
@@ -820,15 +821,17 @@
 
       @objc func scrollViewDidScroll(_ notification: Notification) {
         guard !isProgrammaticScrolling else { return }
-        if !isUserScrolling { cancelDeferredMaintenance() }
-        isUserScrolling = true
+        if !isUserScrolling {
+          cancelDeferredMaintenance()
+          scrollAction = ReaderNavigationAction()
+        }
         lastScrollTime = Date().timeIntervalSinceReferenceDate
-        updateCurrentPage(.tracking)
+        if let scrollAction { updateCurrentPage(.tracking(scrollAction)) }
       }
 
       @objc func scrollViewDidEndScroll(_ notification: Notification) {
-        guard isUserScrolling else { return }
-        finishScroll(.navigation)
+        guard let scrollAction else { return }
+        finishScroll(.navigation(scrollAction))
       }
 
       private func updateCurrentPage(_ update: WebtoonScrollEngine.Update) {
@@ -1005,6 +1008,7 @@
 
         cancelDeferredMaintenance()
         preheatPages(at: targetY)
+        let action = ReaderNavigationAction()
 
         isProgrammaticScrolling = true
         if AppConfig.animateTapTurns {
@@ -1017,7 +1021,7 @@
             },
             completionHandler: { [weak self, weak scrollView, weak clipView] in
               Task { @MainActor [weak self, weak scrollView, weak clipView] in
-                self?.finishScroll(.navigation)
+                self?.finishScroll(.navigation(action))
                 guard let scrollView, let clipView else { return }
                 scrollView.reflectScrolledClipView(clipView)
               }
@@ -1025,7 +1029,7 @@
           )
         } else {
           clipView.scroll(to: NSPoint(x: 0, y: targetY))
-          finishScroll(.navigation)
+          finishScroll(.navigation(action))
           scrollView.reflectScrolledClipView(clipView)
         }
       }

@@ -479,6 +479,7 @@
       } else {
         direction = paginationLayout.usesReverseScrollLeft ? .forward : .reverse
       }
+      let origin = EpubPositionOrigin.input
       pendingPageCommitIndex = pageIndex
       let requestID = navigationID
       pageViewController.setViewControllers(
@@ -491,7 +492,7 @@
           if pendingPageCommitIndex == pageIndex { pendingPageCommitIndex = nil }
           return
         }
-        commitPage(at: pageIndex, origin: .navigation)
+        commitPage(at: pageIndex, origin: origin)
       }
     }
 
@@ -622,8 +623,11 @@
       }
     }
 
+    private var panOrigin: EpubPositionOrigin = .layout
+
     @objc private func handlePageScrollPan(_ recognizer: UIPanGestureRecognizer) {
       guard recognizer.state == .began else { return }
+      panOrigin = .input
       selectionController.clearSelection()
       viewModel.setControlsVisible(false)
     }
@@ -717,7 +721,7 @@
         return
       }
       guard pendingPageCommitIndex != pageController.pageIndex else { return }
-      commitPage(at: pageController.pageIndex, origin: .navigation)
+      commitPage(at: pageController.pageIndex, origin: panOrigin)
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

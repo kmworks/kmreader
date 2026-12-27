@@ -631,10 +631,10 @@ extension DatabaseOperator {
       case .progress(let modified):
         guard book.progressCompleted != true, book.readProgress?.lastModified == modified else { return false }
       case .reader(let source, let fallback):
-        guard source.isCurrent, source.bookId == bookId, source.instanceId == snapshot.instanceId,
+        guard source.isOpen, !Task.isCancelled, source.bookId == bookId, source.instanceId == snapshot.instanceId,
           book.progressCompleted != true
         else { return false }
-        if let fallback, book.readProgress?.lastModified != fallback { return false }
+        if let fallback, book.readProgress != fallback { return false }
       case .replay(let item):
         guard item.bookId == bookId, item.instanceId == snapshot.instanceId,
           let pending = try PendingProgress.fetchOne(db, key: item.id),
@@ -872,32 +872,11 @@ extension DatabaseOperator {
   ) throws {
     guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else { return }
 
-    var unread = series.booksUnreadCount
-    var inProgress = series.booksInProgressCount
-    var read = series.booksReadCount
-
-    switch oldStatus {
-    case 0: unread -= 1
-    case 1: inProgress -= 1
-    case 2: read -= 1
-    default: break
-    }
-
-    switch newStatus {
-    case 0: unread += 1
-    case 1: inProgress += 1
-    case 2: read += 1
-    default: break
-    }
-
-    if unread < 0 || inProgress < 0 || read < 0 || (unread + inProgress + read) > series.booksCount {
-      try syncSeriesReadingStatus(db: db, seriesId: seriesId, instanceId: instanceId)
-      return
-    }
-
-    series.booksUnreadCount = max(0, unread)
-    series.booksInProgressCount = max(0, inProgress)
-    series.booksReadCount = max(0, read)
+    var counts = SeriesReadingCounts(series)
+    counts.add(status: oldStatus, count: -1)
+    counts.add(status: newStatus, count: 1)
+    let known = try cachedReadingCounts(db: db, instanceId: instanceId, seriesIds: [seriesId])
+    counts.apply(to: &series, known: known[seriesId] ?? SeriesReadingCounts())
     try save(series, db: db)
   }
 

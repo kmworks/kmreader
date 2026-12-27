@@ -27,6 +27,7 @@
       private var needsViewportResyncAfterInteraction = false
       private var pendingProgrammaticTargetOffset: CGPoint?
       private var pendingUserInteractionTargetItem: ReaderViewItem?
+      private var scrollAction: ReaderNavigationAction?
       private var pendingNavigationTarget: ReaderPositionAnchor?
       private var deferredViewModelCommitTask: Task<Void, Never>?
       private var visiblePreloadTask: Task<Void, Never>?
@@ -754,7 +755,7 @@
           let navigationAnchor = strictNavigationAnchor(for: navigationTarget),
           navigationAnchor.item == item
         {
-          return (navigationAnchor, navigationTarget)
+          return (navigationAnchor.withAction(navigationTarget.action), navigationTarget)
         }
 
         let capturedAnchor = parent.viewModel.captureCurrentPositionAnchor()
@@ -763,7 +764,7 @@
           ?? item.pageID
         return (
           ReaderPositionAnchor(
-            item: item,
+            action: scrollAction, item: item,
             focusedPageID: focusedPageID,
             preferredSplitPart: item.preferredSplitPart(preserving: capturedAnchor)
           ),
@@ -778,6 +779,7 @@
         guard parent.viewModel.navigationTarget == navigationTarget else { return }
         if parent.viewModel.captureCurrentPositionAnchor() != anchor {
           parent.viewModel.updateCurrentPosition(anchor: anchor)
+          if anchor.action == scrollAction { scrollAction = nil }
         }
         if let navigationTarget {
           clearNavigationTargetIfCurrent(navigationTarget)
@@ -998,6 +1000,7 @@
       }
 
       func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        scrollAction = ReaderNavigationAction()
         scrollView.layer.removeAllAnimations()
         scrollView.transform = .identity
         pendingUserInteractionTargetItem = nil

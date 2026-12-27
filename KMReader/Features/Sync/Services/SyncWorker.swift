@@ -150,6 +150,7 @@ actor SyncWorker {
         var latestServerReadDate = marker
         var syncedCount = 0
         var syncedBookIds: [String] = []
+        var deferred = Set<String>()
 
         while shouldContinue {
           let result = try await BookService.getBooksList(
@@ -188,10 +189,12 @@ actor SyncWorker {
           }
 
           if !booksToSync.isEmpty {
-            try await database.applyReadingProgress(booksToSync, from: snapshot)
-            syncedCount += booksToSync.count
-            syncedBookIds.append(contentsOf: booksToSync.map { $0.id })
-            try await refreshDownloadedEpubProgressions(books: booksToSync, database: database, snapshot: snapshot)
+            let skipped = try await database.applyReadingProgress(booksToSync, from: snapshot)
+            deferred.formUnion(skipped)
+            let accepted = booksToSync.filter { !skipped.contains($0.id) }
+            syncedCount += accepted.count
+            syncedBookIds.append(contentsOf: accepted.map { $0.id })
+            try await refreshDownloadedEpubProgressions(books: accepted, database: database, snapshot: snapshot)
           }
 
           page += 1
@@ -199,7 +202,7 @@ actor SyncWorker {
 
         // Never advance the marker for a session that ended mid-sync, or the
         // remaining changes would be skipped when the user comes back.
-        try await database.finishReadingProgressScan(latestServerReadDate, from: snapshot)
+        try await database.finishReadingProgressScan(latestServerReadDate, deferred: deferred, from: snapshot)
 
         // Notify so dashboard cover badges and any BookQueryItemView reload the
         // freshly-pulled progress. Without this, the incremental upsert updates the
@@ -214,7 +217,7 @@ actor SyncWorker {
         }
 
         logger.debug(
-          "📘 Synced latest recently-read progress: count=\(syncedCount), marker=\(String(describing: latestServerReadDate))"
+          "📘 Synced latest recently-read progress: count=\(syncedCount), deferred=\(deferred.count)"
         )
       }
       return true

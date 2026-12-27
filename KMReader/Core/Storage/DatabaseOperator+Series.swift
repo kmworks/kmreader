@@ -261,31 +261,6 @@ extension DatabaseOperator {
     if existing.oneshot != dto.oneshot { existing.oneshot = dto.oneshot }
   }
 
-  func syncSeriesReadingStatus(db: Database, seriesId: String, instanceId: String) throws {
-    guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else { return }
-    let books = try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
-    var read = 0
-    var inProgress = 0
-    var unread = 0
-    for book in books {
-      switch readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage) {
-      case 2: read += 1
-      case 1: inProgress += 1
-      default: unread += 1
-      }
-    }
-    series.booksReadCount = read
-    series.booksInProgressCount = inProgress
-    series.booksUnreadCount = unread
-    try save(series, db: db)
-  }
-
-  func syncSeriesReadingStatus(seriesId: String, instanceId: String) {
-    try? write { db in
-      try syncSeriesReadingStatus(db: db, seriesId: seriesId, instanceId: instanceId)
-    }
-  }
-
   nonisolated static func makeSeriesDisplayItem(_ series: KomgaSeries) -> SeriesDisplayItem {
     SeriesDisplayItem(
       instanceId: series.instanceId,

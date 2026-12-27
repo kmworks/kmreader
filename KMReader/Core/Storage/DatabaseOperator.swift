@@ -86,7 +86,7 @@ actor DatabaseOperator {
   private var uncommittedStatuses: [String: ConfirmedReadStatus] = [:]
 
   func confirmReadStatus(_ change: ConfirmedReadStatus, instanceId: String) throws {
-    ReaderProgressSource.retire(instanceId: instanceId, bookIds: change.target.bookIds)
+    ReaderProgressVisit.retire(instanceId: instanceId, bookIds: change.target.bookIds)
     uncommittedStatuses[instanceId] = change
     try reconcileReadStatus(instanceId: instanceId)
   }

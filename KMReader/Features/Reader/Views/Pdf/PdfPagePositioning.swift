@@ -1,18 +1,15 @@
 #if os(iOS) || os(macOS)
   import PDFKit
 
-  /// A document load, configuration change or jump owns its PDFKit corrections.
-  /// Replacing the move also revokes all of its outstanding layout callbacks.
   @MainActor
-  final class PdfPagePositioning {
-    enum Origin { case presentation, navigation }
+  enum PdfPagePositioning {
+    case idle
+    case pending(page: Int, origin: Origin)
+    case applying
 
-    let page: Int
-    let origin: Origin
-
-    init(page: Int, origin: Origin) {
-      self.page = page
-      self.origin = origin
+    enum Origin {
+      case presentation
+      case navigation(ReaderNavigationAction)
     }
 
     static func displayedPage(in view: PDFView) -> Int? {
@@ -22,7 +19,7 @@
       return index + 1
     }
 
-    func apply(to view: PDFView) {
+    static func apply(page: Int, to view: PDFView) {
       guard let document = view.document, document.pageCount > 0,
         let target = document.page(at: min(max(0, page - 1), document.pageCount - 1))
       else { return }
@@ -36,11 +33,11 @@
   extension PdfDocumentView {
     func loadDocument(into pdfView: PDFView, coordinator: Coordinator) {
       guard let document = PDFDocument(url: documentURL) else {
-        coordinator.positioning = nil
+        coordinator.positioning = .idle
         return
       }
       let page = max(1, min(initialPageNumber, max(1, document.pageCount)))
-      coordinator.positioning = PdfPagePositioning(page: page, origin: .presentation)
+      coordinator.positioning = .pending(page: page, origin: .presentation)
       pdfView.document = document
       coordinator.loadedDocumentURL = documentURL
       coordinator.lastNavigationToken = navigationToken
@@ -50,36 +47,22 @@
 
   extension PdfDocumentView.Coordinator {
     func position(in view: PDFView) {
-      guard let move = positioning, view.document != nil else { return }
-      move.apply(to: view)
-      notifyPositionedPage(from: view)
-
-      // PDFKit can reset the displayed page repeatedly during initial layout.
-      let retryDelays: [TimeInterval] = [0.0, 0.05, 0.2, 0.5, 1.0]
-      for (index, delay) in retryDelays.enumerated() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak view] in
-          guard let self, let view, positioning === move else { return }
-          if PdfPagePositioning.displayedPage(in: view) != move.page {
-            move.apply(to: view)
-          }
-          if index == retryDelays.indices.last, positioning === move {
-            positioning = nil
-            notifyPositionedPage(from: view, settled: move)
-          }
-        }
+      guard case .pending(let target, let origin) = positioning, !view.bounds.isEmpty, view.document != nil else {
+        return
       }
+      positioning = .applying
+      PdfPagePositioning.apply(page: target, to: view)
+      positioning = .idle
+      notifyPositionedPage(from: view, target: target, origin: origin)
     }
 
-    func notifyPositionedPage(from view: PDFView, settled: PdfPagePositioning? = nil) {
-      guard let page = PdfPagePositioning.displayedPage(in: view), let document = view.document else { return }
-      if let positioning, page != positioning.page { return }
-      let move = settled ?? positioning
-      let origin: PdfPagePositioning.Origin
-      if let move {
-        origin = page == move.page ? move.origin : .presentation
-      } else {
-        origin = .navigation
-      }
+    func notifyPositionedPage(
+      from view: PDFView, target: Int? = nil, origin: PdfPagePositioning.Origin = .navigation(ReaderNavigationAction())
+    ) {
+      guard case .idle = positioning, let page = PdfPagePositioning.displayedPage(in: view),
+        let document = view.document
+      else { return }
+      let origin: PdfPagePositioning.Origin = target == nil || target == page ? origin : .presentation
       onPageChange(page, document.pageCount, origin)
     }
   }

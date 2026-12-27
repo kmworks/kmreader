@@ -558,6 +558,7 @@
             var navigate = function() {
               if (!input) {
                 input = { top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
+                window.__kmreaderPostMetrics("input");
               }
             };
             window.addEventListener('scroll', function() {

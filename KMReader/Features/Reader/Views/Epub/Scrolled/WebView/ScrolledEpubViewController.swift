@@ -676,13 +676,14 @@
       let maxOffset = max(0, contentHeight - pageHeight)
       let clampedOffset = min(max(0, targetOffset), maxOffset)
 
+      scrollOrigin = .input
       scrollDocument(to: clampedOffset, animated: animated)
 
       let newPageIndex = scrollPagination.pageIndex(at: clampedOffset)
       let clampedIndex = max(0, min(totalPagesInChapter - 1, newPageIndex))
       if clampedIndex != currentSubPageIndex {
         currentSubPageIndex = clampedIndex
-        reportCurrentPosition(origin: .navigation)
+        reportCurrentPosition(origin: scrollOrigin)
       }
     }
 
@@ -766,6 +767,10 @@
         return
       }
 
+      if type == "input" {
+        scrollOrigin = .input
+        return
+      }
       updateDocumentMetrics(from: body)
 
       if let total = body["totalPages"] as? Int {
@@ -817,7 +822,7 @@
           let scrollView = webView.scrollView
           reportCurrentPosition(
             origin: type == "navigation" || (type == "scroll" && (scrollView.isDragging || scrollView.isDecelerating))
-              ? .navigation : .layout)
+              ? scrollOrigin : .layout)
         }
       }
     }
@@ -844,7 +849,10 @@
 
     // MARK: - UIScrollViewDelegate
 
+    private var scrollOrigin: EpubPositionOrigin = .layout
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      scrollOrigin = .input
       viewModel.setControlsVisible(false)
     }
 
@@ -1000,7 +1008,7 @@
 
       if clampedIndex != currentSubPageIndex {
         currentSubPageIndex = clampedIndex
-        reportCurrentPosition(origin: .navigation)
+        reportCurrentPosition(origin: scrollOrigin)
       }
     }
 

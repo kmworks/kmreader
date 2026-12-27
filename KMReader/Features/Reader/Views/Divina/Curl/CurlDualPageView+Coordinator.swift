@@ -227,7 +227,7 @@
             // path forever (the deferred clearing continuation never runs on
             // the blocked main actor).
             parent.viewModel.clearNavigationTarget(matching: explicitTarget)
-            commitCurrentItem(target.item, preserving: explicitTarget)
+            commitCurrentItem(target.item, preserving: explicitTarget, action: explicitTarget.action)
             scheduleNavigationContinuation(
               consuming: nil,
               on: pageViewController
@@ -331,7 +331,7 @@
                 animated: false
               )
             }
-            commitCurrentItem(committedItem, preserving: anchor)
+            commitCurrentItem(committedItem, preserving: anchor, action: consumedNavigationTarget?.action)
           } else {
             refreshVisibleControllerConfiguration()
           }
@@ -409,14 +409,16 @@
         )
       }
 
+      private var turnAction: ReaderNavigationAction?
+
       private func commitCurrentItem(
         _ item: ReaderViewItem,
-        preserving preferredAnchor: ReaderPositionAnchor?
+        preserving preferredAnchor: ReaderPositionAnchor?, action: ReaderNavigationAction?
       ) {
         guard isActive else { return }
         currentItem = item
         let anchor = localAnchor(for: item, preserving: preferredAnchor)
-        parent.viewModel.updateCurrentPosition(anchor: anchor)
+        parent.viewModel.updateCurrentPosition(anchor: anchor.withAction(action))
 
         preloadTask?.cancel()
         let token = transitionToken
@@ -897,6 +899,7 @@
           transitionTargetItem = pendingTarget
           return
         }
+        turnAction = ReaderNavigationAction()
         clearProgrammaticTransition()
         _ = beginTransition()
         transitionTargetItem = pendingTarget
@@ -960,7 +963,7 @@
           )
         }
 
-        commitCurrentItem(committedItem, preserving: anchor)
+        commitCurrentItem(committedItem, preserving: anchor, action: turnAction)
         scheduleNavigationContinuation(consuming: nil, on: pageViewController)
       }
 

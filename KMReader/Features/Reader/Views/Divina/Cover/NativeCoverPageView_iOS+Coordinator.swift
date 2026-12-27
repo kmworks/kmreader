@@ -167,9 +167,13 @@
         }
       }
 
+      private var panAction: ReaderNavigationAction?
+
       @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
         guard let containerView else { return }
         switch recognizer.state {
+        case .began:
+          panAction = ReaderNavigationAction()
         case .changed:
           handlePanChanged(translation: recognizer.translation(in: containerView))
         case .ended:
@@ -496,12 +500,16 @@
           cancelDragWithAnimation()
           return
         }
-        commitTransition(to: targetItem, animation: .gesture)
+        let anchor = ReaderPositionAnchor(
+          action: panAction, item: targetItem, focusedPageID: targetItem.pageID,
+          preferredSplitPart: targetItem.preferredSplitPart(preserving: parent.viewModel.captureCurrentPositionAnchor())
+        )
+        commitTransition(to: targetItem, positionAnchor: anchor, animation: .gesture)
       }
 
       private func commitTransition(
         to targetItem: ReaderViewItem,
-        positionAnchor: ReaderPositionAnchor? = nil,
+        positionAnchor: ReaderPositionAnchor,
         navigationTarget: ReaderPositionAnchor? = nil,
         animation: TransitionAnimationKind
       ) {
@@ -578,7 +586,7 @@
 
       private func completeTransition(
         to targetItem: ReaderViewItem,
-        positionAnchor: ReaderPositionAnchor?,
+        positionAnchor: ReaderPositionAnchor,
         navigationTarget: ReaderPositionAnchor?
       ) {
         let direction = transitionDirection ?? 1
@@ -593,11 +601,7 @@
         isAnimatingTransition = false
         syncSlotContent()
         updateSlotLayout()
-        if let positionAnchor {
-          applyCurrentPosition(positionAnchor)
-        } else {
-          applyCurrentItem(targetItem)
-        }
+        applyCurrentPosition(positionAnchor)
         if let navigationTarget {
           clearNavigationTargetIfMatching(navigationTarget)
         }
@@ -608,7 +612,7 @@
         // flag so the tap zones, controls, and pan recognizer re-enable.
         containerView?.slotViews.forEach { $0.forceResetZoom() }
         parent.viewModel.isZoomed = false
-        if navigationTarget != nil, let positionAnchor {
+        if navigationTarget != nil {
           alignCurrentWholeSpread(with: positionAnchor, animated: tapNavigationTransitionDuration > 0)
         }
       }

@@ -326,6 +326,7 @@
 
       switch gesture.state {
       case .began:
+        scrollOrigin = .input
         viewModel.setControlsVisible(false)
         interactivePanStartOffsetX =
           paginationLayout.usesReverseScrollLeft
@@ -436,7 +437,7 @@
       scrollToPage(targetPage, animated: animatePageTransitions)
       if targetPage != currentSubPageIndex {
         currentSubPageIndex = targetPage
-        reportCurrentPosition(origin: .navigation)
+        reportCurrentPosition(origin: scrollOrigin)
       }
     }
 
@@ -465,7 +466,7 @@
       let newIndex = currentSubPageIndex - 1
       scrollToPage(newIndex, animated: animatePageTransitions)
       currentSubPageIndex = newIndex
-      reportCurrentPosition(origin: .navigation)
+      reportCurrentPosition(origin: .input)
     }
 
     private func scrollToNextPage() {
@@ -484,7 +485,7 @@
       let newIndex = currentSubPageIndex + 1
       scrollToPage(newIndex, animated: animatePageTransitions)
       currentSubPageIndex = newIndex
-      reportCurrentPosition(origin: .navigation)
+      reportCurrentPosition(origin: .input)
     }
 
     private func applyTheme() {
@@ -926,7 +927,10 @@
 
     // MARK: - UIScrollViewDelegate
 
+    private var scrollOrigin: EpubPositionOrigin = .layout
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      scrollOrigin = .input
       viewModel.setControlsVisible(false)
     }
 
@@ -997,7 +1001,7 @@
 
       if clampedIndex != currentSubPageIndex {
         currentSubPageIndex = clampedIndex
-        reportCurrentPosition(origin: .navigation)
+        reportCurrentPosition(origin: scrollOrigin)
       }
     }
 

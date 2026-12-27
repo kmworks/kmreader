@@ -532,7 +532,7 @@
           parent.viewModel.clearNavigationTarget(matching: requestedTarget)
           commitCurrentPosition(
             to: targetItem,
-            preserving: requestedTarget
+            preserving: requestedTarget, action: requestedTarget.action
           )
           alignVisibleWholeSpread(with: requestedTarget)
           scheduleNavigationContinuation(consuming: nil, on: pageViewController)
@@ -578,7 +578,7 @@
             )
             self.commitCurrentPosition(
               to: targetItem,
-              preserving: requestedTarget
+              preserving: requestedTarget, action: requestedTarget.action
             )
             self.alignVisibleWholeSpread(with: requestedTarget)
             self.applyPendingSnapshotIfNeeded(
@@ -631,12 +631,14 @@
         }
       }
 
+      private var turnAction: ReaderNavigationAction?
+
       private func commitCurrentPosition(
         to item: ReaderViewItem,
-        preserving preferredAnchor: ReaderPositionAnchor?
+        preserving preferredAnchor: ReaderPositionAnchor?, action: ReaderNavigationAction?
       ) {
         let anchor = localAnchor(for: item, preserving: preferredAnchor)
-        parent.viewModel.updateCurrentPosition(anchor: anchor)
+        parent.viewModel.updateCurrentPosition(anchor: anchor.withAction(action))
         currentAnchor = parent.viewModel.matchingPositionAnchor(for: anchor) ?? anchor
         visibleImageController?.reportWholeSpreadPosition()
 
@@ -714,6 +716,7 @@
         willTransitionTo pendingViewControllers: [UIViewController]
       ) {
         guard isCurrentAttachment(pageViewController) else { return }
+        turnAction = ReaderNavigationAction()
         isTransitioning = true
       }
 
@@ -741,7 +744,7 @@
           }
           commitCurrentPosition(
             to: item,
-            preserving: currentAnchor
+            preserving: currentAnchor, action: turnAction
           )
         } else {
           synchronizeCurrentAnchorWithVisibleController()

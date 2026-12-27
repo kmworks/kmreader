@@ -32,6 +32,7 @@
       private var visiblePreloadItem: ReaderViewItem?
       private var programmaticScrollToken: Int = 0
       private var lastObservedClipBounds: CGRect = .zero
+      private var scrollAction: ReaderNavigationAction?
       private var pendingNavigationTarget: ReaderPositionAnchor?
       private var singleClickWorkItem: DispatchWorkItem?
       weak var longPressGesture: NSPressGestureRecognizer?
@@ -51,6 +52,12 @@
           selector: #selector(handleBoundsDidChange(_:)),
           name: NSView.boundsDidChangeNotification,
           object: scrollView.contentView
+        )
+        NotificationCenter.default.addObserver(
+          self,
+          selector: #selector(handleWillStartLiveScroll(_:)),
+          name: NSScrollView.willStartLiveScrollNotification,
+          object: scrollView
         )
         NotificationCenter.default.addObserver(
           self,
@@ -744,7 +751,7 @@
           let navigationAnchor = strictNavigationAnchor(for: navigationTarget),
           navigationAnchor.item == item
         {
-          return (navigationAnchor, navigationTarget)
+          return (navigationAnchor.withAction(navigationTarget.action), navigationTarget)
         }
 
         let capturedAnchor = parent.viewModel.captureCurrentPositionAnchor()
@@ -753,7 +760,7 @@
           ?? item.pageID
         return (
           ReaderPositionAnchor(
-            item: item,
+            action: scrollAction, item: item,
             focusedPageID: focusedPageID,
             preferredSplitPart: item.preferredSplitPart(preserving: capturedAnchor)
           ),
@@ -768,6 +775,7 @@
         guard parent.viewModel.navigationTarget == navigationTarget else { return }
         if parent.viewModel.captureCurrentPositionAnchor() != anchor {
           parent.viewModel.updateCurrentPosition(anchor: anchor)
+          if anchor.action == scrollAction { scrollAction = nil }
         }
         if let navigationTarget {
           clearNavigationTargetIfCurrent(navigationTarget)
@@ -867,6 +875,10 @@
         if originChanged {
           _ = engine.beginUserInteraction()
         }
+      }
+
+      @objc private func handleWillStartLiveScroll(_ notification: Notification) {
+        scrollAction = ReaderNavigationAction()
       }
 
       @objc private func handleDidEndLiveScroll(_ notification: Notification) {

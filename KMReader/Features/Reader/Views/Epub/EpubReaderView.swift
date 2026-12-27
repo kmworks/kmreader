@@ -290,9 +290,7 @@
           .statusBarHidden(!shouldShowStatusBar)
         #endif
         .task(id: book.id) {
-          readerPresentation.registerFlushHandler(for: sessionID) {
-            viewModel.flushProgress()
-          }
+          guard readerPresentation.registerProgressOwner(viewModel, for: sessionID) else { return }
           await loadBook()
         }
         .onAppear {
@@ -488,6 +486,7 @@
         currentSeries = series
       }
 
+      guard !Task.isCancelled, readerPresentation.currentSession?.id == sessionID else { return }
       await viewModel.load(
         book: activeBook,
         // Online manifests already carry the server's series reading direction;

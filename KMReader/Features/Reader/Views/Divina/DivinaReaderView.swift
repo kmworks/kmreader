@@ -975,9 +975,7 @@ struct DivinaReaderView: View {
       }
     }
     .task(id: BookLoadID(bookId: currentBookId, generation: bookLoadGeneration)) {
-      readerPresentation.registerFlushHandler(for: sessionID) {
-        viewModel.flushProgress()
-      }
+      guard readerPresentation.registerProgressOwner(viewModel, for: sessionID) else { return }
       deferredPageMaintenanceTask?.cancel()
       deferredPageMaintenanceTask = nil
       deferredAdjacentBookTask?.cancel()
@@ -1639,10 +1637,6 @@ struct DivinaReaderView: View {
     // Set incognito mode
     viewModel.incognitoMode = incognito
 
-    // Load book info to get read progress page and series reading direction
-    var initialPageNumber: Int? = nil
-
-    let source = viewModel.beginReading(bookId: bookId)
     let resolvedBook = await contentService.resolveBook(
       bookId: bookId,
       currentBook: { currentBook },
@@ -1658,13 +1652,6 @@ struct DivinaReaderView: View {
           bookId: resolvedBook.id,
           seriesId: resolvedBook.seriesId
         )
-      }
-      if incognito {
-        initialPageNumber = nil
-      } else if resolvedBook.isCompleted {
-        initialPageNumber = nil
-      } else {
-        initialPageNumber = resolvedBook.readProgress?.page
       }
     }
 
@@ -1723,8 +1710,6 @@ struct DivinaReaderView: View {
       }
     }
 
-    let resumePageNumber = viewModel.currentPage?.number ?? initialPageNumber
-
     guard !Task.isCancelled, let activeBook = currentBook, activeBook.id == bookId else {
       if !Task.isCancelled {
         viewModel.isLoading = false
@@ -1741,8 +1726,6 @@ struct DivinaReaderView: View {
 
     await viewModel.loadPages(
       book: activeBook,
-      source: source,
-      initialPageNumber: resumePageNumber,
       previousBook: nil,
       nextBook: nil
     )

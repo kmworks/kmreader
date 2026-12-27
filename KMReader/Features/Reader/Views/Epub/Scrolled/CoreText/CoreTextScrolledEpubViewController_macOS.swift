@@ -852,13 +852,16 @@
 
     // MARK: - Scrolling
 
+    private var scrollOrigin: EpubPositionOrigin = .layout
+
     @objc private func liveScrollWillStart() {
+      scrollOrigin = .input
       isLiveScrolling = true
     }
 
     @objc private func liveScrollDidMove() {
       guard isContentReady else { return }
-      updatePageFromScroll(origin: .navigation)
+      updatePageFromScroll(origin: scrollOrigin)
     }
 
     @objc private func liveScrollDidEnd() {
@@ -1021,7 +1024,7 @@
         return
       }
       let axisSign: CGFloat = isHorizontalScrollAxis ? -1 : 1
-      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .navigation)
+      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .input)
     }
 
     private func navigateChapter(offset: Int) {

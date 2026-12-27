@@ -142,10 +142,14 @@
         }
       }
 
+      private var panAction: ReaderNavigationAction?
+
       @objc private func handlePan(_ recognizer: NSPanGestureRecognizer) {
         guard let containerView else { return }
         let translation = recognizer.translation(in: containerView)
         switch recognizer.state {
+        case .began:
+          panAction = ReaderNavigationAction()
         case .changed:
           handlePanChanged(translation: translation)
         case .ended:
@@ -450,12 +454,16 @@
           cancelDragWithAnimation()
           return
         }
-        commitTransition(to: targetItem, animation: .gesture)
+        let anchor = ReaderPositionAnchor(
+          action: panAction, item: targetItem, focusedPageID: targetItem.pageID,
+          preferredSplitPart: targetItem.preferredSplitPart(preserving: parent.viewModel.captureCurrentPositionAnchor())
+        )
+        commitTransition(to: targetItem, positionAnchor: anchor, animation: .gesture)
       }
 
       private func commitTransition(
         to targetItem: ReaderViewItem,
-        positionAnchor: ReaderPositionAnchor? = nil,
+        positionAnchor: ReaderPositionAnchor,
         navigationTarget: ReaderPositionAnchor? = nil,
         animation: TransitionAnimationKind
       ) {
@@ -527,7 +535,7 @@
 
       private func completeTransition(
         to targetItem: ReaderViewItem,
-        positionAnchor: ReaderPositionAnchor?,
+        positionAnchor: ReaderPositionAnchor,
         navigationTarget: ReaderPositionAnchor?
       ) {
         let direction = transitionDirection ?? 1
@@ -542,11 +550,7 @@
         isAnimatingTransition = false
         syncSlotContent()
         updateSlotLayout()
-        if let positionAnchor {
-          applyCurrentPosition(positionAnchor)
-        } else {
-          applyCurrentItem(targetItem)
-        }
+        applyCurrentPosition(positionAnchor)
         if let navigationTarget {
           clearNavigationTargetIfMatching(navigationTarget)
         }

@@ -93,7 +93,7 @@ extension DatabaseOperator {
     let instanceId = source.instanceId
     let bookId = source.bookId
     try reconcileReadStatus(instanceId: instanceId)
-    guard source.isCurrent else { return false }
+    guard source.isOpen, !Task.isCancelled else { return false }
     return try write { db in
       guard
         let row = try Row.fetchOne(
@@ -116,22 +116,5 @@ extension DatabaseOperator {
           """, arguments: [instanceId, bookId])
       return true
     }
-  }
-
-  /// A completed request must not delete a newer position queued during its await.
-  func deletePendingProgress(matching item: PendingProgressSummary) throws {
-    let result = try write { db -> (deleted: Bool, seriesId: String?) in
-      guard let pending = try PendingProgress.fetchOne(db, key: item.id),
-        pending.createdAt == item.createdAt, pending.page == item.page,
-        pending.completed == item.completed, pending.progressionData == item.progressionData
-      else { return (false, nil) }
-      let seriesId = try String.fetchOne(
-        db,
-        sql: "SELECT series_id FROM komga_books WHERE instance_id = ? AND book_id = ?",
-        arguments: [item.instanceId, item.bookId])
-      try pending.delete(db)
-      return (true, seriesId)
-    }
-    if result.deleted { progressChanged(instanceId: item.instanceId, bookId: item.bookId, seriesId: result.seriesId) }
   }
 }

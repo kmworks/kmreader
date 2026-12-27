@@ -159,14 +159,14 @@ actor ProgressSyncService {
 
         switch outcome {
         case .replayed:
-          try await database.deletePendingProgress(matching: item)
+          try await database.finishPendingProgress(item, result: .uploaded)
           successCount += 1
           logger.debug("🧹 Removed synced pending item id=\(item.id)")
           if item.completed {
             completedBookIds.insert(item.bookId)
           }
         case .skippedStale:
-          try await database.deletePendingProgress(matching: item)
+          try await database.finishPendingProgress(item, result: .rejected)
           skippedStaleCount += 1
           logger.debug("🧹 Removed stale pending item id=\(item.id) without replaying to server")
           staleSkippedBookIds.insert(item.bookId)
@@ -184,7 +184,7 @@ actor ProgressSyncService {
               "⏭️ Ignored progress conflict (409) for book \(item.bookId) (pending id=\(item.id))"
             )
             do {
-              try await database.deletePendingProgress(matching: item)
+              try await database.finishPendingProgress(item, result: .rejected)
             } catch {
               logger.error("Failed to remove rejected progress: \(error.localizedDescription)")
             }
@@ -205,7 +205,7 @@ actor ProgressSyncService {
               "⏭️ Ignored non-retryable progress error (\(statusCode)) for book \(item.bookId) (pending id=\(item.id))"
             )
             do {
-              try await database.deletePendingProgress(matching: item)
+              try await database.finishPendingProgress(item, result: .rejected)
             } catch {
               logger.error("Failed to remove rejected progress: \(error.localizedDescription)")
             }
