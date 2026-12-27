@@ -564,8 +564,13 @@
               endInput();
               scheduleMetrics('layout');
             };
-            var beginInput = function(id) {
-              input = { id: id, top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
+            var beginInput = function(id, key) {
+              // Deliver a previous DOM move before the bridge receives the next input.
+              if (pendingMetrics?.type === 'navigation' && !pendingMetrics.inputID) {
+                window.__kmreaderPostMetrics('navigation');
+                pendingMetrics = null;
+              }
+              input = { id: id, key: key, moved: false, top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
               if (!id) { window.__kmreaderPostMetrics('input'); }
             };
             window.__kmreaderBeginScrollInput = beginInput;
@@ -573,6 +578,7 @@
               if (input && input.extent !== document.scrollingElement?.scrollHeight) {
                 resize();
               } else if (input && input.top !== window.scrollY) {
+                input.moved = true;
                 input.top = window.scrollY;
                 scheduleMetrics('navigation', input.id);
               } else if (!pendingMetrics) {
@@ -588,9 +594,13 @@
             window.addEventListener('pointercancel', endInput, { passive: true });
             window.addEventListener('keydown', function(event) {
               if (!event.repeat && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
-                beginInput();
+                beginInput(null, event.key);
               }
             });
+            window.addEventListener('keyup', function(event) {
+              if (input?.key === event.key && !input.moved && input.top === window.scrollY) { endInput(); }
+            });
+            window.addEventListener('blur', endInput);
             window.addEventListener('resize', resize);
             if (window.visualViewport) {
               window.visualViewport.addEventListener('resize', resize, { passive: true });

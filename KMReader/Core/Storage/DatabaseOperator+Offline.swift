@@ -311,10 +311,7 @@ extension DatabaseOperator {
     page: Int, completed: Bool, date: Date
   ) throws -> String? {
     guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return nil }
-    let oldStatus = readingStatus(
-      progressCompleted: book.progressCompleted,
-      progressPage: book.progressPage
-    )
+    let oldStatus = book.readStatus
     let createdAt = book.readProgress?.created ?? date
     book.updateReadProgress(
       ReadProgress(
@@ -327,10 +324,7 @@ extension DatabaseOperator {
     )
     try save(book, db: db)
 
-    let newStatus = readingStatus(
-      progressCompleted: book.progressCompleted,
-      progressPage: book.progressPage
-    )
+    let newStatus = book.readStatus
     if oldStatus != newStatus {
       try updateSeriesReadingCounts(
         db: db,

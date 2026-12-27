@@ -99,7 +99,7 @@
       var lastResolvedPagePresentation: PdfPagePresentation?
       var lastResolvedReadingDirection: ReadingDirection?
       var lastResolvedSoloCoverPage: Bool?
-      private weak var observedPDFView: PDFView?
+      private weak var observedPDFView: ReaderPDFView?
       private weak var activeScrollView: NSScrollView?
       private var scrollOrigin = PdfPagePositioning.Origin.presentation
       var positioning = PdfPagePositioning.idle
@@ -127,7 +127,7 @@
         NotificationCenter.default.removeObserver(self)
       }
 
-      func bind(pdfView: PDFView) {
+      func bind(pdfView: ReaderPDFView) {
         if let observedPDFView {
           NotificationCenter.default.removeObserver(
             self,
@@ -196,7 +196,7 @@
           scroll.isDescendant(of: observedPDFView)
         else { return }
         activeScrollView = scroll
-        scrollOrigin = .navigation(ReaderNavigationAction())
+        scrollOrigin = .navigation(observedPDFView.currentWheelAction ?? ReaderNavigationAction())
       }
 
       @objc private func scrollEnded(_ notification: Notification) {
@@ -208,7 +208,8 @@
       @objc
       private func handlePageChanged() {
         guard let observedPDFView else { return }
-        notifyPositionedPage(from: observedPDFView, origin: activeScrollView == nil ? .presentation : scrollOrigin)
+        let origin = observedPDFView.currentWheelAction.map(PdfPagePositioning.Origin.navigation) ?? scrollOrigin
+        notifyPositionedPage(from: observedPDFView, origin: origin)
       }
 
       @objc

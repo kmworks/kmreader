@@ -45,7 +45,7 @@
     private var isAnimatingTapTurn = false
     private var pendingViewportSnapshot:
       (snapshot: BrowserViewportSnapshot, anchorOffset: Int, previousAnchorY: CGFloat)?
-    private var isLiveScrolling = false
+    private let scrollInput = ReaderScrollInput()
     private var preservedSourceOffset: Int?
     private var initialViewportLanding: (sourceOffset: Int, isLastPage: Bool)?
     private var continuousWritingMode: ReaderWritingMode = .horizontal
@@ -175,24 +175,12 @@
         name: NSView.boundsDidChangeNotification,
         object: scrollView.contentView
       )
-      NotificationCenter.default.addObserver(
-        self,
-        selector: #selector(liveScrollWillStart),
-        name: NSScrollView.willStartLiveScrollNotification,
-        object: scrollView
-      )
-      NotificationCenter.default.addObserver(
-        self,
-        selector: #selector(liveScrollDidMove),
-        name: NSScrollView.didLiveScrollNotification,
-        object: scrollView
-      )
-      NotificationCenter.default.addObserver(
-        self,
-        selector: #selector(liveScrollDidEnd),
-        name: NSScrollView.didEndLiveScrollNotification,
-        object: scrollView
-      )
+      scrollInput.onMove = { [weak self] input in
+        guard let self, isContentReady else { return }
+        updatePageFromScroll(origin: .navigation(input))
+      }
+      scrollInput.onEnd = { [weak self] _ in self?.requestViewportLayoutIfNeeded() }
+      scrollInput.observe(scrollView)
 
       infoOverlay = WebPubInfoOverlaySupport.AppKitOverlay(
         containerView: view,
@@ -557,7 +545,7 @@
         }
       }
       // Never fight a live scroll, fling, or rubber-band pull.
-      if !isLiveScrolling && NSEvent.pressedMouseButtons == 0 {
+      if scrollInput.action == nil && NSEvent.pressedMouseButtons == 0 {
         adjustedY = min(maximumOffset, max(0, adjustedY))
       }
       if shifted || abs(adjustedY - scrollView.contentView.bounds.origin.y) > 0.01 {
@@ -851,23 +839,6 @@
     }
 
     // MARK: - Scrolling
-
-    private var scrollOrigin: EpubPositionOrigin = .layout
-
-    @objc private func liveScrollWillStart() {
-      scrollOrigin = .input
-      isLiveScrolling = true
-    }
-
-    @objc private func liveScrollDidMove() {
-      guard isContentReady else { return }
-      updatePageFromScroll(origin: scrollOrigin)
-    }
-
-    @objc private func liveScrollDidEnd() {
-      isLiveScrolling = false
-      requestViewportLayoutIfNeeded()
-    }
 
     @objc private func clipViewBoundsDidChange() {
       documentView.visibleRectDidChange()

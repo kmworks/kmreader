@@ -4,12 +4,13 @@
   /// AppKit identifies the start of a wheel gesture separately from its momentum.
   /// Only a matching document measurement may report that gesture's landing.
   final class WebPubScrollView: WKWebView {
-    private(set) var scrollInput: ReaderNavigationAction?
+    private var wheel = ReaderWheelInput()
+    var scrollInput: ReaderNavigationAction? { wheel.action }
 
     override func scrollWheel(with event: NSEvent) {
-      if event.phase.contains(.began) || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
-        let input = ReaderNavigationAction()
-        scrollInput = input
+      let previous = wheel.action
+      wheel.receive(event)
+      if let input = wheel.action, input != previous {
         evaluateJavaScript("window.__kmreaderBeginScrollInput?.('\(input.id.uuidString)')", completionHandler: nil)
       }
       super.scrollWheel(with: event)

@@ -26,6 +26,34 @@
         coordinator?.position(in: self)
       }
     #else
+      // PDFKit handles wheels in private subviews and may turn a page without
+      // starting a live scroll. Capture the event before AppKit dispatches it.
+      private var wheel = ReaderWheelInput()
+      private var wheelMonitor: Any?
+      private weak var wheelEvent: NSEvent?
+
+      var currentWheelAction: ReaderNavigationAction? {
+        guard let wheelEvent, window?.currentEvent === wheelEvent else { return nil }
+        return wheel.action
+      }
+
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+        wheelMonitor = nil
+        wheelEvent = nil
+        wheel = ReaderWheelInput()
+        guard window != nil else { return }
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+          guard let self, let window, event.window === window,
+            bounds.contains(convert(event.locationInWindow, from: nil))
+          else { return event }
+          wheelEvent = event
+          wheel.receive(event)
+          return event
+        }
+      }
+
       override func layout() {
         super.layout()
         coordinator?.position(in: self)

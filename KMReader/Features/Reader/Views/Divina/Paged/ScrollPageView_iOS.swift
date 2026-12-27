@@ -84,7 +84,7 @@
         forCellWithReuseIdentifier: Coordinator.endCellReuseIdentifier
       )
 
-      let singleTapGesture = UITapGestureRecognizer(
+      let singleTapGesture = ReaderTapGestureRecognizer(
         target: context.coordinator,
         action: #selector(Coordinator.handleSingleTap(_:))
       )

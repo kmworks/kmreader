@@ -176,8 +176,7 @@ nonisolated enum SeriesService {
         guard seriesIds.contains(book.seriesId), seen.insert(book.id).inserted else {
           throw URLError(.badServerResponse)
         }
-        let status: ReadStatus = book.readProgress.map { $0.completed ? .read : .inProgress } ?? .unread
-        matches[book.seriesId]?[book.id] = status
+        matches[book.seriesId]?[book.id] = book.readStatus
       }
       if result.last {
         guard seen.count == result.totalElements else { throw URLError(.badServerResponse) }

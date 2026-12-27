@@ -308,6 +308,7 @@ nonisolated enum SyncService {
   ) async throws {
     let database = try await DatabaseOperator.database()
     try await CatalogSnapshot.read(session: session) { snapshot in
+      var members: [String: ReadStatus] = [:]
       var page = 0
       var hasMore = true
 
@@ -320,9 +321,13 @@ nonisolated enum SyncService {
           session: session
         )
         try await snapshot.apply(to: database, books: result.content)
+        for book in result.content where !book.deleted {
+          members[book.id] = book.readStatus
+        }
         hasMore = !result.last
         page += 1
       }
+      try await snapshot.finishSeries(seriesId, members: members, database: database)
     }
     logger.info("📚 Synced all books for series \(seriesId)")
   }
@@ -429,6 +434,33 @@ nonisolated enum SyncService {
       let book = try await bookTask
       let series = try await seriesTask
       try await snapshot.apply(to: database, books: [book], series: [series])
+    }
+  }
+
+  static func refreshSeriesProgress(_ ids: Set<String>, snapshot: CatalogSnapshot) async {
+    do {
+      let database = try await DatabaseOperator.database()
+      let libraries = try await database.seriesForProgressRefresh(ids, from: snapshot)
+      let seriesIds = libraries.keys.sorted()
+      let batchSize = 100
+      for start in stride(from: 0, to: seriesIds.count, by: batchSize) {
+        try await database.validate(snapshot)
+        let batch = seriesIds[start...].prefix(batchSize)
+        let members = try await SeriesService.readingMembers(
+          seriesIds: Set(batch), onlyStarted: true, session: snapshot.session)
+        let changed = try await database.applySeriesProgress(members, from: snapshot)
+        for id in changed {
+          try snapshot.session.requireActive()
+          await ContentProjectionNotifier.postSeriesDidChange(
+            seriesId: id, libraryId: libraries[id], reason: .readingProgress)
+        }
+      }
+    } catch is CancellationError {
+      return
+    } catch is CatalogSnapshot.Invalidated {
+      return
+    } catch {
+      logger.error("Failed to refresh series progress: \(error)")
     }
   }
 

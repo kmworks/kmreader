@@ -278,7 +278,7 @@
     }
 
     private func setupGestures() {
-      let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+      let tapRecognizer = ReaderTapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
       tapRecognizer.delegate = self
       tapRecognizer.cancelsTouchesInView = false
       tapRecognizer.require(toFail: scrollView.panGestureRecognizer)
@@ -1045,7 +1045,8 @@
       }
     }
 
-    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+    @objc private func handleTap(_ recognizer: ReaderTapGestureRecognizer) {
+      guard let input = recognizer.tapInput else { return }
       guard isContentReady else { return }
       if selectionController.handleTap(at: recognizer.location(in: documentView)) { return }
       let tapLocation = recognizer.location(in: view)
@@ -1054,7 +1055,7 @@
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let url = URL(string: region.href, relativeTo: chapterURL)
       {
-        viewModel.navigateToURL(url)
+        viewModel.navigateToURL(url, input: input)
         return
       }
 
@@ -1068,11 +1069,10 @@
         readingDirection: isHorizontalScrollAxis ? .rtl : .vertical
       )
       guard let step = viewModel.pageTurnStep(for: action) else { return }
-      navigateStep(offset: step)
+      navigateStep(offset: step, input: input)
     }
 
-    private func navigateStep(offset: Int) {
-      let input = ReaderNavigationAction()
+    private func navigateStep(offset: Int, input: ReaderNavigationAction) {
       let step = scrollExtent * CGFloat(tapScrollPercentage / 100)
       let currentOffset = currentScrollOffset
       // Vertical-rl advances toward smaller x (leftward).

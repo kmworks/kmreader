@@ -41,13 +41,13 @@ extension DatabaseOperator {
             page = excluded.page, needs_upload = excluded.needs_upload
           """, arguments: [instanceId, bookId, data, progression.modified, page, mode == .deferred])
       if var book = record {
-        let previous = readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage)
+        let previous = book.readStatus
         book.updateReadProgress(
           ReadProgress(
             progression: progression, pageCount: book.mediaPagesCount, fallbackPage: page,
             created: book.readProgress?.created))
         try save(book, db: db)
-        let current = readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage)
+        let current = book.readStatus
         if previous != current {
           try updateSeriesReadingCounts(
             db: db, seriesId: book.seriesId, instanceId: instanceId,

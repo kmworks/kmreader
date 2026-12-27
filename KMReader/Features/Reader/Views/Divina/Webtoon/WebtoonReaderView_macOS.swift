@@ -95,17 +95,7 @@
       scrollController.target = context.coordinator
       context.coordinator.scheduleInitialScroll()
 
-      NotificationCenter.default.addObserver(
-        context.coordinator,
-        selector: #selector(Coordinator.scrollViewDidScroll(_:)),
-        name: NSScrollView.didLiveScrollNotification,
-        object: scrollView)
-      NotificationCenter.default.addObserver(
-        context.coordinator,
-        selector: #selector(Coordinator.scrollViewDidEndScroll(_:)),
-        name: NSScrollView.didEndLiveScrollNotification,
-        object: scrollView)
-
+      context.coordinator.observeScrolling(in: scrollView)
       return scrollView
     }
 
@@ -150,8 +140,8 @@
       var onZoomRequest: ((ReaderPageID, CGPoint) -> Void)?
       weak var scrollController: WebtoonScrollController?
       var lastPagesCount: Int = 0
-      private var scrollAction: ReaderNavigationAction?
-      var isUserScrolling: Bool { scrollAction != nil }
+      private let scrollInput = ReaderScrollInput()
+      var isUserScrolling: Bool { scrollInput.action != nil }
       var isProgrammaticScrolling: Bool = false
       var pageWidth: CGFloat = 0
       var readerBackground: ReaderBackground = .system
@@ -653,7 +643,6 @@
 
       private func finishScroll(_ update: WebtoonScrollEngine.Update) {
         isProgrammaticScrolling = false
-        scrollAction = nil
         updateCurrentPage(update)
         applyPendingMeasuredLayoutUpdatesIfNeeded()
         scheduleDeferredPendingReloadIfNeeded()
@@ -819,19 +808,18 @@
 
       // MARK: - Scroll
 
-      @objc func scrollViewDidScroll(_ notification: Notification) {
-        guard !isProgrammaticScrolling else { return }
-        if !isUserScrolling {
-          cancelDeferredMaintenance()
-          scrollAction = ReaderNavigationAction()
+      func observeScrolling(in view: NSScrollView) {
+        scrollInput.onStart = { [weak self] _ in self?.cancelDeferredMaintenance() }
+        scrollInput.onMove = { [weak self] action in
+          guard let self, !isProgrammaticScrolling else { return }
+          lastScrollTime = Date().timeIntervalSinceReferenceDate
+          updateCurrentPage(.tracking(action))
         }
-        lastScrollTime = Date().timeIntervalSinceReferenceDate
-        if let scrollAction { updateCurrentPage(.tracking(scrollAction)) }
-      }
-
-      @objc func scrollViewDidEndScroll(_ notification: Notification) {
-        guard let scrollAction else { return }
-        finishScroll(.navigation(scrollAction))
+        scrollInput.onEnd = { [weak self] action in
+          guard let self, !isProgrammaticScrolling else { return }
+          finishScroll(.navigation(action))
+        }
+        scrollInput.observe(view)
       }
 
       private func updateCurrentPage(_ update: WebtoonScrollEngine.Update) {

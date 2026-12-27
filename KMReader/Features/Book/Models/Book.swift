@@ -25,6 +25,10 @@ nonisolated struct Book: Codable, Identifiable, Equatable, Sendable {
   let fileHash: String?
   let oneshot: Bool
 
+  var readStatus: ReadStatus {
+    ReadStatus(completed: readProgress?.completed, page: readProgress?.page)
+  }
+
   var hasStartedReading: Bool {
     readProgress != nil
   }

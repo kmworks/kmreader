@@ -835,16 +835,15 @@ extension DatabaseOperator {
     db: Database,
     seriesId: String,
     instanceId: String,
-    oldStatus: Int,
-    newStatus: Int
+    oldStatus: ReadStatus,
+    newStatus: ReadStatus
   ) throws {
     guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else { return }
 
     var counts = SeriesReadingCounts(series)
-    counts.add(status: oldStatus, count: -1)
-    counts.add(status: newStatus, count: 1)
-    let known = try cachedReadingCounts(db: db, instanceId: instanceId, seriesIds: [seriesId])
-    counts.apply(to: &series, known: known[seriesId] ?? SeriesReadingCounts())
+    counts.add(oldStatus, count: -1)
+    counts.add(newStatus)
+    counts.apply(to: &series)
     try save(series, db: db)
   }
 

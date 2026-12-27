@@ -32,6 +32,7 @@
       private var visiblePreloadItem: ReaderViewItem?
       private var programmaticScrollToken: Int = 0
       private var lastObservedClipBounds: CGRect = .zero
+      private let scrollInput = ReaderScrollInput()
       private var scrollAction: ReaderNavigationAction?
       private var pendingNavigationTarget: ReaderPositionAnchor?
       private var singleClickWorkItem: DispatchWorkItem?
@@ -53,18 +54,9 @@
           name: NSView.boundsDidChangeNotification,
           object: scrollView.contentView
         )
-        NotificationCenter.default.addObserver(
-          self,
-          selector: #selector(handleWillStartLiveScroll(_:)),
-          name: NSScrollView.willStartLiveScrollNotification,
-          object: scrollView
-        )
-        NotificationCenter.default.addObserver(
-          self,
-          selector: #selector(handleDidEndLiveScroll(_:)),
-          name: NSScrollView.didEndLiveScrollNotification,
-          object: scrollView
-        )
+        scrollInput.onStart = { [weak self] action in self?.scrollAction = action }
+        scrollInput.onEnd = { [weak self] _ in self?.finishUserScroll() }
+        scrollInput.observe(scrollView)
       }
 
       func teardown() {
@@ -877,11 +869,7 @@
         }
       }
 
-      @objc private func handleWillStartLiveScroll(_ notification: Notification) {
-        scrollAction = ReaderNavigationAction()
-      }
-
-      @objc private func handleDidEndLiveScroll(_ notification: Notification) {
+      private func finishUserScroll() {
         guard let scrollView, let collectionView else { return }
 
         _ = engine.endUserInteraction()

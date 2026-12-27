@@ -64,7 +64,7 @@
       collectionView.addGestureRecognizer(doubleTapGesture)
       context.coordinator.doubleTapGesture = doubleTapGesture
 
-      let singleTapGesture = UITapGestureRecognizer(
+      let singleTapGesture = ReaderTapGestureRecognizer(
         target: context.coordinator,
         action: #selector(Coordinator.handleSingleTap(_:))
       )
@@ -969,7 +969,8 @@
         requestZoom(at: location)
       }
 
-      @objc func handleSingleTap(_ gesture: UITapGestureRecognizer) {
+      @objc func handleSingleTap(_ gesture: ReaderTapGestureRecognizer) {
+        guard let input = gesture.tapInput else { return }
         guard gesture.state == .ended else { return }
         guard !hasTriggeredZoomGesture else { return }
         guard let collectionView else { return }
@@ -977,7 +978,7 @@
         guard !isScrollInteractionActive else { return }
 
         let location = gesture.location(in: collectionView)
-        dispatchTapZoneTap(at: location, in: collectionView)
+        dispatchTapZoneTap(input, at: location, in: collectionView)
       }
 
       @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
@@ -1021,7 +1022,9 @@
         onZoomRequest?(result.pageID, result.anchor)
       }
 
-      private func dispatchTapZoneTap(at location: CGPoint, in collectionView: UICollectionView) {
+      private func dispatchTapZoneTap(
+        _ input: ReaderNavigationAction, at location: CGPoint, in collectionView: UICollectionView
+      ) {
         guard viewModel?.isZoomed != true else { return }
         guard !isScrollInteractionActive else { return }
 
@@ -1030,7 +1033,7 @@
 
         let normalizedX = min(max((location.x - visibleBounds.minX) / visibleBounds.width, 0), 1)
         let normalizedY = min(max((location.y - visibleBounds.minY) / visibleBounds.height, 0), 1)
-        onTapZoneTap?(ReaderNavigationAction(), normalizedX, normalizedY)
+        onTapZoneTap?(input, normalizedX, normalizedY)
       }
 
       func applyDoubleTapGestureState() {

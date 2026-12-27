@@ -607,9 +607,8 @@
       endPageNextBook = books.next
     }
 
-    func navigateToURL(_ url: URL) {
+    func navigateToURL(_ url: URL, input: ReaderNavigationAction = ReaderNavigationAction()) {
       guard let chapterIndex = chapterIndex(for: url) else { return }
-      let input = ReaderNavigationAction()
       guard let fragment = url.fragment, !fragment.isEmpty else {
         navigateToChapterLink(chapterIndex: chapterIndex, fragment: nil, input: input)
         return

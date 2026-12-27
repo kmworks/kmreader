@@ -224,7 +224,7 @@
     }
 
     private func setupGestures() {
-      let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+      let tapRecognizer = ReaderTapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
       tapRecognizer.delegate = self
       tapRecognizer.cancelsTouchesInView = false
       let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
@@ -554,7 +554,8 @@
       )
     }
 
-    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+    @objc private func handleTap(_ recognizer: ReaderTapGestureRecognizer) {
+      guard let input = recognizer.tapInput else { return }
       guard isContentReady else { return }
       let location = recognizer.location(in: view)
       let contentLocation = recognizer.location(in: pageViewController.view)
@@ -564,7 +565,7 @@
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let url = URL(string: region.href, relativeTo: chapterURL)
       {
-        viewModel.navigateToURL(url)
+        viewModel.navigateToURL(url, input: input)
         return
       }
 
@@ -578,7 +579,7 @@
         readingDirection: readingDirection
       )
       guard let step = viewModel.pageTurnStep(for: action) else { return }
-      navigateStep(offset: step, input: ReaderNavigationAction())
+      navigateStep(offset: step, input: input)
     }
 
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {

@@ -81,6 +81,11 @@ actor DatabaseOperator {
     progressRevisions[instanceId, default: ProgressRevision()].advance(bookId: bookId, seriesId: seriesId)
   }
 
+  func recordSeriesRead(_ ids: [String], from snapshot: CatalogSnapshot) {
+    guard !ids.isEmpty else { return }
+    progressRevisions[snapshot.instanceId, default: ProgressRevision()].recordSeriesRead(ids, from: snapshot)
+  }
+
   // Retain acknowledged changes if local storage fails. Retry before any later
   // progress writer or replay can use the old queue.
   private var uncommittedStatuses: [String: ConfirmedReadStatus] = [:]
@@ -331,16 +336,6 @@ extension DatabaseOperator {
       return .inProgress
     }
     return .unread
-  }
-
-  nonisolated func readingStatus(progressCompleted: Bool?, progressPage: Int?) -> Int {
-    if progressCompleted == true {
-      return 2
-    }
-    if (progressPage ?? 0) > 0 {
-      return 1
-    }
-    return 0
   }
 
   nonisolated static func matchesBookMetadataFilter(

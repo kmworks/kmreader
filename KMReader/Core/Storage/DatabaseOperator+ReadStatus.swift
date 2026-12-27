@@ -39,8 +39,8 @@ extension DatabaseOperator {
 
       let now = Date()
       for var book in books {
-        let oldStatus = readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage)
-        if !completed || oldStatus != 2 {
+        let oldStatus = book.readStatus
+        if !completed || oldStatus != .read {
           let progress =
             completed
             ? ReadProgress(
@@ -53,7 +53,7 @@ extension DatabaseOperator {
         if case .book = target {
           try updateSeriesReadingCounts(
             db: db, seriesId: book.seriesId, instanceId: instanceId,
-            oldStatus: oldStatus, newStatus: completed ? 2 : 0)
+            oldStatus: oldStatus, newStatus: completed ? .read : .unread)
         }
       }
       if case .series(let seriesId, _) = target,
