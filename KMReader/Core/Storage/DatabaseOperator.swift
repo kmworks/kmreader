@@ -108,7 +108,7 @@ actor DatabaseOperator {
 
   func invalidateCatalog(instanceId: String) throws {
     try reconcileReadStatus(instanceId: instanceId)
-    catalogRevisions[instanceId] = nil
+    catalogRevisions[instanceId]?.invalidateScans()
   }
 
   func catalogSnapshot(session: InstanceSession) throws -> CatalogSnapshot {
@@ -119,11 +119,16 @@ actor DatabaseOperator {
   }
 
   func validate(_ snapshot: CatalogSnapshot) throws {
+    try currentRevision(for: snapshot).validateScan(snapshot)
+  }
+
+  func currentRevision(for snapshot: CatalogSnapshot) throws -> CatalogRevision {
     try Task.checkCancellation()
     try snapshot.session.requireActive()
-    guard catalogRevisions[snapshot.instanceId]?.id == snapshot.revision else {
+    guard let revision = catalogRevisions[snapshot.instanceId], revision.id == snapshot.revision else {
       throw CatalogSnapshot.Invalidated()
     }
+    return revision
   }
 
   let dbQueue: DatabaseQueue

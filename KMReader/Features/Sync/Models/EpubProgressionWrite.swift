@@ -14,6 +14,14 @@ nonisolated enum EpubProgressionWrite: Sendable {
     }
   }
 
+  var reader: ReaderProgressSource? {
+    switch self {
+    case .position(_, _, _, let source): source
+    case .reader(let source, _): source
+    case .fill, .replay: nil
+    }
+  }
+
   var locator: R2Progression? {
     switch self {
     case .position(_, _, let value, _), .reader(_, let value): value

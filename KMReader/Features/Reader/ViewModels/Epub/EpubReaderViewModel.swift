@@ -1959,7 +1959,8 @@
       guard isCurrent() else { return .superseded }
       await ProgressSyncService.shared.syncPendingProgress(instanceId: source.instanceId, showsNotifications: false)
       do {
-        let snapshot = try await ProgressSyncService.shared.catalogSnapshot(session: session)
+        let database = try await DatabaseOperator.database()
+        let snapshot = try await database.catalogSnapshot(session: session)
         guard isCurrent() else { return .superseded }
         let remoteState = await BookService.fetchRemoteWebPubProgression(bookId: source.bookId, session: session)
         guard isCurrent() else { return .superseded }
@@ -1969,7 +1970,7 @@
           // Direct server choices remain available even if the cache was superseded.
           progression = remote
           do {
-            try await DatabaseOperator.database().applyEpubProgression(.reader(source, remote), from: snapshot)
+            try await database.applyEpubProgression(.reader(source, remote), from: snapshot)
           } catch {
             logger.debug("Skipped EPUB locator cache write for \(source.bookId): \(error)")
           }
@@ -1983,7 +1984,7 @@
           let update = EpubProgressionWrite.position(
             bookId: source.bookId, progress: progress, locator: mapped, reader: source)
           guard
-            case .available(let resolved) = try await DatabaseOperator.database().applyEpubProgression(
+            case .available(let resolved) = try await database.applyEpubProgression(
               update, from: snapshot)
           else { return isCurrent() ? .missing : .superseded }
           progression = resolved

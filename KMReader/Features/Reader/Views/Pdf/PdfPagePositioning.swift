@@ -3,7 +3,7 @@
 
   @MainActor
   enum PdfPagePositioning {
-    case displaying(anchor: Int?)
+    case displaying(anchor: PDFPage?)
     case pending(page: Int, origin: Origin)
     case applying
 
@@ -12,41 +12,67 @@
       case navigation(ReaderNavigationAction)
     }
 
-    static func isNavigation(_ action: PDFAction) -> Bool {
-      if action is PDFActionGoTo { return true }
-      guard let named = action as? PDFActionNamed else { return false }
-      switch named.name {
-      case .nextPage, .previousPage, .firstPage, .lastPage, .goBack, .goForward, .goToPage:
-        return true
-      case .none, .find, .print, .zoomIn, .zoomOut:
-        return false
-      @unknown default:
-        return false
+    enum Command {
+      case destination(PDFPage)
+      case named(from: PDFPage, frame: CGRect?)
+      case presentation
+
+      init(_ action: PDFAction, in view: PDFView) {
+        if let page = (action as? PDFActionGoTo)?.destination.page {
+          self = .destination(page)
+          return
+        }
+        guard let named = action as? PDFActionNamed, let page = view.currentPage else {
+          self = .presentation
+          return
+        }
+        switch named.name {
+        case .nextPage, .previousPage, .firstPage, .lastPage, .goBack, .goForward, .goToPage:
+          self = .named(from: page, frame: PdfPagePositioning.continuousFrame(of: page, in: view))
+        case .none, .find, .print, .zoomIn, .zoomOut:
+          self = .presentation
+        @unknown default:
+          self = .presentation
+        }
       }
     }
 
-    static func isVisible(_ page: Int, in view: PDFView) -> Bool {
-      guard let document = view.document, page > 0, page <= document.pageCount,
-        let target = document.page(at: page - 1)
-      else { return false }
-      return view.currentPage === target || view.visiblePages.contains { $0 === target }
+    static func continuousFrame(of page: PDFPage, in view: PDFView) -> CGRect? {
+      switch view.displayMode {
+      case .singlePageContinuous, .twoUpContinuous:
+        return view.convert(page.bounds(for: view.displayBox), from: page)
+      default:
+        return nil
+      }
     }
 
-    static func displayedPage(in view: PDFView) -> Int? {
-      guard let document = view.document, let current = view.currentPage else { return nil }
-      let index = document.index(for: current)
+    // In continuous mode PDFKit can select a page without moving the viewport.
+    // Its visiblePages list can also be empty during a successful jump.
+    static func visiblePageNumber(_ page: PDFPage?, in view: PDFView) -> Int? {
+      guard let document = view.document, let page, page.document === document else { return nil }
+      let index = document.index(for: page)
       guard (0..<document.pageCount).contains(index) else { return nil }
+      if let frame = continuousFrame(of: page, in: view) {
+        guard !frame.intersection(view.bounds).isEmpty else { return nil }
+      } else {
+        guard view.currentPage === page || view.visiblePages.contains(where: { $0 === page }) else { return nil }
+      }
       return index + 1
     }
 
-    static func apply(page: Int, to view: PDFView) {
+    static func displayedPage(in view: PDFView) -> Int? {
+      visiblePageNumber(view.currentPage, in: view)
+    }
+
+    static func apply(page: Int, to view: PDFView) -> PDFPage? {
       guard let document = view.document, document.pageCount > 0,
         let target = document.page(at: min(max(0, page - 1), document.pageCount - 1))
-      else { return }
+      else { return nil }
       let bounds = target.bounds(for: view.displayBox)
       let destination = PDFDestination(page: target, at: CGPoint(x: bounds.minX, y: bounds.maxY))
       destination.zoom = kPDFDestinationUnspecifiedValue
       view.go(to: destination)
+      return target
     }
   }
 
@@ -56,25 +82,52 @@
         return
       }
       positioning = .applying
-      PdfPagePositioning.apply(page: target, to: view)
-      land(in: view, target: target, origin: origin)
+      let page = PdfPagePositioning.apply(page: target, to: view)
+      positioning = .displaying(anchor: nil)
+      land(in: view, target: page, origin: origin)
     }
 
-    func land(in view: PDFView, target: Int?, origin: PdfPagePositioning.Origin) {
-      let anchor = target.flatMap { PdfPagePositioning.isVisible($0, in: view) ? $0 : nil }
-      positioning = .displaying(anchor: anchor)
-      guard let page = anchor ?? PdfPagePositioning.displayedPage(in: view), let document = view.document else {
+    // PDFKit may send intermediate page changes while performing an action.
+    // A named command has no destination until PDFKit actually changes pages.
+    func perform(
+      _ action: PDFAction, in view: PDFView, origin: PdfPagePositioning.Origin, execute: () -> Void
+    ) {
+      guard case .displaying = positioning else {
+        execute()
         return
       }
-      onPageChange(page, document.pageCount, target == anchor ? origin : .presentation)
+      let previous = positioning
+      let command = PdfPagePositioning.Command(action, in: view)
+      positioning = .applying
+      execute()
+      positioning = previous
+      switch command {
+      case .destination(let page):
+        land(in: view, target: page, origin: origin)
+      case .named(let before, let frame):
+        guard view.currentPage !== before else { return }
+        if let frame, PdfPagePositioning.continuousFrame(of: before, in: view) == frame { return }
+        land(in: view, target: view.currentPage, origin: origin)
+      case .presentation:
+        notifyPositionedPage(from: view, origin: .presentation)
+      }
+    }
+
+    private func land(in view: PDFView, target: PDFPage?, origin: PdfPagePositioning.Origin) {
+      guard let document = view.document, let page = PdfPagePositioning.visiblePageNumber(target, in: view) else {
+        notifyPositionedPage(from: view, origin: .presentation)
+        return
+      }
+      positioning = .displaying(anchor: target)
+      onPageChange(page, document.pageCount, origin)
     }
 
     func notifyPositionedPage(from view: PDFView, origin: PdfPagePositioning.Origin) {
       guard case .displaying(let anchor) = positioning else { return }
-      // PDFKit can change its preferred page within a spread during layout.
-      // Keep the selected page until native navigation or loss of visibility.
-      if case .presentation = origin, let anchor, PdfPagePositioning.isVisible(anchor, in: view) { return }
-      land(in: view, target: nil, origin: origin)
+      if case .presentation = origin, PdfPagePositioning.visiblePageNumber(anchor, in: view) != nil { return }
+      guard let page = PdfPagePositioning.displayedPage(in: view), let document = view.document else { return }
+      positioning = .displaying(anchor: nil)
+      onPageChange(page, document.pageCount, origin)
     }
   }
 #endif

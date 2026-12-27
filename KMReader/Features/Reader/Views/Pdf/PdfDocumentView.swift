@@ -53,7 +53,9 @@
       } else if navigate, let targetPageNumber {
         destination = .pending(page: targetPageNumber, origin: .navigation(navigationToken))
       } else if reconfigure, case .displaying(let anchor) = destination {
-        let page = anchor ?? PdfPagePositioning.displayedPage(in: pdfView) ?? initialPageNumber
+        let page =
+          PdfPagePositioning.visiblePageNumber(anchor, in: pdfView)
+          ?? PdfPagePositioning.displayedPage(in: pdfView) ?? initialPageNumber
         destination = .pending(page: page, origin: .presentation)
       }
 

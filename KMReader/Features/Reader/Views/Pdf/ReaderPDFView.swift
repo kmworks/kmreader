@@ -27,24 +27,13 @@
       return .navigation(pointer.input)
     }
 
-    // PDFKit reports intermediate pages during both navigation and zoom.
-    // Only page commands can replace a still-visible logical destination.
     override func perform(_ action: PDFAction) {
-      guard let coordinator, case .displaying(let anchor) = coordinator.positioning else {
+      guard let coordinator else {
         super.perform(action)
         return
       }
-      let origin = origin(for: action)
-      let navigation = PdfPagePositioning.isNavigation(action)
-      coordinator.positioning = .applying
-      super.perform(action)
-      if navigation {
-        let page = (action as? PDFActionGoTo)?.destination.page
-        let target = page.flatMap { document?.index(for: $0) }.flatMap { $0 == NSNotFound ? nil : $0 + 1 }
-        coordinator.land(in: self, target: target, origin: origin)
-      } else {
-        coordinator.positioning = .displaying(anchor: anchor)
-        coordinator.notifyPositionedPage(from: self, origin: .presentation)
+      coordinator.perform(action, in: self, origin: origin(for: action)) {
+        super.perform(action)
       }
     }
 

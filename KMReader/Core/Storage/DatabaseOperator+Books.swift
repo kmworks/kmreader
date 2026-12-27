@@ -617,28 +617,28 @@ extension DatabaseOperator {
   func applyEpubProgression(_ update: EpubProgressionWrite, from snapshot: CatalogSnapshot) throws
     -> EpubProgressionRecord?
   {
-    try validate(snapshot)
     let bookId = update.bookId
     let instanceId = snapshot.instanceId
-    guard let revision = catalogRevisions[instanceId], !revision.hasLocalChange(bookId: bookId, since: snapshot)
-    else { return nil }
+    let revision = try currentRevision(for: snapshot)
+    if let reader = update.reader {
+      guard reader.instanceId == instanceId, reader.bookId == bookId, reader.isOpen else { return nil }
+    } else {
+      try revision.validateScan(snapshot)
+    }
+    guard !revision.hasLocalChange(bookId: bookId, since: snapshot) else { return nil }
     let superseded = revision.hasNewerLocator(bookId: bookId, than: snapshot)
     let result: EpubProgressionRecord? = try write { db in
       guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return nil }
       switch update {
       case .position(_, let expected, _, let reader):
         guard !expected.completed, book.readProgress == expected else { return nil }
-        if let reader {
-          guard reader.isOpen, reader.bookId == bookId, reader.instanceId == instanceId else { return nil }
-          if superseded { return EpubProgressionRecord(raw: book.epubProgressionRaw) }
-        }
+        if reader != nil, superseded { return EpubProgressionRecord(raw: book.epubProgressionRaw) }
       case .fill(let entry, _):
         guard case .unknown(let observed) = entry.cache, book.epubProgressionRaw == observed,
           book.readProgress == entry.progress, !entry.progress.completed
         else { return nil }
-      case .reader(let source, _):
-        guard revision.acceptsMetadata(bookId: bookId, from: snapshot), source.isOpen,
-          source.instanceId == instanceId, book.progressCompleted != true
+      case .reader:
+        guard revision.acceptsMetadata(bookId: bookId, from: snapshot), book.progressCompleted != true
         else { return nil }
       case .replay(let item, _):
         guard revision.acceptsMetadata(bookId: bookId, from: snapshot), item.instanceId == instanceId,

@@ -13,6 +13,21 @@
 
     static let hitTest = """
       \(resolver)
+      // Map the displayed content box to the child viewport at each level.
+      const framePoint = (frame, x, y) => {
+        const child = frame.contentWindow;
+        const bounds = frame.getBoundingClientRect();
+        if (!child || !frame.contentDocument || !bounds.width || !bounds.height) return null;
+        const style = frame.ownerDocument.defaultView.getComputedStyle(frame);
+        const left = parseFloat(style.paddingLeft);
+        const top = parseFloat(style.paddingTop);
+        const width = frame.clientWidth - left - parseFloat(style.paddingRight);
+        const height = frame.clientHeight - top - parseFloat(style.paddingBottom);
+        const localX = (x - bounds.left) * frame.offsetWidth / bounds.width - frame.clientLeft - left;
+        const localY = (y - bounds.top) * frame.offsetHeight / bounds.height - frame.clientTop - top;
+        if (!(localX >= 0 && localX < width && localY >= 0 && localY < height)) return null;
+        return [localX * child.innerWidth / width, localY * child.innerHeight / height];
+      };
       const viewport = window.visualViewport;
       let clientX = viewport ? viewport.offsetLeft + x * viewport.width / width : x;
       let clientY = viewport ? viewport.offsetTop + y * viewport.height / height : y;
@@ -20,17 +35,10 @@
       while (true) {
         const element = doc.elementFromPoint(clientX, clientY);
         if (!element?.matches('iframe, frame')) return publicationLink(element) !== null;
-
-        // A frame owns its border and any content the reader cannot inspect.
-        const child = element.contentDocument;
-        const bounds = element.getBoundingClientRect();
-        if (!child || !bounds.width || !bounds.height) return true;
-        clientX = (clientX - bounds.left) * element.offsetWidth / bounds.width - element.clientLeft;
-        clientY = (clientY - bounds.top) * element.offsetHeight / bounds.height - element.clientTop;
-        if (clientX < 0 || clientY < 0 || clientX >= element.clientWidth || clientY >= element.clientHeight) {
-          return true;
-        }
-        doc = child;
+        const point = framePoint(element, clientX, clientY);
+        if (!point) return true;
+        [clientX, clientY] = point;
+        doc = element.contentDocument;
       }
       """
   }

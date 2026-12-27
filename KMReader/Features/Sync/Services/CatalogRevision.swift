@@ -5,6 +5,7 @@ import Foundation
 nonisolated struct CatalogRevision {
   let id = UUID()
   private var order: UInt64 = 0
+  private var invalidatedThrough: UInt64 = 0
   private var bookReads: [String: UInt64] = [:]
   private var locatorReads: [String: UInt64] = [:]
   private var bookChanges: [String: UInt64] = [:]
@@ -14,6 +15,16 @@ nonisolated struct CatalogRevision {
 
   mutating func snapshot(session: InstanceSession) -> CatalogSnapshot {
     CatalogSnapshot(session: session, revision: id, order: nextOrder())
+  }
+
+  // A manual request invalidates scans, but the ordering of individual
+  // book changes and locator writes survives across unrelated requests.
+  mutating func invalidateScans() {
+    invalidatedThrough = order
+  }
+
+  func validateScan(_ snapshot: CatalogSnapshot) throws {
+    guard snapshot.order > invalidatedThrough else { throw CatalogSnapshot.Invalidated() }
   }
 
   private mutating func nextOrder() -> UInt64 {
