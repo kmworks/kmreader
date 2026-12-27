@@ -303,12 +303,14 @@ actor SyncWorker {
       let remote = await BookService.fetchRemoteWebPubProgression(bookId: checkpoint.bookId, session: session)
       switch remote {
       case .available(let progression):
-        await database.updateBookEpubProgression(
+        if await database.updateBookEpubProgression(
           bookId: checkpoint.bookId,
           instanceId: instanceId,
-          progression: progression
-        )
-        refreshedCount += 1
+          progression: progression,
+          expectedProgressModified: serverLastModified
+        ) {
+          refreshedCount += 1
+        }
       case .missing:
         // A missing locator with a non-zero page means the server stores
         // page-based progress (KOReader/Kindle sync, paged readers, web UI);
@@ -319,19 +321,22 @@ actor SyncWorker {
           ? await EpubPageProgressionMapper.shared.progression(bookId: checkpoint.bookId, page: page)
           : nil
         if let mapped {
-          await database.updateBookEpubProgression(
+          if await database.updateBookEpubProgression(
             bookId: checkpoint.bookId,
             instanceId: instanceId,
-            progression: mapped
-          )
-          refreshedCount += 1
+            progression: mapped,
+            expectedProgressModified: serverLastModified
+          ) {
+            refreshedCount += 1
+          }
         } else if checkpoint.progressionModified == nil {
           // Never downgrade a locally cached locator on a missing-shaped
           // response; only record "missing" when there is no local position.
           await database.updateBookEpubProgression(
             bookId: checkpoint.bookId,
             instanceId: instanceId,
-            progression: nil
+            progression: nil,
+            expectedProgressModified: serverLastModified
           )
         }
       case .retryableFailure(let error):

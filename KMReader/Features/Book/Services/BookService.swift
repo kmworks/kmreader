@@ -455,7 +455,7 @@ nonisolated enum BookService {
         method: "DELETE",
         session: session
       )
-      await ProgressSyncService.shared.discardPendingProgress(
+      await DatabaseOperator.databaseIfConfigured()?.clearReadingProgress(
         bookId: bookId, instanceId: session.instanceId)
     }
   }

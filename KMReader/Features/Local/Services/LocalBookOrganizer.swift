@@ -34,7 +34,8 @@ enum LocalBookOrganizer {
         bookId: bookId, instanceId: LocalInstance.instanceId)
     else { return }
 
-    await database.clearReadingProgress(bookId: bookId)
+    await database.clearReadingProgress(
+      bookId: bookId, instanceId: LocalInstance.instanceId)
     await postReadStatusChange(bookId: bookId, seriesId: item.book.seriesId)
     if showsNotification {
       ErrorManager.shared.notify(message: String(localized: "notification.book.markedUnread"))
