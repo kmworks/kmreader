@@ -58,6 +58,7 @@ Additional patterns:
 
 - Pass shared object dependencies explicitly at split/tab roots, `NavigationStack` roots, sheets, full-screen covers, scene boundaries, and any `UIHostingController`/`NSHostingController` boundary; do not assume environment inheritance survives snapshot/rotation/scene transitions.
 - New API endpoints belong in the appropriate service; keep request-building out of views.
+- **No N+1 network patterns**: never add an extra request per item or per failure inside a loop, batch, or retry path (e.g. probing server health on every 404, or fetching shared metadata once per book). Establish the shared fact once per session or scope and reuse it — from state the session already observes (such as a recent 2xx), or from one coalesced, briefly cached request.
 - All logging goes through `AppLogger` (OSLog subsystems/categories); user-visible errors through `ErrorManager.shared` (`notify` for transient success).
 - The Xcode project uses folder references (not groups); adding/removing files does not require editing `project.pbxproj`.
 - Translate all supported languages after changing UI strings (see the `localization` skill).

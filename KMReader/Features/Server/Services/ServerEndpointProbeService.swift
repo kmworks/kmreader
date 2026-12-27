@@ -10,19 +10,38 @@ import Foundation
 nonisolated enum ServerEndpointProbeService {
   private static let logger = AppLogger(.api)
 
+  /// How long a 2xx on the session, or a probe verdict, stands in for a fresh probe.
+  /// Long enough to absorb a burst of failures, short enough never to mask the 30s
+  /// download recovery poll.
+  private static let livenessWindow: Duration = .seconds(15)
+
   /// Whether the server of `session` itself answers and accepts the login. One failed request
   /// can't tell: a proxy may answer for a stopped server, even with "not found" for everything.
-  static func isServerAnswering(_ session: InstanceSession) async -> Bool {
+  ///
+  /// Sends no request while the session saw a 2xx within `livenessWindow`, and at most one
+  /// probe per window otherwise, so N failed items never fan out into N probes. Pass
+  /// `bypassCache: true` when polling for recovery.
+  static func isServerAnswering(
+    _ session: InstanceSession,
+    bypassCache: Bool = false
+  ) async -> Bool {
     let session = session.latest
-    let status = await probe(
-      endpoint: session.route.endpoint,
-      authToken: session.route.authToken,
-      authMethod: session.route.authMethod,
-      sessionToken: session.route.authMethod == .apiKey ? session.sessionToken : nil,
-      timeout: AppConfig.authTimeout
-    )
-    if case .reachable = status { return true }
-    return false
+    if !bypassCache, await session.failureTracker.hasAnswered(within: livenessWindow) {
+      return true
+    }
+    return await session.livenessProbe.run(
+      cacheDuration: bypassCache ? .zero : livenessWindow
+    ) {
+      let status = await probe(
+        endpoint: session.route.endpoint,
+        authToken: session.route.authToken,
+        authMethod: session.route.authMethod,
+        sessionToken: session.route.authMethod == .apiKey ? session.sessionToken : nil,
+        timeout: AppConfig.authTimeout
+      )
+      if case .reachable = status { return true }
+      return false
+    }
   }
 
   static func probe(

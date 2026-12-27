@@ -388,9 +388,10 @@ actor OfflineManager {
   }
 
   /// Uses the stateless endpoint probe so polling never triggers re-login, failover, or
-  /// offline tracking.
-  func isServerAnswering() async -> Bool {
-    await ServerEndpointProbeService.isServerAnswering(.current)
+  /// offline tracking. The recovery poll passes `bypassCache: true` so a verdict cached
+  /// during the outage never delays detecting that the server is back.
+  func isServerAnswering(bypassCache: Bool = false) async -> Bool {
+    await ServerEndpointProbeService.isServerAnswering(.current, bypassCache: bypassCache)
   }
 
   /// Leaves the book queued after a failure that wasn't its own, and the queue waiting.

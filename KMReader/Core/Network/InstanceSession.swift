@@ -59,12 +59,22 @@ nonisolated final class InstanceSession: Sendable {
     }
   }
 
-  /// Counts consecutive connectivity failures for auto-offline within this session.
+  /// Counts consecutive connectivity failures for auto-offline within this session,
+  /// and remembers when the server last answered.
   actor FailureTracker {
     private var consecutiveFailures = 0
+    private var lastSuccessAt: ContinuousClock.Instant?
 
     func recordSuccess() {
       consecutiveFailures = 0
+      lastSuccessAt = .now
+    }
+
+    /// Whether a request on this session succeeded within `window`. Only 2xx responses
+    /// count, so errors from a proxy standing in for a stopped server never register.
+    func hasAnswered(within window: Duration) -> Bool {
+      guard let lastSuccessAt else { return false }
+      return ContinuousClock.now - lastSuccessAt < window
     }
 
     func shouldSwitchOffline(isAuth: Bool) -> Bool {
@@ -73,11 +83,39 @@ nonisolated final class InstanceSession: Sendable {
     }
   }
 
+  /// Coalesces concurrent liveness probes within this session and briefly reuses the
+  /// verdict, so a burst of failures costs at most one probe instead of one per item.
+  actor LivenessProbe {
+    private var inFlight: Task<Bool, Never>?
+    private var lastVerdict: (isAnswering: Bool, at: ContinuousClock.Instant)?
+
+    /// Pass `cacheDuration: .zero` to ignore the stored verdict while still sharing a
+    /// probe already in flight.
+    func run(
+      cacheDuration: Duration,
+      _ perform: @Sendable @escaping () async -> Bool
+    ) async -> Bool {
+      if let lastVerdict, ContinuousClock.now - lastVerdict.at < cacheDuration {
+        return lastVerdict.isAnswering
+      }
+      if let inFlight { return await inFlight.value }
+      let task = Task {
+        defer { self.inFlight = nil }
+        let isAnswering = await perform()
+        lastVerdict = (isAnswering, .now)
+        return isAnswering
+      }
+      inFlight = task
+      return await task.value
+    }
+  }
+
   let instanceId: String
   let route: Route
   let urlSession: URLSession
   let reLoginCoordinator = ReLoginCoordinator()
   let failureTracker = FailureTracker()
+  let livenessProbe = LivenessProbe()
 
   var isLocal: Bool { instanceId == LocalInstance.instanceId }
 
