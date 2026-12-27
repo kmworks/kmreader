@@ -623,22 +623,26 @@ extension DatabaseOperator {
   ) async throws -> Bool {
     let raw = try await encodeEpubProgressionRecord(progression: progression)
     try validate(snapshot)
-    guard catalogRevisions[snapshot.instanceId]?.acceptsProgress(bookId: bookId, from: snapshot) != false else {
-      return false
-    }
-    return try write { db in
+    guard let revision = catalogRevisions[snapshot.instanceId],
+      revision.acceptsLocator(bookId: bookId, from: snapshot)
+    else { return false }
+    let applied = try write { db in
       guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: snapshot.instanceId)
       else { return false }
       switch origin {
-      case .progress(let modified):
-        guard book.progressCompleted != true, book.readProgress?.lastModified == modified else { return false }
+      case .progress(let expected):
+        // A detail refresh can re-publish the identical position without
+        // fetching a locator. Compare the complete position, including page.
+        guard !expected.completed, book.readProgress == expected else { return false }
       case .reader(let source, let fallback):
-        guard source.isOpen, !Task.isCancelled, source.bookId == bookId, source.instanceId == snapshot.instanceId,
+        guard revision.acceptsMetadata(bookId: bookId, from: snapshot),
+          source.isOpen, !Task.isCancelled, source.bookId == bookId, source.instanceId == snapshot.instanceId,
           book.progressCompleted != true
         else { return false }
         if let fallback, book.readProgress != fallback { return false }
       case .replay(let item):
-        guard item.bookId == bookId, item.instanceId == snapshot.instanceId,
+        guard revision.acceptsMetadata(bookId: bookId, from: snapshot),
+          item.bookId == bookId, item.instanceId == snapshot.instanceId,
           let pending = try PendingProgress.fetchOne(db, key: item.id),
           pending.createdAt == item.createdAt, pending.progressionData == item.progressionData
         else { return false }
@@ -647,6 +651,8 @@ extension DatabaseOperator {
       try save(book, db: db)
       return true
     }
+    if applied { recordLocatorRead(bookId: bookId, from: snapshot) }
+    return applied
   }
 
   func fetchTOC(id: String) -> [ReaderTOCEntry]? {

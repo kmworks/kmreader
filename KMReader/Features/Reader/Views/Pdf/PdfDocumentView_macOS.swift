@@ -2,93 +2,13 @@
   import PDFKit
   import SwiftUI
 
-  struct PdfDocumentView: NSViewRepresentable {
-    let documentURL: URL
-    let pagePresentation: PdfPagePresentation
-    let soloCoverPage: Bool
-    let readingDirection: ReadingDirection
-    let initialPageNumber: Int
-    let targetPageNumber: Int?
-    let navigationToken: ReaderNavigationAction
-    let onPageChange: (Int, Int, PdfPagePositioning.Origin) -> Void
-    let onSingleTap: (CGPoint) -> Void
-
-    func makeCoordinator() -> Coordinator {
-      Coordinator(
-        onPageChange: onPageChange,
-        onSingleTap: onSingleTap
-      )
-    }
-
+  extension PdfDocumentView: NSViewRepresentable {
     func makeNSView(context: Context) -> PDFView {
-      let pdfView = ReaderPDFView()
-      pdfView.coordinator = context.coordinator
-      pdfView.autoScales = true
-      pdfView.displaysPageBreaks = false
-      pdfView.backgroundColor = .clear
-
-      applyPresentationConfiguration(to: pdfView, coordinator: context.coordinator)
-      context.coordinator.bind(pdfView: pdfView)
-      loadDocument(into: pdfView, coordinator: context.coordinator)
-      return pdfView
+      makeView(coordinator: context.coordinator)
     }
 
     func updateNSView(_ pdfView: PDFView, context: Context) {
-      context.coordinator.onPageChange = onPageChange
-      context.coordinator.onSingleTap = onSingleTap
-      context.coordinator.refreshGestureRecognizers(on: pdfView)
-
-      applyPresentationConfiguration(to: pdfView, coordinator: context.coordinator)
-
-      if context.coordinator.loadedDocumentURL != documentURL {
-        loadDocument(into: pdfView, coordinator: context.coordinator)
-      } else if context.coordinator.lastNavigationToken != navigationToken {
-        context.coordinator.lastNavigationToken = navigationToken
-        if let targetPageNumber {
-          context.coordinator.positioning = .pending(
-            page: targetPageNumber, origin: .navigation(navigationToken))
-          context.coordinator.position(in: pdfView)
-        }
-      }
-    }
-
-    private func applyPresentationConfiguration(to pdfView: PDFView, coordinator: Coordinator) {
-      let direction: ReadingDirection = readingDirection == .webtoon ? .vertical : readingDirection
-
-      if coordinator.lastResolvedPagePresentation == pagePresentation,
-        coordinator.lastResolvedReadingDirection == direction,
-        coordinator.lastResolvedSoloCoverPage == soloCoverPage
-      {
-        return
-      }
-
-      if pdfView.document != nil {
-        coordinator.positioning = .pending(
-          page: PdfPagePositioning.displayedPage(in: pdfView) ?? initialPageNumber, origin: .presentation)
-      }
-      let displayMode: PDFDisplayMode
-
-      switch pagePresentation {
-      case .auto:
-        displayMode = .singlePage
-      case .singlePaged:
-        displayMode = .singlePage
-      case .singleContinuous:
-        displayMode = .singlePageContinuous
-      case .dualContinuous:
-        displayMode = .twoUpContinuous
-      }
-
-      pdfView.displayMode = displayMode
-      pdfView.displayDirection = direction == .vertical ? .vertical : .horizontal
-      pdfView.displaysRTL = direction == .rtl
-      pdfView.displaysAsBook = pagePresentation == .dualContinuous && soloCoverPage
-
-      coordinator.lastResolvedPagePresentation = pagePresentation
-      coordinator.lastResolvedReadingDirection = direction
-      coordinator.lastResolvedSoloCoverPage = soloCoverPage
-
-      coordinator.position(in: pdfView)
+      updateView(pdfView, coordinator: context.coordinator)
     }
 
     final class Coordinator: NSObject, NSGestureRecognizerDelegate {
@@ -102,7 +22,7 @@
       private weak var observedPDFView: ReaderPDFView?
       private weak var activeScrollView: NSScrollView?
       private var scrollOrigin = PdfPagePositioning.Origin.presentation
-      var positioning = PdfPagePositioning.idle
+      var positioning = PdfPagePositioning.displaying(anchor: nil)
       private weak var singleClickRecognizer: NSClickGestureRecognizer?
       private weak var doubleClickRecognizer: NSClickGestureRecognizer?
       private weak var longPressRecognizer: NSPressGestureRecognizer?
@@ -144,11 +64,7 @@
         )
       }
 
-      func refreshGestureRecognizers(on pdfView: PDFView) {
-        attachRecognizers(to: pdfView)
-      }
-
-      private func attachRecognizers(to pdfView: PDFView) {
+      func attachRecognizers(to pdfView: PDFView) {
         if let existingDoubleClickRecognizer = doubleClickRecognizer {
           if existingDoubleClickRecognizer.view !== pdfView {
             existingDoubleClickRecognizer.view?.removeGestureRecognizer(existingDoubleClickRecognizer)

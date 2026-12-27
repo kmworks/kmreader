@@ -30,7 +30,7 @@
     // PDFKit handles internal links and named page actions outside the scroll
     // lifecycle. Coalesce their synchronous page notifications into one landing.
     override func perform(_ action: PDFAction) {
-      guard let coordinator, case .idle = coordinator.positioning,
+      guard let coordinator, case .displaying = coordinator.positioning,
         action is PDFActionGoTo || action is PDFActionNamed
       else {
         super.perform(action)
@@ -39,8 +39,9 @@
       let origin = origin(for: action)
       coordinator.positioning = .applying
       super.perform(action)
-      coordinator.positioning = .idle
-      coordinator.notifyPositionedPage(from: self, origin: origin)
+      let page = (action as? PDFActionGoTo)?.destination.page
+      let target = page.flatMap { document?.index(for: $0) }.flatMap { $0 == NSNotFound ? nil : $0 + 1 }
+      coordinator.land(in: self, target: target, origin: origin)
     }
 
     #if os(iOS)

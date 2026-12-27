@@ -18,10 +18,11 @@ nonisolated struct CatalogScan: Sendable {
   }
 
   @discardableResult
-  func apply(to database: DatabaseOperator, books: [Book] = [], series: [Series] = []) async throws -> Set<String> {
+  func apply(to database: DatabaseOperator, books: [Book] = [], series: [Series] = []) async throws -> CatalogBookMerge
+  {
     let result = try await database.applyCatalog(books: books, series: series, from: snapshot)
     await changes.record(affected: result.refresh, resolved: result.resolved)
-    return result.deferred
+    return result.books
   }
 
   func finishSeries(_ members: SeriesMembership, database: DatabaseOperator) async throws {

@@ -79,6 +79,10 @@ actor DatabaseOperator {
     catalogRevisions[instanceId, default: CatalogRevision()].advance(bookId: bookId, seriesId: seriesId)
   }
 
+  func recordLocatorRead(bookId: String, from snapshot: CatalogSnapshot) {
+    catalogRevisions[snapshot.instanceId]?.recordLocator(bookId: bookId, from: snapshot)
+  }
+
   func recordCatalogRead(
     books: [String] = [], metadata: [String] = [], counts: Set<String>, from snapshot: CatalogSnapshot
   ) {

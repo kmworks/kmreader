@@ -2,105 +2,19 @@
   import PDFKit
   import SwiftUI
 
-  struct PdfDocumentView: UIViewRepresentable {
-    let documentURL: URL
-    let pagePresentation: PdfPagePresentation
-    let soloCoverPage: Bool
-    let readingDirection: ReadingDirection
-    let initialPageNumber: Int
-    let targetPageNumber: Int?
-    let navigationToken: ReaderNavigationAction
-    let onPageChange: (Int, Int, PdfPagePositioning.Origin) -> Void
-    let onSingleTap: (CGPoint) -> Void
-
-    func makeCoordinator() -> Coordinator {
-      Coordinator(
-        onPageChange: onPageChange,
-        onSingleTap: onSingleTap
-      )
-    }
-
+  extension PdfDocumentView: UIViewRepresentable {
     func makeUIView(context: Context) -> PDFView {
-      let pdfView = ReaderPDFView()
-      pdfView.coordinator = context.coordinator
-      pdfView.autoScales = true
-      pdfView.displaysPageBreaks = false
-      pdfView.backgroundColor = .clear
-
-      applyPresentationConfiguration(to: pdfView, coordinator: context.coordinator)
-      context.coordinator.bind(pdfView: pdfView)
-      loadDocument(into: pdfView, coordinator: context.coordinator)
-      configureScrolling(in: pdfView, coordinator: context.coordinator)
-      return pdfView
+      makeView(coordinator: context.coordinator)
     }
 
     func updateUIView(_ pdfView: PDFView, context: Context) {
-      context.coordinator.onPageChange = onPageChange
-      context.coordinator.onSingleTap = onSingleTap
-      context.coordinator.refreshGestureRecognizers(on: pdfView)
-
-      applyPresentationConfiguration(to: pdfView, coordinator: context.coordinator)
-
-      if context.coordinator.loadedDocumentURL != documentURL {
-        loadDocument(into: pdfView, coordinator: context.coordinator)
-      } else if context.coordinator.lastNavigationToken != navigationToken {
-        context.coordinator.lastNavigationToken = navigationToken
-        if let targetPageNumber {
-          context.coordinator.positioning = .pending(
-            page: targetPageNumber, origin: .navigation(navigationToken))
-          context.coordinator.position(in: pdfView)
-        }
-      }
-    }
-
-    private func applyPresentationConfiguration(to pdfView: PDFView, coordinator: Coordinator) {
-      let direction: ReadingDirection = readingDirection == .webtoon ? .vertical : readingDirection
-
-      if coordinator.lastResolvedPagePresentation == pagePresentation,
-        coordinator.lastResolvedReadingDirection == direction,
-        coordinator.lastResolvedSoloCoverPage == soloCoverPage
-      {
-        return
-      }
-
-      if pdfView.document != nil {
-        coordinator.positioning = .pending(
-          page: PdfPagePositioning.displayedPage(in: pdfView) ?? initialPageNumber, origin: .presentation)
-      }
-      let displayMode: PDFDisplayMode
-
-      switch pagePresentation {
-      case .auto:
-        displayMode = .singlePage
-      case .singlePaged:
-        displayMode = .singlePage
-      case .singleContinuous:
-        displayMode = .singlePageContinuous
-      case .dualContinuous:
-        displayMode = .twoUpContinuous
-      }
-
-      pdfView.displayMode = displayMode
-      pdfView.displayDirection = direction == .vertical ? .vertical : .horizontal
-      pdfView.displaysRTL = direction == .rtl
-      pdfView.displaysAsBook = pagePresentation == .dualContinuous && soloCoverPage
-      pdfView.usePageViewController(pagePresentation == .singlePaged, withViewOptions: nil)
-
-      coordinator.lastResolvedPagePresentation = pagePresentation
-      coordinator.lastResolvedReadingDirection = direction
-      coordinator.lastResolvedSoloCoverPage = soloCoverPage
-
-      // usePageViewController rebuilds PDFView's internal view hierarchy, so
-      // re-apply the inset lock after every configuration change.
-      configureScrolling(in: pdfView, coordinator: coordinator)
-
-      coordinator.position(in: pdfView)
+      updateView(pdfView, coordinator: context.coordinator)
     }
 
     // PDFView's internal scroll views use .automatic inset adjustment, so a
     // status bar / safe area change (controls overlay toggles it) shifts the
     // rendered page vertically on iOS 18. Lock all of them to .never.
-    private func configureScrolling(in view: UIView, coordinator: Coordinator) {
+    func configureScrolling(in view: UIView, coordinator: Coordinator) {
       if let scrollView = view as? UIScrollView {
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.panGestureRecognizer.addTarget(coordinator, action: #selector(Coordinator.scrollPan(_:)))
@@ -121,7 +35,7 @@
       private weak var observedPDFView: ReaderPDFView?
       private weak var activeScrollView: UIScrollView?
       private var scrollOrigin = PdfPagePositioning.Origin.presentation
-      var positioning = PdfPagePositioning.idle
+      var positioning = PdfPagePositioning.displaying(anchor: nil)
       private weak var singleTapRecognizer: UITapGestureRecognizer?
       private weak var doubleTapRecognizer: UITapGestureRecognizer?
       private weak var longPressRecognizer: UILongPressGestureRecognizer?
@@ -168,11 +82,7 @@
         )
       }
 
-      func refreshGestureRecognizers(on pdfView: PDFView) {
-        attachRecognizers(to: pdfView)
-      }
-
-      private func attachRecognizers(to pdfView: PDFView) {
+      func attachRecognizers(to pdfView: PDFView) {
         if let existingDoubleTapRecognizer = doubleTapRecognizer {
           if existingDoubleTapRecognizer.view !== pdfView {
             existingDoubleTapRecognizer.view?.removeGestureRecognizer(existingDoubleTapRecognizer)

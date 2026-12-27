@@ -189,7 +189,7 @@ extension OfflineManager {
         }
         try await database.applyEpubProgression(
           bookId: book.bookId, progression: progression,
-          from: snapshot, origin: .progress(book.progressModified))
+          from: snapshot, origin: .progress(book.progress))
       }
     } catch is CancellationError {
       return

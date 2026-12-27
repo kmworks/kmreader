@@ -55,6 +55,7 @@
     private static func installInput(in controller: WKUserContentController) {
       let source = """
         (() => {
+          \(WebPubLinkScript.resolver)
           const send = value => window.webkit.messageHandlers.readerInput.postMessage(value);
           if (window === window.top) {
             let pending;
@@ -112,8 +113,8 @@
             const id = activation;
             activation = null;
             if (!event.isTrusted || !id) return;
-            const link = event.target.closest?.('a[href], area[href]');
-            if (link) send({ id, url: new URL(link.getAttribute('href'), link.baseURI).href });
+            const url = publicationLink(event.target);
+            if (url !== null) send({ id, url });
           }, true);
         })();
         """

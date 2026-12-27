@@ -139,7 +139,7 @@ actor SyncWorker {
     }
 
     do {
-      try await CatalogScan.read(session: session) { scan in
+      return try await CatalogScan.read(session: session) { scan in
         let marker = AppConfig.recentlyReadRecordTime(instanceId: instanceId)
         // Incremental pulls run on a 30s foreground debounce, so keep the page
         // small; the marker scan paginates when more changed. The initial pull
@@ -148,7 +148,7 @@ actor SyncWorker {
         var page = 0
         var shouldContinue = true
         var latestServerReadDate = marker
-        var syncedCount = 0
+        var failedLocators = Set<String>()
         var syncedBookIds: [String] = []
         var deferred = Set<String>()
 
@@ -189,26 +189,24 @@ actor SyncWorker {
           }
 
           if !booksToSync.isEmpty {
-            let skipped = try await scan.apply(to: database, books: booksToSync)
-            deferred.formUnion(skipped)
-            let accepted = booksToSync.filter { !skipped.contains($0.id) }
-            syncedCount += accepted.count
+            let merge = try await scan.apply(to: database, books: booksToSync)
+            try merge.requireCurrent()
+            deferred.formUnion(merge.pending)
+            let accepted = booksToSync.filter { !merge.pending.contains($0.id) }
             syncedBookIds.append(contentsOf: accepted.map { $0.id })
-            try await refreshDownloadedEpubProgressions(books: accepted, database: database, snapshot: scan.snapshot)
+            let failures = try await refreshDownloadedEpubProgressions(
+              books: accepted, database: database, snapshot: scan.snapshot)
+            failedLocators.formUnion(failures)
           }
 
           page += 1
         }
 
-        // Never advance the marker for a session that ended mid-sync, or the
-        // remaining changes would be skipped when the user comes back.
-        try await database.finishReadingProgressScan(latestServerReadDate, deferred: deferred, from: scan.snapshot)
+        // Transient locator failures leave the cursor in place without
+        // preventing other books on this or later pages from syncing.
+        try await database.finishReadingProgressScan(
+          failedLocators.isEmpty ? latestServerReadDate : nil, deferred: deferred, from: scan.snapshot)
 
-        // Notify so dashboard cover badges and any BookQueryItemView reload the
-        // freshly-pulled progress. Without this, the incremental upsert updates the
-        // GRDB cache but the already-rendered cards (which reload on
-        // `.bookProjectionDidChange`, not via live DB observation) keep showing
-        // stale progress until the book is opened.
         if !syncedBookIds.isEmpty {
           await ContentProjectionNotifier.postBooksDidChange(
             bookIds: syncedBookIds,
@@ -217,10 +215,10 @@ actor SyncWorker {
         }
 
         logger.debug(
-          "📘 Synced latest recently-read progress: count=\(syncedCount), deferred=\(deferred.count)"
+          "📘 Synced latest recently-read progress: count=\(syncedBookIds.count), deferred=\(deferred.count), failedLocators=\(failedLocators.count)"
         )
+        return failedLocators.isEmpty
       }
-      return true
     } catch {
       if error is CancellationError || !session.isActive { return false }
       logger.warning("⚠️ Failed to sync latest recently-read progress: \(error)")
@@ -240,83 +238,63 @@ actor SyncWorker {
   /// from a stale position.
   private func refreshDownloadedEpubProgressions(
     books: [Book], database: DatabaseOperator, snapshot: CatalogSnapshot
-  ) async throws {
+  ) async throws -> Set<String> {
     let instanceId = snapshot.instanceId
     let session = snapshot.session
-    let inProgress = books.filter { $0.isInProgress }
-    guard !inProgress.isEmpty else { return }
+    let progress = Dictionary(
+      books.compactMap { book -> (String, ReadProgress)? in
+        guard book.isInProgress, let position = book.readProgress else { return nil }
+        return (book.id, position)
+      }, uniquingKeysWith: { first, _ in first })
+    guard !progress.isEmpty else { return [] }
+    let checkpoints = try await database.fetchDownloadedEpubProgressionModifiedDates(
+      instanceId: instanceId, bookIds: Array(progress.keys))
 
-    let checkpoints = await database.fetchDownloadedEpubProgressionModifiedDates(
-      instanceId: instanceId,
-      bookIds: inProgress.map(\.id)
-    )
-    guard !checkpoints.isEmpty else { return }
-
-    let lastModifiedByBookId = Dictionary(
-      uniqueKeysWithValues: inProgress.compactMap { book in
-        book.readProgress.map { (book.id, $0.lastModified) }
-      }
-    )
-    let pageByBookId = Dictionary(
-      uniqueKeysWithValues: inProgress.compactMap { book in
-        book.readProgress.map { (book.id, $0.page) }
-      }
-    )
-
+    var failures = Set<String>()
     var refreshedCount = 0
     for checkpoint in checkpoints {
       try await database.validate(snapshot)
-      guard let serverLastModified = lastModifiedByBookId[checkpoint.bookId] else { continue }
+      let id = checkpoint.bookId
+      guard let position = progress[id] else { continue }
       if let localModified = checkpoint.progressionModified,
-        serverLastModified <= localModified.addingTimeInterval(epubProgressionSkewTolerance)
+        position.lastModified <= localModified.addingTimeInterval(epubProgressionSkewTolerance)
       {
         continue
       }
 
-      let remote = await BookService.fetchRemoteWebPubProgression(bookId: checkpoint.bookId, session: session)
-      switch remote {
-      case .available(let progression):
-        if try await database.applyEpubProgression(
-          bookId: checkpoint.bookId, progression: progression, from: snapshot, origin: .progress(serverLastModified))
-        {
-          refreshedCount += 1
-        }
+      let progression: R2Progression?
+      switch await BookService.fetchRemoteWebPubProgression(bookId: id, session: session) {
+      case .available(let remote):
+        progression = remote
       case .missing:
-        // A missing locator with a non-zero page means the server stores
-        // page-based progress (KOReader/Kindle sync, paged readers, web UI);
-        // map the page to a locator so offline resume can use it.
-        let page = pageByBookId[checkpoint.bookId] ?? 0
-        let mapped =
-          page > 0
-          ? await EpubPageProgressionMapper.shared.progression(bookId: checkpoint.bookId, page: page)
+        // Page-only clients have no locator. Keep an existing one if the
+        // publication cannot map that page to a position.
+        progression =
+          position.page > 0
+          ? await EpubPageProgressionMapper.shared.progression(bookId: id, page: position.page)
           : nil
-        if let mapped {
-          if try await database.applyEpubProgression(
-            bookId: checkpoint.bookId, progression: mapped, from: snapshot, origin: .progress(serverLastModified))
-          {
-            refreshedCount += 1
-          }
-        } else if checkpoint.progressionModified == nil {
-          // Never downgrade a locally cached locator on a missing-shaped
-          // response; only record "missing" when there is no local position.
-          try await database.applyEpubProgression(
-            bookId: checkpoint.bookId, progression: nil, from: snapshot, origin: .progress(serverLastModified))
-        }
+        if progression == nil, checkpoint.progressionModified != nil { continue }
       case .retryableFailure(let error):
         if error is CancellationError { throw CancellationError() }
-        logger.warning(
-          "⚠️ Failed to refresh EPUB progression for book \(checkpoint.bookId): \(error.localizedDescription)"
-        )
+        logger.warning("Failed to refresh EPUB progression for book \(id): \(error.localizedDescription)")
+        failures.insert(id)
+        continue
       case .invalidPayload(let error):
-        logger.warning(
-          "⚠️ Ignoring non-retryable EPUB progression payload for book \(checkpoint.bookId): \(error.localizedDescription)"
-        )
+        logger.warning("Ignoring non-retryable EPUB progression payload for book \(id): \(error.localizedDescription)")
+        continue
       }
+
+      guard
+        try await database.applyEpubProgression(
+          bookId: id, progression: progression, from: snapshot, origin: .progress(position))
+      else { throw CatalogSnapshot.Invalidated() }
+      if progression != nil { refreshedCount += 1 }
     }
 
     if refreshedCount > 0 {
       logger.info("📖 Refreshed EPUB progression for \(refreshedCount) downloaded books")
     }
+    return failures
   }
 
   private func syncLibraries(

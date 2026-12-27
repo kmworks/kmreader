@@ -824,7 +824,7 @@ extension DatabaseOperator {
 
   func fetchOfflineEpubBooksMissingProgression(
     instanceId: String
-  ) async -> [(bookId: String, progressModified: Date?)] {
+  ) async -> [(bookId: String, progress: ReadProgress)] {
     guard
       let results = try? read({ db in
         try KomgaBook.fetchAll(
@@ -844,10 +844,12 @@ extension DatabaseOperator {
     else {
       return []
     }
-    var books: [(bookId: String, progressModified: Date?)] = []
+    var books: [(bookId: String, progress: ReadProgress)] = []
     for book in results {
-      if case .unknown = await decodeStoredEpubProgressionState(book.epubProgressionRaw) {
-        books.append((book.bookId, book.readProgress?.lastModified))
+      if let progress = book.readProgress,
+        case .unknown = await decodeStoredEpubProgressionState(book.epubProgressionRaw)
+      {
+        books.append((book.bookId, progress))
       }
     }
     return books
@@ -859,19 +861,15 @@ extension DatabaseOperator {
   func fetchDownloadedEpubProgressionModifiedDates(
     instanceId: String,
     bookIds: [String]
-  ) async -> [(bookId: String, progressionModified: Date?)] {
+  ) async throws -> [(bookId: String, progressionModified: Date?)] {
     guard !bookIds.isEmpty else { return [] }
-    guard
-      let results = try? read({ db in
-        try KomgaBook
-          .filter(KomgaBook.Columns.instanceId == instanceId)
-          .filter(bookIds.contains(KomgaBook.Columns.bookId))
-          .filter(KomgaBook.Columns.downloadStatusRaw == "downloaded")
-          .filter(KomgaBook.Columns.mediaProfile == MediaProfile.epub.rawValue)
-          .fetchAll(db)
-      })
-    else {
-      return []
+    let results = try read { db in
+      try KomgaBook
+        .filter(KomgaBook.Columns.instanceId == instanceId)
+        .filter(bookIds.contains(KomgaBook.Columns.bookId))
+        .filter(KomgaBook.Columns.downloadStatusRaw == "downloaded")
+        .filter(KomgaBook.Columns.mediaProfile == MediaProfile.epub.rawValue)
+        .fetchAll(db)
     }
     var checkpoints: [(bookId: String, progressionModified: Date?)] = []
     checkpoints.reserveCapacity(results.count)

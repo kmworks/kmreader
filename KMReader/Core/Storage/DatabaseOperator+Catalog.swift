@@ -5,18 +5,18 @@ extension DatabaseOperator {
   /// Validation and the entire write run without an actor suspension.
   func applyCatalog(
     books: [Book], series: [Series], from snapshot: CatalogSnapshot
-  ) throws -> (deferred: Set<String>, refresh: Set<String>, resolved: Set<String>) {
+  ) throws -> (books: CatalogBookMerge, refresh: Set<String>, resolved: Set<String>) {
     try validate(snapshot)
-    guard !books.isEmpty || !series.isEmpty else { return ([], [], []) }
+    guard !books.isEmpty || !series.isEmpty else { return (CatalogBookMerge(), [], []) }
     var refresh = Set<String>()
     var resolved = Set<String>()
-    let deferred = try write { db in
-      let deferred = try mergeBooks(books, from: snapshot, changed: &refresh, db: db)
+    let merged = try write { db in
+      let result = try mergeBooks(books, from: snapshot, changed: &refresh, db: db)
       try mergeSeries(series, from: snapshot, refresh: &refresh, resolved: &resolved, db: db)
-      return deferred
+      return result
     }
     recordCatalogRead(books: books.map(\.id), metadata: series.map(\.id), counts: resolved, from: snapshot)
-    return (deferred, refresh, resolved)
+    return (merged, refresh, resolved)
   }
 
   func finishReadingProgressScan(_ date: Date?, deferred: Set<String>, from snapshot: CatalogSnapshot) throws {
@@ -58,22 +58,22 @@ extension DatabaseOperator {
 
   private func mergeBooks(
     _ books: [Book], from snapshot: CatalogSnapshot, changed: inout Set<String>, db: Database
-  ) throws -> Set<String> {
-    guard !books.isEmpty else { return [] }
+  ) throws -> CatalogBookMerge {
+    var result = CatalogBookMerge()
+    guard !books.isEmpty else { return result }
     let instanceId = snapshot.instanceId
     let ids = books.map(\.id)
     let existingBooks = try fetchBooksByIds(db: db, ids: ids, instanceId: instanceId)
     let existingById = Dictionary(existingBooks.map { ($0.bookId, $0) }, uniquingKeysWith: { first, _ in first })
     let queued = try queuedPositions(db: db, instanceId: instanceId, bookIds: ids)
 
-    var deferred = Set<String>()
     for book in books {
       let previous = existingById[book.id]
       // A committed unread row is a position too. Do not reconstruct it
       // from an older response, or move the book back to its old parent.
       if catalogRevisions[instanceId]?.acceptsMetadata(bookId: book.id, from: snapshot) == false {
         guard previous != nil else { throw CatalogSnapshot.Invalidated() }
-        deferred.insert(book.id)
+        result.superseded.insert(book.id)
         continue
       }
       var record = previous ?? makeBook(book, instanceId: instanceId)
@@ -87,7 +87,11 @@ extension DatabaseOperator {
           guard let position = queued[book.id] else { throw CatalogSnapshot.Invalidated() }
           record.updateReadProgress(position.readProgress(pageCount: record.mediaPagesCount))
         }
-        deferred.insert(book.id)
+        if queued[book.id] != nil {
+          result.pending.insert(book.id)
+        } else {
+          result.superseded.insert(book.id)
+        }
       }
       try save(record, db: db)
       let old = previous?.readStatus
@@ -99,7 +103,7 @@ extension DatabaseOperator {
         changed.insert(record.seriesId)
       }
     }
-    return deferred
+    return result
   }
 
   private func mergeSeries(

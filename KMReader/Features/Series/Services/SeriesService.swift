@@ -151,7 +151,8 @@ nonisolated enum SeriesService {
     onPage: ([Book]) async throws -> Void = { _ in }
   ) async throws -> SeriesMembership {
     guard !seriesIds.isEmpty else { return SeriesMembership(scope: scope, statuses: [:]) }
-    var matches = Dictionary(uniqueKeysWithValues: seriesIds.map { ($0, [String: ReadStatus]()) })
+    var members = SeriesMembership(
+      scope: scope, statuses: Dictionary(uniqueKeysWithValues: seriesIds.map { ($0, [String: ReadStatus]()) }))
     var seen = Set<String>()
     let search = scope.search(seriesIds: seriesIds)
     var page = 0
@@ -164,13 +165,11 @@ nonisolated enum SeriesService {
         guard seriesIds.contains(book.seriesId), seen.insert(book.id).inserted else {
           throw URLError(.badServerResponse)
         }
-        if scope.includes(book) {
-          matches[book.seriesId]?[book.id] = book.readStatus
-        }
+        members.include(book)
       }
       if result.last && seen.count != result.totalElements { throw URLError(.badServerResponse) }
       try await onPage(result.content)
-      if result.last { return SeriesMembership(scope: scope, statuses: matches) }
+      if result.last { return members }
       page += 1
     }
   }

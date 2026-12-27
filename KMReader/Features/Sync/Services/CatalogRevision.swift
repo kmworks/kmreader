@@ -6,6 +6,7 @@ nonisolated struct CatalogRevision {
   let id = UUID()
   private var order: UInt64 = 0
   private var bookReads: [String: UInt64] = [:]
+  private var locatorReads: [String: UInt64] = [:]
   private var bookChanges: [String: UInt64] = [:]
   private var metadata: [String: UInt64] = [:]
   private var counts: [String: UInt64] = [:]
@@ -45,6 +46,14 @@ nonisolated struct CatalogRevision {
 
   func acceptsProgress(bookId: String, from snapshot: CatalogSnapshot) -> Bool {
     acceptsMetadata(bookId: bookId, from: snapshot) && (bookChanges[bookId] ?? 0) <= snapshot.order
+  }
+
+  mutating func recordLocator(bookId: String, from snapshot: CatalogSnapshot) {
+    locatorReads[bookId] = snapshot.order
+  }
+
+  func acceptsLocator(bookId: String, from snapshot: CatalogSnapshot) -> Bool {
+    max(bookChanges[bookId] ?? 0, locatorReads[bookId] ?? 0) <= snapshot.order
   }
 
   func acceptsMetadata(seriesId: String, from snapshot: CatalogSnapshot) -> Bool {

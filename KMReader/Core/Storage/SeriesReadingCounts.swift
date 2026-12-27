@@ -70,6 +70,29 @@ extension DatabaseOperator {
     }
   }
 
+  // Newer detail reads can replace any page of a full scan, even after
+  // that page committed. Only conflicting membership or status needs a retry.
+  private func validateCatalogMembers(
+    _ members: SeriesMembership, pending: [String: [String: ReadStatus]], from snapshot: CatalogSnapshot, db: Database
+  ) throws {
+    guard case .catalog = members.scope, let revision = catalogRevisions[snapshot.instanceId] else { return }
+    let ids = members.statuses.values.flatMap { $0.keys } + members.unavailable
+    let newer = ids.filter { !revision.acceptsMetadata(bookId: $0, from: snapshot) }
+    guard !newer.isEmpty else { return }
+    let books = try fetchBooksByIds(db: db, ids: newer, instanceId: snapshot.instanceId)
+    guard books.count == newer.count else { throw CatalogSnapshot.Invalidated() }
+    for book in books {
+      let id = book.bookId
+      if members.unavailable.contains(id) {
+        guard book.isUnavailable else { throw CatalogSnapshot.Invalidated() }
+      } else {
+        guard !book.isUnavailable, let status = members.statuses[book.seriesId]?[id],
+          book.readStatus == (pending[book.seriesId]?[id] ?? status)
+        else { throw CatalogSnapshot.Invalidated() }
+      }
+    }
+  }
+
   /// An accepted projection settles the scan even when no observer needs a notification.
   func applySeriesProgress(
     _ members: SeriesMembership, from snapshot: CatalogSnapshot
@@ -79,9 +102,9 @@ extension DatabaseOperator {
     let ids = members.statuses.keys.filter {
       catalogRevisions[instanceId]?.acceptsCounts(seriesId: $0, from: snapshot) != false
     }
-    guard !ids.isEmpty else { return ([], []) }
     let result = try write { db in
       let pending = try pendingSeriesProgress(db: db, instanceId: instanceId)
+      try validateCatalogMembers(members, pending: pending, from: snapshot, db: db)
       var accepted = Set<String>()
       var changed = Set<String>()
       for var series in try fetchSeriesByIds(db: db, ids: ids, instanceId: instanceId) {
