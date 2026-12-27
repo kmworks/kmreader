@@ -343,6 +343,14 @@
       """
     }
 
+    #if os(iOS)
+      private static let documentWheelInput = """
+        window.addEventListener('wheel', function() { beginInput(); }, { passive: true });
+        """
+    #else
+      private static let documentWheelInput = ""
+    #endif
+
     static func makeScrolledPaginationScript(
       targetPageIndex: Int,
       preferLastPage: Bool,
@@ -480,7 +488,7 @@
             if (window.__kmreaderPostMetrics) {
               return;
             }
-            window.__kmreaderPostMetrics = function(type) {
+            window.__kmreaderPostMetrics = function(type, inputID) {
               if (window.__kmreaderCurrentToken !== window.__kmreaderScrollGeneration) { return; }
               var root = document.documentElement;
               var body = document.body;
@@ -520,6 +528,7 @@
               if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
                 window.webkit.messageHandlers.readerBridge.postMessage({
                   type: type,
+                  inputID: inputID || null,
                   token: window.__kmreaderCurrentToken || 0,
                   totalPages: total,
                   currentPage: currentPage,
@@ -541,52 +550,45 @@
               endInput();
               pendingMetrics = null;
             };
-            var scheduleMetrics = function(type) {
+            var scheduleMetrics = function(type, inputID) {
               if (!pendingMetrics) {
                 window.requestAnimationFrame(function() {
-                  var origin = pendingMetrics;
+                  var metrics = pendingMetrics;
                   pendingMetrics = null;
-                  if (origin) { window.__kmreaderPostMetrics(origin); }
+                  if (metrics) { window.__kmreaderPostMetrics(metrics.type, metrics.inputID); }
                 });
               }
-              pendingMetrics = type;
+              pendingMetrics = { type: type, inputID: inputID };
             };
             var resize = function() {
               endInput();
               scheduleMetrics('layout');
             };
-            var cancelUnusedInput = function() {
-              if (input && !input.moved && input.top === window.scrollY) { endInput(); }
+            var beginInput = function(id) {
+              input = { id: id, top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
+              if (!id) { window.__kmreaderPostMetrics('input'); }
             };
-            var navigate = function(event) {
-              if (event.type === 'wheel') { cancelUnusedInput(); }
-              if (!input) {
-                input = { top: window.scrollY, extent: document.scrollingElement?.scrollHeight, moved: false };
-                window.__kmreaderPostMetrics("input");
-              }
-            };
+            window.__kmreaderBeginScrollInput = beginInput;
             window.addEventListener('scroll', function() {
               if (input && input.extent !== document.scrollingElement?.scrollHeight) {
                 resize();
               } else if (input && input.top !== window.scrollY) {
-                input.moved = true;
                 input.top = window.scrollY;
-                scheduleMetrics('navigation');
+                scheduleMetrics('navigation', input.id);
               } else if (!pendingMetrics) {
                 scheduleMetrics('scroll');
               }
             }, { passive: true });
             window.addEventListener('scrollend', endInput, { passive: true });
-            window.addEventListener('wheel', navigate, { passive: true });
-            window.addEventListener('pointermove', function(event) {
-              if (event.buttons) { navigate(event); }
+            \(documentWheelInput)
+            window.addEventListener('pointerdown', function(event) {
+              if (event.pointerType === 'mouse') { beginInput(); }
             }, { passive: true });
-            window.addEventListener('pointerup', cancelUnusedInput, { passive: true });
-            window.addEventListener('pointercancel', cancelUnusedInput, { passive: true });
-            window.addEventListener('keyup', cancelUnusedInput);
+            window.addEventListener('pointerup', endInput, { passive: true });
+            window.addEventListener('pointercancel', endInput, { passive: true });
             window.addEventListener('keydown', function(event) {
-              if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
-                navigate(event);
+              if (!event.repeat && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+                beginInput();
               }
             });
             window.addEventListener('resize', resize);

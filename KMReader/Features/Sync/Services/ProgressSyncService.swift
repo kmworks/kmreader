@@ -233,28 +233,7 @@ actor ProgressSyncService {
       }
     }
 
-    // Batch sync books and series after individual progress items are processed.
-    // Stale-skipped books are also refreshed so the local cache catches up to the
-    // server's authoritative state (the local cache holds the value written on this
-    // device before the pending was discarded).
-    var seriesIdsToRefresh = Set<String>()
-    let booksToRefresh = completedBookIds.union(staleSkippedBookIds)
-    for bookId in booksToRefresh {
-      guard !Task.isCancelled, session.isActive else { return }
-      let isStaleSkip = staleSkippedBookIds.contains(bookId)
-      logger.debug(
-        "🔄 Refreshing book after progress sync: book=\(bookId), reason=\(isStaleSkip ? "stale-skip" : "completed")"
-      )
-      if let book = try? await SyncService.syncBook(bookId: bookId, session: session) {
-        seriesIdsToRefresh.insert(book.seriesId)
-      }
-    }
-
-    for seriesId in seriesIdsToRefresh {
-      guard !Task.isCancelled, session.isActive else { return }
-      logger.debug("🔄 Refreshing series after progress sync: series=\(seriesId)")
-      _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId, session: session)
-    }
+    await SyncService.refreshUploadedBooks(completedBookIds.union(staleSkippedBookIds), session: session)
 
     if successCount > 0 {
       logger.info("✅ Successfully synced \(successCount) progress items")
@@ -342,13 +321,8 @@ actor ProgressSyncService {
           "⏭️ Skipping stale pending for book \(item.bookId): server.lastModified=\(serverProgress.lastModified.ISO8601Format()) is newer than pending.createdAt=\(item.createdAt.ISO8601Format()) (+ \(Int(ReadProgress.clockSkewTolerance))s tolerance)"
         )
 
-        // For EPUB pendings, also refresh the local `epubProgressionRaw` locator from
-        // the server. The caller's post-loop `SyncService.syncBook` only refreshes the
-        // Book DTO via `applyBook`, which does not touch `epubProgressionRaw` — that
-        // field is written only by `applyEpubProgression`. Without this extra
-        // fetch, the stale local locator would persist after a stale-skip and the
-        // next EPUB resume would use it (especially when the user reopens the book
-        // offline). Best-effort: failures here are logged but do not fail the skip.
+        // Book metadata lacks the EPUB locator. Fetch it separately so an
+        // offline resume can use the newer position after a stale upload.
         if item.progressionData != nil {
           do {
             try Task.checkCancellation()

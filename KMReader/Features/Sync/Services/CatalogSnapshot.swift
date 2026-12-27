@@ -24,11 +24,32 @@ nonisolated struct CatalogSnapshot: Sendable {
     }
   }
 
+  struct MissingSeriesProgress: Error {
+    let seriesIds: Set<String>
+  }
+
+  /// A changed book alone cannot establish the status of uncached siblings.
+  /// Resolve the entire affected set together, then validate and commit again.
+  @discardableResult
+  func apply(to database: DatabaseOperator, books: [Book] = [], series: [Series] = []) async throws -> Set<String> {
+    do {
+      return try await database.applyCatalog(books: books, series: series, from: self, members: [:])
+    } catch let missing as MissingSeriesProgress {
+      let members = try await SeriesService.readingMembers(
+        seriesIds: missing.seriesIds, onlyStarted: true, session: session)
+      do {
+        return try await database.applyCatalog(books: books, series: series, from: self, members: members)
+      } catch is MissingSeriesProgress {
+        throw Invalidated()
+      }
+    }
+  }
+
   static func books(session: InstanceSession, fetch: () async throws -> Page<Book>) async throws -> Page<Book> {
     let database = try await DatabaseOperator.database()
     return try await read(session: session) { snapshot in
       let page = try await fetch()
-      try await database.applyCatalog(books: page.content, from: snapshot)
+      try await snapshot.apply(to: database, books: page.content)
       return page
     }
   }
@@ -37,7 +58,7 @@ nonisolated struct CatalogSnapshot: Sendable {
     let database = try await DatabaseOperator.database()
     return try await read(session: session) { snapshot in
       let page = try await fetch()
-      try await database.applyCatalog(series: page.content, from: snapshot)
+      try await snapshot.apply(to: database, series: page.content)
       return page
     }
   }

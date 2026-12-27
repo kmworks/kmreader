@@ -142,12 +142,30 @@ nonisolated enum SeriesService {
   static func readStatusMembers(
     seriesIds: [String], session: InstanceSession
   ) async throws -> [String: Set<String>] {
+    let members = try await readingMembers(seriesIds: Set(seriesIds), onlyStarted: false, session: session)
+    return members.mapValues { Set($0.keys) }
+  }
+
+  /// The same paginated membership query serves both manual selections and
+  /// partial series projections. For counts, unread books are the remainder.
+  static func readingMembers(
+    seriesIds: Set<String>, onlyStarted: Bool, session: InstanceSession
+  ) async throws -> [String: [String: ReadStatus]] {
     guard !seriesIds.isEmpty else { return [:] }
-    var matches: [String: Set<String>] = [:]
-    let selection = Set(seriesIds)
+    var matches = Dictionary(uniqueKeysWithValues: seriesIds.map { ($0, [String: ReadStatus]()) })
     var seen = Set<String>()
-    let conditions = selection.sorted().map { ["seriesId": ["operator": "is", "value": $0]] }
-    let search = BookSearch(condition: ["anyOf": conditions])
+    let conditions = seriesIds.sorted().map { ["seriesId": ["operator": "is", "value": $0]] }
+    var condition: [String: Any] = ["anyOf": conditions]
+    if onlyStarted {
+      condition = [
+        "allOf": [
+          condition,
+          ["deleted": ["operator": "isFalse"]],
+          ["readStatus": ["operator": "isNot", "value": ReadStatus.unread.rawValue]],
+        ]
+      ]
+    }
+    let search = BookSearch(condition: condition)
     var page = 0
     while true {
       try Task.checkCancellation()
@@ -155,10 +173,11 @@ nonisolated enum SeriesService {
         search: search, page: page, size: 1000, session: session)
       guard result.number == page, result.last || !result.content.isEmpty else { throw URLError(.badServerResponse) }
       for book in result.content {
-        guard selection.contains(book.seriesId), seen.insert(book.id).inserted else {
+        guard seriesIds.contains(book.seriesId), seen.insert(book.id).inserted else {
           throw URLError(.badServerResponse)
         }
-        matches[book.seriesId, default: []].insert(book.id)
+        let status: ReadStatus = book.readProgress.map { $0.completed ? .read : .inProgress } ?? .unread
+        matches[book.seriesId]?[book.id] = status
       }
       if result.last {
         guard seen.count == result.totalElements else { throw URLError(.badServerResponse) }

@@ -29,7 +29,7 @@
       let rootView = NSView(frame: .zero)
       rootView.wantsLayer = true
 
-      let webView = WKWebView(frame: .zero, configuration: configuration)
+      let webView = WebPubScrollView(frame: .zero, configuration: configuration)
       webView.navigationDelegate = context.coordinator
       webView.allowsBackForwardNavigationGestures = false
       webView.setValue(false, forKey: "drawsBackground")
@@ -53,7 +53,7 @@
     let epubResourceSchemeHandler = EpubResourceSchemeHandler()
     private var parent: WebPubScrolledView
     private weak var rootView: NSView?
-    private weak var webView: WKWebView?
+    private weak var webView: WebPubScrollView?
     private var webViewConstraints:
       (
         top: NSLayoutConstraint, leading: NSLayoutConstraint,
@@ -90,7 +90,7 @@
       super.init()
     }
 
-    func bind(rootView: NSView, webView: WKWebView) {
+    func bind(rootView: NSView, webView: WebPubScrollView) {
       self.rootView = rootView
       self.webView = webView
       installOverlayIfNeeded()
@@ -375,6 +375,13 @@
         scrollOrigin = .input
         return
       }
+      let origin: EpubPositionOrigin
+      if let id = body["inputID"] as? String {
+        guard let input = webView?.scrollInput, input.id.uuidString == id else { return }
+        origin = .navigation(input)
+      } else {
+        origin = type == "navigation" ? scrollOrigin : .layout
+      }
       updateDocumentMetrics(from: body)
 
       if let total = body["totalPages"] as? Int {
@@ -416,7 +423,7 @@
         currentSubPageIndex = actualPage
       }
 
-      updateViewModelLocation(from: currentSubPageIndex, origin: type == "navigation" ? scrollOrigin : .layout)
+      updateViewModelLocation(from: currentSubPageIndex, origin: origin)
     }
 
     private func updateViewModelLocation(

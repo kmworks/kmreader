@@ -189,7 +189,7 @@ actor SyncWorker {
           }
 
           if !booksToSync.isEmpty {
-            let skipped = try await database.applyReadingProgress(booksToSync, from: snapshot)
+            let skipped = try await snapshot.apply(to: database, books: booksToSync)
             deferred.formUnion(skipped)
             let accepted = booksToSync.filter { !skipped.contains($0.id) }
             syncedCount += accepted.count
@@ -430,7 +430,7 @@ actor SyncWorker {
       }
 
       if !itemsToSync.isEmpty {
-        try await database.applyCatalog(series: itemsToSync, from: snapshot)
+        try await snapshot.apply(to: database, series: itemsToSync)
       }
 
       page += 1
@@ -593,7 +593,7 @@ actor SyncWorker {
       }
 
       if !itemsToSync.isEmpty {
-        try await database.applyCatalog(books: itemsToSync, from: snapshot)
+        try await snapshot.apply(to: database, books: itemsToSync)
       }
 
       page += 1

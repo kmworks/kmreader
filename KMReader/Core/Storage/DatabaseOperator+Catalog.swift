@@ -3,12 +3,17 @@ import GRDB
 
 extension DatabaseOperator {
   /// Validation and the entire write run without an actor suspension.
-  func applyCatalog(books: [Book] = [], series: [Series] = [], from snapshot: CatalogSnapshot) throws {
+  func applyCatalog(
+    books: [Book], series: [Series], from snapshot: CatalogSnapshot,
+    members: [String: [String: ReadStatus]]
+  ) throws -> Set<String> {
     try validate(snapshot)
-    guard !books.isEmpty || !series.isEmpty else { return }
-    try write { db in
-      if !books.isEmpty { _ = try mergeBooks(books, from: snapshot, db: db) }
-      if !series.isEmpty { try mergeSeries(series, from: snapshot, db: db) }
+    guard !books.isEmpty || !series.isEmpty else { return [] }
+    return try write { db in
+      var changed = Set<String>()
+      let deferred = try mergeBooks(books, from: snapshot, changed: &changed, db: db)
+      try mergeSeries(series, changed: changed, members: members, from: snapshot, db: db)
+      return deferred
     }
   }
 
@@ -49,20 +54,17 @@ extension DatabaseOperator {
     )
   }
 
-  func applyReadingProgress(_ books: [Book], from snapshot: CatalogSnapshot) throws -> Set<String> {
-    try validate(snapshot)
-    return try write { db in try mergeBooks(books, from: snapshot, db: db) }
-  }
-
-  private func mergeBooks(_ books: [Book], from snapshot: CatalogSnapshot, db: Database) throws -> Set<String> {
+  private func mergeBooks(
+    _ books: [Book], from snapshot: CatalogSnapshot, changed: inout Set<String>, db: Database
+  ) throws -> Set<String> {
+    guard !books.isEmpty else { return [] }
     let instanceId = snapshot.instanceId
     let ids = books.map(\.id)
     let existingBooks = try fetchBooksByIds(db: db, ids: ids, instanceId: instanceId)
-    let existingById = Dictionary(uniqueKeysWithValues: existingBooks.map { ($0.bookId, $0) })
+    let existingById = Dictionary(existingBooks.map { ($0.bookId, $0) }, uniquingKeysWith: { first, _ in first })
     let queued = try queuedPositions(db: db, instanceId: instanceId, bookIds: ids)
 
     var deferred = Set<String>()
-    var changedSeries = Set<String>()
     for book in books {
       let previous = existingById[book.id]
       var record = previous ?? makeBook(book, instanceId: instanceId)
@@ -70,40 +72,37 @@ extension DatabaseOperator {
       if acceptsServerProgress(book, from: snapshot, queuedAt: queued[book.id]?.createdAt) {
         record.updateReadProgress(book.readProgress)
       } else {
-        if record.readProgress == nil, let position = queued[book.id] {
+        // An acknowledgement can remove the last local copy while this
+        // request is in flight. Only a fresh read can reconstruct it.
+        if record.readProgress == nil {
+          guard let position = queued[book.id] else { throw CatalogSnapshot.Invalidated() }
           record.updateReadProgress(position.readProgress(pageCount: record.mediaPagesCount))
         }
         deferred.insert(book.id)
       }
       try save(record, db: db)
-      let id = record.seriesId
-      guard let previous, previous.seriesId == id, previous.isUnavailable == record.isUnavailable else {
-        changedSeries.insert(id)
-        if let previous { changedSeries.insert(previous.seriesId) }
-        continue
-      }
-      let old = readingStatus(progressCompleted: previous.progressCompleted, progressPage: previous.progressPage)
+      let old = previous.map { readingStatus(progressCompleted: $0.progressCompleted, progressPage: $0.progressPage) }
       let new = readingStatus(progressCompleted: record.progressCompleted, progressPage: record.progressPage)
-      if !record.isUnavailable, old != new {
-        changedSeries.insert(id)
+      if let previous, previous.seriesId != record.seriesId || previous.isUnavailable != record.isUnavailable {
+        changed.insert(previous.seriesId)
+        changed.insert(record.seriesId)
+      } else if !record.isUnavailable, old != new {
+        changed.insert(record.seriesId)
       }
-    }
-
-    let parents = try fetchSeriesByIds(db: db, ids: Array(changedSeries), instanceId: instanceId)
-    let known = try cachedReadingCounts(db: db, instanceId: instanceId, seriesIds: Set(parents.map(\.seriesId)))
-    for var series in parents {
-      // The parent response may already include this remote change.
-      SeriesReadingCounts(series).apply(to: &series, known: known[series.seriesId] ?? SeriesReadingCounts())
-      try save(series, db: db)
     }
     return deferred
   }
 
-  private func mergeSeries(_ seriesList: [Series], from snapshot: CatalogSnapshot, db: Database) throws {
+  private func mergeSeries(
+    _ seriesList: [Series], changed: Set<String>, members: [String: [String: ReadStatus]],
+    from snapshot: CatalogSnapshot, db: Database
+  ) throws {
     let instanceId = snapshot.instanceId
-    let existingSeries = try fetchSeriesByIds(db: db, ids: seriesList.map(\.id), instanceId: instanceId)
-    let existingById = Dictionary(uniqueKeysWithValues: existingSeries.map { ($0.seriesId, $0) })
-
+    let ids = changed.union(seriesList.map(\.id))
+    guard !ids.isEmpty else { return }
+    let existing = try fetchSeriesByIds(db: db, ids: Array(ids), instanceId: instanceId)
+    var parents = Dictionary(uniqueKeysWithValues: existing.map { ($0.seriesId, $0) })
+    let summaries = Dictionary(seriesList.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
     let pendingSeries = try Set(
       String.fetchAll(
         db,
@@ -113,14 +112,9 @@ extension DatabaseOperator {
             UNION ALL SELECT book_id FROM epub_local_positions WHERE instance_id = ? AND needs_upload = 1
           )
           """, arguments: [instanceId, instanceId, instanceId]))
-    let protected = Set(
-      seriesList.map(\.id).filter {
-        pendingSeries.contains($0) || progressRevisions[instanceId]?.accepts(seriesId: $0, from: snapshot) == false
-      })
-    let known = try cachedReadingCounts(db: db, instanceId: instanceId, seriesIds: protected)
     for series in seriesList {
       var record =
-        existingById[series.id]
+        parents[series.id]
         ?? KomgaSeries(
           id: CompositeID.generate(instanceId: instanceId, id: series.id),
           seriesId: series.id,
@@ -140,15 +134,41 @@ extension DatabaseOperator {
           oneshot: series.oneshot
         )
       applySeries(dto: series, to: &record)
-      let remote = SeriesReadingCounts(
-        read: series.booksReadCount, inProgress: series.booksInProgressCount, unread: series.booksUnreadCount)
-      if protected.contains(series.id) {
-        let baseline = existingById[series.id].flatMap {
-          $0.booksCount == series.booksCount ? SeriesReadingCounts($0) : nil
+      parents[series.id] = record
+    }
+
+    let projected = Set(
+      parents.keys.filter {
+        summaries[$0] == nil || pendingSeries.contains($0)
+          || progressRevisions[instanceId]?.accepts(seriesId: $0, from: snapshot) == false
+      })
+    let known = try cachedReadingCounts(db: db, instanceId: instanceId, seriesIds: projected)
+    let partial = projected.filter { id in
+      (known[id]?.total ?? 0) < (parents[id]?.booksCount ?? 0)
+    }
+    let missing = partial.subtracting(members.keys)
+    guard missing.isEmpty else { throw CatalogSnapshot.MissingSeriesProgress(seriesIds: missing) }
+
+    let local = try cachedBookIds(db: db, instanceId: instanceId, seriesIds: partial)
+    for (id, var record) in parents {
+      if projected.contains(id) {
+        let cached = known[id] ?? SeriesReadingCounts()
+        // During pagination, the cache can still include books removed from this series.
+        var counts = cached.total > record.booksCount ? SeriesReadingCounts(record) : cached
+        if partial.contains(id), let remote = members[id] {
+          for (bookId, status) in remote where local[id]?.contains(bookId) != true {
+            switch status {
+            case .read: counts.read += 1
+            case .inProgress: counts.inProgress += 1
+            case .unread: break
+            }
+          }
         }
-        (baseline ?? remote).apply(to: &record, known: known[series.id] ?? SeriesReadingCounts())
-      } else {
-        remote.apply(to: &record, known: SeriesReadingCounts())
+        counts.apply(to: &record, known: cached)
+      } else if let dto = summaries[id] {
+        SeriesReadingCounts(
+          read: dto.booksReadCount, inProgress: dto.booksInProgressCount, unread: dto.booksUnreadCount
+        ).apply(to: &record, known: SeriesReadingCounts())
       }
       try save(record, db: db)
     }

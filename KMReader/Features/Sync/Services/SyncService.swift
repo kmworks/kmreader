@@ -130,7 +130,7 @@ nonisolated enum SyncService {
         while hasMore {
           let result = try await SeriesService.getSeriesList(
             search: search, page: page, size: syncPageSize, session: session)
-          try await database.applyCatalog(series: result.content, from: snapshot)
+          try await snapshot.apply(to: database, series: result.content)
           hasMore = !result.last
           page += 1
         }
@@ -166,13 +166,20 @@ nonisolated enum SyncService {
     seriesId: String, session: InstanceSession = .current
   ) async throws -> Series {
     let database = try await DatabaseOperator.database()
+    return try await CatalogSnapshot.read(session: session) { snapshot in
+      let series = try await fetchSeriesDetail(seriesId: seriesId, database: database, session: session)
+      try await snapshot.apply(to: database, series: [series])
+      return series
+    }
+  }
+
+  private static func fetchSeriesDetail(
+    seriesId: String, database: DatabaseOperator, session: InstanceSession
+  ) async throws -> Series {
     do {
-      return try await CatalogSnapshot.read(session: session) { snapshot in
-        let series = try await SeriesService.getOneSeries(id: seriesId, session: session)
-        try await database.applyCatalog(series: [series], from: snapshot)
-        return series
-      }
+      return try await SeriesService.getOneSeries(id: seriesId, session: session)
     } catch APIError.notFound {
+      try session.requireActive()
       let instanceId = session.instanceId
       let item = try? await database.fetchSeriesDisplayItem(seriesId: seriesId, instanceId: instanceId)
       await database.deleteSeries(id: seriesId, instanceId: instanceId)
@@ -312,7 +319,7 @@ nonisolated enum SyncService {
           browseOpts: BookBrowseOptions(),
           session: session
         )
-        try await database.applyCatalog(books: result.content, from: snapshot)
+        try await snapshot.apply(to: database, books: result.content)
         hasMore = !result.last
         page += 1
       }
@@ -338,7 +345,7 @@ nonisolated enum SyncService {
           libraryIds: nil,
           session: session
         )
-        try await DatabaseOperator.database().applyCatalog(series: result.content, from: snapshot)
+        try await snapshot.apply(to: DatabaseOperator.database(), series: result.content)
         hasMore = !result.last
         page += 1
       }
@@ -366,7 +373,7 @@ nonisolated enum SyncService {
           libraryIds: nil,
           session: session
         )
-        try await database.applyCatalog(books: result.content, from: snapshot)
+        try await snapshot.apply(to: database, books: result.content)
         bookIds.append(contentsOf: result.content.map(\.id))
         hasMore = !result.last
         page += 1
@@ -379,18 +386,25 @@ nonisolated enum SyncService {
 
   static func syncBook(bookId: String, session: InstanceSession = .current) async throws -> Book {
     let database = try await DatabaseOperator.database()
+    return try await CatalogSnapshot.read(session: session) { snapshot in
+      let book = try await fetchBookDetail(bookId: bookId, database: database, session: session)
+      try session.requireActive()
+      let instanceId = session.instanceId
+      try await snapshot.apply(to: database, books: [book])
+      // The stored book can be ahead: progress waiting for upload survives the refresh.
+      let stored = await database.fetchBook(id: bookId, instanceId: instanceId)
+      try session.requireActive()
+      return stored ?? book
+    }
+  }
+
+  private static func fetchBookDetail(
+    bookId: String, database: DatabaseOperator, session: InstanceSession
+  ) async throws -> Book {
     do {
-      return try await CatalogSnapshot.read(session: session) { snapshot in
-        let book = try await BookService.getBook(id: bookId, session: session)
-        try session.requireActive()
-        let instanceId = session.instanceId
-        try await database.applyCatalog(books: [book], from: snapshot)
-        // The stored book can be ahead: progress waiting for upload survives the refresh.
-        let stored = await database.fetchBook(id: bookId, instanceId: instanceId)
-        try session.requireActive()
-        return stored ?? book
-      }
+      return try await BookService.getBook(id: bookId, session: session)
     } catch APIError.notFound {
+      try session.requireActive()
       let instanceId = session.instanceId
       let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId)
       await database.deleteBook(id: bookId, instanceId: instanceId)
@@ -414,7 +428,34 @@ nonisolated enum SyncService {
 
       let book = try await bookTask
       let series = try await seriesTask
-      try await database.applyCatalog(books: [book], series: [series], from: snapshot)
+      try await snapshot.apply(to: database, books: [book], series: [series])
+    }
+  }
+
+  /// Replay already owns the upload queue. Refresh all affected parents and
+  /// children in a single catalog merge without starting another replay.
+  static func refreshUploadedBooks(_ ids: Set<String>, session: InstanceSession) async {
+    guard !ids.isEmpty, session.isActive else { return }
+    do {
+      let database = try await DatabaseOperator.database()
+      try await CatalogSnapshot.read(session: session) { snapshot in
+        var books: [Book] = []
+        for id in ids {
+          try Task.checkCancellation()
+          try session.requireActive()
+          if let book = try? await fetchBookDetail(bookId: id, database: database, session: session) {
+            books.append(book)
+          }
+        }
+        let series = await fetchVisited(Set(books.map(\.seriesId))) {
+          try await fetchSeriesDetail(seriesId: $0, database: database, session: session)
+        }
+        try await snapshot.apply(to: database, books: books, series: series)
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      logger.error("Failed to refresh uploaded books: \(error)")
     }
   }
 
@@ -434,7 +475,7 @@ nonisolated enum SyncService {
       try await CatalogSnapshot.read(session: session) { snapshot in
         async let books = fetchVisited(bookIds) { try await BookService.getBook(id: $0, session: session) }
         async let series = fetchVisited(seriesIds) { try await SeriesService.getOneSeries(id: $0, session: session) }
-        try await database.applyCatalog(books: books, series: series, from: snapshot)
+        try await snapshot.apply(to: database, books: books, series: series)
       }
     } catch is CancellationError {
       return

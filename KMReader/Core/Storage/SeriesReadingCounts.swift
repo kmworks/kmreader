@@ -7,6 +7,8 @@ nonisolated struct SeriesReadingCounts {
   var inProgress = 0
   var unread = 0
 
+  var total: Int { read + inProgress + unread }
+
   init(read: Int = 0, inProgress: Int = 0, unread: Int = 0) {
     self.read = read
     self.inProgress = inProgress
@@ -28,7 +30,7 @@ nonisolated struct SeriesReadingCounts {
   func apply(to series: inout KomgaSeries, known: Self) {
     let total = series.booksCount
     // The cache may still include removed books while a catalog refresh is paging.
-    let known = known.read + known.inProgress + known.unread <= total ? known : Self()
+    let known = known.total <= total ? known : Self()
     let read = min(max(read, known.read), total - known.inProgress - known.unread)
     let inProgress = min(max(inProgress, known.inProgress), total - read - known.unread)
     series.booksReadCount = read
@@ -38,6 +40,19 @@ nonisolated struct SeriesReadingCounts {
 }
 
 extension DatabaseOperator {
+  func cachedBookIds(db: Database, instanceId: String, seriesIds: Set<String>) throws -> [String: Set<String>] {
+    var ids: [String: Set<String>] = [:]
+    for chunk in Self.chunkedSQLValues(Array(seriesIds), chunkSize: Self.recordFetchChunkSize) {
+      var sql = "SELECT series_id, book_id FROM komga_books WHERE instance_id = ? AND is_unavailable = 0"
+      var arguments: StatementArguments = [instanceId]
+      Self.appendSQLInFilter(column: "series_id", values: chunk, sql: &sql, arguments: &arguments)
+      for row in try Row.fetchAll(db, sql: sql, arguments: arguments) {
+        ids[row["series_id"], default: []].insert(row["book_id"])
+      }
+    }
+    return ids
+  }
+
   func cachedReadingCounts(db: Database, instanceId: String, seriesIds: Set<String>) throws -> [String:
     SeriesReadingCounts]
   {

@@ -368,7 +368,7 @@ struct ReaderContentService {
 
         guard session.isActive else { return nil }
         if let resolvedBook, let database {
-          try await database.applyCatalog(books: [resolvedBook], from: snapshot)
+          try await snapshot.apply(to: database, books: [resolvedBook])
         }
         return resolvedBook
 
