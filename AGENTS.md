@@ -2,6 +2,14 @@
 
 Rules that must not be violated when working in this repository. For architecture and feature details, read the code. Subsystem conventions and invariants live in the `repo-conventions` skill (`.agents/skills/repo-conventions/SKILL.md`) — load it when working on the reader, sync/offline/persistence, dashboard, detail pages, or platform UI placement.
 
+## Architecture comes first
+
+**Design the whole affected flow before the first edit, even for a single bug.** Judge solutions by how clean and robust the final system will be. Give no weight to diff size or effort already spent on an approach.
+
+- Trace the flow from the initiating action through state changes and side effects to the final consumer. Identify what must always hold, who owns each decision, and when that ownership ends.
+- Ask how the flow should work if designed today. A local fix is appropriate when the existing boundaries are sound. Otherwise, fix ownership at the source, update all affected callers, and remove the superseded paths. Rewrite the affected subsystem when that produces the simplest reliable design.
+- Before handoff, read the final code end to end without relying on the diff or the history of attempted fixes. Verify the same guarantees across relevant entry points, including failure, cancellation, and late completion. Remove state and branches needed only to compensate for the old design.
+
 ## Project
 
 **KMReader** is a native SwiftUI client for [Komga](https://github.com/gotson/komga). iOS 17.5+ / macOS 14.4+ / tvOS 17+, Swift 6, Xcode 15+. There are no XCTest targets: validate with builds and manual testing.
@@ -42,7 +50,7 @@ After changing code: `make format`, then `make build`. Simulator interaction and
 13. **Banned**: `@unchecked Sendable`, `nonisolated(unsafe)`, `unsafeBitCast`, other `unsafe*` escape hatches. Redesign instead.
 14. Do not store async/throwing/`@Sendable` closures in SwiftUI `View` value types (iOS 17 AttributeGraph crash risk); use concrete command types or passed-in services.
 15. **Animation boundaries**: local implicit `.animation(..., value:)` only for micro-interactions (press/hover/selected); explicit `withAnimation {}` for navigation, presentation, content, and pagination changes. No broad/root `.animation` on list containers. `@AppStorage`-backed lists are the exception: UserDefaults writes carry no transaction, so animate row/section changes with `.animation(_:value:)` on the list container scoped to the changing value. Never wrap paginated List row insertions in `withAnimation`.
-16. No patch-style fixes for structural problems — no compensating flags/delays/counters around a broken ownership boundary. Refactor toward the stable architecture even when it means rewriting a subsystem; end-state quality beats diff size.
+16. **No patch-style fixes for structural problems.** Apply [Architecture comes first](#architecture-comes-first) from the outset. Never use flags, delays, counters, or scattered exceptions to compensate for broken ownership.
 17. Temporary compatibility layers must say why they exist and what replaces them; treat them as debt.
 18. When a change alters a lifetime, ownership, persistence, navigation, platform, reader-mode, or UI-placement boundary, update the conventions in the same change: `AGENTS.md` for repo-wide rules, the `repo-conventions` skill for subsystem boundaries.
 19. No hand-rolled fallback shims for newer OS APIs; gate features to the OS version that supports them natively.

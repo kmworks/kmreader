@@ -18,7 +18,7 @@
       case nextChapter
     }
 
-    private var webView: WKWebView!
+    private var webView: EpubWebView!
     private var chapterIndex: Int
     private var currentSubPageIndex: Int = 0
     private var totalPagesInChapter: Int = 1
@@ -46,7 +46,7 @@
 
     // Chapter navigation
     private var totalChapters: Int = 1
-    var onChapterNavigationNeeded: ((Int) -> Void)?
+    var onChapterNavigationNeeded: ((Int, ReaderNavigationAction) -> Void)?
     var navigationID = UUID()
     private var paginationNavigationID = UUID()
     private var renderedNavigationID = UUID()
@@ -54,7 +54,7 @@
     var onPageCountReady: ((Int, Int, UUID) -> Void)?
     /// Registers in-book links before asynchronous navigation begins.
     var onDocumentLoadFailed: ((Error, Int, URL?) -> Void)?
-    var onLinkTap: ((URL) -> Void)?
+    var onLinkTap: ((EpubLinkActivation) -> Void)?
     /// Opens the full-screen viewer for a long-pressed page image.
     var onViewImage: ((EpubImageTarget) -> Void)?
     /// Exposes the current link command without consuming it.
@@ -85,7 +85,7 @@
 
     // Tap gesture handling
     let viewModel: EpubReaderViewModel
-    var onEndReached: (() -> Void)?
+    var onEndReached: ((ReaderNavigationAction) -> Void)?
     private var tapGestureRecognizer: UITapGestureRecognizer?
     private var longPressGestureRecognizer: UILongPressGestureRecognizer?
     private var prefetchedImageTarget: EpubImageTarget?
@@ -206,7 +206,7 @@
 
       applyContainerInsets()
 
-      webView = WKWebView(frame: .zero, configuration: config)
+      webView = EpubWebView(frame: .zero, configuration: config)
       webView.navigationDelegate = self
       webView.scrollView.delegate = self
       refreshDocumentStartUserScript()
@@ -297,12 +297,12 @@
         readingDirection: tapReadingDirection()
       )
 
-      recognizer.performIfNotLink { [weak self] in
+      recognizer.performIfNotLink { [weak self] input in
         guard let self, let step = self.viewModel.pageTurnStep(for: action) else { return }
         if step > 0 {
-          self.scrollToNextPage()
+          self.scrollToNextPage(input)
         } else {
-          self.scrollToPreviousPage()
+          self.scrollToPreviousPage(input)
         }
       }
     }
@@ -321,23 +321,23 @@
       CGFloat(tapScrollPercentage / 100.0)
     }
 
-    private func scrollToPreviousPage() {
+    private func scrollToPreviousPage(_ input: ReaderNavigationAction) {
       guard isContentLoaded else { return }
       let pageHeight = webView.bounds.height
       guard pageHeight > 0 else { return }
       let currentOffset = webView.scrollView.contentOffset.y
       if currentOffset <= 1 {
         if chapterIndex > 0 {
-          onChapterNavigationNeeded?(chapterIndex - 1)
+          onChapterNavigationNeeded?(chapterIndex - 1, input)
         }
         return
       }
       let step = pageHeight * tapScrollStepRatio
       let targetOffset = max(0, currentOffset - step)
-      scrollToOffset(targetOffset)
+      scrollToOffset(targetOffset, input: input)
     }
 
-    private func scrollToNextPage() {
+    private func scrollToNextPage(_ input: ReaderNavigationAction) {
       guard isContentLoaded else { return }
       let pageHeight = webView.bounds.height
       guard pageHeight > 0 else { return }
@@ -346,15 +346,15 @@
       let currentOffset = webView.scrollView.contentOffset.y
       if currentOffset >= maxOffset - 1 {
         if chapterIndex < totalChapters - 1 {
-          onChapterNavigationNeeded?(chapterIndex + 1)
+          onChapterNavigationNeeded?(chapterIndex + 1, input)
         } else {
-          onEndReached?()
+          onEndReached?(input)
         }
         return
       }
       let step = pageHeight * tapScrollStepRatio
       let targetOffset = min(maxOffset, currentOffset + step)
-      scrollToOffset(targetOffset)
+      scrollToOffset(targetOffset, input: input)
     }
 
     private func applyTheme() {
@@ -497,7 +497,7 @@
     private func refreshDocumentStartUserScript() {
       guard isViewLoaded else { return }
       let controller = webView.configuration.userContentController
-      controller.removeAllUserScripts()
+      EpubWebView.resetDocumentScripts(in: controller)
       let js = WebPubThemeJavaScriptBuilder.makeInjectCSSScript(
         contentCSS: contentCSS,
         readiumProperties: readiumProperties,
@@ -524,13 +524,15 @@
       )
     }
 
-    private func reportCurrentPosition(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
+    private func reportCurrentPosition(
+      origin: EpubPositionOrigin = .layout, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true
+    ) {
       refreshRunningLabels()
       onPageDidChange?(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
-          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
+          origin: origin, anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
     }
 
@@ -576,7 +578,7 @@
       }
 
       decisionHandler(.cancel)
-      onLinkTap?(url)
+      onLinkTap?(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
     }
 
     private var documentNavigation: WKNavigation?
@@ -666,7 +668,7 @@
       scrollDocument(to: targetOffset, animated: animated)
     }
 
-    private func scrollToOffset(_ targetOffset: CGFloat, animated: Bool = true) {
+    private func scrollToOffset(_ targetOffset: CGFloat, input: ReaderNavigationAction, animated: Bool = true) {
       guard isContentLoaded else { return }
       let pageHeight = effectiveViewportHeight
       guard pageHeight > 0 else { return }
@@ -674,13 +676,14 @@
       let maxOffset = max(0, contentHeight - pageHeight)
       let clampedOffset = min(max(0, targetOffset), maxOffset)
 
+      scrollOrigin = .navigation(input)
       scrollDocument(to: clampedOffset, animated: animated)
 
       let newPageIndex = scrollPagination.pageIndex(at: clampedOffset)
       let clampedIndex = max(0, min(totalPagesInChapter - 1, newPageIndex))
       if clampedIndex != currentSubPageIndex {
         currentSubPageIndex = clampedIndex
-        reportCurrentPosition()
+        reportCurrentPosition(origin: scrollOrigin)
       }
     }
 
@@ -805,14 +808,20 @@
         loadingIndicator?.stopAnimating()
         webView.alpha = 1
         reportCurrentPosition()
-      } else if type == "scroll" {
+      } else if type == "scroll" || type == "layout" || type == "navigation" {
         let actualPage = max(
           0,
           min(totalPagesInChapter - 1, body["currentPage"] as? Int ?? currentSubPageIndex)
         )
         if currentSubPageIndex != actualPage {
           currentSubPageIndex = actualPage
-          reportCurrentPosition()
+          let scrollView = webView.scrollView
+          let nativeScroll = scrollView.isDragging || scrollView.isDecelerating
+          if type != "layout", nativeScroll {
+            reportCurrentPosition(origin: scrollOrigin)
+          } else {
+            reportCurrentPosition(origin: webView.scrollOrigin(for: body))
+          }
         }
       }
     }
@@ -839,7 +848,10 @@
 
     // MARK: - UIScrollViewDelegate
 
+    private var scrollOrigin: EpubPositionOrigin = .layout
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      scrollOrigin = .input
       viewModel.setControlsVisible(false)
     }
 
@@ -914,7 +926,7 @@
     }
 
     private func triggerBoundaryNavigation(_ direction: BoundaryDirection) {
-      guard !isBoundaryTransitionInFlight else { return }
+      guard !isBoundaryTransitionInFlight, case .navigation(let input) = scrollOrigin else { return }
       isBoundaryTransitionInFlight = true
       boundaryReadyDirection = nil
       showBoundaryHint(for: direction, autoHideAfter: boundaryHintDuration)
@@ -924,13 +936,13 @@
         switch direction {
         case .previousChapter:
           if self.chapterIndex > 0 {
-            self.onChapterNavigationNeeded?(self.chapterIndex - 1)
+            self.onChapterNavigationNeeded?(self.chapterIndex - 1, input)
           }
         case .nextChapter:
           if self.chapterIndex < self.totalChapters - 1 {
-            self.onChapterNavigationNeeded?(self.chapterIndex + 1)
+            self.onChapterNavigationNeeded?(self.chapterIndex + 1, input)
           } else {
-            self.onEndReached?()
+            self.onEndReached?(input)
           }
         }
         self.isBoundaryTransitionInFlight = false
@@ -995,7 +1007,7 @@
 
       if clampedIndex != currentSubPageIndex {
         currentSubPageIndex = clampedIndex
-        reportCurrentPosition()
+        reportCurrentPosition(origin: scrollOrigin)
       }
     }
 

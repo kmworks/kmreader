@@ -163,7 +163,7 @@
       }
 
       func installTapRecognizers(on view: UIView) {
-        let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
+        let singleTap = ReaderTapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
         singleTap.numberOfTapsRequired = 1
         singleTap.cancelsTouchesInView = false
         singleTap.delegate = self
@@ -532,7 +532,7 @@
           parent.viewModel.clearNavigationTarget(matching: requestedTarget)
           commitCurrentPosition(
             to: targetItem,
-            preserving: requestedTarget
+            preserving: requestedTarget, action: requestedTarget.action
           )
           alignVisibleWholeSpread(with: requestedTarget)
           scheduleNavigationContinuation(consuming: nil, on: pageViewController)
@@ -578,7 +578,7 @@
             )
             self.commitCurrentPosition(
               to: targetItem,
-              preserving: requestedTarget
+              preserving: requestedTarget, action: requestedTarget.action
             )
             self.alignVisibleWholeSpread(with: requestedTarget)
             self.applyPendingSnapshotIfNeeded(
@@ -631,12 +631,14 @@
         }
       }
 
+      private var turnAction: ReaderNavigationAction?
+
       private func commitCurrentPosition(
         to item: ReaderViewItem,
-        preserving preferredAnchor: ReaderPositionAnchor?
+        preserving preferredAnchor: ReaderPositionAnchor?, action: ReaderNavigationAction?
       ) {
         let anchor = localAnchor(for: item, preserving: preferredAnchor)
-        parent.viewModel.updateCurrentPosition(anchor: anchor)
+        parent.viewModel.updateCurrentPosition(anchor: anchor.withAction(action))
         currentAnchor = parent.viewModel.matchingPositionAnchor(for: anchor) ?? anchor
         visibleImageController?.reportWholeSpreadPosition()
 
@@ -714,6 +716,7 @@
         willTransitionTo pendingViewControllers: [UIViewController]
       ) {
         guard isCurrentAttachment(pageViewController) else { return }
+        turnAction = ReaderNavigationAction()
         isTransitioning = true
       }
 
@@ -741,7 +744,7 @@
           }
           commitCurrentPosition(
             to: item,
-            preserving: currentAnchor
+            preserving: currentAnchor, action: turnAction
           )
         } else {
           synchronizeCurrentAnchorWithVisibleController()
@@ -812,13 +815,14 @@
         )
       }
 
-      @objc private func handleSingleTap(_ gesture: UITapGestureRecognizer) {
+      @objc private func handleSingleTap(_ gesture: ReaderTapGestureRecognizer) {
+        guard let input = gesture.tapInput else { return }
         guard gesture.state == .ended else { return }
         guard let view = gesture.view else { return }
         guard !isTapZoneSuppressed else { return }
 
         let location = gesture.location(in: view)
-        dispatchTapZoneTap(at: location, in: view)
+        dispatchTapZoneTap(input, at: location, in: view)
       }
 
       @objc private func handleDoubleTap(_: UITapGestureRecognizer) {}
@@ -828,11 +832,12 @@
           || parent.viewModel.isZoomed
       }
 
-      private func dispatchTapZoneTap(at location: CGPoint, in view: UIView) {
+      private func dispatchTapZoneTap(_ input: ReaderNavigationAction, at location: CGPoint, in view: UIView) {
         guard !isTapZoneSuppressed else { return }
         let bounds = view.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
         parent.onTapZoneTap(
+          input,
           min(max(location.x / bounds.width, 0), 1),
           min(max(location.y / bounds.height, 0), 1)
         )

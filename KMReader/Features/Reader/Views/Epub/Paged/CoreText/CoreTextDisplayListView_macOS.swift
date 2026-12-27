@@ -7,10 +7,10 @@
   @MainActor
   final class CoreTextDisplayListView_macOS: CoreTextSurfaceView_macOS {
     /// Horizontal trackpad swipe: negative = leftward finger movement, positive = rightward.
-    var onHorizontalSwipe: ((CGFloat) -> Void)?
+    var onHorizontalSwipe: ((CGFloat, ReaderNavigationAction) -> Void)?
 
     private var swipeAccumulator: CGFloat = 0
-    private var didTriggerSwipe = false
+    private var swipeInput: ReaderNavigationAction?
 
     var displayList: DisplayList? {
       didSet { needsDisplay = true }
@@ -35,23 +35,23 @@
       }
       if event.phase.contains(.began) {
         swipeAccumulator = 0
-        didTriggerSwipe = false
+        swipeInput = ReaderNavigationAction()
       }
       // AppKit's uninverted convention is +1 = swipe left (NSEvent.h); natural scrolling
       // already inverts the delta to follow the finger, so only uninverted deltas flip.
       let deltaX = event.isDirectionInvertedFromDevice ? event.scrollingDeltaX : -event.scrollingDeltaX
       let deltaY = event.isDirectionInvertedFromDevice ? event.scrollingDeltaY : -event.scrollingDeltaY
       let isHorizontal = abs(deltaX) > abs(deltaY)
-      if event.phase.contains(.changed), isHorizontal, !didTriggerSwipe {
+      if event.phase.contains(.changed), isHorizontal, let input = swipeInput {
         swipeAccumulator += deltaX
         if abs(swipeAccumulator) >= 40 {
-          didTriggerSwipe = true
-          onHorizontalSwipe?(swipeAccumulator)
+          swipeInput = nil
+          onHorizontalSwipe?(swipeAccumulator, input)
         }
       }
       if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
         swipeAccumulator = 0
-        didTriggerSwipe = false
+        swipeInput = nil
       }
     }
   }

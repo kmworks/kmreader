@@ -215,11 +215,11 @@ extension DatabaseOperator {
           else { continue }
           let booksRead = bookIds.filter { bookId in
             guard let member = bookById[bookId] else { return false }
-            return readingStatus(progressCompleted: member.progressCompleted, progressPage: member.progressPage) == 2
+            return member.readStatus == .read
           }.count
           // Same measure as the Keep Reading card: current page over page count.
           var bookProgress: Double?
-          if readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage) == 1,
+          if book.readStatus == .inProgress,
             let progressPage = book.progressPage, book.mediaPagesCount > 0
           {
             bookProgress = Double(progressPage) / Double(book.mediaPagesCount)
@@ -284,13 +284,10 @@ extension DatabaseOperator {
     lastReadBookId: String
   ) -> KomgaBook? {
     guard !bookIds.isEmpty else { return nil }
-    let statuses = bookIds.map { bookId -> Int in
-      guard let book = bookById[bookId] else { return 0 }
-      return readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage)
-    }
+    let statuses = bookIds.map { bookById[$0]?.readStatus ?? .unread }
     let lastReadIndex = bookIds.firstIndex(of: lastReadBookId)
 
-    func index(ofStatus status: Int, from start: Int?) -> Int? {
+    func index(ofStatus status: ReadStatus, from start: Int?) -> Int? {
       if let start, start < statuses.count,
         let found = statuses[start...].firstIndex(of: status)
       {
@@ -300,9 +297,9 @@ extension DatabaseOperator {
     }
 
     let resolvedIndex: Int
-    if let index = index(ofStatus: 1, from: lastReadIndex) {
+    if let index = index(ofStatus: .inProgress, from: lastReadIndex) {
       resolvedIndex = index
-    } else if statuses.contains(2), let index = index(ofStatus: 0, from: lastReadIndex.map { $0 + 1 }) {
+    } else if statuses.contains(.read), let index = index(ofStatus: .unread, from: lastReadIndex.map { $0 + 1 }) {
       resolvedIndex = index
     } else {
       return nil

@@ -17,15 +17,27 @@ final class BatchOperationController {
     ids: [String],
     operation: (String) async throws -> Void
   ) async -> BatchOperationOutcome {
-    guard !isRunning else {
-      return BatchOperationOutcome(succeeded: [], failed: ids, firstError: nil)
+    await runBatch(ids: ids) {
+      await executeItems(ids: ids, operation: operation)
     }
+  }
 
+  func runBatch(ids: [String], body: () async throws -> BatchOperationOutcome) async -> BatchOperationOutcome {
+    guard !isRunning else {
+      return BatchOperationOutcome(succeeded: [], failed: ids, firstError: CancellationError())
+    }
     isRunning = true
     completedCount = 0
     totalCount = ids.count
     defer { isRunning = false }
+    do {
+      return try await body()
+    } catch {
+      return BatchOperationOutcome(succeeded: [], failed: ids, firstError: error)
+    }
+  }
 
+  func executeItems(ids: [String], operation: (String) async throws -> Void) async -> BatchOperationOutcome {
     var succeeded: [String] = []
     var failed: [String] = []
     var firstError: Error?

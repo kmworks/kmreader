@@ -273,6 +273,7 @@
         var token = \(token);
         var isCurrent = function() { return window.__kmreaderScrollGeneration === token; };
         if (!isCurrent()) { return false; }
+        window.__kmreaderEndScrollInput?.();
         var top = \(targetOffset);
         var duration = \(duration);
         var root = document.documentElement;
@@ -479,7 +480,7 @@
             if (window.__kmreaderPostMetrics) {
               return;
             }
-            window.__kmreaderPostMetrics = function(type) {
+            window.__kmreaderPostMetrics = function(type, inputID) {
               if (window.__kmreaderCurrentToken !== window.__kmreaderScrollGeneration) { return; }
               var root = document.documentElement;
               var body = document.body;
@@ -519,6 +520,7 @@
               if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
                 window.webkit.messageHandlers.readerBridge.postMessage({
                   type: type,
+                  inputID: inputID || null,
                   token: window.__kmreaderCurrentToken || 0,
                   totalPages: total,
                   currentPage: currentPage,
@@ -529,29 +531,76 @@
               }
             };
 
-            if (window.__kmreaderScrollMetricsInstalled) {
-              return;
-            }
-            window.__kmreaderScrollMetricsInstalled = true;
-            var scheduled = false;
-            var scheduleMetrics = function(type) {
-              if (scheduled) { return; }
-              scheduled = true;
-              window.requestAnimationFrame(function() {
-                scheduled = false;
-                window.__kmreaderPostMetrics(type || 'scroll');
+            let input = null;
+            const endInput = () => { input = null; };
+            window.__kmreaderEndScrollInput = endInput;
+            const resize = () => {
+              endInput();
+              window.__kmreaderPostMetrics('layout');
+            };
+            const beginInput = (id, key) => {
+              input = { id, key, moved: false, top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
+            };
+            // WebKit can coalesce native ticks or scroll without a DOM wheel.
+            // Expire the measurement, keeping the gesture for its next trusted event.
+            const measureWheel = event => {
+              const gesture = input;
+              const sample = { event };
+              gesture.sample = sample;
+              const expire = () => { if (gesture.sample === sample) gesture.sample = null; };
+              // A cancelable event may defer its default scroll until the next render.
+              window.requestAnimationFrame(() => {
+                if (event?.cancelable && !event.defaultPrevented) window.requestAnimationFrame(expire);
+                else expire();
               });
             };
-            window.addEventListener('scroll', function() {
-              scheduleMetrics('scroll');
-            }, { passive: true });
-            window.addEventListener('resize', function() {
-              scheduleMetrics('scroll');
+            window.__kmreaderWheelInput = (id, delta) => {
+              const root = document.scrollingElement || document.documentElement;
+              const limit = root.scrollHeight - root.clientHeight;
+              if (delta > 0 ? window.scrollY <= 0 : window.scrollY >= limit) {
+                endInput();
+                return;
+              }
+              beginInput(id, 'wheel');
+              measureWheel();
+              return true;
+            };
+            window.addEventListener('wheel', event => {
+              if (input?.key === 'wheel' && event.isTrusted && event.deltaY) measureWheel(event);
+            }, { capture: true, passive: true });
+            window.addEventListener('scroll', event => {
+              if (event.target !== document) {
+                if (input?.key === 'wheel') endInput();
+                return;
+              }
+              if (input && input.extent !== document.scrollingElement?.scrollHeight) return resize();
+              if (!input || input.top === window.scrollY) return window.__kmreaderPostMetrics('scroll');
+              input.top = window.scrollY;
+              if (input.key === 'wheel') {
+                const sample = input.sample;
+                input.sample = null;
+                if (!sample || sample.event?.defaultPrevented) return window.__kmreaderPostMetrics('scroll');
+              }
+              input.moved = true;
+              window.__kmreaderPostMetrics('navigation', input.id);
+            }, { capture: true, passive: true });
+            window.addEventListener('scrollend', endInput, { passive: true });
+            window.addEventListener('kmreaderScrollInput', function(event) {
+              if (typeof event.detail !== 'string') return;
+              const [id, key] = event.detail.split(':');
+              if (id) { beginInput(id, key); }
             });
+            const endDrag = () => { if (input?.key === 'mouse') { endInput(); } };
+            window.addEventListener('pointerup', endDrag, { passive: true });
+            window.addEventListener('pointercancel', endDrag, { passive: true });
+            window.addEventListener('keyup', function(event) {
+              if (input?.key === event.key && !input.moved && input.top === window.scrollY) { endInput(); }
+            });
+            window.addEventListener('focusin', endInput, true);
+            window.addEventListener('blur', endInput);
+            window.addEventListener('resize', resize);
             if (window.visualViewport) {
-              window.visualViewport.addEventListener('resize', function() {
-                scheduleMetrics('scroll');
-              }, { passive: true });
+              window.visualViewport.addEventListener('resize', resize, { passive: true });
             }
           };
 
@@ -602,6 +651,7 @@
     }
 
     static let scrolledPaginationGenerationScript = """
+      window.__kmreaderEndScrollInput?.();
       window.__kmreaderScrollGeneration = token;
       if (window.__kmreaderScrollAnimationFrame) {
         window.cancelAnimationFrame(window.__kmreaderScrollAnimationFrame);
@@ -667,6 +717,7 @@
           if (!el) { return false; }
           var rects = el.getClientRects();
           var rect = rects.length ? rects[0] : el.getBoundingClientRect();
+          window.__kmreaderEndScrollInput?.();
           window.scrollTo({ top: rect.top + window.scrollY, behavior: 'instant' });
           return true;
         })();

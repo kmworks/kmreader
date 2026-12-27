@@ -130,27 +130,47 @@ nonisolated enum SeriesService {
     return URL(string: baseURL + "/api/v1/series/\(id)/thumbnail")
   }
 
-  static func markAsRead(seriesId: String, session: InstanceSession = .current) async throws {
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
-      let _: EmptyResponse = try await apiClient.request(
-        path: "/api/v1/series/\(seriesId)/read-progress",
-        method: "POST",
-        session: session
-      )
-      await ProgressSyncService.shared.discardPendingProgress(
-        seriesId: seriesId, instanceId: session.instanceId)
-    }
+  static func sendReadStatus(seriesId: String, completed: Bool, session: InstanceSession) async throws {
+    let _: EmptyResponse = try await apiClient.request(
+      path: "/api/v1/series/\(seriesId)/read-progress",
+      method: completed ? "POST" : "DELETE",
+      session: session
+    )
   }
 
-  static func markAsUnread(seriesId: String, session: InstanceSession = .current) async throws {
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
-      let _: EmptyResponse = try await apiClient.request(
-        path: "/api/v1/series/\(seriesId)/read-progress",
-        method: "DELETE",
-        session: session
-      )
-      await DatabaseOperator.databaseIfConfigured()?.clearReadingProgress(
-        seriesId: seriesId, instanceId: session.instanceId)
+  /// Resolve the entire selection together. An evicted or moved book can still have queued progress.
+  static func readStatusMembers(
+    seriesIds: [String], session: InstanceSession
+  ) async throws -> [String: Set<String>] {
+    let members = try await members(seriesIds: Set(seriesIds), scope: .manual, session: session)
+    return members.statuses.mapValues { Set($0.keys) }
+  }
+
+  static func members(
+    seriesIds: Set<String>, scope: SeriesMembershipScope, session: InstanceSession,
+    onPage: ([Book]) async throws -> Void = { _ in }
+  ) async throws -> SeriesMembership {
+    guard !seriesIds.isEmpty else { return SeriesMembership(scope: scope, statuses: [:]) }
+    var members = SeriesMembership(
+      scope: scope, statuses: Dictionary(uniqueKeysWithValues: seriesIds.map { ($0, [String: ReadStatus]()) }))
+    var seen = Set<String>()
+    let search = scope.search(seriesIds: seriesIds)
+    var page = 0
+    while true {
+      try Task.checkCancellation()
+      let result = try await BookService.getBooksList(
+        search: search, page: page, size: 1000, sort: scope.sort, session: session)
+      guard result.number == page, result.last || !result.content.isEmpty else { throw URLError(.badServerResponse) }
+      for book in result.content {
+        guard seriesIds.contains(book.seriesId), seen.insert(book.id).inserted else {
+          throw URLError(.badServerResponse)
+        }
+        members.include(book)
+      }
+      if result.last && seen.count != result.totalElements { throw URLError(.badServerResponse) }
+      try await onPage(result.content)
+      if result.last { return members }
+      page += 1
     }
   }
 

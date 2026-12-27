@@ -349,27 +349,30 @@ struct ReaderContentService {
 
     do {
       let session = try requireSession()
-      let resolvedBook: Book?
-      switch direction {
-      case .previous:
-        resolvedBook = try await BookService.getPreviousBook(
-          bookId: bookId,
-          readListId: readListId,
-          session: session
-        )
-      case .next:
-        resolvedBook = try await BookService.getNextBook(
-          bookId: bookId,
-          readListId: readListId,
-          session: session
-        )
-      }
+      return try await CatalogScan.read(session: session) { scan in
+        let resolvedBook: Book?
+        switch direction {
+        case .previous:
+          resolvedBook = try await BookService.getPreviousBook(
+            bookId: bookId,
+            readListId: readListId,
+            session: session
+          )
+        case .next:
+          resolvedBook = try await BookService.getNextBook(
+            bookId: bookId,
+            readListId: readListId,
+            session: session
+          )
+        }
 
-      guard session.isActive else { return nil }
-      if let resolvedBook, let database {
-        await database.upsertBook(dto: resolvedBook, instanceId: instanceId)
+        guard session.isActive else { return nil }
+        if let resolvedBook, let database {
+          try await scan.apply(to: database, books: [resolvedBook])
+        }
+        return resolvedBook
+
       }
-      return resolvedBook
     } catch is CancellationError {
       return nil
     } catch {

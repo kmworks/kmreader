@@ -540,7 +540,9 @@ extension DatabaseOperator {
     }
   }
 
-  func updateSeriesLastSyncedAt(instanceId: String, date: Date) throws {
+  func updateSeriesLastSyncedAt(from snapshot: CatalogSnapshot, date: Date) throws {
+    try validate(snapshot)
+    let instanceId = snapshot.instanceId
     guard let uuid = UUID(uuidString: instanceId) else { return }
     try write { db in
       guard var instance = try KomgaInstance.fetchOne(db, key: uuid) else { return }
@@ -549,7 +551,9 @@ extension DatabaseOperator {
     }
   }
 
-  func updateBooksLastSyncedAt(instanceId: String, date: Date) throws {
+  func updateBooksLastSyncedAt(from snapshot: CatalogSnapshot, date: Date) throws {
+    try validate(snapshot)
+    let instanceId = snapshot.instanceId
     guard let uuid = UUID(uuidString: instanceId) else { return }
     try write { db in
       guard var instance = try KomgaInstance.fetchOne(db, key: uuid) else { return }
@@ -818,68 +822,32 @@ extension DatabaseOperator {
     }
   }
 
-  func fetchOfflineEpubBooksMissingProgression(
-    instanceId: String
-  ) async -> [(bookId: String, progressModified: Date?)] {
-    guard
-      let results = try? read({ db in
-        try KomgaBook.fetchAll(
-          db,
-          sql: """
-            SELECT *
-            FROM \(KomgaBook.databaseTableName)
-            WHERE instance_id = ?
-            AND download_status_raw = 'downloaded'
-            AND media_profile = 'EPUB'
-            AND COALESCE(progress_page, 0) > 0
-            """,
-          arguments: [instanceId]
-        )
-      })
-    else {
-      return []
+  func downloadedEpubProgressions(
+    instanceId: String, bookIds: [String]? = nil
+  ) throws -> [DownloadedEpubProgression] {
+    let books = try read { db in
+      var query =
+        KomgaBook
+        .filter(KomgaBook.Columns.instanceId == instanceId)
+        .filter(KomgaBook.Columns.downloadStatusRaw == "downloaded")
+        .filter(KomgaBook.Columns.mediaProfile == MediaProfile.epub.rawValue)
+        .filter(sql: "progress_page > 0 AND COALESCE(progress_completed, 0) = 0")
+      if let bookIds { query = query.filter(bookIds.contains(KomgaBook.Columns.bookId)) }
+      return try query.fetchAll(db)
     }
-    var books: [(bookId: String, progressModified: Date?)] = []
-    for book in results {
-      if case .unknown = await decodeStoredEpubProgressionState(book.epubProgressionRaw) {
-        books.append((book.bookId, book.readProgress?.lastModified))
+    var entries: [DownloadedEpubProgression] = []
+    for book in books {
+      try Task.checkCancellation()
+      guard let progress = book.readProgress else { continue }
+      let cache: DownloadedEpubProgression.Cache
+      switch EpubProgressionRecord(raw: book.epubProgressionRaw) {
+      case nil: cache = .unknown(book.epubProgressionRaw)
+      case .missing: cache = .missing
+      case .available(let locator): cache = .available(locator.modified)
       }
+      entries.append(DownloadedEpubProgression(bookId: book.bookId, progress: progress, cache: cache))
     }
-    return books
-  }
-
-  /// Returns the `modified` timestamp of the cached Readium locator for each
-  /// requested book that is a downloaded EPUB. A nil timestamp means no usable
-  /// locator is cached (never fetched or recorded as missing).
-  func fetchDownloadedEpubProgressionModifiedDates(
-    instanceId: String,
-    bookIds: [String]
-  ) async -> [(bookId: String, progressionModified: Date?)] {
-    guard !bookIds.isEmpty else { return [] }
-    guard
-      let results = try? read({ db in
-        try KomgaBook
-          .filter(KomgaBook.Columns.instanceId == instanceId)
-          .filter(bookIds.contains(KomgaBook.Columns.bookId))
-          .filter(KomgaBook.Columns.downloadStatusRaw == "downloaded")
-          .filter(KomgaBook.Columns.mediaProfile == MediaProfile.epub.rawValue)
-          .fetchAll(db)
-      })
-    else {
-      return []
-    }
-    var checkpoints: [(bookId: String, progressionModified: Date?)] = []
-    checkpoints.reserveCapacity(results.count)
-    for book in results {
-      if case .available(let progression) = await decodeStoredEpubProgressionState(
-        book.epubProgressionRaw
-      ) {
-        checkpoints.append((book.bookId, progression.modified))
-      } else {
-        checkpoints.append((book.bookId, nil))
-      }
-    }
-    return checkpoints
+    return entries
   }
 
   func fetchReadBooksEligibleForAutoDelete(instanceId: String) -> [(id: String, seriesId: String)] {
@@ -1097,7 +1065,8 @@ extension DatabaseOperator {
   /// Current queued position of one book, re-read right before uploading so a
   /// slow replay never sends a position the reader has already moved past.
   func fetchPendingProgress(bookId: String, instanceId: String) throws -> PendingProgressSummary? {
-    try read { db in
+    try reconcileReadStatus(instanceId: instanceId)
+    return try read { db in
       guard
         let pending = try PendingProgress.fetchOne(
           db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
@@ -1114,36 +1083,6 @@ extension DatabaseOperator {
     }
   }
 
-  /// Discards a book's queued position and any held EPUB upload, so releasing
-  /// held uploads later cannot recreate what a manual read status replaced.
-  func deletePendingProgress(bookId: String, instanceId: String) {
-    _ = try? write { db in
-      try PendingProgress
-        .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
-        .deleteAll(db)
-      try db.execute(
-        sql: "UPDATE epub_local_positions SET needs_upload = 0 WHERE instance_id = ? AND book_id = ?",
-        arguments: [instanceId, bookId])
-    }
-  }
-
-  func deletePendingProgress(seriesId: String, instanceId: String) {
-    _ = try? write { db in
-      let seriesBookIds =
-        KomgaBook
-        .filter(KomgaBook.Columns.instanceId == instanceId && KomgaBook.Columns.seriesId == seriesId)
-        .select(KomgaBook.Columns.bookId)
-      try PendingProgress
-        .filter(Column("instance_id") == instanceId && seriesBookIds.contains(Column("book_id")))
-        .deleteAll(db)
-      try db.execute(
-        sql: """
-          UPDATE epub_local_positions SET needs_upload = 0
-          WHERE instance_id = ?
-            AND book_id IN (SELECT book_id FROM komga_books WHERE instance_id = ? AND series_id = ?)
-          """, arguments: [instanceId, instanceId, seriesId])
-    }
-  }
 }
 
 extension DatabaseOperator {

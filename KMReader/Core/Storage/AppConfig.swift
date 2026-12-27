@@ -1321,9 +1321,10 @@ enum AppConfig {
     return Date(timeIntervalSince1970: timestamp)
   }
 
-  static nonisolated func setRecentlyReadRecordTime(_ date: Date, instanceId: String) {
+  static nonisolated func advanceRecentlyReadRecordTime(_ date: Date, instanceId: String) {
     guard !instanceId.isEmpty else { return }
     var store = recentlyReadRecordTimeByInstance
+    if let previous = store[instanceId], previous >= date.timeIntervalSince1970 { return }
     store[instanceId] = date.timeIntervalSince1970
     recentlyReadRecordTimeByInstance = store
   }

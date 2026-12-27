@@ -10,7 +10,7 @@
     private var colorScheme: ColorScheme
     private var tapScrollPercentage: Double
     private var animateTapTurns: Bool
-    private var onEndReached: () -> Void
+    private var onEndReached: (ReaderNavigationAction) -> Void
     private var tapZoneMode: TapZoneMode
     private var tapZoneInversionMode: TapZoneInversionMode
 
@@ -60,7 +60,7 @@
       colorScheme: ColorScheme,
       tapScrollPercentage: Double,
       animateTapTurns: Bool,
-      onEndReached: @escaping () -> Void,
+      onEndReached: @escaping (ReaderNavigationAction) -> Void,
       tapZoneMode: TapZoneMode,
       tapZoneInversionMode: TapZoneInversionMode
     ) {
@@ -170,7 +170,7 @@
       colorScheme: ColorScheme,
       tapScrollPercentage: Double,
       animateTapTurns: Bool,
-      onEndReached: @escaping () -> Void,
+      onEndReached: @escaping (ReaderNavigationAction) -> Void,
       tapZoneMode: TapZoneMode,
       tapZoneInversionMode: TapZoneInversionMode
     ) {
@@ -278,7 +278,7 @@
     }
 
     private func setupGestures() {
-      let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+      let tapRecognizer = ReaderTapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
       tapRecognizer.delegate = self
       tapRecognizer.cancelsTouchesInView = false
       tapRecognizer.require(toFail: scrollView.panGestureRecognizer)
@@ -903,8 +903,8 @@
           else { return }
           self.viewportTask = nil
           self.installViewportSnapshot(newSnapshot, anchorOffset: anchorOffset, previousAnchorY: previousAnchorY)
-          self.updatePageFromScroll()
           if self.pendingViewportSnapshot == nil {
+            self.updatePageFromScroll()
             self.requestViewportLayoutIfNeeded()
           }
         } catch {
@@ -958,7 +958,9 @@
       scrollToOffset(targetOffset, animated: animated, landingPageIndex: landingPageIndex)
     }
 
-    private func scrollToOffset(_ offset: CGFloat, animated: Bool, landingPageIndex: Int? = nil) {
+    private func scrollToOffset(
+      _ offset: CGFloat, animated: Bool, landingPageIndex: Int? = nil, origin: EpubPositionOrigin = .layout
+    ) {
       let target = min(maximumOffset, max(0, offset))
       if animated {
         tapTurnAnimationToken += 1
@@ -974,17 +976,17 @@
             self.installViewportSnapshot(
               pending.snapshot, anchorOffset: pending.anchorOffset, previousAnchorY: pending.previousAnchorY)
           }
-          self.updatePageFromScroll(landingPageIndex: landingPageIndex)
+          self.updatePageFromScroll(origin: origin, landingPageIndex: landingPageIndex)
           self.requestViewportLayoutIfNeeded()
         }
       } else {
         setScrollOffset(target, animated: false)
-        updatePageFromScroll(landingPageIndex: landingPageIndex)
+        updatePageFromScroll(origin: origin, landingPageIndex: landingPageIndex)
       }
     }
 
     private func updatePageFromScroll(
-      resolvedAnchor: EpubContentAnchor? = nil,
+      origin: EpubPositionOrigin = .layout, resolvedAnchor: EpubContentAnchor? = nil,
       anchorWasFound: Bool = true,
       landingPageIndex: Int? = nil
     ) {
@@ -1014,11 +1016,11 @@
       }
       currentPageIndex = pageIndex
       refreshRunningLabels()
-      viewModel.commitPosition(
+      viewModel.receiveLanding(
         EpubPageLanding(
           chapterIndex: currentChapterIndex, pageIndex: pageIndex,
           layout: errorView != nil ? .failed : .content(pageCount: currentPageCount), navigationID: navigationID,
-          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor,
+          origin: origin, anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor,
           persistsPageCount: viewportPagination == nil
         ))
     }
@@ -1043,7 +1045,8 @@
       }
     }
 
-    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+    @objc private func handleTap(_ recognizer: ReaderTapGestureRecognizer) {
+      guard let input = recognizer.tapInput else { return }
       guard isContentReady else { return }
       if selectionController.handleTap(at: recognizer.location(in: documentView)) { return }
       let tapLocation = recognizer.location(in: view)
@@ -1052,7 +1055,7 @@
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let url = URL(string: region.href, relativeTo: chapterURL)
       {
-        viewModel.navigateToURL(url)
+        viewModel.followLink(EpubLinkActivation(url: url, input: input))
         return
       }
 
@@ -1066,40 +1069,44 @@
         readingDirection: isHorizontalScrollAxis ? .rtl : .vertical
       )
       guard let step = viewModel.pageTurnStep(for: action) else { return }
-      navigateStep(offset: step)
+      navigateStep(offset: step, input: input)
     }
 
-    private func navigateStep(offset: Int) {
+    private func navigateStep(offset: Int, input: ReaderNavigationAction) {
       let step = scrollExtent * CGFloat(tapScrollPercentage / 100)
       let currentOffset = currentScrollOffset
       // Vertical-rl advances toward smaller x (leftward).
       let forwardAtEnd = isHorizontalScrollAxis ? currentOffset <= 1 : currentOffset >= maximumOffset - 1
       let backwardAtStart = isHorizontalScrollAxis ? currentOffset >= maximumOffset - 1 : currentOffset <= 1
       if offset > 0, forwardAtEnd {
-        navigateChapter(offset: 1)
+        navigateChapter(offset: 1, input: input)
         return
       }
       if offset < 0, backwardAtStart {
-        navigateChapter(offset: -1)
+        navigateChapter(offset: -1, input: input)
         return
       }
       let axisSign: CGFloat = isHorizontalScrollAxis ? -1 : 1
-      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns)
+      scrollToOffset(
+        currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .navigation(input))
     }
 
-    private func navigateChapter(offset: Int) {
+    private func navigateChapter(offset: Int, input: ReaderNavigationAction) {
       let targetChapter = currentChapterIndex + offset
       guard viewModel.chapterCount > targetChapter, targetChapter >= 0 else {
         if offset > 0 {
-          onEndReached()
+          onEndReached(input)
         }
         return
       }
-      viewModel.navigateToPage(chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1)
+      viewModel.navigateToPage(chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1, input: input)
       reloadChapter(preservePosition: true)
     }
 
+    private var scrollOrigin: EpubPositionOrigin = .layout
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      scrollOrigin = .input
       viewModel.setControlsVisible(false)
     }
 
@@ -1107,7 +1114,9 @@
       guard isContentReady else { return }
       selectionController.visibleRectDidChange()
       updateDocumentVisibleRect()
-      updatePageFromScroll()
+      if scrollView.isDragging || scrollView.isDecelerating {
+        updatePageFromScroll(origin: scrollOrigin)
+      }
       requestViewportLayoutIfNeeded()
     }
 
@@ -1116,7 +1125,7 @@
       withVelocity velocity: CGPoint,
       targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
-      guard isContentReady else { return }
+      guard isContentReady, case .navigation(let input) = scrollOrigin else { return }
       let currentOffset = currentScrollOffset
       let axisVelocity = isHorizontalScrollAxis ? velocity.x : velocity.y
       let startOverscroll = max(0, -currentOffset)
@@ -1126,14 +1135,14 @@
       if isHorizontalScrollAxis {
         // Vertical-rl starts at the right edge (x = maximumOffset) and ends at x = 0.
         if pulledPastEnd {
-          navigateChapter(offset: -1)
+          navigateChapter(offset: -1, input: input)
         } else if pulledPastStart {
-          navigateChapter(offset: 1)
+          navigateChapter(offset: 1, input: input)
         }
       } else if pulledPastStart {
-        navigateChapter(offset: -1)
+        navigateChapter(offset: -1, input: input)
       } else if pulledPastEnd {
-        navigateChapter(offset: 1)
+        navigateChapter(offset: 1, input: input)
       }
     }
 

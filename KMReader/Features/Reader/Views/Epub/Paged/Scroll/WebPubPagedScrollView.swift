@@ -15,7 +15,7 @@
     let animatePageTransitions: Bool
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
-    let onEndReached: () -> Void
+    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeCoordinator() -> Coordinator {
       Coordinator(self)
@@ -54,17 +54,17 @@
       )
 
       vc.onEndReached = onEndReached
-      vc.onChapterNavigationNeeded = { [weak viewModel] targetChapterIndex in
+      vc.onChapterNavigationNeeded = { [weak viewModel] targetChapterIndex, input in
         guard let viewModel = viewModel else { return }
 
         viewModel.navigateToPage(
           chapterIndex: targetChapterIndex,
-          pageIndex: targetChapterIndex < viewModel.currentChapterIndex ? -1 : 0
+          pageIndex: targetChapterIndex < viewModel.currentChapterIndex ? -1 : 0, input: input
         )
       }
       vc.navigationID = viewModel.navigationID
       vc.onPageDidChange = { [weak viewModel] landing in
-        viewModel?.commitPosition(landing)
+        viewModel?.receiveLanding(landing)
       }
       vc.onPageCountReady = { [weak viewModel] chapterIndex, pageCount, navigationID in
         guard let viewModel, viewModel.navigationID == navigationID else { return }
@@ -73,8 +73,8 @@
       vc.onDocumentLoadFailed = { [weak viewModel] error, index, rootURL in
         viewModel?.reportDocumentLoadFailure(error, chapterIndex: index, rootURL: rootURL)
       }
-      vc.onLinkTap = { [weak viewModel] url in
-        viewModel?.navigateToURL(url)
+      vc.onLinkTap = { [weak viewModel] link in
+        viewModel?.followLink(link)
       }
       vc.onViewImage = { [weak viewModel] target in
         viewModel?.presentImageViewer(target)

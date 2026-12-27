@@ -21,7 +21,7 @@
     private var doubleTapAction: ReaderPencilAction = AppConfig.pencilDoubleTapAction
 
     let isEnabled: Bool
-    let onAction: (ReaderPencilAction) -> Void
+    let onAction: (ReaderPencilAction, ReaderNavigationAction) -> Void
 
     func body(content: Content) -> some View {
       // Attach UIPencilInteraction only on iPad and when the user opted in to at
@@ -44,7 +44,7 @@
   extension View {
     func readerApplePencilInput(
       isEnabled: Bool,
-      onAction: @escaping (ReaderPencilAction) -> Void
+      onAction: @escaping (ReaderPencilAction, ReaderNavigationAction) -> Void
     ) -> some View {
       modifier(ReaderApplePencilInputModifier(isEnabled: isEnabled, onAction: onAction))
     }

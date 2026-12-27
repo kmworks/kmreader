@@ -7,66 +7,6 @@ import Foundation
 
 @MainActor
 enum SeriesBatchActions {
-  static func mark(
-    ids: [String],
-    read: Bool,
-    using controller: BatchOperationController
-  ) async -> BatchOperationOutcome {
-    let isLocal = AppConfig.current.isLocal
-    let session = APIClient.shared.session
-    let outcome = await controller.run(ids: ids) { seriesId in
-      if isLocal {
-        if read {
-          try await LocalBookOrganizer.markSeriesAsRead(seriesId: seriesId, showsNotification: false)
-        } else {
-          try await LocalBookOrganizer.markSeriesAsUnread(
-            seriesId: seriesId, showsNotification: false)
-        }
-      } else if read {
-        try await SeriesService.markAsRead(seriesId: seriesId, session: session)
-      } else {
-        try await SeriesService.markAsUnread(seriesId: seriesId, session: session)
-      }
-    }
-
-    // The server was left mid-batch: skip follow-up syncs and notices for it.
-    guard !(outcome.firstError is CancellationError) else { return outcome }
-
-    if !isLocal, !outcome.succeeded.isEmpty {
-      await withTaskGroup(of: Void.self) { group in
-        for seriesId in outcome.succeeded {
-          group.addTask {
-            _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId, session: session)
-            try? await SyncService.syncAllSeriesBooks(seriesId: seriesId, session: session)
-            guard session.isActive else { return }
-            await ContentProjectionNotifier.postSeriesBooksDidChange(
-              seriesId: seriesId,
-              reason: .readingProgress
-            )
-          }
-        }
-      }
-      await DashboardSectionRefreshNotifier.postReadStatusChanged(
-        source: .manual,
-        reason: "Series read status changed"
-      )
-    }
-
-    if let firstError = outcome.firstError {
-      ErrorManager.shared.alertBatchFailure(
-        failedCount: outcome.failed.count,
-        totalCount: outcome.totalCount,
-        error: firstError
-      )
-    } else if read {
-      ErrorManager.shared.notify(message: String(localized: "notification.series.markedRead"))
-    } else {
-      ErrorManager.shared.notify(message: String(localized: "notification.series.markedUnread"))
-    }
-
-    return outcome
-  }
-
   static func deleteFiles(
     ids: [String],
     instanceId: String,

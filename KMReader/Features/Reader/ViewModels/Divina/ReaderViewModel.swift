@@ -8,7 +8,7 @@ import SwiftUI
 
 @MainActor
 @Observable
-class ReaderViewModel {
+class ReaderViewModel: ReaderProgressOwner {
   var readerPages: [ReaderPage] = []
   private(set) var segments: [ReaderSegment] = []
   var soloPages: [Int] = []
@@ -116,17 +116,7 @@ class ReaderViewModel {
   /// Progress belongs to the login the book was opened from, even after a switch.
   private let instanceId: String
   @ObservationIgnored
-  private var progressDispatchTail: Task<Void, Never>?
-  @ObservationIgnored
-  private var sessionStartsByBookId: [String: SessionStart] = [:]
-  @ObservationIgnored
-  private var progressRecordingGatesByBookId: [String: ReaderProgressRecordingGate] = [:]
-
-  /// Where the session reached a book: the baseline for its recording threshold.
-  private struct SessionStart {
-    let page: Int
-    let enteredBackwards: Bool
-  }
+  private var progressSessions: [String: ReaderProgressSession<Int>] = [:]
 
   private enum SegmentFetchPurpose {
     case nextPreload
@@ -805,8 +795,8 @@ class ReaderViewModel {
     navigationTarget = nil
     cancelMangaTranslation()
     nextBookOfflineState = nil
-    sessionStartsByBookId.removeAll()
-    progressRecordingGatesByBookId.removeAll()
+    closeProgress()
+    progressSessions.removeAll()
     readerPagesVersion &+= 1
   }
 
@@ -830,6 +820,7 @@ class ReaderViewModel {
       return
     }
 
+    guard await prepareProgressSession(for: nextBook) else { return }
     guard let fetchedPages = await fetchSegmentPages(for: nextBook, purpose: .nextPreload) else {
       regenerateViewState()
       return
@@ -873,6 +864,7 @@ class ReaderViewModel {
       return
     }
 
+    guard await prepareProgressSession(for: previousBook) else { return }
     guard let fetchedPages = await fetchSegmentPages(for: previousBook, purpose: .previousPreload) else {
       regenerateViewState()
       return
@@ -897,7 +889,6 @@ class ReaderViewModel {
 
   func loadPages(
     book: Book,
-    initialPageNumber: Int? = nil,
     previousBook: Book? = nil,
     nextBook: Book? = nil
   ) async {
@@ -907,9 +898,14 @@ class ReaderViewModel {
     loadingDetail = String(localized: "Resolving page metadata")
     loadingProgress = nil
 
+    let retainedPage = currentPageID?.bookId == book.id ? currentPageID?.pageNumber : nil
     resetStateForBookLoad()
-
     do {
+      let opening = try await DatabaseOperator.database().openReadingPosition(instanceId: instanceId, bookId: book.id)
+      try Task.checkCancellation()
+      let source = opening.source
+      let initialPageNumber = retainedPage ?? (incognitoMode ? nil : opening.resumePage)
+      progressSessions[book.id] = ReaderProgressSession(opening)
       if AppConfig.capabilities.shouldDownloadBeforeReading(
         preferOfflineFirst: AppConfig.offlineFirstReading,
         kind: book.downloadInfo.kind)
@@ -920,7 +916,8 @@ class ReaderViewModel {
       let fetchedPages = try await contentService.loadPages(for: book)
       updateMissingPageDimensionsState(bookId: book.id, pages: fetchedPages)
       await hydrateSoloPages(for: book.id)
-      currentPageID = initialPageNumber.flatMap { pageNumber in
+      guard !Task.isCancelled, progressSessions[book.id]?.source === source else { return }
+      currentPageID = (source.isCurrent ? initialPageNumber : nil).flatMap { pageNumber in
         fetchedPages.first(where: { $0.number == pageNumber }).map {
           ReaderPageID(bookId: book.id, pageNumber: $0.number)
         }
@@ -939,6 +936,7 @@ class ReaderViewModel {
 
       // Update page pairs and dual page indices after loading pages
       regenerateViewState()
+      if let currentPageID { progressSessions[book.id]?.establishStart(currentPageID.pageNumber) }
       await ensureTableOfContentsLoaded(for: book)
       startBackgroundOfflinePDFPreparationIfNeeded(book: book)
     } catch {
@@ -1337,152 +1335,43 @@ class ReaderViewModel {
     pageLoadScheduler.clearPreloadedImages()
   }
 
-  func captureProgressSnapshot(for pageID: ReaderPageID?) -> ReaderPageProgressSnapshot? {
-    guard let pageID, let readerPage = readerPage(for: pageID) else { return nil }
-    return ReaderPageProgressSnapshot(
-      bookId: readerPage.bookId,
-      page: readerPage.pageNumber,
-      completed: isBookCompleted(for: readerPage)
-    )
-  }
-
-  func enqueueProgressChange(
-    from previousSnapshot: ReaderPageProgressSnapshot?,
-    to currentSnapshot: ReaderPageProgressSnapshot?
-  ) {
-    guard !incognitoMode else {
-      logger.debug("⏭️ [Progress/Page] Skip enqueue: incognito mode enabled")
-      return
-    }
-
-    // Explicit commits record their arrival in `assignCurrentPosition`; a book
-    // first seen here was restored on load and starts as a forward session.
-    if let previousSnapshot, sessionStartsByBookId[previousSnapshot.bookId] == nil {
-      sessionStartsByBookId[previousSnapshot.bookId] = SessionStart(
-        page: previousSnapshot.page, enteredBackwards: false)
-    }
-    if let currentSnapshot, sessionStartsByBookId[currentSnapshot.bookId] == nil {
-      sessionStartsByBookId[currentSnapshot.bookId] = SessionStart(
-        page: currentSnapshot.page, enteredBackwards: false)
-    }
-
-    // Admit synchronously in commit order: a later arrival at the same book must
-    // not replace the landing baseline an earlier snapshot is judged against.
-    var admittedPrevious: ReaderPageProgressSnapshot?
-    if let previousSnapshot, previousSnapshot.bookId != currentSnapshot?.bookId {
-      if admitProgressRecording(previousSnapshot) {
-        admittedPrevious = previousSnapshot
-      } else {
-        logger.debug(
-          "⏭️ [Progress/Page] Skip boundary flush: below recording threshold, book=\(previousSnapshot.bookId), page=\(previousSnapshot.page)"
-        )
-      }
-    }
-    var admittedCurrent: ReaderPageProgressSnapshot?
-    if let currentSnapshot {
-      if admitProgressRecording(currentSnapshot) {
-        admittedCurrent = currentSnapshot
-      } else {
-        logger.debug(
-          "⏭️ [Progress/Page] Skip dispatch: below recording threshold, book=\(currentSnapshot.bookId), page=\(currentSnapshot.page)"
-        )
-      }
-    }
-    guard admittedPrevious != nil || admittedCurrent != nil else { return }
-
-    let precedingDispatch = progressDispatchTail
-    progressDispatchTail = Task(priority: .userInitiated) {
-      await precedingDispatch?.value
-      await self.persistProgressChange(from: admittedPrevious, to: admittedCurrent)
+  private func prepareProgressSession(for book: Book) async -> Bool {
+    if progressSessions[book.id] != nil { return true }
+    do {
+      let opening = try await DatabaseOperator.database().openReadingPosition(instanceId: instanceId, bookId: book.id)
+      guard !Task.isCancelled else { return false }
+      if progressSessions[book.id] == nil { progressSessions[book.id] = ReaderProgressSession(opening) }
+      return true
+    } catch {
+      logger.error("Failed to open adjacent reading position: \(error)")
+      return false
     }
   }
 
-  /// Checks `snapshot` against its book's recording gate, and keeps the book
-  /// recording once it passes. A book's gate knows whether it was in progress
-  /// when the session reached it.
-  private func admitProgressRecording(_ snapshot: ReaderPageProgressSnapshot) -> Bool {
-    let start = sessionStartsByBookId[snapshot.bookId]
-    var gate =
-      progressRecordingGatesByBookId[snapshot.bookId]
-      ?? ReaderProgressRecordingGate(
-        wasInProgress: currentBook(forSegmentBookId: snapshot.bookId)?.isInProgress == true
-      )
-    let allowsRecording: Bool
-    if let start, start.enteredBackwards {
-      allowsRecording = gate.allowsRecording(
-        page: snapshot.page,
-        landingPage: start.page,
-        finalPage: lastPageID(forSegmentBookId: snapshot.bookId)?.pageNumber ?? snapshot.page
-      )
-    } else {
-      allowsRecording = gate.allowsRecording(
-        distance: abs(snapshot.page - (start?.page ?? snapshot.page)),
-        completed: snapshot.completed,
-        pageCount: segmentPageRangeByBookId[snapshot.bookId]?.count
-      )
+  private func commitNavigation(_ action: ReaderNavigationAction, from previous: ReaderPageID?, to page: ReaderPageID) {
+    guard !incognitoMode, let previous, let session = progressSessions[page.bookId],
+      let last = lastPageID(forSegmentBookId: page.bookId),
+      let count = segmentPageRangeByBookId[page.bookId]?.count
+    else { return }
+    let sameBook = previous.bookId == page.bookId
+    session.navigate(
+      action, to: page.pageNumber, from: sameBook ? previous.pageNumber : nil,
+      enteringBackwards: !sameBook && isSegmentBook(page.bookId, before: previous.bookId),
+      finalPage: last.pageNumber, pageCount: count
+    ) { [weak self] in
+      self?.scheduleRemainingUnreadCountRefresh(forSegmentBookId: page.bookId)
     }
-    if allowsRecording { gate.markRecorded() }
-    progressRecordingGatesByBookId[snapshot.bookId] = gate
-    return allowsRecording
   }
 
-  /// Persists snapshots that `enqueueProgressChange` already admitted, in order.
-  private func persistProgressChange(
-    from previousSnapshot: ReaderPageProgressSnapshot?,
-    to currentSnapshot: ReaderPageProgressSnapshot?
-  ) async {
-    if let previousSnapshot {
-      logger.debug(
-        "🚿 [Progress/Page] Flush committed book boundary: book=\(previousSnapshot.bookId), page=\(previousSnapshot.page), completed=\(previousSnapshot.completed)"
-      )
-      await ReaderProgressDispatchService.shared.submitPageProgress(
-        instanceId: instanceId,
-        bookId: previousSnapshot.bookId,
-        page: previousSnapshot.page,
-        completed: previousSnapshot.completed
-      )
-      if previousSnapshot.completed {
-        scheduleRemainingUnreadCountRefresh(forSegmentBookId: previousSnapshot.bookId)
-      }
-    }
-
-    guard let currentSnapshot else { return }
-    logger.debug(
-      "📝 [Progress/Page] Dispatch committed snapshot: book=\(currentSnapshot.bookId), page=\(currentSnapshot.page), completed=\(currentSnapshot.completed)"
-    )
-    await ReaderProgressDispatchService.shared.submitPageProgress(
-      instanceId: instanceId,
-      bookId: currentSnapshot.bookId,
-      page: currentSnapshot.page,
-      completed: currentSnapshot.completed
-    )
-    if currentSnapshot.completed {
-      scheduleRemainingUnreadCountRefresh(forSegmentBookId: currentSnapshot.bookId)
-    }
+  func closeProgress() {
+    progressSessions.values.forEach { $0.close() }
   }
 
   @discardableResult
   func flushProgress() -> Task<Void, Never>? {
-    guard !incognitoMode else {
-      logger.debug("⏭️ [Progress/Page] Skip flush: incognito mode enabled")
-      return nil
-    }
-
-    let snapshot = captureProgressSnapshot(for: currentReaderPage?.id)
-
-    logger.debug(
-      "🚿 [Progress/Page] Flush requested from reader: book=\(snapshot?.bookId ?? "unknown"), hasCurrentPage=\(snapshot != nil)"
-    )
-    enqueueProgressChange(from: snapshot, to: nil)
-    return progressDispatchTail
-  }
-
-  private func isBookCompleted(for readerPage: ReaderPage) -> Bool {
-    guard let range = segmentPageRangeByBookId[readerPage.bookId], !range.isEmpty else {
-      return false
-    }
-    guard let currentPageIndex = pageIndex(for: readerPage.id) else { return false }
-    return currentPageIndex >= range.upperBound - 1
+    let saves = progressSessions.values.compactMap(\.pendingSave)
+    guard !saves.isEmpty else { return nil }
+    return Task { for save in saves { await save.value } }
   }
 
   func updateDualPageSettings(noCover: Bool) {
@@ -1634,7 +1523,7 @@ class ReaderViewModel {
     viewItems.firstIndex(of: item)
   }
 
-  func requestNavigation(toPageID pageID: ReaderPageID?) {
+  func requestNavigation(toPageID pageID: ReaderPageID?, input: ReaderNavigationAction) {
     guard let pageID else {
       navigationTarget = nil
       return
@@ -1644,19 +1533,16 @@ class ReaderViewModel {
       return
     }
     navigationTarget = ReaderPositionAnchor(
+      action: input,
       item: item,
       focusedPageID: pageID,
       preferredSplitPart: preferredSplitPart(for: item, pageID: pageID)
     )
   }
 
-  func requestNavigation(toViewItem viewItem: ReaderViewItem?) {
-    requestNavigation(toViewItem: viewItem, splitPart: nil)
-  }
-
-  private func requestNavigation(
-    toViewItem viewItem: ReaderViewItem?,
-    splitPart explicitSplitPart: ReaderSplitPart?
+  func requestNavigation(
+    toViewItem viewItem: ReaderViewItem?, input: ReaderNavigationAction,
+    splitPart explicitSplitPart: ReaderSplitPart? = nil
   ) {
     guard
       let viewItem = matchingViewItem(
@@ -1677,6 +1563,7 @@ class ReaderViewModel {
       focusedPageID = viewItem.pageID
     }
     navigationTarget = ReaderPositionAnchor(
+      action: input,
       item: viewItem,
       focusedPageID: focusedPageID,
       preferredSplitPart: explicitSplitPart ?? preferredSplitPart(for: viewItem, pageID: focusedPageID)
@@ -1688,7 +1575,7 @@ class ReaderViewModel {
   /// first pans it to the edge the step leaves through, and stepping back onto
   /// a spread lands on its end edge. Steps chain from an in-flight target, so
   /// rapid steps still visit every stop.
-  func requestPagedStep(offset: Int) -> Bool {
+  func requestPagedStep(offset: Int, input: ReaderNavigationAction) -> Bool {
     guard offset != 0 else { return false }
     let isForward = offset > 0
     let base = navigationTarget ?? captureCurrentPositionAnchor()
@@ -1708,6 +1595,7 @@ class ReaderViewModel {
       let departureEdge: ReaderSpreadEdge = isForward ? .end : .start
       if !restingEdges.contains(departureEdge) {
         navigationTarget = ReaderPositionAnchor(
+          action: input,
           item: item,
           focusedPageID: item.pageID,
           preferredSplitPart: departureEdge.splitPart
@@ -1719,7 +1607,7 @@ class ReaderViewModel {
     guard let item = adjacentViewItem(offset: offset) else { return false }
     let arrivalEdge: ReaderSpreadEdge = isForward ? .start : .end
     requestNavigation(
-      toViewItem: item,
+      toViewItem: item, input: input,
       splitPart: isWholeSpread(item) ? arrivalEdge.splitPart : nil
     )
     return true
@@ -1745,23 +1633,6 @@ class ReaderViewModel {
     return viewItem(at: anchorIndex + offset)
   }
 
-  func updateCurrentPosition(pageID: ReaderPageID?) {
-    guard let pageID else {
-      currentPageID = nil
-      currentViewItemID = nil
-      splitPartPreference = nil
-      syncPageLoadSchedulerCurrentPage()
-      return
-    }
-    updateCurrentPosition(
-      anchor: ReaderPositionAnchor(
-        item: nil,
-        focusedPageID: pageID,
-        preferredSplitPart: splitPartPreference(forPageID: pageID)
-      )
-    )
-  }
-
   private func resolvedCurrentPageID(
     for viewItem: ReaderViewItem?,
     preferredPageID: ReaderPageID?
@@ -1771,24 +1642,6 @@ class ReaderViewModel {
       return preferredPageID
     }
     return viewItem.pageID
-  }
-
-  func updateCurrentPosition(viewItem: ReaderViewItem?) {
-    guard let viewItem else {
-      currentViewItemID = nil
-      currentPageID = nil
-      splitPartPreference = nil
-      syncPageLoadSchedulerCurrentPage()
-      return
-    }
-    let focusedPageID = currentPageID ?? viewItem.pageID
-    updateCurrentPosition(
-      anchor: ReaderPositionAnchor(
-        item: viewItem,
-        focusedPageID: focusedPageID,
-        preferredSplitPart: preferredSplitPart(for: viewItem, pageID: focusedPageID)
-      )
-    )
   }
 
   func captureCurrentPositionAnchor() -> ReaderPositionAnchor {
@@ -1820,6 +1673,7 @@ class ReaderViewModel {
       return nil
     }
     return ReaderPositionAnchor(
+      action: anchor.action,
       item: resolvedItem,
       focusedPageID: resolvedCurrentPageID(
         for: resolvedItem,
@@ -1831,10 +1685,10 @@ class ReaderViewModel {
 
   func updateCurrentPosition(anchor: ReaderPositionAnchor) {
     guard let resolvedAnchor = matchingPositionAnchor(for: anchor) else { return }
-    assignCurrentPosition(resolvedAnchor, isRestoration: false)
+    assignCurrentPosition(resolvedAnchor, action: anchor.action)
   }
 
-  private func restoreCurrentPosition(anchor: ReaderPositionAnchor) {
+  func restoreCurrentPosition(anchor: ReaderPositionAnchor) {
     guard let resolvedAnchor = resolvedPositionAnchor(for: anchor) else {
       currentViewItemID = nil
       currentPageID = nil
@@ -1842,31 +1696,19 @@ class ReaderViewModel {
       syncPageLoadSchedulerCurrentPage()
       return
     }
-    assignCurrentPosition(resolvedAnchor, isRestoration: true)
+    assignCurrentPosition(resolvedAnchor, action: nil)
   }
 
-  private func assignCurrentPosition(_ anchor: ReaderPositionAnchor, isRestoration: Bool) {
-    let previousBookId = currentPageID?.bookId
+  private func assignCurrentPosition(_ anchor: ReaderPositionAnchor, action: ReaderNavigationAction?) {
+    let previousPage = currentPageID
+    let enteringEnd = anchor.item?.isEnd == true && currentViewItemID?.isEnd != true
     currentViewItemID = anchor.item
     currentPageID = anchor.focusedPageID
-    if !isRestoration, let pageID = anchor.focusedPageID {
-      recordSessionArrival(at: pageID, from: previousBookId)
+    if let action, let pageID = anchor.focusedPageID, pageID != previousPage || enteringEnd {
+      commitNavigation(action, from: previousPage, to: pageID)
     }
     updateSplitPartPreference(for: anchor)
     syncPageLoadSchedulerCurrentPage()
-  }
-
-  /// Records where an explicit commit entered a book, before a flush or view
-  /// observer can read it. A book entered backwards starts over on every arrival,
-  /// which can be on any page: webtoon commits after settling.
-  private func recordSessionArrival(at pageID: ReaderPageID, from previousBookId: String?) {
-    let start = sessionStartsByBookId[pageID.bookId]
-    let arrives = previousBookId != nil && previousBookId != pageID.bookId
-    guard start == nil || (arrives && start?.enteredBackwards == true) else { return }
-    let enteredBackwards =
-      arrives && previousBookId.map { isSegmentBook(pageID.bookId, before: $0) } == true
-    sessionStartsByBookId[pageID.bookId] = SessionStart(
-      page: pageID.pageNumber, enteredBackwards: enteredBackwards)
   }
 
   private func updateSplitPartPreference(for anchor: ReaderPositionAnchor) {

@@ -15,7 +15,7 @@
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
     let animateTapTurns: Bool
-    let onEndReached: () -> Void
+    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeCoordinator() -> Coordinator {
       Coordinator(self)
@@ -183,7 +183,7 @@
       }
 
       private struct TurnSession {
-        let isInteractive: Bool
+        let action: ReaderNavigationAction?
         let navigationID: UUID
         let target: TurnTarget
         let targetShell: CurlPageShellViewController
@@ -284,8 +284,8 @@
           )
         else { return nil }
         wireController(controller)
-        controller.onLinkTap = { [weak self] url in
-          self?.parent.viewModel.navigateToURL(url)
+        controller.onLinkTap = { [weak self] link in
+          self?.parent.viewModel.followLink(link)
         }
         controller.pendingAnchorProvider = { [weak self, weak controller] chapterIndex in
           guard let self, let controller, self.currentChapterController === controller, self.turnSession == nil else {
@@ -328,7 +328,7 @@
           let pageIndex = landing.pageIndex
           self.currentChapterIndex = chapterIndex
           self.currentPageIndex = pageIndex
-          self.parent.viewModel.commitPosition(landing)
+          self.parent.viewModel.receiveLanding(landing)
         }
         if parent.renderingEngine == .coreText {
           controller.isTextSelectionHostActive = { [weak self, weak controller] in
@@ -556,6 +556,7 @@
           return
         }
         let requestID = parent.viewModel.navigationID
+        let action = isInteractive ? ReaderNavigationAction() : nil
         let targetShell = CurlPageShellViewController()
         // Pre-size so the hosted web view never passes through a zero-size layout,
         // which would trigger a throwaway re-pagination.
@@ -566,7 +567,7 @@
           mirror: PageCurlBacksideViewController.MirroredSnapshot?
         ) -> TurnSession {
           TurnSession(
-            isInteractive: isInteractive,
+            action: action,
             navigationID: requestID,
             target: target,
             targetShell: targetShell,
@@ -856,7 +857,7 @@
           chapterIndex: session.target.chapterIndex,
           pageIndex: session.target.controller.currentSubPageIndex,
           notify: true,
-          isInteractive: session.isInteractive,
+          action: session.action,
           navigationID: session.navigationID
         )
       }
@@ -879,7 +880,8 @@
       }
 
       func commitLocation(
-        chapterIndex: Int, pageIndex: Int, notify: Bool, isInteractive: Bool = false, navigationID: UUID? = nil
+        chapterIndex: Int, pageIndex: Int, notify: Bool, action: ReaderNavigationAction? = nil,
+        navigationID: UUID? = nil
       ) {
         let requestID = navigationID ?? currentChapterController?.navigationID ?? parent.viewModel.navigationID
         currentChapterIndex = chapterIndex
@@ -894,19 +896,25 @@
           }
           return
         }
+        if let action {
+          guard parent.viewModel.navigationID == requestID,
+            let controller = currentChapterController, controller.chapterIndex == chapterIndex
+          else {
+            navigateToPendingTarget()
+            reconfigureHosts()
+            return
+          }
+          controller.finishInteractiveNavigation(action, in: parent.viewModel)
+          return
+        }
         Task { @MainActor in
           guard parent.viewModel.navigationID == requestID else {
             navigateToPendingTarget()
             reconfigureHosts()
             return
           }
-          if isInteractive, let controller = currentChapterController {
-            controller.finishInteractiveNavigation()
-            parent.viewModel.commitInteractiveNavigation(
-              chapterIndex: chapterIndex, pageIndex: pageIndex, layout: controller.layout
-            )
-          } else if let controller = currentChapterController, controller.layout.pageCount != nil {
-            parent.viewModel.commitPosition(
+          if let controller = currentChapterController, controller.layout.pageCount != nil {
+            parent.viewModel.receiveLanding(
               EpubPageLanding(
                 chapterIndex: chapterIndex, pageIndex: controller.currentSubPageIndex,
                 layout: controller.layout, navigationID: requestID
@@ -1012,7 +1020,7 @@
         previousViewControllers: [UIViewController],
         transitionCompleted completed: Bool
       ) {
-        guard let session = turnSession, session.isInteractive else { return }
+        guard let session = turnSession, session.action != nil else { return }
         isAnimating = false
         if completed {
           commitTurnSession(session, in: pageViewController)
@@ -1048,7 +1056,7 @@
         if let current = currentChapterController {
           let point = current.view.convert(recognizer.location(in: recognizer.view), from: recognizer.view)
           if current.handleTextSelectionTap(at: point) { return }
-          if current.handleLinkTap(at: point) { return }
+          if let input = recognizer.tapInput, current.handleLinkTap(at: point, input: input) { return }
         }
         let location = recognizer.location(in: recognizer.view)
         let size = recognizer.view?.bounds.size ?? .zero
@@ -1065,16 +1073,16 @@
           readingDirection: tapReadingDirection()
         )
 
-        recognizer.performIfNotLink { [weak self] in
+        recognizer.performIfNotLink { [weak self] input in
           guard let self, let step = self.parent.viewModel.pageTurnStep(for: action) else { return }
           if step > 0 {
             if self.isAtLastPage() {
-              self.openEndPage()
+              self.openEndPage(input)
             } else {
-              self.parent.viewModel.goToNextPage()
+              self.parent.viewModel.goToNextPage(input)
             }
           } else {
-            self.parent.viewModel.goToPreviousPage()
+            self.parent.viewModel.goToPreviousPage(input)
           }
         }
       }
@@ -1132,12 +1140,12 @@
       /// navigation must land first as well, or saving the finished state is
       /// rejected while the request is still in flight.
       @discardableResult
-      private func openEndPage() -> Bool {
+      private func openEndPage(_ input: ReaderNavigationAction) -> Bool {
         // A failed layout also reports a page count, so require real content.
         guard currentChapterController?.layout.isContent == true,
           parent.viewModel.navigationRequest == nil
         else { return false }
-        parent.onEndReached()
+        parent.onEndReached(input)
         return true
       }
 
@@ -1150,7 +1158,7 @@
           parent.viewModel.setControlsVisible(false)
         case .ended, .cancelled, .failed:
           // A dataSource prefetch that never became a curl leaves a session behind.
-          if !isAnimating, let session = turnSession, session.isInteractive {
+          if !isAnimating, let session = turnSession, session.action != nil {
             cancelTurnSession(session)
           }
         default:
@@ -1208,7 +1216,7 @@
           }
 
           if atLastPage && isNextTap {
-            openEndPage()
+            openEndPage(ReaderNavigationAction())
             return false
           }
         } else if let panGesture = gestureRecognizer as? UIPanGestureRecognizer {
@@ -1225,7 +1233,7 @@
 
           if horizontalGestureSignalIsForward(directionSignal) {
             if atLastPage {
-              openEndPage()
+              openEndPage(ReaderNavigationAction())
               return false
             }
           } else if isAtFirstPage {

@@ -290,9 +290,7 @@
           .statusBarHidden(!shouldShowStatusBar)
         #endif
         .task(id: book.id) {
-          readerPresentation.registerFlushHandler(for: sessionID) {
-            viewModel.flushProgress()
-          }
+          guard readerPresentation.registerProgressOwner(viewModel, for: sessionID) else { return }
           await loadBook()
         }
         .onAppear {
@@ -365,7 +363,7 @@
         .onReceive(
           NotificationCenter.default.publisher(for: .fileDownloadProgress)
         ) { notification in
-          viewModel.updateDownloadProgress(notification: notification)
+          viewModel.loading.updateDownloadProgress(notification: notification)
         }
         .onReceive(NotificationCenter.default.publisher(for: .sseEventReceived)) { notification in
           guard let info = notification.userInfo?["info"] as? SSEEventInfo else { return }
@@ -435,27 +433,18 @@
     }
 
     private func loadBook() async {
-      viewModel.beginLoading()
+      let opening = viewModel.beginLoading()
+      defer { viewModel.finishLoading(opening) }
       currentBook = book
       bookThemePreferences = nil
       activeThemePreferences = globalThemePreferences
-      do {
-        currentBook = try await SyncService.syncBook(bookId: book.id)
-      } catch {
-      }
-
-      guard let activeBook = currentBook else {
-        viewModel.errorMessage =
-          AppErrorType.missingRequiredData(
-            message: "Missing book metadata. Please try again."
-          ).localizedDescription
-        viewModel.loadingStage = .idle
-        viewModel.isLoading = false
-        return
-      }
+      let activeBook = (try? await SyncService.syncBook(bookId: book.id, session: opening.session)) ?? book
+      guard opening.isActive else { return }
+      currentBook = activeBook
 
       let database = await DatabaseOperator.databaseIfConfigured()
       let savedThemePreferences = await database?.fetchBookEpubThemePreferences(bookId: activeBook.id)
+      guard opening.isActive else { return }
       if !incognito {
         readerPresentation.trackVisitedBook(
           sessionID: sessionID,
@@ -469,36 +458,38 @@
       // Refresh WebPub manifest if online
       if !AppConfig.isOffline {
         do {
-          let manifest = try await BookService.getBookWebPubManifest(bookId: activeBook.id)
-          await database?.updateBookWebPubManifest(bookId: activeBook.id, manifest: manifest)
+          let manifest = try await BookService.getBookWebPubManifest(bookId: activeBook.id, session: opening.session)
+          guard opening.isActive else { return }
+          await database?.updateBookWebPubManifest(
+            bookId: activeBook.id, instanceId: opening.session.instanceId, manifest: manifest)
         } catch {
           // Silently fail - we'll use cached manifest
         }
       }
 
+      guard opening.isActive else { return }
       var series = await database?.fetchSeries(id: activeBook.seriesId)
       if series == nil && !AppConfig.isOffline {
         do {
-          series = try await SyncService.syncSeriesDetail(seriesId: activeBook.seriesId)
+          series = try await SyncService.syncSeriesDetail(seriesId: activeBook.seriesId, session: opening.session)
         } catch {
           // Silently fail
         }
       }
-      if let series = series {
-        currentSeries = series
-      }
-
+      guard opening.isActive else { return }
+      guard readerPresentation.currentSession?.id == sessionID else { return }
+      currentSeries = series
       await viewModel.load(
-        book: activeBook,
+        book: activeBook, opening: opening,
         // Online manifests already carry the server's series reading direction;
         // only local manifests need the local series projection applied.
-        seriesReadingDirection: AppConfig.current.isLocal ? series?.metadata.readingDirection : nil
+        seriesReadingDirection: opening.session.isLocal ? series?.metadata.readingDirection : nil
       )
     }
 
     @ViewBuilder
     private var showsReaderControls: Bool {
-      shouldShowControls && viewModel.hasContent && !viewModel.isLoading && viewModel.errorMessage == nil
+      shouldShowControls && viewModel.hasContent
     }
 
     private var readerBody: some View {
@@ -575,7 +566,7 @@
             EpubFootnotePopupView(
               footnote: footnote,
               theme: readerTheme,
-              onOpenLink: { url in viewModel.followFootnoteLink(url) },
+              onOpenLink: viewModel.followFootnoteLink,
               onOpenFullNote: { viewModel.revealFootnote(footnote) },
               onDismiss: { viewModel.dismissFootnote() }
             )
@@ -650,12 +641,12 @@
       }
     }
 
-    private func showEndPage() {
+    private func showEndPage(_ input: ReaderNavigationAction) {
       guard !showingEndPage, viewModel.canFinishBook else { return }
       #if os(iOS)
         viewModel.closeImageViewer()
       #endif
-      viewModel.syncEndProgression()
+      viewModel.commitCompletion(input)
       showingEndPage = true
     }
 
@@ -730,12 +721,7 @@
               openAdjacentBook(adjacentBook)
             },
             onReturn: {
-              // Issue the semantic last-page request before remounting the reader,
-              // so a relayout on the end page (rotation, resize) lands on the new
-              // last page instead of committing a stale index that ends completion.
-              if let lastPosition = viewModel.lastPagePosition() {
-                viewModel.navigateToPage(chapterIndex: lastPosition.chapterIndex, pageIndex: -1)
-              }
+              viewModel.restoreLastPage()
               showingEndPage = false
             },
             onClose: {
@@ -751,19 +737,11 @@
             )
           }
         } else {
-          let showsReaderContent =
-            viewModel.hasContent && !viewModel.isLoading && viewModel.errorMessage == nil
-
           ZStack {
-            #if os(iOS)
+            if viewModel.hasContent {
               readerContent
-                .readerLoadingContent(isVisible: showsReaderContent)
-            #else
-              if showsReaderContent {
-                readerContent
-                  .transition(ReaderLoadingTransition.content)
-              }
-            #endif
+                .transition(ReaderLoadingTransition.content)
+            }
 
             if let error = viewModel.errorMessage, !viewModel.isLoading {
               ReaderUnavailableView(
@@ -914,26 +892,17 @@
                 animateTapTurns: animateEpubTapTurns,
                 overlayPreferences: epubOverlayPreferences,
                 showingControls: shouldShowControls,
-                bookTitle: currentBook?.metadata.title,
-                onCenterTap: {
-                  toggleControls()
-                },
-                onEndReached: showEndPage
+                bookTitle: currentBook?.metadata.title
               )
             // Fade and refresh are DIVINA-only; EPUB falls back to its default paged scroll.
             case .scroll, .fade, .refresh, .pageCurl:
               WebPubPagedScrollView(
                 viewModel: viewModel,
-                animatePageTransitions: animateEpubTapTurns,
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 overlayPreferences: epubOverlayPreferences,
                 showingControls: shouldShowControls,
-                bookTitle: currentBook?.metadata.title,
-                onCenterTap: {
-                  toggleControls()
-                },
-                onEndReached: showEndPage
+                bookTitle: currentBook?.metadata.title
               )
             }
           case .scrolled:
@@ -941,15 +910,9 @@
               viewModel: viewModel,
               preferences: activeThemePreferences,
               colorScheme: readerColorScheme,
-              tapScrollPercentage: epubTapScrollPercentage,
-              animateTapTurns: animateEpubTapTurns,
               overlayPreferences: epubOverlayPreferences,
               showingControls: shouldShowControls,
-              bookTitle: currentBook?.metadata.title,
-              onCenterTap: {
-                toggleControls()
-              },
-              onEndReached: showEndPage
+              bookTitle: currentBook?.metadata.title
             )
           }
         }
@@ -1002,7 +965,7 @@
     }
 
     private var loadingTitle: String {
-      switch viewModel.loadingStage {
+      switch viewModel.loading.stage {
       case .fetchingMetadata:
         return String(localized: "Fetching book info...")
       case .downloading:
@@ -1021,13 +984,13 @@
     }
 
     private var loadingProgress: Double? {
-      switch viewModel.loadingStage {
+      switch viewModel.loading.stage {
       case .downloading:
-        if let expectedBytes = viewModel.downloadBytesExpected, expectedBytes > 0 {
-          return viewModel.downloadProgress
+        if let expectedBytes = viewModel.loading.downloadBytesExpected, expectedBytes > 0 {
+          return viewModel.loading.downloadProgress
         }
 
-        return viewModel.downloadProgress > 0 ? viewModel.downloadProgress : nil
+        return viewModel.loading.downloadProgress > 0 ? viewModel.loading.downloadProgress : nil
       case .finalizingOfflineDownload, .preparingOfflineResources, .preparingReader, .paginating:
         return ReaderLoadingProgress.complete
       case .fetchingMetadata, .idle:
@@ -1036,17 +999,17 @@
     }
 
     private var loadingDetail: String {
-      switch viewModel.loadingStage {
+      switch viewModel.loading.stage {
       case .fetchingMetadata:
         return String(localized: "Fetching book metadata")
       case .downloading:
-        guard viewModel.downloadBytesReceived > 0 else {
+        guard viewModel.loading.downloadBytesReceived > 0 else {
           return String(localized: "Downloading book content")
         }
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
-        let received = formatter.string(fromByteCount: viewModel.downloadBytesReceived)
-        if let expectedBytes = viewModel.downloadBytesExpected, expectedBytes > 0 {
+        let received = formatter.string(fromByteCount: viewModel.loading.downloadBytesReceived)
+        if let expectedBytes = viewModel.loading.downloadBytesExpected, expectedBytes > 0 {
           let total = formatter.string(fromByteCount: expectedBytes)
           return "\(received) / \(total)"
         }
@@ -1112,18 +1075,13 @@
       viewModel.toggleControls()
     }
 
-    private func goToNextEpubPage() {
+    private func goToReaderPosition(_ step: ReaderNavigationStep, input: ReaderNavigationAction) {
       viewModel.setControlsVisible(false)
-      if isAtLastEpubPage {
-        showEndPage()
-        return
+      switch step {
+      case .next where isAtLastEpubPage: showEndPage(input)
+      case .next: viewModel.goToNextPage(input)
+      case .previous: viewModel.goToPreviousPage(input)
       }
-      viewModel.goToNextPage()
-    }
-
-    private func goToPreviousEpubPage() {
-      viewModel.setControlsVisible(false)
-      viewModel.goToPreviousPage()
     }
 
     private var keyboardCommands: [ReaderKeyboardCommand] {
@@ -1247,15 +1205,15 @@
     #endif
 
     #if os(iOS)
-      private func handlePencilAction(_ action: ReaderPencilAction) {
+      private func handlePencilAction(_ action: ReaderPencilAction, input: ReaderNavigationAction) {
         guard isPencilCaptureEnabled else { return }
         switch action {
         case .off:
           break
         case .nextPage:
-          goToNextEpubPage()
+          goToReaderPosition(.next, input: input)
         case .previousPage:
-          goToPreviousEpubPage()
+          goToReaderPosition(.previous, input: input)
         case .toggleControls:
           toggleControls()
         case .showTableOfContents:
@@ -1294,7 +1252,7 @@
           toggleControls()
         case .nextPage:
           guard viewModel.hasContent else { return false }
-          goToNextEpubPage()
+          goToReaderPosition(.next, input: ReaderNavigationAction())
         }
         return true
       }
@@ -1327,41 +1285,11 @@
 
       guard viewModel.hasContent else { return false }
 
-      switch dismissGestureReadingDirection {
-      case .ltr:
-        switch event.key {
-        case .rightArrow:
-          goToNextEpubPage()
-          return true
-        case .leftArrow:
-          goToPreviousEpubPage()
-          return true
-        default:
-          return false
-        }
-      case .rtl:
-        switch event.key {
-        case .leftArrow:
-          goToNextEpubPage()
-          return true
-        case .rightArrow:
-          goToPreviousEpubPage()
-          return true
-        default:
-          return false
-        }
-      case .vertical, .webtoon:
-        switch event.key {
-        case .downArrow:
-          goToNextEpubPage()
-          return true
-        case .upArrow:
-          goToPreviousEpubPage()
-          return true
-        default:
-          return false
-        }
+      guard let step = ReaderNavigationStep(key: event.key, direction: dismissGestureReadingDirection) else {
+        return false
       }
+      goToReaderPosition(step, input: ReaderNavigationAction())
+      return true
     }
 
     private func hideKeyboardHelp() {
@@ -1379,20 +1307,8 @@
     #if os(iOS)
       private func handleVolumeButton(isVolumeUp: Bool) {
         guard isVolumeButtonCaptureEnabled else { return }
-        switch dismissGestureReadingDirection {
-        case .ltr, .vertical, .webtoon:
-          if isVolumeUp {
-            goToNextEpubPage()
-          } else {
-            goToPreviousEpubPage()
-          }
-        case .rtl:
-          if isVolumeUp {
-            goToPreviousEpubPage()
-          } else {
-            goToNextEpubPage()
-          }
-        }
+        let step = ReaderNavigationStep(volumeUp: isVolumeUp, direction: dismissGestureReadingDirection)
+        goToReaderPosition(step, input: ReaderNavigationAction())
       }
     #endif
 

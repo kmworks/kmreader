@@ -18,7 +18,7 @@
     private var showingControls: Bool
     private var bookTitle: String?
     private var onCenterTap: () -> Void
-    private var onEndReached: () -> Void
+    private var onEndReached: (ReaderNavigationAction) -> Void
 
     private let surfaceView = CoreTextDisplayListView_macOS()
     private var loadingIndicator: NSProgressIndicator?
@@ -58,7 +58,7 @@
       showingControls: Bool,
       bookTitle: String?,
       onCenterTap: @escaping () -> Void,
-      onEndReached: @escaping () -> Void
+      onEndReached: @escaping (ReaderNavigationAction) -> Void
     ) {
       self.viewModel = viewModel
       self.preferences = preferences
@@ -112,13 +112,15 @@
       surfaceView.wantsLayer = true
       surfaceView.layer?.backgroundColor = theme.platformBackgroundColor.cgColor
       surfaceView.translatesAutoresizingMaskIntoConstraints = false
-      surfaceView.onLinkClick = { [weak self] point in self?.handleLinkClick(at: point) ?? false }
-      surfaceView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
+      surfaceView.onLinkClick = { [weak self] point, input in self?.handleLinkClick(at: point, input: input) ?? false }
+      surfaceView.onTapZone = { [weak self] point, input in self?.handleTapZone(at: point, input: input) }
       surfaceView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
       surfaceView.translationPresenter = viewModel.translationPresenter
       surfaceView.translationAnchorView = view
       surfaceView.speechLanguage = viewModel.publicationLanguage
-      surfaceView.onHorizontalSwipe = { [weak self] deltaX in self?.handleHorizontalSwipe(deltaX: deltaX) }
+      surfaceView.onHorizontalSwipe = { [weak self] deltaX, input in
+        self?.handleHorizontalSwipe(deltaX: deltaX, input: input)
+      }
       view.addSubview(surfaceView)
 
       let insets = viewModel.containerInsetsForLabels()
@@ -174,7 +176,7 @@
       showingControls: Bool,
       bookTitle: String?,
       onCenterTap: @escaping () -> Void,
-      onEndReached: @escaping () -> Void
+      onEndReached: @escaping (ReaderNavigationAction) -> Void
     ) {
       let layoutAppearanceChanged = preferences != self.preferences || colorScheme != self.colorScheme
       self.preferences = preferences
@@ -263,7 +265,9 @@
         onUseWebView: { [weak viewModel] in viewModel?.useWebViewForSession() }
       )
       errorView.translatesAutoresizingMaskIntoConstraints = false
-      errorView.onBackgroundClick = { [weak self] point in self?.handleTapZone(at: point) }
+      errorView.onBackgroundClick = { [weak self] point, input in
+        self?.handleTapZone(at: point, input: input)
+      }
       surfaceView.addSubview(errorView)
       NSLayoutConstraint.activate([
         errorView.leadingAnchor.constraint(equalTo: surfaceView.leadingAnchor),
@@ -450,7 +454,7 @@
     }
 
     private func commitPage(
-      at pageIndex: Int,
+      at pageIndex: Int, origin: EpubPositionOrigin = .layout,
       resolvedAnchor: EpubContentAnchor? = nil,
       anchorWasFound: Bool = true
     ) {
@@ -461,13 +465,13 @@
       currentPageIndex = pageIndex
       updatePlaceOffset()
       updateOverlayLabels()
-      viewModel.commitPosition(
+      viewModel.receiveLanding(
         EpubPageLanding(
           chapterIndex: currentChapterIndex,
           pageIndex: pageIndex,
           layout: chapterLoadFailed ? .failed : .content(pageCount: max(1, displayLists.count)),
           navigationID: navigationID,
-          anchorWasFound: anchorWasFound,
+          origin: origin, anchorWasFound: anchorWasFound,
           resolvedAnchor: resolvedAnchor
         )
       )
@@ -481,18 +485,18 @@
 
     // MARK: - Input
 
-    private func handleLinkClick(at point: CGPoint) -> Bool {
+    private func handleLinkClick(at point: CGPoint, input: ReaderNavigationAction) -> Bool {
       guard isContentReady, !chapterLoadFailed,
         linkRegions.indices.contains(currentPageIndex),
         let region = linkRegions[currentPageIndex].hitTest(point),
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let url = URL(string: region.href, relativeTo: chapterURL)
       else { return false }
-      viewModel.navigateToURL(url)
+      viewModel.followLink(EpubLinkActivation(url: url, input: input))
       return true
     }
 
-    private func handleTapZone(at point: CGPoint) {
+    private func handleTapZone(at point: CGPoint, input: ReaderNavigationAction) {
       guard isContentReady else { return }
       let size = surfaceView.bounds.size
       guard size.width > 0, size.height > 0 else { return }
@@ -505,33 +509,34 @@
       )
       switch action {
       case .previous:
-        navigateStep(offset: -1)
+        navigateStep(offset: -1, input: input)
       case .next:
-        navigateStep(offset: 1)
+        navigateStep(offset: 1, input: input)
       case .toggleControls:
         onCenterTap()
       }
     }
 
-    private func handleHorizontalSwipe(deltaX: CGFloat) {
+    private func handleHorizontalSwipe(deltaX: CGFloat, input: ReaderNavigationAction) {
       guard isContentReady else { return }
       // Physical finger movement (independent of natural scrolling): negative = leftward.
       let isForward = paginationLayout.reversesHorizontalGestureDirection ? deltaX > 0 : deltaX < 0
-      navigateStep(offset: isForward ? 1 : -1)
+      navigateStep(offset: isForward ? 1 : -1, input: input)
     }
 
-    private func navigateStep(offset: Int) {
+    private func navigateStep(offset: Int, input: ReaderNavigationAction) {
       let target = currentPageIndex + offset
       if displayLists.indices.contains(target) {
         presentPage(at: target, animated: animatePageTransitions)
-        commitPage(at: target)
+        commitPage(at: target, origin: .navigation(input))
         return
       }
       let targetChapter = currentChapterIndex + offset
       if viewModel.chapterCount > targetChapter, targetChapter >= 0 {
-        viewModel.navigateToPage(chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1)
+        viewModel.navigateToPage(
+          chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1, input: input)
       } else if offset > 0 {
-        onEndReached()
+        onEndReached(input)
       }
     }
   }

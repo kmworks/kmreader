@@ -105,18 +105,17 @@ class SeriesViewModel {
           // another account after a switch, and stop as soon as that session ends.
           let session = InstanceSession.current
           let result = try await DownloadFilteredRemoteScanner.scan(
+            session: session,
             from: remoteScan,
             excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
-            fetchPage: { page, size in
-              try session.requireActive()
-              return try await SyncService.syncSeriesPage(
+            fetchPage: { scan, page, size in
+              try await scan.syncSeriesPage(
                 libraryIds: libraryIds,
                 page: page,
                 size: size,
                 searchTerm: searchText.isEmpty ? nil : searchText,
-                browseOpts: remoteOpts,
-                session: session
+                browseOpts: remoteOpts
               )
             },
             matchingIDs: { try await database.filterSeriesIds($0, matching: filter, instanceId: instanceId) },
@@ -227,17 +226,16 @@ class SeriesViewModel {
             let filter = query.browseOpts.downloadFilter
             let session = InstanceSession.current
             let result = try await DownloadFilteredRemoteScanner.scan(
+              session: session,
               coveredPages: remoteScan.nextPage,
               targetCount: windowSize,
-              fetchPage: { page, size in
-                try session.requireActive()
-                return try await SyncService.syncSeriesPage(
+              fetchPage: { scan, page, size in
+                try await scan.syncSeriesPage(
                   libraryIds: libraryIds,
                   page: page,
                   size: size,
                   searchTerm: searchTerm,
-                  browseOpts: remoteOpts,
-                  session: session
+                  browseOpts: remoteOpts
                 )
               },
               matchingIDs: { try await database.filterSeriesIds($0, matching: filter, instanceId: instanceId) },
@@ -318,8 +316,8 @@ class SeriesViewModel {
             from: remoteScan,
             excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
-            fetchPage: { page, size in
-              try await SyncService.syncCollectionSeries(
+            fetchPage: { scan, page, size in
+              try await scan.syncCollectionSeries(
                 collectionId: collectionId,
                 page: page,
                 size: size,
@@ -398,8 +396,8 @@ class SeriesViewModel {
           from: remoteScan,
           excluding: Set(pagination.currentItems.map(\.id)),
           targetCount: pagination.pageSize,
-          fetchPage: { page, size in
-            try await SyncService.syncSmartListSeries(
+          fetchPage: { scan, page, size in
+            try await scan.syncSmartListSeries(
               smartListId: smartListId,
               page: page,
               size: size,
@@ -465,8 +463,8 @@ class SeriesViewModel {
             let result = try await DownloadFilteredRemoteScanner.scan(
               coveredPages: remoteScan.nextPage,
               targetCount: windowSize,
-              fetchPage: { page, size in
-                try await SyncService.syncCollectionSeries(
+              fetchPage: { scan, page, size in
+                try await scan.syncCollectionSeries(
                   collectionId: collectionId,
                   page: page,
                   size: size,
@@ -526,8 +524,8 @@ class SeriesViewModel {
             let result = try await DownloadFilteredRemoteScanner.scan(
               coveredPages: remoteScan.nextPage,
               targetCount: windowSize,
-              fetchPage: { page, size in
-                try await SyncService.syncSmartListSeries(
+              fetchPage: { scan, page, size in
+                try await scan.syncSmartListSeries(
                   smartListId: smartListId,
                   page: page,
                   size: size,
