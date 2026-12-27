@@ -306,7 +306,8 @@ actor SyncWorker {
         await database.updateBookEpubProgression(
           bookId: checkpoint.bookId,
           instanceId: instanceId,
-          progression: progression
+          progression: progression,
+          expectedProgressModified: serverLastModified
         )
         refreshedCount += 1
       case .missing:
@@ -322,7 +323,8 @@ actor SyncWorker {
           await database.updateBookEpubProgression(
             bookId: checkpoint.bookId,
             instanceId: instanceId,
-            progression: mapped
+            progression: mapped,
+            expectedProgressModified: serverLastModified
           )
           refreshedCount += 1
         } else if checkpoint.progressionModified == nil {
@@ -331,7 +333,8 @@ actor SyncWorker {
           await database.updateBookEpubProgression(
             bookId: checkpoint.bookId,
             instanceId: instanceId,
-            progression: nil
+            progression: nil,
+            expectedProgressModified: serverLastModified
           )
         }
       case .retryableFailure(let error):

@@ -353,8 +353,8 @@ extension DatabaseOperator {
   func clearReadingProgress(bookId: String, instanceId: String) {
     do {
       try write { db in
-        guard let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
-        try clearReadingProgress(db: db, book: book)
+        let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)
+        try clearReadingProgress(db: db, book: book, bookId: bookId, instanceId: instanceId)
       }
     } catch {
       logger.error("Failed to clear reading progress: \(error)")
@@ -373,9 +373,27 @@ extension DatabaseOperator {
     }
   }
 
-  /// The EPUB device position goes too: the reader prefers it over the server's.
   func clearReadingProgress(db: Database, book: KomgaBook) throws {
-    var book = book
+    try clearReadingProgress(db: db, book: book, bookId: book.bookId, instanceId: book.instanceId)
+  }
+
+  /// The queued upload and EPUB device position go even without a catalog record, since
+  /// either one left behind can re-upload or restore the cleared position.
+  func clearReadingProgress(
+    db: Database,
+    book: KomgaBook?,
+    bookId: String,
+    instanceId: String
+  ) throws {
+    try PendingProgress
+      .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
+      .deleteAll(db)
+    try db.execute(
+      sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
+      arguments: [instanceId, bookId]
+    )
+
+    guard var book, book.readProgressRaw != nil || book.epubProgressionRaw != nil else { return }
     let oldStatus = readingStatus(
       progressCompleted: book.progressCompleted,
       progressPage: book.progressPage
@@ -383,19 +401,12 @@ extension DatabaseOperator {
     book.updateReadProgress(nil)
     book.epubProgressionRaw = nil
     try save(book, db: db)
-    try PendingProgress
-      .filter(Column("instance_id") == book.instanceId && Column("book_id") == book.bookId)
-      .deleteAll(db)
-    try db.execute(
-      sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
-      arguments: [book.instanceId, book.bookId]
-    )
 
     if oldStatus != 0 {
       updateSeriesReadingCounts(
         db: db,
         seriesId: book.seriesId,
-        instanceId: book.instanceId,
+        instanceId: instanceId,
         oldStatus: oldStatus,
         newStatus: 0
       )

@@ -775,9 +775,20 @@ extension DatabaseOperator {
       bookId: bookId, instanceId: AppConfig.current.instanceId, progression: progression)
   }
 
-  func updateBookEpubProgression(bookId: String, instanceId: String, progression: R2Progression?) async {
+  /// Pass `expectedProgressModified` to write only while the stored read progress still
+  /// matches the snapshot that started the refresh, so a locator fetched before a
+  /// concurrent Mark as Unread cannot land afterwards.
+  func updateBookEpubProgression(
+    bookId: String,
+    instanceId: String,
+    progression: R2Progression?,
+    expectedProgressModified: Date? = nil
+  ) async {
     let raw = await encodeEpubProgressionRecord(progression: progression)
     updateBookRecord(bookId: bookId, instanceId: instanceId) { book in
+      if let expectedProgressModified, book.readProgress?.lastModified != expectedProgressModified {
+        return
+      }
       book.epubProgressionRaw = raw
     }
   }
