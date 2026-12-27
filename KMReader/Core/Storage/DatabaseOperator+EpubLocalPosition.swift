@@ -25,13 +25,13 @@ extension DatabaseOperator {
     let instanceId = source.instanceId
     let bookId = source.bookId
     let data = try R2ProgressionCodec.makeEncoder().encode(progression)
-    return try write { db in
+    let result = try write { db -> (saved: Bool, seriesId: String?) in
       let record = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)
       let modified = try Date.fetchOne(
         db,
         sql: "SELECT modified FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
         arguments: [instanceId, bookId])
-      if let modified, modified > progression.modified { return false }
+      if let modified, modified > progression.modified { return (false, nil) }
       try db.execute(
         sql: """
           INSERT INTO epub_local_positions (instance_id, book_id, progression, modified, page, needs_upload)
@@ -69,8 +69,10 @@ extension DatabaseOperator {
           page: page, completed: false, progressionData: data, createdAt: progression.modified)
         try save(pending, db: db)
       }
-      return true
+      return (true, record?.seriesId)
     }
+    if result.saved { progressChanged(instanceId: instanceId, bookId: bookId, seriesId: result.seriesId) }
+    return result.saved
   }
 
   /// The 1-based page containing a whole-book fraction; only a finished book is on
@@ -118,12 +120,18 @@ extension DatabaseOperator {
 
   /// A completed request must not delete a newer position queued during its await.
   func deletePendingProgress(matching item: PendingProgressSummary) throws {
-    try write { db in
+    let result = try write { db -> (deleted: Bool, seriesId: String?) in
       guard let pending = try PendingProgress.fetchOne(db, key: item.id),
         pending.createdAt == item.createdAt, pending.page == item.page,
         pending.completed == item.completed, pending.progressionData == item.progressionData
-      else { return }
+      else { return (false, nil) }
+      let seriesId = try String.fetchOne(
+        db,
+        sql: "SELECT series_id FROM komga_books WHERE instance_id = ? AND book_id = ?",
+        arguments: [item.instanceId, item.bookId])
       try pending.delete(db)
+      return (true, seriesId)
     }
+    if result.deleted { progressChanged(instanceId: item.instanceId, bookId: item.bookId, seriesId: result.seriesId) }
   }
 }

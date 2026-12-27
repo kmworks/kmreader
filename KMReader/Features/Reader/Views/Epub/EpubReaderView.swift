@@ -655,7 +655,7 @@
       #if os(iOS)
         viewModel.closeImageViewer()
       #endif
-      viewModel.syncEndProgression()
+      viewModel.commitCompletion()
       showingEndPage = true
     }
 

@@ -393,8 +393,8 @@
               initialPageNumber: documentInitialPage,
               targetPageNumber: targetPageNumber,
               navigationToken: navigationToken,
-              onPageChange: { pageNumber, totalPages in
-                viewModel.updateCurrentPage(pageNumber: pageNumber, totalPages: totalPages)
+              onPageChange: { pageNumber, totalPages, origin in
+                viewModel.updateCurrentPage(pageNumber: pageNumber, totalPages: totalPages, origin: origin)
               },
               onSingleTap: { normalizedPoint in
                 handleSingleTap(normalizedPoint: normalizedPoint)

@@ -30,9 +30,14 @@
       self.destination = destination
     }
 
-    func finishInteractiveNavigation() {
-      guard layout.pageCount != nil else { return }
-      destination = .page(currentSubPageIndex)
+    func finishInteractiveNavigation(in viewModel: EpubReaderViewModel) {
+      viewModel.commitInteractiveNavigation(
+        chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout, destination: destination)
+      if let request = viewModel.navigationRequest {
+        prepareNavigation(request)
+      } else {
+        destination = .page(currentSubPageIndex)
+      }
     }
 
     private func reportLanding(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {

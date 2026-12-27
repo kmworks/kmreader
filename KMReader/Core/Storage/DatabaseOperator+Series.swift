@@ -251,15 +251,6 @@ extension DatabaseOperator {
     if existing.url != dto.url { existing.url = dto.url }
     if existing.lastModified != dto.lastModified { existing.lastModified = dto.lastModified }
     if existing.booksCount != dto.booksCount { existing.booksCount = dto.booksCount }
-    if existing.booksReadCount != dto.booksReadCount {
-      existing.booksReadCount = dto.booksReadCount
-    }
-    if existing.booksUnreadCount != dto.booksUnreadCount {
-      existing.booksUnreadCount = dto.booksUnreadCount
-    }
-    if existing.booksInProgressCount != dto.booksInProgressCount {
-      existing.booksInProgressCount = dto.booksInProgressCount
-    }
     if metadataRaw == nil || existing.metadataRaw != metadataRaw {
       existing.updateMetadata(dto.metadata, raw: metadataRaw)
     }

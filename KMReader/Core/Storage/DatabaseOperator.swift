@@ -75,34 +75,41 @@ actor DatabaseOperator {
 
   private var catalogRevisions: [String: UUID] = [:]
 
+  private(set) var progressRevisions: [String: ProgressRevision] = [:]
+
+  func progressChanged(instanceId: String, bookId: String, seriesId: String?) {
+    progressRevisions[instanceId, default: ProgressRevision()].advance(bookId: bookId, seriesId: seriesId)
+  }
+
   // Retain acknowledged changes if local storage fails. Retry before any later
   // progress writer or replay can use the old queue.
-  private var uncommittedStatuses: [String: [ConfirmedReadStatus]] = [:]
+  private var uncommittedStatuses: [String: ConfirmedReadStatus] = [:]
 
   func confirmReadStatus(_ change: ConfirmedReadStatus, instanceId: String) throws {
-    uncommittedStatuses[instanceId, default: []].append(change)
+    ReaderProgressSource.retire(instanceId: instanceId, bookIds: change.target.bookIds)
+    uncommittedStatuses[instanceId] = change
     try reconcileReadStatus(instanceId: instanceId)
   }
 
   func reconcileReadStatus(instanceId: String) throws {
-    while let change = uncommittedStatuses[instanceId]?.first {
-      try setReadStatus(
-        change.target, completed: change.completed, instanceId: instanceId)
-      uncommittedStatuses[instanceId]?.removeFirst()
-    }
+    guard let change = uncommittedStatuses[instanceId] else { return }
+    try projectReadStatus(change.target, completed: change.completed, instanceId: instanceId)
     uncommittedStatuses[instanceId] = nil
   }
 
   func invalidateCatalog(instanceId: String) throws {
     try reconcileReadStatus(instanceId: instanceId)
     catalogRevisions[instanceId] = UUID()
+    progressRevisions[instanceId] = nil
   }
 
   func catalogSnapshot(session: InstanceSession) throws -> CatalogSnapshot {
     try Task.checkCancellation()
     try session.requireActive()
     try reconcileReadStatus(instanceId: session.instanceId)
-    return CatalogSnapshot(session: session, revision: catalogRevisions[session.instanceId])
+    return CatalogSnapshot(
+      session: session, revision: catalogRevisions[session.instanceId],
+      progressRevision: progressRevisions[session.instanceId]?.current ?? 0)
   }
 
   func validate(_ snapshot: CatalogSnapshot) throws {

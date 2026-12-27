@@ -2,6 +2,12 @@ import Foundation
 import GRDB
 
 extension DatabaseOperator {
+  func seriesIds(forBooks ids: [String], instanceId: String) throws -> Set<String> {
+    try read { db in
+      try Set(fetchBooksByIds(db: db, ids: ids, instanceId: instanceId).map(\.seriesId))
+    }
+  }
+
   func setLocalSeriesReadStatus(seriesId: String, completed: Bool) throws {
     let instanceId = LocalInstance.instanceId
     let ids = try read { db in
@@ -9,10 +15,15 @@ extension DatabaseOperator {
         db, sql: "SELECT book_id FROM komga_books WHERE instance_id = ? AND series_id = ?",
         arguments: [instanceId, seriesId])
     }
-    try setReadStatus(.series(seriesId, bookIds: Set(ids)), completed: completed, instanceId: instanceId)
+    try setLocalReadStatus(.series(seriesId, bookIds: Set(ids)), completed: completed)
   }
 
-  func setReadStatus(_ target: ReadStatusTarget, completed: Bool, instanceId: String) throws {
+  func setLocalReadStatus(_ target: ReadStatusTarget, completed: Bool) throws {
+    try projectReadStatus(target, completed: completed, instanceId: LocalInstance.instanceId)
+    ReaderProgressSource.retire(instanceId: LocalInstance.instanceId, bookIds: target.bookIds)
+  }
+
+  func projectReadStatus(_ target: ReadStatusTarget, completed: Bool, instanceId: String) throws {
     let members = target.bookIds
     try write { db in
       let ids = Array(members)
@@ -54,6 +65,5 @@ extension DatabaseOperator {
         try save(series, db: db)
       }
     }
-    ReaderProgressSource.retire(instanceId: instanceId, bookIds: members)
   }
 }

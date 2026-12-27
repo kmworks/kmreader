@@ -98,8 +98,8 @@
       NotificationCenter.default.addObserver(
         context.coordinator,
         selector: #selector(Coordinator.scrollViewDidScroll(_:)),
-        name: NSView.boundsDidChangeNotification,
-        object: scrollView.contentView)
+        name: NSScrollView.didLiveScrollNotification,
+        object: scrollView)
       NotificationCenter.default.addObserver(
         context.coordinator,
         selector: #selector(Coordinator.scrollViewDidEndScroll(_:)),
@@ -329,7 +329,7 @@
           Task { @MainActor [weak self] in
             guard let self else { return }
             _ = self.restoreScrollAnchor(scrollAnchor)
-            self.updateCurrentPage()
+            self.updateCurrentPage(.presentation)
           }
         }
       }
@@ -355,7 +355,7 @@
             {
               self.requestInitialScroll(pageID, delay: WebtoonConstants.layoutReadyDelay)
             }
-            self.updateCurrentPage()
+            self.updateCurrentPage(.presentation)
           }
         }
       }
@@ -609,7 +609,7 @@
           currentPageID: pendingPageID,
           preCapturedOffset: latestCapturedOffset
         )
-        updateCurrentPage()
+        updateCurrentPage(.presentation)
       }
 
       private func cancelDeferredMaintenance() {
@@ -650,18 +650,11 @@
         )
       }
 
-      private func finalizeProgrammaticScroll() {
+      private func finishScroll(_ update: WebtoonScrollEngine.Update) {
         isProgrammaticScrolling = false
-        applyPendingMeasuredLayoutUpdatesIfNeeded()
-        updateCurrentPage()
-        scheduleDeferredPendingReloadIfNeeded()
-        scheduleDeferredCleanupIfNeeded()
-      }
-
-      private func finalizeScrollInteraction() {
         isUserScrolling = false
+        updateCurrentPage(update)
         applyPendingMeasuredLayoutUpdatesIfNeeded()
-        updateCurrentPage()
         scheduleDeferredPendingReloadIfNeeded()
         scheduleDeferredCleanupIfNeeded()
       }
@@ -678,14 +671,14 @@
               cv.animator().scroll(attr.frame.origin)
             } completionHandler: { [weak self] in
               Task { @MainActor [weak self] in
-                self?.finalizeProgrammaticScroll()
+                self?.finishScroll(.presentation)
               }
             }
           } else {
             cv.scroll(attr.frame.origin)
             // Reset flag after immediate scroll
             Task { @MainActor [weak self] in
-              self?.finalizeProgrammaticScroll()
+              self?.finishScroll(.presentation)
             }
           }
         }
@@ -709,7 +702,7 @@
           cv.scroll(attr.frame.origin)
           // Reset flag after immediate scroll
           Task { @MainActor [weak self] in
-            self?.finalizeProgrammaticScroll()
+            self?.finishScroll(.presentation)
           }
         } else {
           requestInitialScroll(pageID, delay: WebtoonConstants.initialScrollRetryDelay)
@@ -826,21 +819,20 @@
       // MARK: - Scroll
 
       @objc func scrollViewDidScroll(_ notification: Notification) {
-        if !isProgrammaticScrolling {
-          if !isUserScrolling {
-            cancelDeferredMaintenance()
-          }
-          isUserScrolling = true
-        }
+        guard !isProgrammaticScrolling else { return }
+        if !isUserScrolling { cancelDeferredMaintenance() }
+        isUserScrolling = true
         lastScrollTime = Date().timeIntervalSinceReferenceDate
-        updateCurrentPage(commitToViewModel: false)
+        updateCurrentPage(.tracking)
       }
 
       @objc func scrollViewDidEndScroll(_ notification: Notification) {
-        finalizeScrollInteraction()
+        guard isUserScrolling else { return }
+        finishScroll(.navigation)
       }
 
-      private func updateCurrentPage(commitToViewModel: Bool = true) {
+      private func updateCurrentPage(_ update: WebtoonScrollEngine.Update) {
+        if update == .presentation && (isUserScrolling || isProgrammaticScrolling) { return }
         guard let cv = collectionView, let sv = scrollView else { return }
         let totalItems = scrollEngine.itemCount
         guard totalItems > 0 else { return }
@@ -859,33 +851,7 @@
           cv.layoutAttributesForItem(at: IndexPath(item: itemIndex, section: 0))?.frame
         }
 
-        guard
-          let resolvedPageID = scrollEngine.resolvedPageID(
-            forItemIndex: newCurrentItemIndex,
-            viewModel: viewModel
-          )
-        else {
-          return
-        }
-
-        if scrollEngine.currentPageID != resolvedPageID {
-          commitLastPageBeforeBookBoundaryIfNeeded(nextPageID: resolvedPageID)
-          scrollEngine.currentPageID = resolvedPageID
-        }
-        if commitToViewModel, viewModel?.currentReaderPage?.id != resolvedPageID {
-          viewModel?.updateCurrentPosition(pageID: resolvedPageID)
-        }
-      }
-
-      private func commitLastPageBeforeBookBoundaryIfNeeded(nextPageID: ReaderPageID) {
-        let currentBookId = scrollEngine.currentPageID?.bookId ?? viewModel?.currentReaderPage?.bookId
-        guard let currentBookId,
-          viewModel?.isSegmentBook(currentBookId, before: nextPageID.bookId) == true,
-          let lastPageID = viewModel?.lastPageID(forSegmentBookId: currentBookId),
-          viewModel?.currentReaderPage?.id != lastPageID
-        else { return }
-
-        viewModel?.updateCurrentPosition(pageID: lastPageID)
+        scrollEngine.update(update, at: newCurrentItemIndex, in: viewModel)
       }
 
       // MARK: - Image Loading
@@ -1033,7 +999,7 @@
         let currentY = clipView.bounds.origin.y
         guard abs(targetY - currentY) > WebtoonConstants.offsetEpsilon else {
           isProgrammaticScrolling = false
-          updateCurrentPage()
+          updateCurrentPage(.presentation)
           return
         }
 
@@ -1051,7 +1017,7 @@
             },
             completionHandler: { [weak self, weak scrollView, weak clipView] in
               Task { @MainActor [weak self, weak scrollView, weak clipView] in
-                self?.finalizeProgrammaticScroll()
+                self?.finishScroll(.navigation)
                 guard let scrollView, let clipView else { return }
                 scrollView.reflectScrolledClipView(clipView)
               }
@@ -1059,7 +1025,7 @@
           )
         } else {
           clipView.scroll(to: NSPoint(x: 0, y: targetY))
-          finalizeProgrammaticScroll()
+          finishScroll(.navigation)
           scrollView.reflectScrolledClipView(clipView)
         }
       }

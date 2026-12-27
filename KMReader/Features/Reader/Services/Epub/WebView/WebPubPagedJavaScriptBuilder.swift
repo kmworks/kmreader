@@ -273,6 +273,7 @@
         var token = \(token);
         var isCurrent = function() { return window.__kmreaderScrollGeneration === token; };
         if (!isCurrent()) { return false; }
+        window.__kmreaderEndScrollInput?.();
         var top = \(targetOffset);
         var duration = \(duration);
         var root = document.documentElement;
@@ -534,21 +535,42 @@
             }
             window.__kmreaderScrollMetricsInstalled = true;
             var pendingMetrics = null;
+            var input = null;
+            var endInput = function() { input = null; };
+            window.__kmreaderEndScrollInput = function() {
+              endInput();
+              pendingMetrics = null;
+            };
             var scheduleMetrics = function(type) {
-              if (pendingMetrics) {
-                if (type !== 'scroll') { pendingMetrics = type; }
-                return;
+              if (!pendingMetrics) {
+                window.requestAnimationFrame(function() {
+                  var origin = pendingMetrics;
+                  pendingMetrics = null;
+                  if (origin) { window.__kmreaderPostMetrics(origin); }
+                });
               }
               pendingMetrics = type;
-              window.requestAnimationFrame(function() {
-                var origin = pendingMetrics;
-                pendingMetrics = null;
-                window.__kmreaderPostMetrics(origin);
-              });
             };
-            var resize = function() { scheduleMetrics('layout'); };
-            var navigate = function() { scheduleMetrics('navigation'); };
-            window.addEventListener('scroll', function() { scheduleMetrics('scroll'); }, { passive: true });
+            var resize = function() {
+              endInput();
+              scheduleMetrics('layout');
+            };
+            var navigate = function() {
+              if (!input) {
+                input = { top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
+              }
+            };
+            window.addEventListener('scroll', function() {
+              if (input && input.extent !== document.scrollingElement?.scrollHeight) {
+                resize();
+              } else if (input && input.top !== window.scrollY) {
+                input.top = window.scrollY;
+                scheduleMetrics('navigation');
+              } else if (!pendingMetrics) {
+                scheduleMetrics('scroll');
+              }
+            }, { passive: true });
+            window.addEventListener('scrollend', endInput, { passive: true });
             window.addEventListener('wheel', navigate, { passive: true });
             window.addEventListener('pointermove', function(event) {
               if (event.buttons) { navigate(); }
@@ -611,6 +633,7 @@
     }
 
     static let scrolledPaginationGenerationScript = """
+      window.__kmreaderEndScrollInput?.();
       window.__kmreaderScrollGeneration = token;
       if (window.__kmreaderScrollAnimationFrame) {
         window.cancelAnimationFrame(window.__kmreaderScrollAnimationFrame);
@@ -676,6 +699,7 @@
           if (!el) { return false; }
           var rects = el.getClientRects();
           var rect = rects.length ? rects[0] : el.getBoundingClientRect();
+          window.__kmreaderEndScrollInput?.();
           window.scrollTo({ top: rect.top + window.scrollY, behavior: 'instant' });
           return true;
         })();

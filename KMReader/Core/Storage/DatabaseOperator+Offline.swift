@@ -291,24 +291,26 @@ extension DatabaseOperator {
     let instanceId = source.instanceId
     let bookId = source.bookId
     let now = Date()
-    try write { db in
-      try setReadingProgress(
+    let seriesId = try write { db in
+      let seriesId = try setReadingProgress(
         db: db, instanceId: instanceId, bookId: bookId,
         page: page, completed: completed, date: now)
-      guard instanceId != LocalInstance.instanceId else { return }
+      guard instanceId != LocalInstance.instanceId else { return seriesId }
       let pending = PendingProgress(
         instanceId: instanceId, bookId: bookId,
         page: page, completed: completed, createdAt: now)
       try save(pending, db: db)
+      return seriesId
     }
+    progressChanged(instanceId: instanceId, bookId: bookId, seriesId: seriesId)
     return true
   }
 
   private func setReadingProgress(
     db: Database, instanceId: String, bookId: String,
     page: Int, completed: Bool, date: Date
-  ) throws {
-    guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
+  ) throws -> String? {
+    guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return nil }
     let oldStatus = readingStatus(
       progressCompleted: book.progressCompleted,
       progressPage: book.progressPage
@@ -338,6 +340,7 @@ extension DatabaseOperator {
         newStatus: newStatus
       )
     }
+    return book.seriesId
   }
 
 }

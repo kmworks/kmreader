@@ -130,30 +130,12 @@ nonisolated enum SeriesService {
     return URL(string: baseURL + "/api/v1/series/\(id)/thumbnail")
   }
 
-  static func markAsRead(seriesId: String, session: InstanceSession = .current) async throws {
-    let members = try await readStatusMembers(seriesIds: [seriesId], session: session)
-    try await setReadStatus(
-      seriesId: seriesId, completed: true, bookIds: members[seriesId] ?? [], session: session)
-  }
-
-  static func markAsUnread(seriesId: String, session: InstanceSession = .current) async throws {
-    let members = try await readStatusMembers(seriesIds: [seriesId], session: session)
-    try await setReadStatus(
-      seriesId: seriesId, completed: false, bookIds: members[seriesId] ?? [], session: session)
-  }
-
-  static func setReadStatus(
-    seriesId: String, completed: Bool, bookIds: Set<String>, session: InstanceSession
-  ) async throws {
-    try await ProgressSyncService.shared.setReadStatus(
-      .series(seriesId, bookIds: bookIds), completed: completed, session: session
-    ) {
-      let _: EmptyResponse = try await apiClient.request(
-        path: "/api/v1/series/\(seriesId)/read-progress",
-        method: completed ? "POST" : "DELETE",
-        session: session
-      )
-    }
+  static func sendReadStatus(seriesId: String, completed: Bool, session: InstanceSession) async throws {
+    let _: EmptyResponse = try await apiClient.request(
+      path: "/api/v1/series/\(seriesId)/read-progress",
+      method: completed ? "POST" : "DELETE",
+      session: session
+    )
   }
 
   /// Resolve the entire selection together. An evicted or moved book can still have queued progress.

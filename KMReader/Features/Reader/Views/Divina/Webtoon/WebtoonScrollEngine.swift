@@ -71,6 +71,35 @@ final class WebtoonScrollEngine {
     }
   }
 
+  enum Update {
+    case presentation
+    case tracking
+    case navigation
+  }
+
+  func update(_ update: Update, at index: Int, in viewModel: ReaderViewModel?) {
+    guard let viewModel, let page = resolvedPageID(forItemIndex: index, viewModel: viewModel) else { return }
+    let item: ReaderViewItem
+    switch contentItems[index] {
+    case .page: item = .page(id: page)
+    case .end: item = .end(id: page)
+    }
+    let anchor = ReaderPositionAnchor(item: item, focusedPageID: page)
+    let previous = currentPageID ?? viewModel.currentReaderPage?.id
+    currentPageID = page
+    if update == .presentation {
+      viewModel.restoreCurrentPosition(anchor: anchor)
+      return
+    }
+
+    if let previous, viewModel.isSegmentBook(previous.bookId, before: page.bookId),
+      let last = viewModel.lastPageID(forSegmentBookId: previous.bookId)
+    {
+      viewModel.updateCurrentPosition(viewItem: .end(id: last))
+    }
+    if update == .navigation { viewModel.updateCurrentPosition(anchor: anchor) }
+  }
+
   func resetInitialScrollRetrier() {
     initialScrollRetrier.reset()
     initialScrollGeneration &+= 1

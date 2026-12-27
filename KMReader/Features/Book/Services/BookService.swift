@@ -427,8 +427,8 @@ nonisolated enum BookService {
     )
   }
 
-  static func markAsRead(bookId: String, session: InstanceSession = .current) async throws {
-    try await ProgressSyncService.shared.setReadStatus(.book(bookId), completed: true, session: session) {
+  static func sendReadStatus(bookId: String, completed: Bool, session: InstanceSession) async throws {
+    if completed {
       // Fetch the book to get the total page count
       let book = try await getBook(id: bookId, session: session)
       let lastPage = book.media.pagesCount
@@ -443,11 +443,7 @@ nonisolated enum BookService {
         body: jsonData,
         session: session
       )
-    }
-  }
-
-  static func markAsUnread(bookId: String, session: InstanceSession = .current) async throws {
-    try await ProgressSyncService.shared.setReadStatus(.book(bookId), completed: false, session: session) {
+    } else {
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/v1/books/\(bookId)/read-progress",
         method: "DELETE",

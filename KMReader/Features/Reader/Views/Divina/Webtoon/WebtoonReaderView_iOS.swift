@@ -138,7 +138,7 @@
       weak var scrollController: WebtoonScrollController?
       var lastPagesCount: Int = 0
       var isUserScrolling: Bool = false
-      var isProgrammaticAnimatedScroll: Bool = false
+      var animatedScroll: WebtoonScrollEngine.Update?
       var pageWidth: CGFloat = 0
       var readerBackground: ReaderBackground = .system
       var tapZoneMode: TapZoneMode = .defaultLayout
@@ -190,10 +190,10 @@
 
       private var isScrollInteractionActive: Bool {
         guard let collectionView else {
-          return isUserScrolling || isProgrammaticAnimatedScroll
+          return isUserScrolling || animatedScroll != nil
         }
         return isUserScrolling
-          || isProgrammaticAnimatedScroll
+          || animatedScroll != nil
           || collectionView.isDragging
           || collectionView.isDecelerating
           || collectionView.isTracking
@@ -286,7 +286,7 @@
               guard let self else { return }
               collectionView.layoutIfNeeded()
               _ = self.restoreScrollAnchor(scrollAnchor, in: collectionView)
-              self.updateCurrentPage()
+              self.updateCurrentPage(.presentation)
             })
         }
       }
@@ -313,7 +313,7 @@
               {
                 self.requestInitialScroll(pageID, delay: WebtoonConstants.layoutReadyDelay)
               }
-              self.updateCurrentPage()
+              self.updateCurrentPage(.presentation)
             })
         }
       }
@@ -589,7 +589,7 @@
           currentPageID: pendingPageID,
           preCapturedOffset: latestCapturedOffset
         )
-        updateCurrentPage()
+        updateCurrentPage(.presentation)
       }
 
       private func cancelDeferredMaintenance() {
@@ -681,7 +681,7 @@
         guard let itemIndex = itemIndex(forPageID: pageID) else { return }
 
         if collectionView.contentSize.height > 0 {
-          isProgrammaticAnimatedScroll = animated
+          animatedScroll = animated ? .presentation : nil
           collectionView.scrollToItem(
             at: IndexPath(item: itemIndex, section: 0),
             at: .top,
@@ -699,7 +699,7 @@
             let collectionView = self.collectionView
           else { return }
           guard let itemIndex = self.scrollEngine.itemIndex(forPageID: pageID) else { return }
-          self.isProgrammaticAnimatedScroll = animated
+          self.animatedScroll = animated ? .presentation : nil
           collectionView.scrollToItem(
             at: IndexPath(item: itemIndex, section: 0),
             at: .top,
@@ -733,6 +733,7 @@
         scrollEngine.hasScrolledToInitialPage = true
         collectionView.scrollToItem(at: indexPath, at: .top, animated: false)
         collectionView.layoutIfNeeded()
+        updateCurrentPage(.presentation)
       }
 
       // MARK: - UICollectionViewDataSource
@@ -853,12 +854,12 @@
       func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         cancelDeferredMaintenance()
         isUserScrolling = true
-        isProgrammaticAnimatedScroll = false
+        animatedScroll = nil
       }
 
       func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if isUserScrolling {
-          updateCurrentPage(commitToViewModel: false)
+          updateCurrentPage(.tracking)
         }
       }
 
@@ -873,19 +874,21 @@
       }
 
       func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        isProgrammaticAnimatedScroll = false
-        finalizeScrollInteraction()
+        guard let animatedScroll else { return }
+        self.animatedScroll = nil
+        finalizeScrollInteraction(animatedScroll)
       }
 
-      private func finalizeScrollInteraction() {
+      private func finalizeScrollInteraction(_ update: WebtoonScrollEngine.Update = .navigation) {
         isUserScrolling = false
+        updateCurrentPage(update)
         applyPendingMeasuredLayoutUpdatesIfNeeded()
-        updateCurrentPage()
         scheduleDeferredPendingReloadIfNeeded()
         scheduleDeferredCleanupIfNeeded()
       }
 
-      private func updateCurrentPage(commitToViewModel: Bool = true) {
+      private func updateCurrentPage(_ update: WebtoonScrollEngine.Update) {
+        if update == .presentation && (isUserScrolling || animatedScroll != nil) { return }
         guard let collectionView = collectionView else { return }
         let totalItems = scrollEngine.itemCount
         guard totalItems > 0 else { return }
@@ -904,33 +907,7 @@
           collectionView.layoutAttributesForItem(at: IndexPath(item: itemIndex, section: 0))?.frame
         }
 
-        guard
-          let resolvedPageID = scrollEngine.resolvedPageID(
-            forItemIndex: newCurrentItemIndex,
-            viewModel: viewModel
-          )
-        else {
-          return
-        }
-
-        if scrollEngine.currentPageID != resolvedPageID {
-          commitLastPageBeforeBookBoundaryIfNeeded(nextPageID: resolvedPageID)
-          scrollEngine.currentPageID = resolvedPageID
-        }
-        if commitToViewModel, viewModel?.currentReaderPage?.id != resolvedPageID {
-          viewModel?.updateCurrentPosition(pageID: resolvedPageID)
-        }
-      }
-
-      private func commitLastPageBeforeBookBoundaryIfNeeded(nextPageID: ReaderPageID) {
-        let currentBookId = scrollEngine.currentPageID?.bookId ?? viewModel?.currentReaderPage?.bookId
-        guard let currentBookId,
-          viewModel?.isSegmentBook(currentBookId, before: nextPageID.bookId) == true,
-          let lastPageID = viewModel?.lastPageID(forSegmentBookId: currentBookId),
-          viewModel?.currentReaderPage?.id != lastPageID
-        else { return }
-
-        viewModel?.updateCurrentPosition(pageID: lastPageID)
+        scrollEngine.update(update, at: newCurrentItemIndex, in: viewModel)
       }
 
       // MARK: - Image Loading
@@ -1132,13 +1109,13 @@
       private func scrollToOffsetIfNeeded(_ targetOffset: CGFloat, in collectionView: UICollectionView) {
         let currentOffset = collectionView.contentOffset.y
         guard abs(targetOffset - currentOffset) > WebtoonConstants.offsetEpsilon else {
-          isProgrammaticAnimatedScroll = false
+          animatedScroll = nil
           return
         }
         cancelDeferredMaintenance()
         preheatPages(at: targetOffset, in: collectionView)
         let shouldAnimate = AppConfig.animateTapTurns
-        isProgrammaticAnimatedScroll = shouldAnimate
+        animatedScroll = shouldAnimate ? .navigation : nil
         collectionView.setContentOffset(
           CGPoint(x: 0, y: targetOffset),
           animated: shouldAnimate

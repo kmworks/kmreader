@@ -6,6 +6,7 @@ nonisolated struct CatalogSnapshot: Sendable {
 
   let session: InstanceSession
   let revision: UUID?
+  let progressRevision: UInt64
   var instanceId: String { session.instanceId }
 
   /// Retry the entire read once, including its pagination state. A second conflict

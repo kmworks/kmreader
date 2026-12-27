@@ -100,7 +100,6 @@
     private var textLengthTask: Task<Void, Never>?
     // Local positions are always saved; uploads wait while a remote choice is unresolved.
     private var progressionCheckTask: Task<Void, Never>?
-    private var progressionPersistenceTask: Task<Void, Never>?
     /// Page-based read progress from the book DTO. Komga reports page-based
     /// progress (written by KOReader/Kindle sync, paged readers, or the web UI)
     /// as an empty locator on the progression endpoint, so the page number is
@@ -108,11 +107,11 @@
     private var fallbackPageNumber: Int?
     private var fallbackPageModified: Date?
     private var downloadResumeTask: Task<Void, Never>?
-    // Where the session started, kept as a chapter and page rather than a
-    // global page: global pages shift as chapters get measured.
-    private var sessionStartPosition: (chapterIndex: Int, pageIndex: Int)?
-    private var progressSource: ReaderProgressSource?
-    private var progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: false)
+    private var progressSession: ReaderProgressSession<EpubReadingPosition>?
+    private var progressSource: ReaderProgressSource? { progressSession?.source }
+    private var displayedPosition: EpubReadingPosition {
+      EpubReadingPosition(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex)
+    }
     /// The reader reached the end page and has not left the last page since.
     /// That page's own position falls short of the end, so progress saved
     /// meanwhile has to stay at the end to keep the book finished.
@@ -208,9 +207,9 @@
       bookTitle = book.metadata.title
       downloadInfo = book.downloadInfo
       self.seriesReadingDirection = seriesReadingDirection
-      progressSource = ReaderProgressSource(
-        instanceId: AppConfig.current.instanceId, bookId: book.id)
-      progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: book.isInProgress)
+      progressSession = ReaderProgressSession(
+        source: ReaderProgressSource(instanceId: AppConfig.current.instanceId, bookId: book.id),
+        wasInProgress: book.isInProgress)
       let shouldResumeFromProgression = !book.isCompleted
       fallbackPageNumber = shouldResumeFromProgression ? book.readProgress?.page : nil
       fallbackPageModified = book.readProgress?.lastModified
@@ -275,7 +274,6 @@
       #endif
       endPagePreviousBook = nil
       endPageNextBook = nil
-      sessionStartPosition = nil
       hasReachedEnd = false
 
       do {
@@ -1045,14 +1043,12 @@
         return
       }
 
-      guard isProgressRecordingEligible(chapterIndex: chapterIndex, pageIndex: pageIndex) else {
+      guard admitProgressRecording(chapterIndex: chapterIndex, pageIndex: pageIndex) else {
         logger.debug(
           "⏭️ [Progress/Epub] Skip capture: below recording threshold, book=\(bookId), chapterIndex=\(chapterIndex), pageIndex=\(pageIndex)"
         )
         return
       }
-
-      progressRecordingGate.markRecorded()
 
       logger.debug(
         "📝 [Progress/Epub] Captured from page change: book=\(bookId), chapterIndex=\(chapterIndex), pageIndex=\(pageIndex)"
@@ -1063,30 +1059,29 @@
 
     @discardableResult
     func flushProgress() -> Task<Void, Never>? {
-      progressionPersistenceTask
+      progressSession?.pendingSave
     }
 
-    /// Retired saves stay invalid even after navigation resumes on a new source.
-    private func resumeRecordingAfterNavigation() {
-      guard let source = progressSource, !source.isCurrent else { return }
+    private func beginNavigation(from departure: EpubReadingPosition) {
+      guard progressSession?.beginNavigation(from: departure) == true else { return }
       progressionCheckTask?.cancel()
       resumeSyncState = .ready
-      progressSource = ReaderProgressSource(instanceId: instanceId, bookId: bookId)
+      hasReachedEnd = false
     }
 
     var chapterCount: Int {
       readingOrder.count
     }
 
-    private func isProgressRecordingEligible(chapterIndex: Int, pageIndex: Int) -> Bool {
+    private func admitProgressRecording(chapterIndex: Int, pageIndex: Int) -> Bool {
       // Both ends of the distance use the current chapter page counts.
-      let start = sessionStartPosition ?? (chapterIndex, pageIndex)
+      guard let session = progressSession, let start = session.start else { return false }
       let distance = abs(
         (pageOffsetBeforeChapter(chapterIndex) + pageIndex)
           - (pageOffsetBeforeChapter(start.chapterIndex) + start.pageIndex)
       )
       let totalPages = totalPageCount()
-      return progressRecordingGate.allowsRecording(
+      return session.admit(
         distance: distance,
         completed: isLastPage(chapterIndex: chapterIndex, pageIndex: pageIndex),
         pageCount: totalPages > 0 ? totalPages : nil
@@ -1117,7 +1112,7 @@
       return !failedChapterIndexes.contains(lastPosition.chapterIndex)
     }
 
-    func syncEndProgression() {
+    func commitCompletion() {
       guard !incognito else {
         logger.debug("⏭️ [Progress/Epub] Skip end sync: incognito mode enabled")
         return
@@ -1139,8 +1134,9 @@
         "🏁 [Progress/Epub] Trigger end sync: book=\(bookId), chapterIndex=\(lastPosition.chapterIndex), pageIndex=\(lastPosition.pageIndex)"
       )
       updateLocation(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
-      progressRecordingGate.markRecorded()
-      if !hasReachedEnd { resumeRecordingAfterNavigation() }
+      beginNavigation(from: displayedPosition)
+      guard !hasReachedEnd else { return }
+      progressSession?.choose(displayedPosition)
       hasReachedEnd = true
       updateProgression(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
     }
@@ -1378,26 +1374,30 @@
 
     // MARK: - Navigation
 
-    func commitInteractiveNavigation(chapterIndex: Int, pageIndex: Int, layout: EpubPageLayout) {
-      guard layout.pageCount != nil else { return }
+    func commitInteractiveNavigation(
+      chapterIndex: Int, pageIndex: Int, layout: EpubPageLayout, destination: EpubNavigationDestination
+    ) {
+      if layout == .loading
+        || (layout.isContent && destination.pageIndex(pageCount: layout.pageCount ?? 1) != pageIndex)
+      {
+        requestNavigation(chapterIndex: chapterIndex, destination: destination)
+        return
+      }
       committedSearchLocation = nil
-      dismissFootnote()
-      #if os(iOS)
-        closeImageViewer()
-      #endif
       if navigationRequest != nil { navigationID = UUID() }
       navigationRequest = nil
-      commitPosition(
+      receiveLanding(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: pageIndex, layout: layout, navigationID: navigationID,
           origin: .navigation
         ))
     }
 
-    func commitPosition(_ landing: EpubPageLanding) {
+    func receiveLanding(_ landing: EpubPageLanding) {
       guard landing.navigationID == navigationID,
         readingOrder.indices.contains(landing.chapterIndex), let pageCount = landing.layout.pageCount
       else { return }
+      let departure = navigationRequest?.departure ?? displayedPosition
       if landing.layout.isContent {
         updateChapterPageCount(pageCount, for: landing.chapterIndex, persists: landing.persistsPageCount)
       } else {
@@ -1408,8 +1408,9 @@
       {
         committedSearchLocation = nil
       }
-      let origin = navigationRequest?.origin ?? landing.origin
-      if let request = navigationRequest {
+      let request = navigationRequest
+      let origin = request?.origin ?? landing.origin
+      if let request {
         guard request.chapterIndex == landing.chapterIndex else { return }
         if landing.layout.isContent {
           switch request.destination {
@@ -1432,6 +1433,21 @@
         navigationRequest = nil
       }
       let pageIndex = max(0, min(landing.pageIndex, pageCount - 1))
+      updatePresentation(landing, pageIndex: pageIndex)
+      guard landing.layout.isContent, landing.anchorWasFound else { return }
+      switch origin {
+      case .layout:
+        progressSession?.establishStart(displayedPosition)
+      case .navigation:
+        guard departure != displayedPosition else { return }
+        if request == nil { beginNavigation(from: departure) }
+        recordPosition()
+      case .remoteChoice:
+        persistChosenPosition()
+      }
+    }
+
+    private func updatePresentation(_ landing: EpubPageLanding, pageIndex: Int) {
       let moved = landing.chapterIndex != currentChapterIndex || pageIndex != currentPageIndex
       if moved {
         dismissFootnote()
@@ -1448,20 +1464,6 @@
         ? pageLocation(chapterIndex: landing.chapterIndex, pageIndex: pageIndex) : nil
       if !isLastPage(chapterIndex: currentChapterIndex, pageIndex: pageIndex) { hasReachedEnd = false }
       updateLocation(chapterIndex: currentChapterIndex, pageIndex: pageIndex)
-      guard landing.layout.isContent else { return }
-      if sessionStartPosition == nil { sessionStartPosition = (currentChapterIndex, pageIndex) }
-      switch origin {
-      case .layout:
-        return
-      case .navigation:
-        guard moved, landing.anchorWasFound else { return }
-        resumeRecordingAfterNavigation()
-      case .remoteChoice:
-        guard progressSource?.isCurrent == true else { return }
-        sessionStartPosition = (currentChapterIndex, pageIndex)
-        progressRecordingGate.markRecorded()
-      }
-      recordPosition()
     }
 
     func restoreLastPage() {
@@ -1493,10 +1495,11 @@
         closeImageViewer()
       #endif
       committedSearchLocation = nil
+      if origin == .navigation { beginNavigation(from: displayedPosition) }
       navigationID = UUID()
       navigationRequest = EpubNavigationRequest(
         id: navigationID, chapterIndex: chapterIndex, destination: destination,
-        origin: origin
+        origin: origin, departure: displayedPosition
       )
     }
 
@@ -1951,15 +1954,12 @@
         "📮 [Progress/Epub] Submit to dispatch service: book=\(activeBookId), href=\(locator.href), globalPage=\(globalPageNumber)"
       )
 
-      guard let source = progressSource, source.isCurrent else { return }
       let capturedInstanceId = instanceId
       let persistenceMode: ProgressPersistenceMode =
         capturedInstanceId == LocalInstance.instanceId
         ? .localOnly
         : (resumeSyncState.allowsUpload ? .synced : .deferred)
-      let previous = progressionPersistenceTask
-      progressionPersistenceTask = Task {
-        await previous?.value
+      progressSession?.enqueue { source in
         await ReaderProgressDispatchService.shared.submitEpubProgression(
           source: source,
           globalPageNumber: globalPageNumber, progression: progression,
@@ -2206,7 +2206,7 @@
           break
         }
         resumeSyncState = .ready
-        let persistenceTask = progressionPersistenceTask
+        let persistenceTask = progressSession?.pendingSave
         await persistenceTask?.value
         await ReaderProgressDispatchService.shared.resumeEpubSynchronization(source: source)
       }
@@ -2238,7 +2238,7 @@
 
     private func persistChosenPosition() {
       guard navigationRequest == nil, committedContentLocation != nil else { return }
-      progressRecordingGate.markRecorded()
+      progressSession?.choose(displayedPosition)
       recordPosition()
     }
 

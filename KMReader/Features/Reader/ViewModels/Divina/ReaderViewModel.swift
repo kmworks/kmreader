@@ -116,18 +116,7 @@ class ReaderViewModel {
   /// Progress belongs to the login the book was opened from, even after a switch.
   private let instanceId: String
   @ObservationIgnored
-  private var progressDispatchTail: Task<Void, Never>?
-  @ObservationIgnored
-  private var sessionStartsByBookId: [String: SessionStart] = [:]
-  @ObservationIgnored
-  private var progressSource: ReaderProgressSource?
-  private var progressRecordingGatesByBookId: [String: ReaderProgressRecordingGate] = [:]
-
-  /// Where the session reached a book: the baseline for its recording threshold.
-  private struct SessionStart {
-    let page: Int
-    let enteredBackwards: Bool
-  }
+  private var progressSessions: [String: ReaderProgressSession<Int>] = [:]
 
   private enum SegmentFetchPurpose {
     case nextPreload
@@ -806,9 +795,7 @@ class ReaderViewModel {
     navigationTarget = nil
     cancelMangaTranslation()
     nextBookOfflineState = nil
-    sessionStartsByBookId.removeAll()
-    progressSource = nil
-    progressRecordingGatesByBookId.removeAll()
+    progressSessions.removeAll()
     readerPagesVersion &+= 1
   }
 
@@ -832,6 +819,7 @@ class ReaderViewModel {
       return
     }
 
+    prepareProgressSession(for: nextBook)
     guard let fetchedPages = await fetchSegmentPages(for: nextBook, purpose: .nextPreload) else {
       regenerateViewState()
       return
@@ -875,6 +863,7 @@ class ReaderViewModel {
       return
     }
 
+    prepareProgressSession(for: previousBook)
     guard let fetchedPages = await fetchSegmentPages(for: previousBook, purpose: .previousPreload) else {
       regenerateViewState()
       return
@@ -915,7 +904,7 @@ class ReaderViewModel {
     loadingProgress = nil
 
     resetStateForBookLoad()
-    progressSource = source
+    progressSessions[book.id] = ReaderProgressSession(source: source, wasInProgress: book.isInProgress)
 
     do {
       if AppConfig.capabilities.shouldDownloadBeforeReading(
@@ -928,7 +917,7 @@ class ReaderViewModel {
       let fetchedPages = try await contentService.loadPages(for: book)
       updateMissingPageDimensionsState(bookId: book.id, pages: fetchedPages)
       await hydrateSoloPages(for: book.id)
-      guard !Task.isCancelled, progressSource === source else { return }
+      guard !Task.isCancelled, progressSessions[book.id]?.source === source else { return }
       currentPageID = (source.isCurrent ? initialPageNumber : nil).flatMap { pageNumber in
         fetchedPages.first(where: { $0.number == pageNumber }).map {
           ReaderPageID(bookId: book.id, pageNumber: $0.number)
@@ -948,7 +937,7 @@ class ReaderViewModel {
 
       // Update page pairs and dual page indices after loading pages
       regenerateViewState()
-      if let currentPageID { recordSessionArrival(at: currentPageID, from: nil) }
+      if let currentPageID { progressSessions[book.id]?.establishStart(currentPageID.pageNumber) }
       await ensureTableOfContentsLoaded(for: book)
       startBackgroundOfflinePDFPreparationIfNeeded(book: book)
     } catch {
@@ -1347,77 +1336,32 @@ class ReaderViewModel {
     pageLoadScheduler.clearPreloadedImages()
   }
 
-  private func enqueueProgressChange(from previous: ReaderPageID?, to page: ReaderPageID) {
-    guard !incognitoMode else { return }
-    if let previous, previous.bookId != page.bookId {
-      enqueueProgress(at: previous)
-    }
-    if progressSource?.bookId != page.bookId || progressSource?.isCurrent != true {
-      progressSource = beginReading(bookId: page.bookId)
-    }
-    recordSessionArrival(at: page, from: previous?.bookId)
-    enqueueProgress(at: page)
+  private func prepareProgressSession(for book: Book) {
+    guard progressSessions[book.id] == nil else { return }
+    progressSessions[book.id] = ReaderProgressSession(
+      source: beginReading(bookId: book.id), wasInProgress: book.isInProgress)
   }
 
-  private func enqueueProgress(at pageID: ReaderPageID) {
-    guard let source = progressSource, source.bookId == pageID.bookId, source.isCurrent,
-      let readerPage = readerPage(for: pageID)
+  private func commitNavigation(from previous: ReaderPageID?, to page: ReaderPageID) {
+    guard !incognitoMode, let previous, let session = progressSessions[page.bookId],
+      let last = lastPageID(forSegmentBookId: page.bookId),
+      let count = segmentPageRangeByBookId[page.bookId]?.count
     else { return }
-    let snapshot = ReaderPageProgressSnapshot(
-      source: source, page: readerPage.pageNumber, completed: isBookCompleted(for: readerPage))
-    guard admitProgressRecording(snapshot) else { return }
-
-    let precedingDispatch = progressDispatchTail
-    progressDispatchTail = Task(priority: .userInitiated) {
-      await precedingDispatch?.value
-      await ReaderProgressDispatchService.shared.submitPageProgress(
-        source: snapshot.source, page: snapshot.page, completed: snapshot.completed)
-      if snapshot.completed {
-        scheduleRemainingUnreadCountRefresh(forSegmentBookId: snapshot.bookId)
-      }
+    let sameBook = previous.bookId == page.bookId
+    session.navigate(
+      to: page.pageNumber, from: sameBook ? previous.pageNumber : nil,
+      enteringBackwards: !sameBook && isSegmentBook(page.bookId, before: previous.bookId),
+      finalPage: last.pageNumber, pageCount: count
+    ) { [weak self] in
+      self?.scheduleRemainingUnreadCountRefresh(forSegmentBookId: page.bookId)
     }
-  }
-
-  /// Checks `snapshot` against its book's recording gate, and keeps the book
-  /// recording once it passes. A book's gate knows whether it was in progress
-  /// when the session reached it.
-  private func admitProgressRecording(_ snapshot: ReaderPageProgressSnapshot) -> Bool {
-    let start = sessionStartsByBookId[snapshot.bookId]
-    var gate =
-      progressRecordingGatesByBookId[snapshot.bookId]
-      ?? ReaderProgressRecordingGate(
-        wasInProgress: currentBook(forSegmentBookId: snapshot.bookId)?.isInProgress == true
-      )
-    let allowsRecording: Bool
-    if let start, start.enteredBackwards {
-      allowsRecording = gate.allowsRecording(
-        page: snapshot.page,
-        landingPage: start.page,
-        finalPage: lastPageID(forSegmentBookId: snapshot.bookId)?.pageNumber ?? snapshot.page
-      )
-    } else {
-      allowsRecording = gate.allowsRecording(
-        distance: abs(snapshot.page - (start?.page ?? snapshot.page)),
-        completed: snapshot.completed,
-        pageCount: segmentPageRangeByBookId[snapshot.bookId]?.count
-      )
-    }
-    if allowsRecording { gate.markRecorded() }
-    progressRecordingGatesByBookId[snapshot.bookId] = gate
-    return allowsRecording
   }
 
   @discardableResult
   func flushProgress() -> Task<Void, Never>? {
-    progressDispatchTail
-  }
-
-  private func isBookCompleted(for readerPage: ReaderPage) -> Bool {
-    guard let range = segmentPageRangeByBookId[readerPage.bookId], !range.isEmpty else {
-      return false
-    }
-    guard let currentPageIndex = pageIndex(for: readerPage.id) else { return false }
-    return currentPageIndex >= range.upperBound - 1
+    let saves = progressSessions.values.compactMap(\.pendingSave)
+    guard !saves.isEmpty else { return nil }
+    return Task { for save in saves { await save.value } }
   }
 
   func updateDualPageSettings(noCover: Bool) {
@@ -1769,7 +1713,7 @@ class ReaderViewModel {
     assignCurrentPosition(resolvedAnchor, isRestoration: false)
   }
 
-  private func restoreCurrentPosition(anchor: ReaderPositionAnchor) {
+  func restoreCurrentPosition(anchor: ReaderPositionAnchor) {
     guard let resolvedAnchor = resolvedPositionAnchor(for: anchor) else {
       currentViewItemID = nil
       currentPageID = nil
@@ -1782,24 +1726,14 @@ class ReaderViewModel {
 
   private func assignCurrentPosition(_ anchor: ReaderPositionAnchor, isRestoration: Bool) {
     let previousPage = currentPageID
+    let enteringEnd = anchor.item?.isEnd == true && currentViewItemID?.isEnd != true
     currentViewItemID = anchor.item
     currentPageID = anchor.focusedPageID
-    if !isRestoration, let pageID = anchor.focusedPageID, pageID != previousPage {
-      enqueueProgressChange(from: previousPage, to: pageID)
+    if !isRestoration, let pageID = anchor.focusedPageID, pageID != previousPage || enteringEnd {
+      commitNavigation(from: previousPage, to: pageID)
     }
     updateSplitPartPreference(for: anchor)
     syncPageLoadSchedulerCurrentPage()
-  }
-
-  /// Webtoon may settle on any page when entering backwards. Each such visit has its own baseline.
-  private func recordSessionArrival(at pageID: ReaderPageID, from previousBookId: String?) {
-    let start = sessionStartsByBookId[pageID.bookId]
-    let arrives = previousBookId != nil && previousBookId != pageID.bookId
-    guard start == nil || (arrives && start?.enteredBackwards == true) else { return }
-    let enteredBackwards =
-      arrives && previousBookId.map { isSegmentBook(pageID.bookId, before: $0) } == true
-    sessionStartsByBookId[pageID.bookId] = SessionStart(
-      page: pageID.pageNumber, enteredBackwards: enteredBackwards)
   }
 
   private func updateSplitPartPreference(for anchor: ReaderPositionAnchor) {

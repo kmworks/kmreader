@@ -286,58 +286,6 @@ class BookViewModel {
     return loadID
   }
 
-  func updatePageReadProgress(bookId: String, page: Int, completed: Bool = false) async {
-    do {
-      try await BookService.updatePageReadProgress(
-        bookId: bookId,
-        page: page,
-        completed: completed
-      )
-    } catch {
-      ErrorManager.shared.alert(error: error)
-    }
-  }
-
-  func markAsRead(bookId: String) async {
-    do {
-      try await BookService.markAsRead(bookId: bookId)
-      let updatedBook = try await SyncService.syncBook(bookId: bookId)
-      _ = try? await SyncService.syncSeriesDetail(seriesId: updatedBook.seriesId)
-      if currentBook?.id == bookId {
-        currentBook = updatedBook
-      }
-      await ContentProjectionNotifier.postBookAndSeriesDidChange(
-        bookId: bookId,
-        seriesId: updatedBook.seriesId,
-        reason: .readingProgress
-      )
-      await postReadStatusDashboardRefresh()
-      ErrorManager.shared.notify(message: String(localized: "notification.book.markedRead"))
-    } catch {
-      ErrorManager.shared.alert(error: error)
-    }
-  }
-
-  func markAsUnread(bookId: String) async {
-    do {
-      try await BookService.markAsUnread(bookId: bookId)
-      let updatedBook = try await SyncService.syncBook(bookId: bookId)
-      _ = try? await SyncService.syncSeriesDetail(seriesId: updatedBook.seriesId)
-      if currentBook?.id == bookId {
-        currentBook = updatedBook
-      }
-      await ContentProjectionNotifier.postBookAndSeriesDidChange(
-        bookId: bookId,
-        seriesId: updatedBook.seriesId,
-        reason: .readingProgress
-      )
-      await postReadStatusDashboardRefresh()
-      ErrorManager.shared.notify(message: String(localized: "notification.book.markedUnread"))
-    } catch {
-      ErrorManager.shared.alert(error: error)
-    }
-  }
-
   func loadBrowseBooks(
     browseOpts: BookBrowseOptions,
     searchText: String = "",
@@ -566,13 +514,6 @@ class BookViewModel {
       refresh: true,
       useLocalOnly: query.useLocalOnly,
       offlineOnly: query.offlineOnly
-    )
-  }
-
-  private func postReadStatusDashboardRefresh() async {
-    await DashboardSectionRefreshNotifier.postReadStatusChanged(
-      source: .manual,
-      reason: "Book read status changed"
     )
   }
 

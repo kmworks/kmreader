@@ -10,7 +10,7 @@
     let initialPageNumber: Int
     let targetPageNumber: Int?
     let navigationToken: UUID
-    let onPageChange: (Int, Int) -> Void
+    let onPageChange: (Int, Int, PdfPagePositioning.Origin) -> Void
     let onSingleTap: (CGPoint) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -44,41 +44,10 @@
       } else if context.coordinator.lastNavigationToken != navigationToken {
         context.coordinator.lastNavigationToken = navigationToken
         if let targetPageNumber {
-          goToPage(targetPageNumber, in: pdfView)
-          scheduleInitialPageCorrection(
-            targetPage: targetPageNumber,
-            in: pdfView,
-            coordinator: context.coordinator
-          )
+          context.coordinator.positioning = PdfPagePositioning(page: targetPageNumber, origin: .navigation)
+          context.coordinator.position(in: pdfView)
         }
       }
-    }
-
-    private func loadDocument(into pdfView: PDFView, coordinator: Coordinator) {
-      // With no new document, an unfinished move's stale target would suppress
-      // page reports forever.
-      guard let document = PDFDocument(url: documentURL) else {
-        coordinator.cancelPositioning()
-        return
-      }
-
-      // Assigning the document already posts page changes for its first page.
-      let clampedInitialPage = max(1, min(initialPageNumber, max(1, document.pageCount)))
-      coordinator.beginPositioning(toPage: clampedInitialPage)
-
-      pdfView.document = document
-      coordinator.loadedDocumentURL = documentURL
-
-      goToPage(clampedInitialPage, in: pdfView)
-
-      coordinator.lastNavigationToken = navigationToken
-      coordinator.notifyPositionedPage(from: pdfView)
-
-      scheduleInitialPageCorrection(
-        targetPage: clampedInitialPage,
-        in: pdfView,
-        coordinator: coordinator
-      )
     }
 
     private func applyPresentationConfiguration(to pdfView: PDFView, coordinator: Coordinator) {
@@ -91,7 +60,10 @@
         return
       }
 
-      let targetPageAfterConfiguration = currentPageNumber(in: pdfView) ?? initialPageNumber
+      if pdfView.document != nil {
+        coordinator.positioning = PdfPagePositioning(
+          page: PdfPagePositioning.displayedPage(in: pdfView) ?? initialPageNumber, origin: .presentation)
+      }
       let displayMode: PDFDisplayMode
 
       switch pagePresentation {
@@ -114,61 +86,11 @@
       coordinator.lastResolvedReadingDirection = direction
       coordinator.lastResolvedSoloCoverPage = soloCoverPage
 
-      if pdfView.document != nil {
-        goToPage(targetPageAfterConfiguration, in: pdfView)
-      }
-
-      scheduleInitialPageCorrection(
-        targetPage: targetPageAfterConfiguration,
-        in: pdfView,
-        coordinator: coordinator
-      )
-    }
-
-    private func goToPage(_ pageNumber: Int, in pdfView: PDFView) {
-      guard let document = pdfView.document else { return }
-      let index = max(0, min(pageNumber - 1, document.pageCount - 1))
-      guard let page = document.page(at: index) else { return }
-      let bounds = page.bounds(for: pdfView.displayBox)
-      let destination = PDFDestination(
-        page: page,
-        at: CGPoint(x: bounds.minX, y: bounds.maxY)
-      )
-      destination.zoom = kPDFDestinationUnspecifiedValue
-      pdfView.go(to: destination)
-    }
-
-    private func scheduleInitialPageCorrection(
-      targetPage: Int,
-      in pdfView: PDFView,
-      coordinator: Coordinator
-    ) {
-      // PDFKit may reset current page multiple times during initial layout;
-      // retry briefly until the target page sticks.
-      let generation = coordinator.beginPositioning(toPage: targetPage)
-      let retryDelays: [TimeInterval] = [0.0, 0.05, 0.2, 0.5, 1.0]
-      for (index, delay) in retryDelays.enumerated() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak pdfView, weak coordinator] in
-          guard let pdfView, let coordinator else { return }
-          guard coordinator.loadedDocumentURL == documentURL else { return }
-          if currentPageNumber(in: pdfView) != targetPage {
-            goToPage(targetPage, in: pdfView)
-          }
-          if index == retryDelays.indices.last {
-            coordinator.finishPositioning(generation: generation, in: pdfView)
-          }
-        }
-      }
-    }
-
-    private func currentPageNumber(in pdfView: PDFView) -> Int? {
-      guard let document = pdfView.document else { return nil }
-      guard let page = pdfView.currentPage else { return nil }
-      return document.index(for: page) + 1
+      coordinator.position(in: pdfView)
     }
 
     final class Coordinator: NSObject, NSGestureRecognizerDelegate {
-      var onPageChange: (Int, Int) -> Void
+      var onPageChange: (Int, Int, PdfPagePositioning.Origin) -> Void
       var onSingleTap: (CGPoint) -> Void
       var loadedDocumentURL: URL?
       var lastNavigationToken: UUID?
@@ -176,8 +98,7 @@
       var lastResolvedReadingDirection: ReadingDirection?
       var lastResolvedSoloCoverPage: Bool?
       private weak var observedPDFView: PDFView?
-      private var positioningTarget: (page: Int, generation: Int)?
-      private var positioningGeneration = 0
+      var positioning: PdfPagePositioning?
       private weak var singleClickRecognizer: NSClickGestureRecognizer?
       private weak var doubleClickRecognizer: NSClickGestureRecognizer?
       private weak var longPressRecognizer: NSPressGestureRecognizer?
@@ -186,7 +107,7 @@
       private var hadSelectionAtClickStart = false
 
       init(
-        onPageChange: @escaping (Int, Int) -> Void,
+        onPageChange: @escaping (Int, Int, PdfPagePositioning.Origin) -> Void,
         onSingleTap: @escaping (CGPoint) -> Void
       ) {
         self.onPageChange = onPageChange
@@ -268,41 +189,6 @@
         notifyPositionedPage(from: observedPDFView)
       }
 
-      /// Starts moving the view to `page` (document load, presentation change,
-      /// or jump). PDFKit resets the current page while it lays out, so until
-      /// the move finishes, a page change that lands elsewhere is not the
-      /// reader's position and is not reported.
-      @discardableResult
-      func beginPositioning(toPage page: Int) -> Int {
-        positioningGeneration += 1
-        positioningTarget = (page, positioningGeneration)
-        return positioningGeneration
-      }
-
-      /// Ends the move `generation` started, unless a newer one took over, and
-      /// reports the page it settled on.
-      func finishPositioning(generation: Int, in pdfView: PDFView) {
-        guard positioningTarget?.generation == generation else { return }
-        positioningTarget = nil
-        notifyCurrentPage(from: pdfView)
-      }
-
-      func cancelPositioning() {
-        positioningTarget = nil
-      }
-
-      func notifyPositionedPage(from pdfView: PDFView) {
-        if let positioningTarget, displayedPageNumber(in: pdfView) != positioningTarget.page {
-          return
-        }
-        notifyCurrentPage(from: pdfView)
-      }
-
-      private func displayedPageNumber(in pdfView: PDFView) -> Int? {
-        guard let document = pdfView.document, let page = pdfView.currentPage else { return nil }
-        return document.index(for: page) + 1
-      }
-
       @objc
       private func handleDoubleClick(_ recognizer: NSClickGestureRecognizer) {
         guard recognizer.state == .ended else { return }
@@ -338,27 +224,6 @@
         }
         singleClickWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: item)
-      }
-
-      func notifyCurrentPage(from pdfView: PDFView) {
-        guard let document = pdfView.document else {
-          onPageChange(1, 0)
-          return
-        }
-
-        let totalPages = document.pageCount
-        guard totalPages > 0 else {
-          onPageChange(1, 0)
-          return
-        }
-
-        guard let currentPage = pdfView.currentPage else {
-          onPageChange(1, totalPages)
-          return
-        }
-
-        let pageNumber = document.index(for: currentPage) + 1
-        onPageChange(max(1, pageNumber), totalPages)
       }
 
       func gestureRecognizer(

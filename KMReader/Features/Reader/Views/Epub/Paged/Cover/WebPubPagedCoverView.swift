@@ -288,7 +288,7 @@
           let pageIndex = landing.pageIndex
           self.currentChapterIndex = chapterIndex
           self.currentPageIndex = pageIndex
-          self.parent.viewModel.commitPosition(landing)
+          self.parent.viewModel.receiveLanding(landing)
         }
         if parent.renderingEngine == .coreText {
           controller.isTextSelectionHostActive = { [weak self, weak controller] in
@@ -341,9 +341,7 @@
         controller.view.isHidden = false
         controller.view.layer.zPosition = 1
         configureSlot(controller.view, isFront: true)
-        if controller.currentSubPageIndex != subPageIndex,
-          parent.viewModel.navigationRequest?.destination.requiresFullExtent != true
-        {
+        if controller.currentSubPageIndex != subPageIndex, !controller.destination.requiresFullExtent {
           controller.scrollToPageIndex(subPageIndex)
         }
 
@@ -547,19 +545,25 @@
           }
           return
         }
+        if isInteractive {
+          guard parent.viewModel.navigationID == requestID,
+            let controller = currentController, controller.chapterIndex == chapterIndex
+          else {
+            navigateToPendingTarget()
+            reconfigureHosts()
+            return
+          }
+          controller.finishInteractiveNavigation(in: parent.viewModel)
+          return
+        }
         Task { @MainActor in
           guard parent.viewModel.navigationID == requestID else {
             navigateToPendingTarget()
             reconfigureHosts()
             return
           }
-          if isInteractive, let controller = currentController {
-            controller.finishInteractiveNavigation()
-            parent.viewModel.commitInteractiveNavigation(
-              chapterIndex: chapterIndex, pageIndex: pageIndex, layout: controller.layout
-            )
-          } else if let controller = currentController, controller.layout.pageCount != nil {
-            parent.viewModel.commitPosition(
+          if let controller = currentController, controller.layout.pageCount != nil {
+            parent.viewModel.receiveLanding(
               EpubPageLanding(
                 chapterIndex: chapterIndex, pageIndex: controller.currentSubPageIndex,
                 layout: controller.layout, navigationID: requestID

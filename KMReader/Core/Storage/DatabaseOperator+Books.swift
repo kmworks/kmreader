@@ -623,6 +623,7 @@ extension DatabaseOperator {
   ) async throws -> Bool {
     let raw = try await encodeEpubProgressionRecord(progression: progression)
     try validate(snapshot)
+    guard progressRevisions[snapshot.instanceId]?.accepts(bookId: bookId, from: snapshot) != false else { return false }
     return try write { db in
       guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: snapshot.instanceId)
       else { return false }
@@ -762,10 +763,9 @@ extension DatabaseOperator {
     }
   }
 
-  func applyBook(dto: Book, to existing: inout KomgaBook, progressQueuedAt: Date?) {
+  func applyBook(dto: Book, to existing: inout KomgaBook) {
     let mediaRaw = RawCodableStore.encode(dto.media)
     let metadataRaw = RawCodableStore.encode(dto.metadata)
-    let readProgressRaw = RawCodableStore.encodeOptional(dto.readProgress)
 
     existing.seriesId = dto.seriesId
     existing.libraryId = dto.libraryId
@@ -781,11 +781,6 @@ extension DatabaseOperator {
     if metadataRaw == nil || existing.metadataRaw != metadataRaw {
       existing.updateMetadata(dto.metadata, raw: metadataRaw)
     }
-    if existing.readProgressRaw != readProgressRaw,
-      acceptsServerProgress(dto.readProgress, queuedAt: progressQueuedAt)
-    {
-      existing.updateReadProgress(dto.readProgress, raw: readProgressRaw)
-    }
     if existing.isUnavailable != dto.deleted { existing.isUnavailable = dto.deleted }
     if existing.oneshot != dto.oneshot { existing.oneshot = dto.oneshot }
     if existing.seriesTitle != dto.seriesTitle { existing.seriesTitle = dto.seriesTitle }
@@ -793,9 +788,12 @@ extension DatabaseOperator {
 
   /// Progress waiting for upload is ahead of the server's copy, so it only gives way
   /// to a position another client recorded later.
-  func acceptsServerProgress(_ progress: ReadProgress?, queuedAt: Date?) -> Bool {
+  func acceptsServerProgress(_ book: Book, from snapshot: CatalogSnapshot, queuedAt: Date?) -> Bool {
+    guard progressRevisions[snapshot.instanceId]?.accepts(bookId: book.id, from: snapshot) != false else {
+      return false
+    }
     guard let queuedAt else { return true }
-    return progress?.supersedesPosition(queuedAt: queuedAt) ?? false
+    return book.readProgress?.supersedesPosition(queuedAt: queuedAt) ?? false
   }
 
   /// Latest local position not yet on the server: either queued for upload or held

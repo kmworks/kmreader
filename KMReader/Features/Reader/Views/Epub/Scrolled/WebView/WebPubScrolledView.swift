@@ -66,7 +66,7 @@
       }
       vc.navigationID = viewModel.navigationID
       vc.onPageDidChange = { [weak viewModel] landing in
-        viewModel?.commitPosition(landing)
+        viewModel?.receiveLanding(landing)
       }
       vc.onPageCountReady = { [weak viewModel] chapterIndex, pageCount, navigationID in
         guard let viewModel, viewModel.navigationID == navigationID else { return }

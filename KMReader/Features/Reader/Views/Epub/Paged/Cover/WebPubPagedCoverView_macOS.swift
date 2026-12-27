@@ -662,7 +662,7 @@
     private func commitPage(_ pageIndex: Int, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
       currentSubPageIndex = max(0, pageIndex)
       updateProgressDisplay(for: currentSubPageIndex)
-      parent.viewModel.commitPosition(
+      parent.viewModel.receiveLanding(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,

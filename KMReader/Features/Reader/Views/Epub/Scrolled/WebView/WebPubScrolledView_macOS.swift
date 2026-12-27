@@ -417,7 +417,7 @@
       anchorWasFound: Bool = true
     ) {
       let normalizedPageIndex = max(0, pageIndex)
-      parent.viewModel.commitPosition(
+      parent.viewModel.receiveLanding(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: normalizedPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,

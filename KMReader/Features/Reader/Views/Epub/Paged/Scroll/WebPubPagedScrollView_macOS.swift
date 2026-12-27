@@ -282,7 +282,7 @@
       anchorWasFound: Bool = true
     ) {
       currentSubPageIndex = max(0, pageIndex)
-      parent.viewModel.commitPosition(
+      parent.viewModel.receiveLanding(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,

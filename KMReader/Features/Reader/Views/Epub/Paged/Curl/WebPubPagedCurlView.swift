@@ -328,7 +328,7 @@
           let pageIndex = landing.pageIndex
           self.currentChapterIndex = chapterIndex
           self.currentPageIndex = pageIndex
-          self.parent.viewModel.commitPosition(landing)
+          self.parent.viewModel.receiveLanding(landing)
         }
         if parent.renderingEngine == .coreText {
           controller.isTextSelectionHostActive = { [weak self, weak controller] in
@@ -894,19 +894,25 @@
           }
           return
         }
+        if isInteractive {
+          guard parent.viewModel.navigationID == requestID,
+            let controller = currentChapterController, controller.chapterIndex == chapterIndex
+          else {
+            navigateToPendingTarget()
+            reconfigureHosts()
+            return
+          }
+          controller.finishInteractiveNavigation(in: parent.viewModel)
+          return
+        }
         Task { @MainActor in
           guard parent.viewModel.navigationID == requestID else {
             navigateToPendingTarget()
             reconfigureHosts()
             return
           }
-          if isInteractive, let controller = currentChapterController {
-            controller.finishInteractiveNavigation()
-            parent.viewModel.commitInteractiveNavigation(
-              chapterIndex: chapterIndex, pageIndex: pageIndex, layout: controller.layout
-            )
-          } else if let controller = currentChapterController, controller.layout.pageCount != nil {
-            parent.viewModel.commitPosition(
+          if let controller = currentChapterController, controller.layout.pageCount != nil {
+            parent.viewModel.receiveLanding(
               EpubPageLanding(
                 chapterIndex: chapterIndex, pageIndex: controller.currentSubPageIndex,
                 layout: controller.layout, navigationID: requestID

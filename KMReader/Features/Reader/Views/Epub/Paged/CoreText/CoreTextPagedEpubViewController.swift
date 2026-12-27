@@ -513,7 +513,7 @@
         return CoreTextEpubAnchorResolver.page(for: range, in: displayLists)
       }
       let resolvedAnchor = pageIndex == (resolvedPage ?? 0) ? pendingAnchor : nil
-      viewModel.commitPosition(
+      viewModel.receiveLanding(
         EpubPageLanding(
           chapterIndex: currentChapterIndex, pageIndex: pageIndex,
           layout: chapterLoadFailed ? .failed : .content(pageCount: max(1, displayLists.count)),

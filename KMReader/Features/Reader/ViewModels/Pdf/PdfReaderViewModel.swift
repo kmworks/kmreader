@@ -29,10 +29,7 @@
     private var instanceId: String = ""
     private var downloadInfo: DownloadInfo?
     @ObservationIgnored
-    private var progressPersistenceTask: Task<Void, Never>?
-    private var sessionStartPageNumber: Int?
-    private var progressSource: ReaderProgressSource?
-    private var progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: false)
+    private var progressSession: ReaderProgressSession<Int>?
 
     init(incognito: Bool) {
       self.incognito = incognito
@@ -50,7 +47,7 @@
       isSearching = false
       searchResults = []
       tableOfContents = []
-      sessionStartPageNumber = nil
+      progressSession = nil
     }
 
     func updateDownloadProgress(notification: Notification) {
@@ -78,8 +75,8 @@
       bookId = book.id
       instanceId = AppConfig.current.instanceId
       downloadInfo = book.downloadInfo
-      progressSource = ReaderProgressSource(instanceId: instanceId, bookId: book.id)
-      progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: book.isInProgress)
+      progressSession = ReaderProgressSession<Int>(
+        source: ReaderProgressSource(instanceId: instanceId, bookId: book.id), wasInProgress: book.isInProgress)
       if book.isCompleted {
         initialPageNumber = 1
       } else {
@@ -141,7 +138,7 @@
           initialPageNumber = 1
           currentPageNumber = 1
         }
-        sessionStartPageNumber = currentPageNumber > 0 ? currentPageNumber : nil
+        progressSession?.establishStart(currentPageNumber)
         tableOfContents = buildTableOfContents(from: document)
         downloadProgress = 1.0
         loadingStage = .idle
@@ -158,7 +155,7 @@
       }
     }
 
-    func updateCurrentPage(pageNumber: Int, totalPages: Int) {
+    func updateCurrentPage(pageNumber: Int, totalPages: Int, origin: PdfPagePositioning.Origin) {
       let normalizedTotal = max(0, totalPages)
       let normalizedPage = max(1, pageNumber)
 
@@ -168,14 +165,10 @@
         return
       }
 
-      let moved = currentPageNumber != normalizedPage
+      let previous = currentPageNumber
       pageCount = normalizedTotal
       currentPageNumber = normalizedPage
-      guard moved else { return }
-      if let source = progressSource, !source.isCurrent {
-        progressSource = ReaderProgressSource(instanceId: instanceId, bookId: bookId)
-      }
-
+      guard previous != normalizedPage, origin == .navigation else { return }
       guard !bookId.isEmpty else { return }
       guard normalizedTotal > 0 else { return }
       #if os(iOS)
@@ -191,55 +184,13 @@
         return
       }
 
-      if sessionStartPageNumber == nil {
-        sessionStartPageNumber = normalizedPage
-      }
-      let completed = currentPageNumber >= normalizedTotal
-      let snapshotPage = currentPageNumber
-      let snapshotBookId = bookId
-
-      guard isProgressRecordingEligible(page: snapshotPage, totalPages: normalizedTotal, completed: completed)
-      else {
-        logger.debug(
-          "⏭️ [Progress/Page] Skip PDF capture: below recording threshold, book=\(snapshotBookId), page=\(snapshotPage)"
-        )
-        return
-      }
-      progressRecordingGate.markRecorded()
-
-      logger.debug(
-        "📝 [Progress/Page] Captured from PDF reader: book=\(snapshotBookId), page=\(snapshotPage), completed=\(completed)"
-      )
-
-      persistProgress(page: snapshotPage, completed: completed)
-    }
-
-    /// Saves run one after another, so an earlier page never lands on top of a later one.
-    private func persistProgress(page: Int, completed: Bool) {
-      guard let source = progressSource else { return }
-      let previous = progressPersistenceTask
-      progressPersistenceTask = Task {
-        await previous?.value
-        await ReaderProgressDispatchService.shared.submitPageProgress(
-          source: source,
-          page: page,
-          completed: completed
-        )
-      }
-    }
-
-    private func isProgressRecordingEligible(page: Int, totalPages: Int, completed: Bool) -> Bool {
-      let startPage = sessionStartPageNumber ?? page
-      return progressRecordingGate.allowsRecording(
-        distance: abs(page - startPage),
-        completed: completed,
-        pageCount: totalPages > 0 ? totalPages : nil
-      )
+      progressSession?.navigate(
+        to: normalizedPage, from: previous, finalPage: normalizedTotal, pageCount: normalizedTotal)
     }
 
     @discardableResult
     func flushProgress() -> Task<Void, Never>? {
-      progressPersistenceTask
+      progressSession?.pendingSave
     }
 
     private func ensureOfflineReady(downloadInfo: DownloadInfo, instanceId: String) async throws {

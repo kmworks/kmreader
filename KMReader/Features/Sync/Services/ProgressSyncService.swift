@@ -13,8 +13,8 @@ actor ProgressSyncService {
   private let logger = AppLogger(.sync)
   private var isSyncing = false
   private var idleWaiters: [CheckedContinuation<Void, Never>] = []
-  private var inFlightUpload: (instanceId: String, bookId: String)?
-  private var activeChanges: [String: Set<ReadStatusTarget>] = [:]
+  private var uploadingInstance: String?
+  private var changingInstances: Set<String> = []
   private var stateWaiters: [CheckedContinuation<Void, Never>] = []
 
   private init() {}
@@ -22,39 +22,38 @@ actor ProgressSyncService {
   func catalogSnapshot(session: InstanceSession) async throws -> CatalogSnapshot {
     let database = try await DatabaseOperator.database()
     while true {
-      while activeChanges[session.instanceId] != nil {
+      while changingInstances.contains(session.instanceId) {
         await withCheckedContinuation { stateWaiters.append($0) }
       }
       let snapshot = try await database.catalogSnapshot(session: session)
-      if activeChanges[session.instanceId] == nil {
+      if !changingInstances.contains(session.instanceId) {
         return snapshot
       }
     }
   }
 
-  /// Admit independent batch changes together, but never overlap the same target or replay.
   func setReadStatus(
-    _ target: ReadStatusTarget, completed: Bool, session: InstanceSession,
-    send: () async throws -> Void
+    _ target: ReadStatusTarget, completed: Bool, session: InstanceSession
   ) async throws {
     let instanceId = session.instanceId
     let database = try await DatabaseOperator.database()
-    while activeChanges[instanceId]?.contains(where: target.overlaps) == true {
-      await withCheckedContinuation { stateWaiters.append($0) }
-    }
-    activeChanges[instanceId, default: []].insert(target)
+    changingInstances.insert(instanceId)
     defer {
-      activeChanges[instanceId]?.remove(target)
-      if activeChanges[instanceId]?.isEmpty == true { activeChanges[instanceId] = nil }
+      changingInstances.remove(instanceId)
       resumeStateWaiters()
     }
-    while inFlightUpload?.instanceId == instanceId {
+    while uploadingInstance == instanceId {
       await withCheckedContinuation { stateWaiters.append($0) }
     }
     try Task.checkCancellation()
     try session.requireActive()
     try await database.invalidateCatalog(instanceId: instanceId)
-    try await send()
+    switch target {
+    case .book(let id):
+      try await BookService.sendReadStatus(bookId: id, completed: completed, session: session)
+    case .series(let id, _):
+      try await SeriesService.sendReadStatus(seriesId: id, completed: completed, session: session)
+    }
     try await database.confirmReadStatus(
       ConfirmedReadStatus(target: target, completed: completed), instanceId: instanceId)
   }
@@ -131,15 +130,15 @@ actor ProgressSyncService {
 
     for snapshot in pending {
       guard !Task.isCancelled, session.isActive else { return }
-      while activeChanges[instanceId] != nil {
+      while changingInstances.contains(instanceId) {
         await withCheckedContinuation { stateWaiters.append($0) }
       }
       guard !Task.isCancelled, session.isActive else { return }
       // Reserve replay before the database hop. A reset cannot start and finish
       // between reading the live row and sending it.
-      inFlightUpload = (instanceId, snapshot.bookId)
+      uploadingInstance = instanceId
       defer {
-        inFlightUpload = nil
+        uploadingInstance = nil
         resumeStateWaiters()
       }
       let item: PendingProgressSummary

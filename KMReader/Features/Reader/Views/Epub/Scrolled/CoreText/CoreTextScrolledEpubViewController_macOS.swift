@@ -783,8 +783,8 @@
           else { return }
           self.viewportTask = nil
           self.installViewportSnapshot(newSnapshot, anchorOffset: anchorOffset, previousAnchorY: previousAnchorY)
-          self.updatePageFromScroll()
           if self.pendingViewportSnapshot == nil {
+            self.updatePageFromScroll()
             self.requestViewportLayoutIfNeeded()
           }
         } catch {
@@ -960,7 +960,7 @@
       }
       currentPageIndex = pageIndex
       updateOverlayLabels()
-      viewModel.commitPosition(
+      viewModel.receiveLanding(
         EpubPageLanding(
           chapterIndex: currentChapterIndex,
           pageIndex: pageIndex,

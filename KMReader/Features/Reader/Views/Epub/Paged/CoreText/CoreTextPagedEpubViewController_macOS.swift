@@ -461,7 +461,7 @@
       currentPageIndex = pageIndex
       updatePlaceOffset()
       updateOverlayLabels()
-      viewModel.commitPosition(
+      viewModel.receiveLanding(
         EpubPageLanding(
           chapterIndex: currentChapterIndex,
           pageIndex: pageIndex,

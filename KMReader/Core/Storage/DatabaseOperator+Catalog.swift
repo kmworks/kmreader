@@ -7,8 +7,8 @@ extension DatabaseOperator {
     try validate(snapshot)
     guard !books.isEmpty || !series.isEmpty else { return }
     try write { db in
-      if !books.isEmpty { try mergeBooks(books, instanceId: snapshot.instanceId, db: db) }
-      if !series.isEmpty { try mergeSeries(series, instanceId: snapshot.instanceId, db: db) }
+      if !books.isEmpty { try mergeBooks(books, from: snapshot, db: db) }
+      if !series.isEmpty { try mergeSeries(series, from: snapshot, db: db) }
     }
   }
 
@@ -33,14 +33,15 @@ extension DatabaseOperator {
       size: book.size,
       media: book.media,
       metadata: book.metadata,
-      readProgress: book.readProgress,
+      readProgress: nil,
       isUnavailable: book.deleted,
       oneshot: book.oneshot,
       seriesTitle: book.seriesTitle
     )
   }
 
-  private func mergeBooks(_ books: [Book], instanceId: String, db: Database) throws {
+  private func mergeBooks(_ books: [Book], from snapshot: CatalogSnapshot, db: Database) throws {
+    let instanceId = snapshot.instanceId
     let existingBooks = try fetchBooksByIds(db: db, ids: books.map(\.id), instanceId: instanceId)
     let existingById = Dictionary(uniqueKeysWithValues: existingBooks.map { ($0.bookId, $0) })
     let queuedDates: [String: Date]
@@ -55,7 +56,10 @@ extension DatabaseOperator {
       var record =
         existingById[book.id]
         ?? makeBook(book, instanceId: instanceId)
-      applyBook(dto: book, to: &record, progressQueuedAt: queuedDates[book.id])
+      applyBook(dto: book, to: &record)
+      if acceptsServerProgress(book, from: snapshot, queuedAt: queuedDates[book.id]) {
+        record.updateReadProgress(book.readProgress)
+      }
       try save(record, db: db)
     }
   }
@@ -73,7 +77,7 @@ extension DatabaseOperator {
             progressCompleted: existing.progressCompleted,
             progressPage: existing.progressPage
           )
-          if acceptsServerProgress(book.readProgress, queuedAt: queuedDates[book.id]) {
+          if acceptsServerProgress(book, from: snapshot, queuedAt: queuedDates[book.id]) {
             existing.updateReadProgress(book.readProgress)
           }
           if existing.seriesId != book.seriesId { existing.seriesId = book.seriesId }
@@ -109,17 +113,30 @@ extension DatabaseOperator {
             )
           }
         } else {
-          let newBook = makeBook(book, instanceId: instanceId)
+          var newBook = makeBook(book, instanceId: instanceId)
+          if acceptsServerProgress(book, from: snapshot, queuedAt: queuedDates[book.id]) {
+            newBook.updateReadProgress(book.readProgress)
+          }
           try save(newBook, db: db)
         }
       }
     }
   }
 
-  private func mergeSeries(_ seriesList: [Series], instanceId: String, db: Database) throws {
+  private func mergeSeries(_ seriesList: [Series], from snapshot: CatalogSnapshot, db: Database) throws {
+    let instanceId = snapshot.instanceId
     let existingSeries = try fetchSeriesByIds(db: db, ids: seriesList.map(\.id), instanceId: instanceId)
     let existingById = Dictionary(uniqueKeysWithValues: existingSeries.map { ($0.seriesId, $0) })
 
+    let pendingSeries = try Set(
+      String.fetchAll(
+        db,
+        sql: """
+          SELECT DISTINCT series_id FROM komga_books WHERE instance_id = ? AND book_id IN (
+            SELECT book_id FROM pending_progress WHERE instance_id = ?
+            UNION ALL SELECT book_id FROM epub_local_positions WHERE instance_id = ? AND needs_upload = 1
+          )
+          """, arguments: [instanceId, instanceId, instanceId]))
     for series in seriesList {
       var record =
         existingById[series.id]
@@ -142,6 +159,13 @@ extension DatabaseOperator {
           oneshot: series.oneshot
         )
       applySeries(dto: series, to: &record)
+      if !pendingSeries.contains(series.id),
+        progressRevisions[instanceId]?.accepts(seriesId: series.id, from: snapshot) != false
+      {
+        record.booksReadCount = series.booksReadCount
+        record.booksUnreadCount = series.booksUnreadCount
+        record.booksInProgressCount = series.booksInProgressCount
+      }
       try save(record, db: db)
     }
   }
