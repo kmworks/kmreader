@@ -59,22 +59,12 @@ nonisolated final class InstanceSession: Sendable {
     }
   }
 
-  /// Counts consecutive connectivity failures for auto-offline within this session,
-  /// and remembers when the server last answered.
+  /// Counts consecutive connectivity failures for auto-offline within this session.
   actor FailureTracker {
     private var consecutiveFailures = 0
-    private var lastSuccessAt: ContinuousClock.Instant?
 
     func recordSuccess() {
       consecutiveFailures = 0
-      lastSuccessAt = .now
-    }
-
-    /// Whether a request on this session succeeded within `window`. Only 2xx responses
-    /// count, so errors from a proxy standing in for a stopped server never register.
-    func hasAnswered(within window: Duration) -> Bool {
-      guard let lastSuccessAt else { return false }
-      return ContinuousClock.now - lastSuccessAt < window
     }
 
     func shouldSwitchOffline(isAuth: Bool) -> Bool {

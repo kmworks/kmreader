@@ -10,7 +10,7 @@ import Foundation
 nonisolated enum ServerEndpointProbeService {
   private static let logger = AppLogger(.api)
 
-  /// How long a 2xx on the session, or a probe verdict, stands in for a fresh probe.
+  /// How long a probe verdict stands in for a fresh probe.
   /// Long enough to absorb a burst of failures, short enough never to mask the 30s
   /// download recovery poll.
   private static let livenessWindow: Duration = .seconds(15)
@@ -18,17 +18,14 @@ nonisolated enum ServerEndpointProbeService {
   /// Whether the server of `session` itself answers and accepts the login. One failed request
   /// can't tell: a proxy may answer for a stopped server, even with "not found" for everything.
   ///
-  /// Sends no request while the session saw a 2xx within `livenessWindow`, and at most one
-  /// probe per window otherwise, so N failed items never fan out into N probes. Pass
-  /// `bypassCache: true` when polling for recovery.
+  /// Sends at most one probe per `livenessWindow`, so N failed items never fan out into N
+  /// probes. An earlier 2xx doesn't count: the server may have stopped since, and callers
+  /// delete stored items on the answer. Pass `bypassCache: true` when polling for recovery.
   static func isServerAnswering(
     _ session: InstanceSession,
     bypassCache: Bool = false
   ) async -> Bool {
     let session = session.latest
-    if !bypassCache, await session.failureTracker.hasAnswered(within: livenessWindow) {
-      return true
-    }
     return await session.livenessProbe.run(
       cacheDuration: bypassCache ? .zero : livenessWindow
     ) {
