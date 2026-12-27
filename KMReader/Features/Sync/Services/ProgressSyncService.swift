@@ -111,6 +111,7 @@ actor ProgressSyncService {
     var ignoredConflictCount = 0
     var ignoredNonRetryableCount = 0
     var skippedStaleCount = 0
+    var rejectedItems: [(item: PendingProgressSummary, statusCode: Int, error: APIError)] = []
     var completedBookIds = Set<String>()
     var staleSkippedBookIds = Set<String>()
 
@@ -172,40 +173,12 @@ actor ProgressSyncService {
           }
 
           // A missing session or a busy server says nothing about the position itself.
+          // Rejections are confirmed together after the loop, so a run never sends one
+          // probe per item and never trusts an answer older than the failures it judges.
           if let statusCode = apiError.statusCode, (400..<500).contains(statusCode),
             ![401, 408, 429].contains(statusCode)
           {
-            guard await ServerEndpointProbeService.isServerAnswering(session) else {
-              // A proxy answered for a stopped server, and would for every other item too.
-              guard !Task.isCancelled, session.isActive else { return }
-              logger.info(
-                "⏸️ Kept pending item id=\(item.id) queued: the server doesn't answer (\(statusCode))"
-              )
-              failureCount += 1
-              break
-            }
-            logger.info(
-              "⏭️ Ignored non-retryable progress error (\(statusCode)) for book \(item.bookId) (pending id=\(item.id))"
-            )
-            do {
-              try await database.deletePendingProgress(matching: item)
-            } catch {
-              logger.error("Failed to remove rejected progress: \(error.localizedDescription)")
-            }
-            if item.progressionData != nil,
-              case .badRequest(let message, _, _, _) = apiError,
-              message.lowercased().contains("epub extension not found")
-            {
-              await MainActor.run {
-                ErrorManager.shared.alert(
-                  error: AppErrorType.operationFailed(
-                    message: String(
-                      localized: "error.epubExtensionNotFound",
-                      defaultValue:
-                        "Failed to sync reading progress. This book may need to be re-analyzed on the server.")))
-              }
-            }
-            ignoredNonRetryableCount += 1
+            rejectedItems.append((item: item, statusCode: statusCode, error: apiError))
             continue
           }
         }
@@ -213,6 +186,43 @@ actor ProgressSyncService {
           "❌ Failed to sync progress for book \(item.bookId) (pending id=\(item.id)): \(error.localizedDescription)"
         )
         failureCount += 1
+      }
+    }
+
+    if !rejectedItems.isEmpty {
+      let failedAt = ContinuousClock.now
+      let confirmed = await ServerEndpointProbeService.isServerAnswering(session, failedAt: failedAt)
+      guard !Task.isCancelled, session.isActive else { return }
+      if confirmed {
+        for rejected in rejectedItems {
+          logger.info(
+            "⏭️ Ignored non-retryable progress error (\(rejected.statusCode)) for book \(rejected.item.bookId) (pending id=\(rejected.item.id))"
+          )
+          do {
+            try await database.deletePendingProgress(matching: rejected.item)
+          } catch {
+            logger.error("Failed to remove rejected progress: \(error.localizedDescription)")
+          }
+          if rejected.item.progressionData != nil,
+            case .badRequest(let message, _, _, _) = rejected.error,
+            message.lowercased().contains("epub extension not found")
+          {
+            await MainActor.run {
+              ErrorManager.shared.alert(
+                error: AppErrorType.operationFailed(
+                  message: String(
+                    localized: "error.epubExtensionNotFound",
+                    defaultValue:
+                      "Failed to sync reading progress. This book may need to be re-analyzed on the server.")))
+            }
+          }
+          ignoredNonRetryableCount += 1
+        }
+      } else {
+        logger.info(
+          "⏸️ Kept \(rejectedItems.count) rejected pending item(s) queued: the server doesn't answer"
+        )
+        failureCount += rejectedItems.count
       }
     }
 

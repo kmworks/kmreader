@@ -166,11 +166,13 @@ nonisolated enum SyncService {
   }
 
   /// Passes only when a 404 is the server's own answer, so nothing stored on the device is
-  /// deleted because a proxy answered for a stopped server.
+  /// deleted because a proxy answered for a stopped server. A session or route change in
+  /// the meantime cancels the deletion.
   private static func confirmNotFound(session: InstanceSession) async throws {
-    let isAnswering = await ServerEndpointProbeService.isServerAnswering(session)
+    let failedAt = ContinuousClock.now
+    let isAnswering = await ServerEndpointProbeService.isServerAnswering(session, failedAt: failedAt)
     try Task.checkCancellation()
-    try session.requireActive()
+    guard APIClient.shared.isActive(session) else { throw CancellationError() }
     guard isAnswering else {
       throw APIError.httpError(
         code: 404, message: "The server itself did not answer", url: nil, response: nil, request: nil)

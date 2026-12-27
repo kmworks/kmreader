@@ -10,24 +10,27 @@ import Foundation
 nonisolated enum ServerEndpointProbeService {
   private static let logger = AppLogger(.api)
 
-  /// How long a probe verdict stands in for a fresh probe.
-  /// Long enough to absorb a burst of failures, short enough never to mask the 30s
-  /// download recovery poll.
+  /// How long a negative probe verdict stands in for a fresh probe. Long enough to
+  /// absorb a burst of failures, short enough never to mask the 30s download recovery poll.
   private static let livenessWindow: Duration = .seconds(15)
 
   /// Whether the server of `session` itself answers and accepts the login. One failed request
   /// can't tell: a proxy may answer for a stopped server, even with "not found" for everything.
   ///
-  /// Sends at most one probe per `livenessWindow`, so N failed items never fan out into N
-  /// probes. An earlier 2xx doesn't count: the server may have stopped since, and callers
-  /// delete stored items on the answer. Pass `bypassCache: true` when polling for recovery.
+  /// Bound to the exact `session` that failed: a route or instance change makes the answer
+  /// inconclusive and returns false. A positive answer is never cached and only counts when
+  /// its probe started at or after `failedAt`; a negative answer is reused for
+  /// `livenessWindow` so a burst of failures sends at most one probe. Pass `bypassCache: true`
+  /// when polling for recovery.
   static func isServerAnswering(
     _ session: InstanceSession,
+    failedAt: ContinuousClock.Instant = .now,
     bypassCache: Bool = false
   ) async -> Bool {
-    let session = session.latest
-    return await session.livenessProbe.run(
-      cacheDuration: bypassCache ? .zero : livenessWindow
+    guard !Task.isCancelled, APIClient.shared.isActive(session) else { return false }
+    let isAnswering = await session.livenessProbe.run(
+      failedAt: failedAt,
+      negativeCacheDuration: bypassCache ? .zero : livenessWindow
     ) {
       let status = await probe(
         endpoint: session.route.endpoint,
@@ -39,6 +42,7 @@ nonisolated enum ServerEndpointProbeService {
       if case .reachable = status { return true }
       return false
     }
+    return isAnswering && !Task.isCancelled && APIClient.shared.isActive(session)
   }
 
   static func probe(
