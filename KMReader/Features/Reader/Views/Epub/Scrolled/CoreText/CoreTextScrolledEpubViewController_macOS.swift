@@ -162,7 +162,7 @@
       scrollConstraints = (top, leading, trailing, bottom)
       NSLayoutConstraint.activate([top, leading, trailing, bottom])
 
-      documentView.onLinkClick = { [weak self] point in self?.handleLinkClick(at: point) ?? false }
+      documentView.onLinkClick = { [weak self] point, input in self?.handleLinkClick(at: point, input: input) ?? false }
       documentView.onTapZone = { [weak self] point, input in self?.handleTapZone(at: point, input: input) }
       documentView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
       documentView.translationPresenter = viewModel.translationPresenter
@@ -179,7 +179,7 @@
         guard let self, isContentReady else { return }
         updatePageFromScroll(origin: .navigation(input))
       }
-      scrollInput.onEnd = { [weak self] _ in self?.requestViewportLayoutIfNeeded() }
+      scrollInput.onEnd = { [weak self] _, _ in self?.requestViewportLayoutIfNeeded() }
       scrollInput.observe(scrollView)
 
       infoOverlay = WebPubInfoOverlaySupport.AppKitOverlay(
@@ -949,13 +949,13 @@
 
     // MARK: - Input
 
-    private func handleLinkClick(at point: CGPoint) -> Bool {
+    private func handleLinkClick(at point: CGPoint, input: ReaderNavigationAction) -> Bool {
       guard isContentReady, errorView == nil, let linkRegions,
         let region = linkRegions.hitTest(CGPoint(x: point.x - documentView.contentInsetX, y: point.y)),
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let url = URL(string: region.href, relativeTo: chapterURL)
       else { return false }
-      viewModel.navigateToURL(url)
+      viewModel.followLink(EpubLinkActivation(url: url, input: input))
       return true
     }
 

@@ -815,7 +815,7 @@
           lastScrollTime = Date().timeIntervalSinceReferenceDate
           updateCurrentPage(.tracking(action))
         }
-        scrollInput.onEnd = { [weak self] action in
+        scrollInput.onEnd = { [weak self] action, _ in
           guard let self, !isProgrammaticScrolling else { return }
           finishScroll(.navigation(action))
         }

@@ -4,10 +4,15 @@
   /// AppKit brackets trackpad gestures but may send just a move for a mouse wheel.
   @MainActor
   final class ReaderScrollInput: NSObject {
+    enum Completion {
+      case gesture
+      case discrete
+    }
+
     private(set) var action: ReaderNavigationAction?
     var onStart: ((ReaderNavigationAction) -> Void)?
     var onMove: ((ReaderNavigationAction) -> Void)?
-    var onEnd: ((ReaderNavigationAction) -> Void)?
+    var onEnd: ((ReaderNavigationAction, Completion) -> Void)?
 
     func observe(_ view: NSScrollView) {
       let center = NotificationCenter.default
@@ -31,14 +36,16 @@
       } else {
         begin()
         if let action { onMove?(action) }
-        end()
+        finish(.discrete)
       }
     }
 
-    @objc private func end() {
+    @objc private func end() { finish(.gesture) }
+
+    private func finish(_ completion: Completion) {
       guard let action else { return }
       self.action = nil
-      onEnd?(action)
+      onEnd?(action, completion)
     }
   }
 #endif

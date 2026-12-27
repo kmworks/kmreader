@@ -356,7 +356,7 @@
         return
       }
 
-      parent.viewModel.navigateToURL(url)
+      parent.viewModel.followLink(EpubWebView.link(url, in: webView))
       decisionHandler(.cancel)
     }
 

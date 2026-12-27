@@ -230,8 +230,8 @@
           )
         else { return nil }
         wireController(controller)
-        controller.onLinkTap = { [weak self] url in
-          self?.parent.viewModel.navigateToURL(url)
+        controller.onLinkTap = { [weak self] link in
+          self?.parent.viewModel.followLink(link)
         }
         controller.pendingAnchorProvider = { [weak self, weak controller] chapterIndex in
           guard let self, let controller, self.currentController === controller, self.session == nil else { return nil }
@@ -1156,7 +1156,7 @@
         if let current = currentController {
           let point = current.view.convert(recognizer.location(in: recognizer.view), from: recognizer.view)
           if current.handleTextSelectionTap(at: point) { return }
-          if current.handleLinkTap(at: point) { return }
+          if let input = recognizer.tapInput, current.handleLinkTap(at: point, input: input) { return }
         }
         let location = recognizer.location(in: recognizer.view)
         let size = recognizer.view?.bounds.size ?? .zero

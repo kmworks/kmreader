@@ -349,7 +349,7 @@ struct ReaderContentService {
 
     do {
       let session = try requireSession()
-      return try await CatalogSnapshot.read(session: session) { snapshot in
+      return try await CatalogScan.read(session: session) { scan in
         let resolvedBook: Book?
         switch direction {
         case .previous:
@@ -368,7 +368,7 @@ struct ReaderContentService {
 
         guard session.isActive else { return nil }
         if let resolvedBook, let database {
-          try await snapshot.apply(to: database, books: [resolvedBook])
+          try await scan.apply(to: database, books: [resolvedBook])
         }
         return resolvedBook
 

@@ -345,7 +345,7 @@
 
     #if os(iOS)
       private static let documentWheelInput = """
-        window.addEventListener('wheel', function() { beginInput(); }, { passive: true });
+        window.addEventListener('wheel', function(event) { wheelInput(null, -event.deltaY); }, { passive: true });
         """
     #else
       private static let documentWheelInput = ""
@@ -573,7 +573,17 @@
               input = { id: id, key: key, moved: false, top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
               if (!id) { window.__kmreaderPostMetrics('input'); }
             };
-            window.__kmreaderBeginScrollInput = beginInput;
+            var wheelInput = function(id, delta) {
+              var root = document.scrollingElement || document.documentElement;
+              var limit = Math.max(0, root.scrollHeight - root.clientHeight);
+              // A wheel against the boundary produces neither scroll nor scrollend.
+              if (!delta || (delta > 0 ? window.scrollY <= 0 : window.scrollY >= limit)) {
+                endInput();
+                return;
+              }
+              if (!input || input.id !== id || input.key !== 'wheel') { beginInput(id, 'wheel'); }
+            };
+            window.__kmreaderWheelInput = wheelInput;
             window.addEventListener('scroll', function() {
               if (input && input.extent !== document.scrollingElement?.scrollHeight) {
                 resize();
@@ -600,6 +610,7 @@
             window.addEventListener('keyup', function(event) {
               if (input?.key === event.key && !input.moved && input.top === window.scrollY) { endInput(); }
             });
+            window.addEventListener('focusin', endInput, true);
             window.addEventListener('blur', endInput);
             window.addEventListener('resize', resize);
             if (window.visualViewport) {

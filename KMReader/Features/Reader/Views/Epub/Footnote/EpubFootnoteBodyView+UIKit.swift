@@ -13,7 +13,7 @@
         WeakWKScriptMessageHandler(delegate: context.coordinator),
         name: Self.messageHandlerName
       )
-      let webView = WKWebView(frame: .zero, configuration: configuration)
+      let webView = EpubWebView(frame: .zero, configuration: configuration)
       webView.navigationDelegate = context.coordinator
       webView.isOpaque = false
       webView.backgroundColor = .clear

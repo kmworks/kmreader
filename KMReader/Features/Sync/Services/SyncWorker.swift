@@ -55,18 +55,18 @@ actor SyncWorker {
 
       guard session.isActive else { return cancelledResult }
       do {
-        try await CatalogSnapshot.read(session: session) { snapshot in
+        try await CatalogScan.read(session: session) { scan in
           try await syncSeriesIncremental(
-            snapshot: snapshot,
+            scan: scan,
             since: lastSyncedAt.series,
             database: database,
             onProgress: onProgress
           )
           try session.requireActive()
           if request.forceFullSync {
-            try await reconcileSeriesDeletions(snapshot: snapshot, database: database, onProgress: onProgress)
+            try await reconcileSeriesDeletions(snapshot: scan.snapshot, database: database, onProgress: onProgress)
           }
-          try await database.updateSeriesLastSyncedAt(from: snapshot, date: syncStartTime)
+          try await database.updateSeriesLastSyncedAt(from: scan.snapshot, date: syncStartTime)
         }
       } catch {
         if error is CancellationError || !session.isActive { return cancelledResult }
@@ -86,18 +86,18 @@ actor SyncWorker {
 
       guard session.isActive else { return cancelledResult }
       do {
-        try await CatalogSnapshot.read(session: session) { snapshot in
+        try await CatalogScan.read(session: session) { scan in
           try await syncBooksIncremental(
-            snapshot: snapshot,
+            scan: scan,
             since: lastSyncedAt.books,
             database: database,
             onProgress: onProgress
           )
           try session.requireActive()
           if request.forceFullSync {
-            try await reconcileBookDeletions(snapshot: snapshot, database: database, onProgress: onProgress)
+            try await reconcileBookDeletions(snapshot: scan.snapshot, database: database, onProgress: onProgress)
           }
-          try await database.updateBooksLastSyncedAt(from: snapshot, date: syncStartTime)
+          try await database.updateBooksLastSyncedAt(from: scan.snapshot, date: syncStartTime)
         }
       } catch {
         if error is CancellationError || !session.isActive { return cancelledResult }
@@ -139,7 +139,7 @@ actor SyncWorker {
     }
 
     do {
-      try await CatalogSnapshot.read(session: session) { snapshot in
+      try await CatalogScan.read(session: session) { scan in
         let marker = AppConfig.recentlyReadRecordTime(instanceId: instanceId)
         // Incremental pulls run on a 30s foreground debounce, so keep the page
         // small; the marker scan paginates when more changed. The initial pull
@@ -189,12 +189,12 @@ actor SyncWorker {
           }
 
           if !booksToSync.isEmpty {
-            let skipped = try await snapshot.apply(to: database, books: booksToSync)
+            let skipped = try await scan.apply(to: database, books: booksToSync)
             deferred.formUnion(skipped)
             let accepted = booksToSync.filter { !skipped.contains($0.id) }
             syncedCount += accepted.count
             syncedBookIds.append(contentsOf: accepted.map { $0.id })
-            try await refreshDownloadedEpubProgressions(books: accepted, database: database, snapshot: snapshot)
+            try await refreshDownloadedEpubProgressions(books: accepted, database: database, snapshot: scan.snapshot)
           }
 
           page += 1
@@ -202,7 +202,7 @@ actor SyncWorker {
 
         // Never advance the marker for a session that ended mid-sync, or the
         // remaining changes would be skipped when the user comes back.
-        try await database.finishReadingProgressScan(latestServerReadDate, deferred: deferred, from: snapshot)
+        try await database.finishReadingProgressScan(latestServerReadDate, deferred: deferred, from: scan.snapshot)
 
         // Notify so dashboard cover badges and any BookQueryItemView reload the
         // freshly-pulled progress. Without this, the incremental upsert updates the
@@ -395,12 +395,12 @@ actor SyncWorker {
   }
 
   private func syncSeriesIncremental(
-    snapshot: CatalogSnapshot,
+    scan: CatalogScan,
     since: Date,
     database: DatabaseOperator,
     onProgress: SyncProgressHandler
   ) async throws {
-    let session = snapshot.session
+    let session = scan.snapshot.session
     await report(
       .series,
       progress: 0.0,
@@ -430,7 +430,7 @@ actor SyncWorker {
       }
 
       if !itemsToSync.isEmpty {
-        try await snapshot.apply(to: database, series: itemsToSync)
+        try await scan.apply(to: database, series: itemsToSync)
       }
 
       page += 1
@@ -558,12 +558,12 @@ actor SyncWorker {
   }
 
   private func syncBooksIncremental(
-    snapshot: CatalogSnapshot,
+    scan: CatalogScan,
     since: Date,
     database: DatabaseOperator,
     onProgress: SyncProgressHandler
   ) async throws {
-    let session = snapshot.session
+    let session = scan.snapshot.session
     await report(
       .books,
       progress: 0.0,
@@ -593,7 +593,7 @@ actor SyncWorker {
       }
 
       if !itemsToSync.isEmpty {
-        try await snapshot.apply(to: database, books: itemsToSync)
+        try await scan.apply(to: database, books: itemsToSync)
       }
 
       page += 1

@@ -196,7 +196,7 @@
           scroll.isDescendant(of: observedPDFView)
         else { return }
         activeScrollView = scroll
-        scrollOrigin = .navigation(observedPDFView.currentWheelAction ?? ReaderNavigationAction())
+        scrollOrigin = .navigation(observedPDFView.currentEventAction ?? ReaderNavigationAction())
       }
 
       @objc private func scrollEnded(_ notification: Notification) {
@@ -208,7 +208,7 @@
       @objc
       private func handlePageChanged() {
         guard let observedPDFView else { return }
-        let origin = observedPDFView.currentWheelAction.map(PdfPagePositioning.Origin.navigation) ?? scrollOrigin
+        let origin = observedPDFView.currentEventAction.map(PdfPagePositioning.Origin.navigation) ?? scrollOrigin
         notifyPositionedPage(from: observedPDFView, origin: origin)
       }
 

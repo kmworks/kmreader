@@ -87,8 +87,8 @@ class BookViewModel {
             from: remoteScan,
             excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
-            fetchPage: { page, size in
-              try await SyncService.syncBooks(
+            fetchPage: { scan, page, size in
+              try await scan.syncBooks(
                 seriesId: seriesId,
                 page: page,
                 size: size,
@@ -152,8 +152,8 @@ class BookViewModel {
             let result = try await DownloadFilteredRemoteScanner.scan(
               coveredPages: remoteScan.nextPage,
               targetCount: windowSize,
-              fetchPage: { page, size in
-                try await SyncService.syncBooks(
+              fetchPage: { scan, page, size in
+                try await scan.syncBooks(
                   seriesId: seriesId,
                   page: page,
                   size: size,
@@ -349,18 +349,17 @@ class BookViewModel {
           // another account after a switch, and stop as soon as that session ends.
           let session = InstanceSession.current
           let result = try await DownloadFilteredRemoteScanner.scan(
+            session: session,
             from: remoteScan,
             excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
-            fetchPage: { page, size in
-              try session.requireActive()
-              return try await SyncService.syncBrowseBooks(
+            fetchPage: { scan, page, size in
+              try await scan.syncBrowseBooks(
                 libraryIds: libraryIds,
                 page: page,
                 size: size,
                 searchTerm: searchText.isEmpty ? nil : searchText,
-                browseOpts: remoteOpts,
-                session: session
+                browseOpts: remoteOpts
               )
             },
             matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
@@ -458,17 +457,16 @@ class BookViewModel {
             let filter = query.browseOpts.downloadFilter
             let session = InstanceSession.current
             let result = try await DownloadFilteredRemoteScanner.scan(
+              session: session,
               coveredPages: remoteScan.nextPage,
               targetCount: windowSize,
-              fetchPage: { page, size in
-                try session.requireActive()
-                return try await SyncService.syncBrowseBooks(
+              fetchPage: { scan, page, size in
+                try await scan.syncBrowseBooks(
                   libraryIds: libraryIds,
                   page: page,
                   size: size,
                   searchTerm: searchTerm,
-                  browseOpts: remoteOpts,
-                  session: session
+                  browseOpts: remoteOpts
                 )
               },
               matchingIDs: { try await database.filterBookIds($0, matching: filter, instanceId: instanceId) },
@@ -562,8 +560,8 @@ class BookViewModel {
             from: remoteScan,
             excluding: Set(pagination.currentItems.map(\.id)),
             targetCount: pagination.pageSize,
-            fetchPage: { page, size in
-              try await SyncService.syncReadListBooks(
+            fetchPage: { scan, page, size in
+              try await scan.syncReadListBooks(
                 readListId: readListId,
                 page: page,
                 size: size,
@@ -631,8 +629,8 @@ class BookViewModel {
             let result = try await DownloadFilteredRemoteScanner.scan(
               coveredPages: remoteScan.nextPage,
               targetCount: windowSize,
-              fetchPage: { page, size in
-                try await SyncService.syncReadListBooks(
+              fetchPage: { scan, page, size in
+                try await scan.syncReadListBooks(
                   readListId: readListId,
                   page: page,
                   size: size,
@@ -706,8 +704,8 @@ class BookViewModel {
           from: remoteScan,
           excluding: Set(pagination.currentItems.map(\.id)),
           targetCount: pagination.pageSize,
-          fetchPage: { page, size in
-            try await SyncService.syncSmartListBooks(
+          fetchPage: { scan, page, size in
+            try await scan.syncSmartListBooks(
               smartListId: smartListId,
               page: page,
               size: size,
@@ -761,8 +759,8 @@ class BookViewModel {
             let result = try await DownloadFilteredRemoteScanner.scan(
               coveredPages: remoteScan.nextPage,
               targetCount: windowSize,
-              fetchPage: { page, size in
-                try await SyncService.syncSmartListBooks(
+              fetchPage: { scan, page, size in
+                try await scan.syncSmartListBooks(
                   smartListId: smartListId,
                   page: page,
                   size: size,

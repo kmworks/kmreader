@@ -305,9 +305,9 @@ actor OfflineManager {
       else { return }
       let session = InstanceSession.current
       guard session.instanceId == instanceId else { return }
-      try await CatalogSnapshot.read(session: session) { snapshot in
+      try await CatalogScan.read(session: session) { scan in
         let series = try await SeriesService.getOneSeries(id: seriesId, session: session)
-        try await snapshot.apply(to: database, series: [series])
+        try await scan.apply(to: database, series: [series])
       }
       await database.syncSeriesDownloadStatus(seriesId: seriesId, instanceId: instanceId)
     } catch {

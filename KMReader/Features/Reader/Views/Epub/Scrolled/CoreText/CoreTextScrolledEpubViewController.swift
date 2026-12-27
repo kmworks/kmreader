@@ -1055,7 +1055,7 @@
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let url = URL(string: region.href, relativeTo: chapterURL)
       {
-        viewModel.navigateToURL(url, input: input)
+        viewModel.followLink(EpubLinkActivation(url: url, input: input))
         return
       }
 

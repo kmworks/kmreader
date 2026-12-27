@@ -55,7 +55,7 @@
           object: scrollView.contentView
         )
         scrollInput.onStart = { [weak self] action in self?.scrollAction = action }
-        scrollInput.onEnd = { [weak self] _ in self?.finishUserScroll() }
+        scrollInput.onEnd = { [weak self] _, completion in self?.finishUserScroll(completion) }
         scrollInput.observe(scrollView)
       }
 
@@ -869,7 +869,7 @@
         }
       }
 
-      private func finishUserScroll() {
+      private func finishUserScroll(_ completion: ReaderScrollInput.Completion) {
         guard let scrollView, let collectionView else { return }
 
         _ = engine.endUserInteraction()
@@ -878,8 +878,14 @@
           in: scrollView,
           collectionView: collectionView
         )
-        if !appliedQueuedItems, parent.viewModel.navigationTarget == nil {
+        guard !appliedQueuedItems, parent.viewModel.navigationTarget == nil else { return }
+        switch completion {
+        case .gesture:
           snapToNearestItemIfNeeded(in: scrollView, collectionView: collectionView, animated: true)
+        case .discrete:
+          // Keep the offset between ticks. Only a gesture has a final snap.
+          commitCenteredItem(in: collectionView)
+          scrollAction = nil
         }
       }
 

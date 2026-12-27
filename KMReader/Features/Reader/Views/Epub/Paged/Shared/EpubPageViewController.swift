@@ -52,7 +52,7 @@
     var totalPagesInChapter: Int
     private var lastLayoutSize: CGSize = .zero
     private var onPageCountReady: ((Int) -> Void)?
-    var onLinkTap: ((URL) -> Void)?
+    var onLinkTap: ((EpubLinkActivation) -> Void)?
     // The view model retains a link command until the resolved landing is acknowledged.
     var requiresFullExtentProvider: ((Int) -> Bool)?
     var pendingAnchorProvider: ((Int) -> EpubAnchorNavigation?)?
@@ -366,8 +366,8 @@
       renderer?.scrollToPageAndSettle(pageIndex, completion: completion)
     }
 
-    func handleLinkTap(at point: CGPoint) -> Bool {
-      renderer?.handleLinkTap(at: point, in: view) ?? false
+    func handleLinkTap(at point: CGPoint, input: ReaderNavigationAction) -> Bool {
+      renderer?.handleLinkTap(at: point, in: view, input: input) ?? false
     }
 
     func requestImageTarget(at point: CGPoint, completion: @escaping (EpubImageTarget?) -> Void) {

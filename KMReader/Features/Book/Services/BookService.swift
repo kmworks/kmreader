@@ -64,10 +64,12 @@ nonisolated enum BookService {
     )
   }
 
-  static func getBookWebPubManifest(bookId: String) async throws -> WebPubPublication {
+  static func getBookWebPubManifest(bookId: String, session: InstanceSession = .current) async throws
+    -> WebPubPublication
+  {
     return try await apiClient.request(
       path: "/api/v1/books/\(bookId)/manifest",
-      headers: ["Accept": "application/webpub+json"]
+      headers: ["Accept": "application/webpub+json"], session: session
     )
   }
 

@@ -677,9 +677,11 @@ extension DatabaseOperator {
     }
   }
 
-  func updateBookWebPubManifest(bookId: String, manifest: WebPubPublication) async {
+  func updateBookWebPubManifest(
+    bookId: String, instanceId: String = AppConfig.current.instanceId, manifest: WebPubPublication
+  ) {
     let data = RawCodableStore.encode(manifest)
-    updateBookRecord(bookId: bookId) { book in
+    updateBookRecord(bookId: bookId, instanceId: instanceId) { book in
       book.webPubManifestRaw = data
     }
   }

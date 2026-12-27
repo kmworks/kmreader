@@ -31,7 +31,7 @@
       let rootView = NSView(frame: .zero)
       rootView.wantsLayer = true
 
-      let webView = WKWebView(frame: .zero, configuration: configuration)
+      let webView = EpubWebView(frame: .zero, configuration: configuration)
       webView.navigationDelegate = context.coordinator
       webView.allowsBackForwardNavigationGestures = false
       webView.setValue(false, forKey: "drawsBackground")
@@ -362,7 +362,7 @@
         return
       }
 
-      parent.viewModel.navigateToURL(url)
+      parent.viewModel.followLink(EpubWebView.link(url, in: webView))
       decisionHandler(.cancel)
     }
 
@@ -435,7 +435,7 @@
 
     private func refreshDocumentStartUserScript(on webView: WKWebView) {
       let controller = webView.configuration.userContentController
-      controller.removeAllUserScripts()
+      EpubWebView.resetDocumentScripts(in: controller)
       let script = WebPubThemeJavaScriptBuilder.makeInjectCSSScript(
         contentCSS: contentCSS,
         readiumProperties: readiumProperties,

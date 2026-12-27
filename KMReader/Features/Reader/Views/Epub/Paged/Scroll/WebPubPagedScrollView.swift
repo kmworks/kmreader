@@ -73,8 +73,8 @@
       vc.onDocumentLoadFailed = { [weak viewModel] error, index, rootURL in
         viewModel?.reportDocumentLoadFailure(error, chapterIndex: index, rootURL: rootURL)
       }
-      vc.onLinkTap = { [weak viewModel] url in
-        viewModel?.navigateToURL(url)
+      vc.onLinkTap = { [weak viewModel] link in
+        viewModel?.followLink(link)
       }
       vc.onViewImage = { [weak viewModel] target in
         viewModel?.presentImageViewer(target)

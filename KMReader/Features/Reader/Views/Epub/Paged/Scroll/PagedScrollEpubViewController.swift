@@ -40,7 +40,7 @@
 
     /// Registers in-book links before asynchronous navigation begins.
     var onDocumentLoadFailed: ((Error, Int, URL?) -> Void)?
-    var onLinkTap: ((URL) -> Void)?
+    var onLinkTap: ((EpubLinkActivation) -> Void)?
     /// Opens the full-screen viewer for a long-pressed page image.
     var onViewImage: ((EpubImageTarget) -> Void)?
     /// Exposes the current link command without consuming it.
@@ -202,7 +202,7 @@
 
       applyContainerInsets()
 
-      webView = WKWebView(frame: .zero, configuration: config)
+      webView = EpubWebView(frame: .zero, configuration: config)
       webView.navigationDelegate = self
       refreshDocumentStartUserScript()
       webView.scrollView.delegate = self
@@ -738,7 +738,7 @@
     private func refreshDocumentStartUserScript() {
       guard isViewLoaded else { return }
       let controller = webView.configuration.userContentController
-      controller.removeAllUserScripts()
+      EpubWebView.resetDocumentScripts(in: controller)
       let js = WebPubThemeJavaScriptBuilder.makeInjectCSSScript(
         contentCSS: contentCSS,
         readiumProperties: readiumProperties,
@@ -825,7 +825,7 @@
       }
 
       decisionHandler(.cancel)
-      onLinkTap?(url)
+      onLinkTap?(EpubWebView.link(url, in: webView))
     }
 
     func userContentController(

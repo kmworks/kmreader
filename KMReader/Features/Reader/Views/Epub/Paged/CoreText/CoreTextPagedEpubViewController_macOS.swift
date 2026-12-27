@@ -112,7 +112,7 @@
       surfaceView.wantsLayer = true
       surfaceView.layer?.backgroundColor = theme.platformBackgroundColor.cgColor
       surfaceView.translatesAutoresizingMaskIntoConstraints = false
-      surfaceView.onLinkClick = { [weak self] point in self?.handleLinkClick(at: point) ?? false }
+      surfaceView.onLinkClick = { [weak self] point, input in self?.handleLinkClick(at: point, input: input) ?? false }
       surfaceView.onTapZone = { [weak self] point, input in self?.handleTapZone(at: point, input: input) }
       surfaceView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
       surfaceView.translationPresenter = viewModel.translationPresenter
@@ -485,14 +485,14 @@
 
     // MARK: - Input
 
-    private func handleLinkClick(at point: CGPoint) -> Bool {
+    private func handleLinkClick(at point: CGPoint, input: ReaderNavigationAction) -> Bool {
       guard isContentReady, !chapterLoadFailed,
         linkRegions.indices.contains(currentPageIndex),
         let region = linkRegions[currentPageIndex].hitTest(point),
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let url = URL(string: region.href, relativeTo: chapterURL)
       else { return false }
-      viewModel.navigateToURL(url)
+      viewModel.followLink(EpubLinkActivation(url: url, input: input))
       return true
     }
 

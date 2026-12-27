@@ -32,7 +32,16 @@
       private var wheelMonitor: Any?
       private weak var wheelEvent: NSEvent?
 
-      var currentWheelAction: ReaderNavigationAction? {
+      private var keyInput: ReaderNavigationAction?
+
+      override func keyDown(with event: NSEvent) {
+        keyInput = ReaderNavigationAction()
+        defer { keyInput = nil }
+        super.keyDown(with: event)
+      }
+
+      var currentEventAction: ReaderNavigationAction? {
+        if let keyInput { return keyInput }
         guard let wheelEvent, window?.currentEvent === wheelEvent else { return nil }
         return wheel.action
       }

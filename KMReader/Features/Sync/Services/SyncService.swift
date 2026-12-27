@@ -121,7 +121,7 @@ nonisolated enum SyncService {
     guard session.instanceId == instanceId, session.isActive else { return }
     do {
       let database = try await DatabaseOperator.database()
-      try await CatalogSnapshot.read(session: session) { snapshot in
+      try await CatalogScan.read(session: session) { scan in
         var page = 0
         var hasMore = true
         let filters = SeriesSearchFilters(libraryIds: [libraryId])
@@ -130,7 +130,7 @@ nonisolated enum SyncService {
         while hasMore {
           let result = try await SeriesService.getSeriesList(
             search: search, page: page, size: syncPageSize, session: session)
-          try await snapshot.apply(to: database, series: result.content)
+          try await scan.apply(to: database, series: result.content)
           hasMore = !result.last
           page += 1
         }
@@ -149,16 +149,9 @@ nonisolated enum SyncService {
     browseOpts: SeriesBrowseOptions?,
     session: InstanceSession? = nil
   ) async throws -> Page<Series> {
-    let session = session ?? InstanceSession.current
-    return try await CatalogSnapshot.series(session: session) {
-      try await SeriesService.getSeries(
-        libraryIds: libraryIds,
-        page: page,
-        size: size,
-        browseOpts: browseOpts ?? SeriesBrowseOptions(),
-        searchTerm: searchTerm,
-        session: session
-      )
+    try await CatalogScan.read(session: session ?? .current) { scan in
+      try await scan.syncSeriesPage(
+        libraryIds: libraryIds, page: page, size: size, searchTerm: searchTerm, browseOpts: browseOpts)
     }
   }
 
@@ -166,9 +159,9 @@ nonisolated enum SyncService {
     seriesId: String, session: InstanceSession = .current
   ) async throws -> Series {
     let database = try await DatabaseOperator.database()
-    return try await CatalogSnapshot.read(session: session) { snapshot in
+    return try await CatalogScan.read(session: session) { scan in
       let series = try await fetchSeriesDetail(seriesId: seriesId, database: database, session: session)
-      try await snapshot.apply(to: database, series: [series])
+      try await scan.apply(to: database, series: [series])
       return series
     }
   }
@@ -194,7 +187,7 @@ nonisolated enum SyncService {
 
   static func syncNewSeries(libraryIds: [String]?, page: Int, size: Int) async throws -> Page<Series> {
     let session = InstanceSession.current
-    return try await CatalogSnapshot.series(session: session) {
+    return try await CatalogScan.series(session: session) {
       try await SeriesService.getNewSeries(
         libraryIds: libraryIds, page: page, size: size, session: session)
     }
@@ -202,7 +195,7 @@ nonisolated enum SyncService {
 
   static func syncUpdatedSeries(libraryIds: [String]?, page: Int, size: Int) async throws -> Page<Series> {
     let session = InstanceSession.current
-    return try await CatalogSnapshot.series(session: session) {
+    return try await CatalogScan.series(session: session) {
       try await SeriesService.getUpdatedSeries(
         libraryIds: libraryIds, page: page, size: size, session: session)
     }
@@ -214,15 +207,8 @@ nonisolated enum SyncService {
     size: Int,
     browseOpts: BookBrowseOptions? = nil,
   ) async throws -> Page<Book> {
-    let session = InstanceSession.current
-    return try await CatalogSnapshot.books(session: session) {
-      try await BookService.getBooks(
-        seriesId: seriesId,
-        page: page,
-        size: size,
-        browseOpts: browseOpts ?? BookBrowseOptions(),
-        session: session
-      )
+    try await CatalogScan.read(session: .current) { scan in
+      try await scan.syncBooks(seriesId: seriesId, page: page, size: size, browseOpts: browseOpts)
     }
   }
 
@@ -233,7 +219,7 @@ nonisolated enum SyncService {
     sort: String?
   ) async throws -> Page<Book> {
     let session = InstanceSession.current
-    return try await CatalogSnapshot.books(session: session) {
+    return try await CatalogScan.books(session: session) {
       try await BookService.getBooksList(
         search: search,
         page: page,
@@ -252,22 +238,15 @@ nonisolated enum SyncService {
     browseOpts: BookBrowseOptions,
     session: InstanceSession? = nil
   ) async throws -> Page<Book> {
-    let session = session ?? InstanceSession.current
-    return try await CatalogSnapshot.books(session: session) {
-      try await BookService.getBrowseBooks(
-        libraryIds: libraryIds,
-        page: page,
-        size: size,
-        browseOpts: browseOpts,
-        searchTerm: searchTerm,
-        session: session
-      )
+    try await CatalogScan.read(session: session ?? .current) { scan in
+      try await scan.syncBrowseBooks(
+        libraryIds: libraryIds, page: page, size: size, searchTerm: searchTerm, browseOpts: browseOpts)
     }
   }
 
   static func syncBooksOnDeck(libraryIds: [String]?, page: Int, size: Int) async throws -> Page<Book> {
     let session = InstanceSession.current
-    return try await CatalogSnapshot.books(session: session) {
+    return try await CatalogScan.books(session: session) {
       try await BookService.getBooksOnDeck(
         libraryIds: libraryIds, page: page, size: size, session: session)
     }
@@ -275,7 +254,7 @@ nonisolated enum SyncService {
 
   static func syncRecentlyReadBooks(libraryIds: [String]?, page: Int, size: Int) async throws -> Page<Book> {
     let session = InstanceSession.current
-    return try await CatalogSnapshot.books(session: session) {
+    return try await CatalogScan.books(session: session) {
       try await BookService.getRecentlyReadBooks(
         libraryIds: libraryIds, page: page, size: size, session: session)
     }
@@ -285,7 +264,7 @@ nonisolated enum SyncService {
     Book
   > {
     let session = InstanceSession.current
-    return try await CatalogSnapshot.books(session: session) {
+    return try await CatalogScan.books(session: session) {
       try await BookService.getRecentlyAddedBooks(
         libraryIds: libraryIds, page: page, size: size, session: session)
     }
@@ -295,7 +274,7 @@ nonisolated enum SyncService {
     Book
   > {
     let session = InstanceSession.current
-    return try await CatalogSnapshot.books(session: session) {
+    return try await CatalogScan.books(session: session) {
       try await BookService.getRecentlyReleasedBooks(
         libraryIds: libraryIds, page: page, size: size, session: session)
     }
@@ -307,7 +286,7 @@ nonisolated enum SyncService {
     seriesId: String, session: InstanceSession = .current
   ) async throws {
     let database = try await DatabaseOperator.database()
-    try await CatalogSnapshot.read(session: session) { snapshot in
+    try await CatalogScan.read(session: session) { scan in
       var members: [String: ReadStatus] = [:]
       var page = 0
       var hasMore = true
@@ -320,14 +299,14 @@ nonisolated enum SyncService {
           browseOpts: BookBrowseOptions(),
           session: session
         )
-        try await snapshot.apply(to: database, books: result.content)
+        try await scan.apply(to: database, books: result.content)
         for book in result.content where !book.deleted {
           members[book.id] = book.readStatus
         }
         hasMore = !result.last
         page += 1
       }
-      try await snapshot.finishSeries(seriesId, members: members, database: database)
+      try await scan.finishSeries(seriesId, members: members, database: database)
     }
     logger.info("📚 Synced all books for series \(seriesId)")
   }
@@ -337,7 +316,7 @@ nonisolated enum SyncService {
   static func syncAllCollectionSeries(
     collectionId: String, session: InstanceSession = .current
   ) async throws {
-    try await CatalogSnapshot.read(session: session) { snapshot in
+    try await CatalogScan.read(session: session) { scan in
       var page = 0
       var hasMore = true
 
@@ -350,7 +329,7 @@ nonisolated enum SyncService {
           libraryIds: nil,
           session: session
         )
-        try await snapshot.apply(to: DatabaseOperator.database(), series: result.content)
+        try await scan.apply(to: DatabaseOperator.database(), series: result.content)
         hasMore = !result.last
         page += 1
       }
@@ -364,7 +343,7 @@ nonisolated enum SyncService {
     readListId: String, session: InstanceSession = .current
   ) async throws {
     let database = try await DatabaseOperator.database()
-    try await CatalogSnapshot.read(session: session) { snapshot in
+    try await CatalogScan.read(session: session) { scan in
       var page = 0
       var hasMore = true
       var bookIds: [String] = []
@@ -378,24 +357,24 @@ nonisolated enum SyncService {
           libraryIds: nil,
           session: session
         )
-        try await snapshot.apply(to: database, books: result.content)
+        try await scan.apply(to: database, books: result.content)
         bookIds.append(contentsOf: result.content.map(\.id))
         hasMore = !result.last
         page += 1
       }
       try await database.replaceReadListBookIds(
-        readListId: readListId, from: snapshot, bookIds: bookIds)
+        readListId: readListId, from: scan.snapshot, bookIds: bookIds)
     }
     logger.info("📖 Synced all books for readlist \(readListId)")
   }
 
   static func syncBook(bookId: String, session: InstanceSession = .current) async throws -> Book {
     let database = try await DatabaseOperator.database()
-    return try await CatalogSnapshot.read(session: session) { snapshot in
+    return try await CatalogScan.read(session: session) { scan in
       let book = try await fetchBookDetail(bookId: bookId, database: database, session: session)
       try session.requireActive()
       let instanceId = session.instanceId
-      try await snapshot.apply(to: database, books: [book])
+      try await scan.apply(to: database, books: [book])
       // The stored book can be ahead: progress waiting for upload survives the refresh.
       let stored = await database.fetchBook(id: bookId, instanceId: instanceId)
       try session.requireActive()
@@ -427,13 +406,13 @@ nonisolated enum SyncService {
   static func syncBookAndSeries(bookId: String, seriesId: String) async throws {
     let session = InstanceSession.current
     let database = try await DatabaseOperator.database()
-    try await CatalogSnapshot.read(session: session) { snapshot in
+    try await CatalogScan.read(session: session) { scan in
       async let bookTask = BookService.getBook(id: bookId, session: session)
       async let seriesTask = SeriesService.getOneSeries(id: seriesId, session: session)
 
       let book = try await bookTask
       let series = try await seriesTask
-      try await snapshot.apply(to: database, books: [book], series: [series])
+      try await scan.apply(to: database, books: [book], series: [series])
     }
   }
 
@@ -470,7 +449,7 @@ nonisolated enum SyncService {
     guard !ids.isEmpty, session.isActive else { return }
     do {
       let database = try await DatabaseOperator.database()
-      try await CatalogSnapshot.read(session: session) { snapshot in
+      try await CatalogScan.read(session: session) { scan in
         var books: [Book] = []
         for id in ids {
           try Task.checkCancellation()
@@ -482,7 +461,7 @@ nonisolated enum SyncService {
         let series = await fetchVisited(Set(books.map(\.seriesId))) {
           try await fetchSeriesDetail(seriesId: $0, database: database, session: session)
         }
-        try await snapshot.apply(to: database, books: books, series: series)
+        try await scan.apply(to: database, books: books, series: series)
       }
     } catch is CancellationError {
       return
@@ -504,10 +483,10 @@ nonisolated enum SyncService {
       if try await database.recoverCompletedEpubProgress(instanceId: session.instanceId) {
         await ProgressSyncService.shared.syncPendingProgress(instanceId: session.instanceId, showsNotifications: false)
       }
-      try await CatalogSnapshot.read(session: session) { snapshot in
+      try await CatalogScan.read(session: session) { scan in
         async let books = fetchVisited(bookIds) { try await BookService.getBook(id: $0, session: session) }
         async let series = fetchVisited(seriesIds) { try await SeriesService.getOneSeries(id: $0, session: session) }
-        try await snapshot.apply(to: database, books: books, series: series)
+        try await scan.apply(to: database, books: books, series: series)
       }
     } catch is CancellationError {
       return
@@ -600,16 +579,10 @@ nonisolated enum SyncService {
     ordered: Bool = true,
     session: InstanceSession = .current
   ) async throws -> Page<Series> {
-    return try await CatalogSnapshot.series(session: session) {
-      try await CollectionService.getCollectionSeries(
-        collectionId: collectionId,
-        page: page,
-        size: size,
-        browseOpts: browseOpts,
-        libraryIds: libraryIds,
-        ordered: ordered,
-        session: session
-      )
+    try await CatalogScan.read(session: session) { scan in
+      try await scan.syncCollectionSeries(
+        collectionId: collectionId, page: page, size: size, browseOpts: browseOpts, libraryIds: libraryIds,
+        ordered: ordered)
     }
   }
 
@@ -670,16 +643,9 @@ nonisolated enum SyncService {
     libraryIds: [String]?,
     ordered: Bool = true
   ) async throws -> Page<Book> {
-    let session = InstanceSession.current
-    return try await CatalogSnapshot.books(session: session) {
-      try await ReadListService.getReadListBooks(
-        readListId: readListId,
-        page: page,
-        size: size,
-        browseOpts: browseOpts,
-        libraryIds: libraryIds,
-        ordered: ordered,
-        session: session
+    try await CatalogScan.read(session: .current) { scan in
+      try await scan.syncReadListBooks(
+        readListId: readListId, page: page, size: size, browseOpts: browseOpts, libraryIds: libraryIds, ordered: ordered
       )
     }
   }
@@ -691,16 +657,8 @@ nonisolated enum SyncService {
     search: BookSearch,
     sort: [String]?
   ) async throws -> Page<Book> {
-    let session = InstanceSession.current
-    return try await CatalogSnapshot.books(session: session) {
-      try await SmartListService.getSmartListBooks(
-        smartListId: smartListId,
-        search: search,
-        page: page,
-        size: size,
-        sort: sort,
-        session: session
-      )
+    try await CatalogScan.read(session: .current) { scan in
+      try await scan.syncSmartListBooks(smartListId: smartListId, page: page, size: size, search: search, sort: sort)
     }
   }
 
@@ -711,16 +669,8 @@ nonisolated enum SyncService {
     search: SeriesSearch,
     sort: [String]?
   ) async throws -> Page<Series> {
-    let session = InstanceSession.current
-    return try await CatalogSnapshot.series(session: session) {
-      try await SmartListService.getSmartListSeries(
-        smartListId: smartListId,
-        search: search,
-        page: page,
-        size: size,
-        sort: sort,
-        session: session
-      )
+    try await CatalogScan.read(session: .current) { scan in
+      try await scan.syncSmartListSeries(smartListId: smartListId, page: page, size: size, search: search, sort: sort)
     }
   }
 
