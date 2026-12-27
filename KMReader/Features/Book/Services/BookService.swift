@@ -117,8 +117,13 @@ nonisolated enum BookService {
     }
   }
 
-  static func getWebPubPositions(bookId: String) async throws -> R2Positions {
-    return try await apiClient.request(path: "/api/v1/books/\(bookId)/positions")
+  static func getWebPubPositions(bookId: String, session: InstanceSession) async throws -> R2Positions? {
+    do {
+      return try await apiClient.request(path: "/api/v1/books/\(bookId)/positions", session: session)
+    } catch let error as APIError where !isRetryableProgressionError(error) {
+      logger.warning("No usable WebPub positions for book \(bookId): \(error)")
+      return nil
+    }
   }
 
   private static func decodeRemoteWebPubProgression(
@@ -176,8 +181,9 @@ nonisolated enum BookService {
   }
 
   private static func isRetryableProgressionError(_ error: APIError) -> Bool {
+    if let status = error.statusCode { return [401, 408, 429].contains(status) || (500...599).contains(status) }
     switch error {
-    case .networkError, .offline, .tooManyRequests, .serverError:
+    case .networkError, .offline, .noServer, .invalidResponse:
       return true
     default:
       return false

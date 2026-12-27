@@ -247,7 +247,7 @@ actor SyncWorker {
         return (book.id, position)
       }, uniquingKeysWith: { first, _ in first })
     guard !progress.isEmpty else { return [] }
-    let checkpoints = try await database.fetchDownloadedEpubProgressionModifiedDates(
+    let checkpoints = try await database.downloadedEpubProgressions(
       instanceId: instanceId, bookIds: Array(progress.keys))
 
     var failures = Set<String>()
@@ -255,40 +255,47 @@ actor SyncWorker {
     for checkpoint in checkpoints {
       try await database.validate(snapshot)
       let id = checkpoint.bookId
-      guard let position = progress[id] else { continue }
-      if let localModified = checkpoint.progressionModified,
-        position.lastModified <= localModified.addingTimeInterval(epubProgressionSkewTolerance)
+      guard checkpoint.progress == progress[id] else { throw CatalogSnapshot.Invalidated() }
+      let position = checkpoint.progress
+      if case .available(let modified) = checkpoint.cache,
+        position.lastModified <= modified.addingTimeInterval(epubProgressionSkewTolerance)
       {
         continue
       }
 
-      let progression: R2Progression?
-      switch await BookService.fetchRemoteWebPubProgression(bookId: id, session: session) {
-      case .available(let remote):
-        progression = remote
-      case .missing:
-        // Page-only clients have no locator. Keep an existing one if the
-        // publication cannot map that page to a position.
-        progression =
-          position.page > 0
-          ? await EpubPageProgressionMapper.shared.progression(bookId: id, page: position.page)
-          : nil
-        if progression == nil, checkpoint.progressionModified != nil { continue }
-      case .retryableFailure(let error):
-        if error is CancellationError { throw CancellationError() }
+      let update: EpubProgressionWrite
+      do {
+        switch await BookService.fetchRemoteWebPubProgression(bookId: id, session: session) {
+        case .available(let remote):
+          update = .position(bookId: id, progress: position, locator: remote)
+        case .missing:
+          if let mapped = try await EpubPageProgressionMapper.shared.progression(
+            bookId: id, progress: position, session: session)
+          {
+            update = .position(bookId: id, progress: position, locator: mapped)
+          } else if case .unknown = checkpoint.cache {
+            update = .fill(checkpoint, nil)
+          } else {
+            continue
+          }
+        case .retryableFailure(let error):
+          throw error
+        case .invalidPayload(let error):
+          logger.warning("Ignoring invalid EPUB progression for book \(id): \(error.localizedDescription)")
+          continue
+        }
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
         logger.warning("Failed to refresh EPUB progression for book \(id): \(error.localizedDescription)")
         failures.insert(id)
         continue
-      case .invalidPayload(let error):
-        logger.warning("Ignoring non-retryable EPUB progression payload for book \(id): \(error.localizedDescription)")
-        continue
       }
 
-      guard
-        try await database.applyEpubProgression(
-          bookId: id, progression: progression, from: snapshot, origin: .progress(position))
-      else { throw CatalogSnapshot.Invalidated() }
-      if progression != nil { refreshedCount += 1 }
+      guard try await database.applyEpubProgression(update, from: snapshot) != nil else {
+        throw CatalogSnapshot.Invalidated()
+      }
+      if update.locator != nil { refreshedCount += 1 }
     }
 
     if refreshedCount > 0 {

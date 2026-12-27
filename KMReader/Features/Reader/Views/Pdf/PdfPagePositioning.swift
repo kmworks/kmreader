@@ -12,6 +12,19 @@
       case navigation(ReaderNavigationAction)
     }
 
+    static func isNavigation(_ action: PDFAction) -> Bool {
+      if action is PDFActionGoTo { return true }
+      guard let named = action as? PDFActionNamed else { return false }
+      switch named.name {
+      case .nextPage, .previousPage, .firstPage, .lastPage, .goBack, .goForward, .goToPage:
+        return true
+      case .none, .find, .print, .zoomIn, .zoomOut:
+        return false
+      @unknown default:
+        return false
+      }
+    }
+
     static func isVisible(_ page: Int, in view: PDFView) -> Bool {
       guard let document = view.document, page > 0, page <= document.pageCount,
         let target = document.page(at: page - 1)

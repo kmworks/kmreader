@@ -331,7 +331,7 @@ actor ProgressSyncService {
               bookId: item.bookId, session: session
             )
             if try await database.applyEpubProgression(
-              bookId: item.bookId, progression: serverProgression, from: snapshot, origin: .replay(item))
+              .replay(item, serverProgression), from: snapshot) != nil
             {
               logger.debug(
                 "💾 Refreshed local EPUB progression from server after stale-skip: book=\(item.bookId)"
@@ -355,15 +355,14 @@ actor ProgressSyncService {
       logger.debug(
         "📤 Sync EPUB pending progression for book \(item.bookId), payloadBytes=\(progressionData.count)"
       )
-      // EPUB progression - decode on MainActor
-      let progression = try await MainActor.run {
-        try R2ProgressionCodec.makeDecoder().decode(R2Progression.self, from: progressionData)
-      }
+      let progression = try R2ProgressionCodec.makeDecoder().decode(R2Progression.self, from: progressionData)
 
       try Task.checkCancellation()
       try session.requireActive()
       let uploadProgression = await EpubPageProgressionMapper.shared.snapForUpload(
-        progression, bookId: item.bookId)
+        progression, bookId: item.bookId, session: session)
+      try Task.checkCancellation()
+      try session.requireActive()
       try await BookService.updateWebPubProgression(
         bookId: item.bookId,
         progression: uploadProgression,
@@ -372,7 +371,7 @@ actor ProgressSyncService {
       try session.requireActive()
       do {
         try await database.applyEpubProgression(
-          bookId: item.bookId, progression: uploadProgression, from: snapshot, origin: .replay(item))
+          .replay(item, uploadProgression), from: snapshot)
       } catch {
         logger.warning("Could not cache the uploaded EPUB position: \(error)")
       }

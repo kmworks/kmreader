@@ -16,14 +16,7 @@
       // Submit before WebKit activates the link. The reply owns the probe
       // through recognizer reset, but only a recognized tap supplies an action.
       webView.callAsyncJavaScript(
-        """
-        \(WebPubLinkScript.resolver)
-        const viewport = window.visualViewport;
-        const clientX = viewport ? viewport.offsetLeft + x * viewport.width / width : x;
-        const clientY = viewport ? viewport.offsetTop + y * viewport.height / height : y;
-        const element = document.elementFromPoint(clientX, clientY);
-        return publicationLink(element) !== null;
-        """,
+        WebPubLinkScript.hitTest,
         arguments: ["x": point.x, "y": point.y, "width": webView.bounds.width, "height": webView.bounds.height],
         in: nil,
         in: .defaultClient

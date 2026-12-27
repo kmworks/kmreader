@@ -45,15 +45,19 @@ nonisolated struct CatalogRevision {
   }
 
   func acceptsProgress(bookId: String, from snapshot: CatalogSnapshot) -> Bool {
-    acceptsMetadata(bookId: bookId, from: snapshot) && (bookChanges[bookId] ?? 0) <= snapshot.order
+    acceptsMetadata(bookId: bookId, from: snapshot) && !hasLocalChange(bookId: bookId, since: snapshot)
   }
 
   mutating func recordLocator(bookId: String, from snapshot: CatalogSnapshot) {
     locatorReads[bookId] = snapshot.order
   }
 
-  func acceptsLocator(bookId: String, from snapshot: CatalogSnapshot) -> Bool {
-    max(bookChanges[bookId] ?? 0, locatorReads[bookId] ?? 0) <= snapshot.order
+  func hasLocalChange(bookId: String, since snapshot: CatalogSnapshot) -> Bool {
+    (bookChanges[bookId] ?? 0) > snapshot.order
+  }
+
+  func hasNewerLocator(bookId: String, than snapshot: CatalogSnapshot) -> Bool {
+    (locatorReads[bookId] ?? 0) > snapshot.order
   }
 
   func acceptsMetadata(seriesId: String, from snapshot: CatalogSnapshot) -> Bool {

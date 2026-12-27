@@ -1964,38 +1964,33 @@
         let remoteState = await BookService.fetchRemoteWebPubProgression(bookId: source.bookId, session: session)
         guard isCurrent() else { return .superseded }
         let progression: R2Progression
-        let fallback: ReadProgress?
         switch remoteState {
         case .available(let remote):
+          // Direct server choices remain available even if the cache was superseded.
           progression = remote
-          fallback = nil
+          do {
+            try await DatabaseOperator.database().applyEpubProgression(.reader(source, remote), from: snapshot)
+          } catch {
+            logger.debug("Skipped EPUB locator cache write for \(source.bookId): \(error)")
+          }
         case .missing:
           guard let progress = opening.progress, !progress.completed, progress.page > 1 else { return .missing }
-          fallback = progress
           guard
-            let mapped = await restoreProgressionFromServerPage(
-              bookId: source.bookId, instanceId: source.instanceId, progress: progress)
+            let mapped = try await EpubPageProgressionMapper.shared.progression(
+              bookId: source.bookId, progress: progress, session: session), canRestore(mapped)
           else { return .failed }
-          progression = mapped
+          guard isCurrent() else { return .superseded }
+          let update = EpubProgressionWrite.position(
+            bookId: source.bookId, progress: progress, locator: mapped, reader: source)
+          guard
+            case .available(let resolved) = try await DatabaseOperator.database().applyEpubProgression(
+              update, from: snapshot)
+          else { return isCurrent() ? .missing : .superseded }
+          progression = resolved
         case .retryableFailure, .invalidPayload:
           return .failed
         }
 
-        // A locator comes directly from the server. A mapped page also depends
-        // on the opening progress still matching the catalog.
-        guard isCurrent() else { return .superseded }
-        do {
-          let applied = try await DatabaseOperator.database().applyEpubProgression(
-            bookId: source.bookId, progression: progression, from: snapshot, origin: .reader(source, fallback: fallback)
-          )
-          if fallback != nil && !applied { return .missing }
-        } catch is CatalogSnapshot.Invalidated {
-          if fallback != nil { return .missing }
-          logger.debug("Skipped stale EPUB catalog write for \(source.bookId)")
-        } catch {
-          if fallback != nil { return .failed }
-          logger.error("Failed to cache EPUB progression: \(error)")
-        }
         guard isCurrent() else { return .superseded }
         return .available(progression)
       } catch {
@@ -2078,44 +2073,6 @@
       guard navigationRequest == nil, committedContentLocation != nil else { return }
       progressSession?.choose(displayedPosition)
       recordPosition()
-    }
-
-    /// Maps a page-based server read progress to a locator using the WebPub
-    /// positions endpoint. Returns nil when the page cannot be mapped, in which
-    /// case the caller must treat the position as unknown rather than falling
-    /// back to the first page.
-    private func restoreProgressionFromServerPage(
-      bookId: String,
-      instanceId: String,
-      progress: ReadProgress
-    ) async -> R2Progression? {
-      let page = progress.page
-      guard
-        let progression = await EpubPageProgressionMapper.shared.progression(
-          bookId: bookId,
-          page: page
-        )
-      else {
-        return nil
-      }
-
-      guard chapterIndexForHref(progression.locator.href) != nil else {
-        logger.warning(
-          "⚠️ [Progress/Epub] Position locator does not match any chapter: book=\(bookId), href=\(progression.locator.href)"
-        )
-        return nil
-      }
-
-      guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId,
-        canRestore(progression)
-      else { return nil }
-      let mapped = R2Progression(
-        modified: progress.lastModified,
-        device: progression.device, locator: progression.locator)
-      logger.info(
-        "📖 [Progress/Epub] Resumed from page-based server progress: book=\(bookId), page=\(page), href=\(progression.locator.href)"
-      )
-      return mapped
     }
 
     private func stripResourcePrefix(_ href: String) -> String {

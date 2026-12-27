@@ -822,67 +822,32 @@ extension DatabaseOperator {
     }
   }
 
-  func fetchOfflineEpubBooksMissingProgression(
-    instanceId: String
-  ) async -> [(bookId: String, progress: ReadProgress)] {
-    guard
-      let results = try? read({ db in
-        try KomgaBook.fetchAll(
-          db,
-          sql: """
-            SELECT *
-            FROM \(KomgaBook.databaseTableName)
-            WHERE instance_id = ?
-            AND download_status_raw = 'downloaded'
-            AND media_profile = 'EPUB'
-            AND COALESCE(progress_page, 0) > 0
-            AND COALESCE(progress_completed, 0) = 0
-            """,
-          arguments: [instanceId]
-        )
-      })
-    else {
-      return []
-    }
-    var books: [(bookId: String, progress: ReadProgress)] = []
-    for book in results {
-      if let progress = book.readProgress,
-        case .unknown = await decodeStoredEpubProgressionState(book.epubProgressionRaw)
-      {
-        books.append((book.bookId, progress))
-      }
-    }
-    return books
-  }
-
-  /// Returns the `modified` timestamp of the cached Readium locator for each
-  /// requested book that is a downloaded EPUB. A nil timestamp means no usable
-  /// locator is cached (never fetched or recorded as missing).
-  func fetchDownloadedEpubProgressionModifiedDates(
-    instanceId: String,
-    bookIds: [String]
-  ) async throws -> [(bookId: String, progressionModified: Date?)] {
-    guard !bookIds.isEmpty else { return [] }
-    let results = try read { db in
-      try KomgaBook
+  func downloadedEpubProgressions(
+    instanceId: String, bookIds: [String]? = nil
+  ) throws -> [DownloadedEpubProgression] {
+    let books = try read { db in
+      var query =
+        KomgaBook
         .filter(KomgaBook.Columns.instanceId == instanceId)
-        .filter(bookIds.contains(KomgaBook.Columns.bookId))
         .filter(KomgaBook.Columns.downloadStatusRaw == "downloaded")
         .filter(KomgaBook.Columns.mediaProfile == MediaProfile.epub.rawValue)
-        .fetchAll(db)
+        .filter(sql: "progress_page > 0 AND COALESCE(progress_completed, 0) = 0")
+      if let bookIds { query = query.filter(bookIds.contains(KomgaBook.Columns.bookId)) }
+      return try query.fetchAll(db)
     }
-    var checkpoints: [(bookId: String, progressionModified: Date?)] = []
-    checkpoints.reserveCapacity(results.count)
-    for book in results {
-      if case .available(let progression) = await decodeStoredEpubProgressionState(
-        book.epubProgressionRaw
-      ) {
-        checkpoints.append((book.bookId, progression.modified))
-      } else {
-        checkpoints.append((book.bookId, nil))
+    var entries: [DownloadedEpubProgression] = []
+    for book in books {
+      try Task.checkCancellation()
+      guard let progress = book.readProgress else { continue }
+      let cache: DownloadedEpubProgression.Cache
+      switch EpubProgressionRecord(raw: book.epubProgressionRaw) {
+      case nil: cache = .unknown(book.epubProgressionRaw)
+      case .missing: cache = .missing
+      case .available(let locator): cache = .available(locator.modified)
       }
+      entries.append(DownloadedEpubProgression(bookId: book.bookId, progress: progress, cache: cache))
     }
-    return checkpoints
+    return entries
   }
 
   func fetchReadBooksEligibleForAutoDelete(instanceId: String) -> [(id: String, seriesId: String)] {

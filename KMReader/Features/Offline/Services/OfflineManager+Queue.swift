@@ -171,8 +171,9 @@ extension OfflineManager {
     do {
       let database = try await DatabaseOperator.database()
       let snapshot = try await ProgressSyncService.shared.catalogSnapshot(session: session)
-      let books = await database.fetchOfflineEpubBooksMissingProgression(instanceId: instanceId)
+      let books = try await database.downloadedEpubProgressions(instanceId: instanceId)
       for book in books {
+        guard case .unknown = book.cache else { continue }
         try await database.validate(snapshot)
         let remote = await BookService.fetchRemoteWebPubProgression(bookId: book.bookId, session: session)
         let progression: R2Progression?
@@ -187,9 +188,7 @@ extension OfflineManager {
           logger.warning("Could not fetch offline EPUB progression: \(error)")
           continue
         }
-        try await database.applyEpubProgression(
-          bookId: book.bookId, progression: progression,
-          from: snapshot, origin: .progress(book.progress))
+        try await database.applyEpubProgression(.fill(book, progression), from: snapshot)
       }
     } catch is CancellationError {
       return

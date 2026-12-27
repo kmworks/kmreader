@@ -70,24 +70,33 @@ extension DatabaseOperator {
     }
   }
 
-  // Newer detail reads can replace any page of a full scan, even after
-  // that page committed. Only conflicting membership or status needs a retry.
+  // A full scan also supplies the rows used by offline policies. Compare
+  // their effective states inside the count transaction, including any page
+  // whose local override disappeared while a later page was loading.
   private func validateCatalogMembers(
-    _ members: SeriesMembership, pending: [String: [String: ReadStatus]], from snapshot: CatalogSnapshot, db: Database
+    _ members: SeriesMembership, pending: [String: [String: ReadStatus]], instanceId: String, db: Database
   ) throws {
-    guard case .catalog = members.scope, let revision = catalogRevisions[snapshot.instanceId] else { return }
+    guard case .catalog = members.scope else { return }
     let ids = members.statuses.values.flatMap { $0.keys } + members.unavailable
-    let newer = ids.filter { !revision.acceptsMetadata(bookId: $0, from: snapshot) }
-    guard !newer.isEmpty else { return }
-    let books = try fetchBooksByIds(db: db, ids: newer, instanceId: snapshot.instanceId)
-    guard books.count == newer.count else { throw CatalogSnapshot.Invalidated() }
-    for book in books {
-      let id = book.bookId
-      if members.unavailable.contains(id) {
-        guard book.isUnavailable else { throw CatalogSnapshot.Invalidated() }
-      } else {
-        guard !book.isUnavailable, let status = members.statuses[book.seriesId]?[id],
-          book.readStatus == (pending[book.seriesId]?[id] ?? status)
+    for chunk in Self.chunkedSQLValues(ids, chunkSize: Self.recordFetchChunkSize) {
+      var sql = """
+        SELECT series_id, book_id, is_unavailable, progress_completed, progress_page
+        FROM komga_books WHERE instance_id = ?
+        """
+      var arguments: StatementArguments = [instanceId]
+      Self.appendSQLInFilter(column: "book_id", values: chunk, sql: &sql, arguments: &arguments)
+      let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
+      guard rows.count == chunk.count else { throw CatalogSnapshot.Invalidated() }
+      for row in rows {
+        let id: String = row["book_id"]
+        let seriesId: String = row["series_id"]
+        let unavailable: Bool = row["is_unavailable"]
+        if unavailable {
+          guard members.unavailable.contains(id) else { throw CatalogSnapshot.Invalidated() }
+          continue
+        }
+        let status = ReadStatus(completed: row["progress_completed"], page: row["progress_page"])
+        guard let remote = members.statuses[seriesId]?[id], status == (pending[seriesId]?[id] ?? remote)
         else { throw CatalogSnapshot.Invalidated() }
       }
     }
@@ -104,7 +113,7 @@ extension DatabaseOperator {
     }
     let result = try write { db in
       let pending = try pendingSeriesProgress(db: db, instanceId: instanceId)
-      try validateCatalogMembers(members, pending: pending, from: snapshot, db: db)
+      try validateCatalogMembers(members, pending: pending, instanceId: instanceId, db: db)
       var accepted = Set<String>()
       var changed = Set<String>()
       for var series in try fetchSeriesByIds(db: db, ids: ids, instanceId: instanceId) {
