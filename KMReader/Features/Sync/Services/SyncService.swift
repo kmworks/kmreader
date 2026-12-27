@@ -169,8 +169,7 @@ nonisolated enum SyncService {
   /// deleted because a proxy answered for a stopped server. A session or route change in
   /// the meantime cancels the deletion.
   private static func confirmNotFound(session: InstanceSession) async throws {
-    let failedAt = ContinuousClock.now
-    let isAnswering = await ServerEndpointProbeService.isServerAnswering(session, failedAt: failedAt)
+    let isAnswering = await ServerEndpointProbeService.isServerAnswering(session)
     try Task.checkCancellation()
     guard APIClient.shared.isActive(session) else { throw CancellationError() }
     guard isAnswering else {

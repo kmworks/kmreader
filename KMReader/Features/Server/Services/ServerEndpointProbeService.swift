@@ -18,18 +18,15 @@ nonisolated enum ServerEndpointProbeService {
   /// can't tell: a proxy may answer for a stopped server, even with "not found" for everything.
   ///
   /// Bound to the exact `session` that failed: a route or instance change makes the answer
-  /// inconclusive and returns false. A positive answer is never cached and only counts when
-  /// its probe started at or after `failedAt`; a negative answer is reused for
-  /// `livenessWindow` so a burst of failures sends at most one probe. Pass `bypassCache: true`
-  /// when polling for recovery.
+  /// inconclusive and returns false. A negative answer is reused for `livenessWindow` so a
+  /// burst of failures sends one probe; positive answers are never cached. Pass
+  /// `bypassCache: true` when polling for recovery.
   static func isServerAnswering(
     _ session: InstanceSession,
-    failedAt: ContinuousClock.Instant = .now,
     bypassCache: Bool = false
   ) async -> Bool {
     guard !Task.isCancelled, APIClient.shared.isActive(session) else { return false }
     let isAnswering = await session.livenessProbe.run(
-      failedAt: failedAt,
       negativeCacheDuration: bypassCache ? .zero : livenessWindow
     ) {
       let status = await probe(

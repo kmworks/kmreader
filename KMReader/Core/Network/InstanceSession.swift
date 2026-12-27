@@ -74,44 +74,29 @@ nonisolated final class InstanceSession: Sendable {
   }
 
   /// Coalesces concurrent liveness probes within this session and briefly reuses a
-  /// negative verdict, so a burst of failures costs at most one probe instead of one
-  /// per item. A positive verdict is never cached: the server may stop right after it,
-  /// so it only answers callers whose failure happened before that probe started.
+  /// negative verdict, so a burst of failures against a stopped server costs one probe
+  /// instead of one per item. Positive verdicts are never cached.
   actor LivenessProbe {
-    private var inFlight: (startedAt: ContinuousClock.Instant, task: Task<Bool, Never>)?
+    private var inFlight: Task<Bool, Never>?
     private var lastNegativeAt: ContinuousClock.Instant?
 
-    /// Pass `failedAt` as when the failure being confirmed occurred, and
-    /// `negativeCacheDuration: .zero` to ignore a stored negative verdict while still
-    /// sharing the probe already in flight.
+    /// Pass `negativeCacheDuration: .zero` to ignore a stored negative verdict while
+    /// still sharing the probe already in flight.
     func run(
-      failedAt: ContinuousClock.Instant,
       negativeCacheDuration: Duration,
       _ perform: @Sendable @escaping () async -> Bool
     ) async -> Bool {
       if let lastNegativeAt, ContinuousClock.now - lastNegativeAt < negativeCacheDuration {
         return false
       }
-      // Never supersede a running probe: staggered failures share it, so they can neither
-      // fan out into one probe each nor keep the negative cache from ever being filled.
-      if let inFlight {
-        let isAnswering = await inFlight.task.value
-        guard isAnswering else { return false }
-        if inFlight.startedAt >= failedAt { return true }
-        return await run(
-          failedAt: failedAt,
-          negativeCacheDuration: negativeCacheDuration,
-          perform
-        )
-      }
-      let startedAt = ContinuousClock.now
+      if let inFlight { return await inFlight.value }
       let task = Task {
         defer { self.inFlight = nil }
         let isAnswering = await perform()
         self.lastNegativeAt = isAnswering ? nil : .now
         return isAnswering
       }
-      inFlight = (startedAt, task)
+      inFlight = task
       return await task.value
     }
   }
