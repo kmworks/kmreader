@@ -12,25 +12,21 @@ nonisolated struct CatalogScan: Sendable {
     defer {
       Task(priority: .utility) { await changes.refresh(session: session) }
     }
-    let snapshot = try await ProgressSyncService.shared.catalogSnapshot(session: session)
-    do {
-      return try await operation(Self(snapshot: snapshot, changes: changes))
-    } catch is CatalogSnapshot.Invalidated {
-      let fresh = try await ProgressSyncService.shared.catalogSnapshot(session: session)
-      return try await operation(Self(snapshot: fresh, changes: changes))
+    return try await CatalogSnapshot.read(session: session, isolation: isolation) { snapshot in
+      try await operation(Self(snapshot: snapshot, changes: changes))
     }
   }
 
   @discardableResult
   func apply(to database: DatabaseOperator, books: [Book] = [], series: [Series] = []) async throws -> Set<String> {
     let result = try await database.applyCatalog(books: books, series: series, from: snapshot)
-    await changes.include(result.refresh)
+    await changes.record(affected: result.refresh, resolved: result.resolved)
     return result.deferred
   }
 
   func finishSeries(_ id: String, members: [String: ReadStatus], database: DatabaseOperator) async throws {
-    _ = try await database.applySeriesProgress([id: members], from: snapshot)
-    await changes.resolved(id)
+    let result = try await database.applySeriesProgress([id: members], from: snapshot)
+    await changes.record(affected: [id], resolved: result.accepted)
   }
 
   static func books(session: InstanceSession, fetch: () async throws -> Page<Book>) async throws -> Page<Book> {

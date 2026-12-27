@@ -5,17 +5,18 @@ extension DatabaseOperator {
   /// Validation and the entire write run without an actor suspension.
   func applyCatalog(
     books: [Book], series: [Series], from snapshot: CatalogSnapshot
-  ) throws -> (deferred: Set<String>, refresh: Set<String>) {
+  ) throws -> (deferred: Set<String>, refresh: Set<String>, resolved: Set<String>) {
     try validate(snapshot)
-    guard !books.isEmpty || !series.isEmpty else { return ([], []) }
-    var changed = Set<String>()
+    guard !books.isEmpty || !series.isEmpty else { return ([], [], []) }
+    var refresh = Set<String>()
+    var resolved = Set<String>()
     let deferred = try write { db in
-      let deferred = try mergeBooks(books, from: snapshot, changed: &changed, db: db)
-      try mergeSeries(series, from: snapshot, changed: &changed, db: db)
+      let deferred = try mergeBooks(books, from: snapshot, changed: &refresh, db: db)
+      try mergeSeries(series, from: snapshot, refresh: &refresh, resolved: &resolved, db: db)
       return deferred
     }
-    recordSeriesRead(series.map(\.id), from: snapshot)
-    return (deferred, changed)
+    recordSeriesRead(metadata: series.map(\.id), counts: resolved, from: snapshot)
+    return (deferred, refresh, resolved)
   }
 
   func finishReadingProgressScan(_ date: Date?, deferred: Set<String>, from snapshot: CatalogSnapshot) throws {
@@ -95,15 +96,18 @@ extension DatabaseOperator {
   }
 
   private func mergeSeries(
-    _ seriesList: [Series], from snapshot: CatalogSnapshot, changed: inout Set<String>, db: Database
+    _ seriesList: [Series], from snapshot: CatalogSnapshot, refresh: inout Set<String>, resolved: inout Set<String>,
+    db: Database
   ) throws {
     guard !seriesList.isEmpty else { return }
     let instanceId = snapshot.instanceId
     let existing = try fetchSeriesByIds(db: db, ids: seriesList.map(\.id), instanceId: instanceId)
     let parents = Dictionary(uniqueKeysWithValues: existing.map { ($0.seriesId, $0) })
     let pending = try pendingSeriesProgress(db: db, instanceId: instanceId)
+    let revision = progressRevisions[instanceId]
     for series in seriesList {
-      let acceptsCounts = progressRevisions[instanceId]?.accepts(seriesId: series.id, from: snapshot) != false
+      guard revision?.acceptsMetadata(seriesId: series.id, from: snapshot) != false else { continue }
+      let acceptsCounts = revision?.acceptsCounts(seriesId: series.id, from: snapshot) != false
       if !acceptsCounts && parents[series.id] == nil { throw CatalogSnapshot.Invalidated() }
       var record =
         parents[series.id]
@@ -125,17 +129,14 @@ extension DatabaseOperator {
           isUnavailable: series.deleted,
           oneshot: series.oneshot
         )
-      let previousTotal = record.booksCount
       applySeries(dto: series, to: &record)
-      if !acceptsCounts {
-        record.booksCount = previousTotal
-      } else if pending[series.id] != nil {
-        // The summary does not say which of our pending books the server counted.
-        SeriesReadingCounts(record).apply(to: &record)
-        changed.insert(series.id)
-      } else {
+      if acceptsCounts && pending[series.id] == nil {
         SeriesReadingCounts(read: series.booksReadCount, inProgress: series.booksInProgressCount).apply(to: &record)
-        changed.remove(series.id)
+        resolved.insert(series.id)
+      } else {
+        // Keep the last reading counts within the new catalog total until reconciliation.
+        SeriesReadingCounts(record).apply(to: &record)
+        refresh.insert(series.id)
       }
       try save(record, db: db)
     }

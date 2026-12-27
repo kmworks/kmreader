@@ -81,9 +81,10 @@ actor DatabaseOperator {
     progressRevisions[instanceId, default: ProgressRevision()].advance(bookId: bookId, seriesId: seriesId)
   }
 
-  func recordSeriesRead(_ ids: [String], from snapshot: CatalogSnapshot) {
-    guard !ids.isEmpty else { return }
-    progressRevisions[snapshot.instanceId, default: ProgressRevision()].recordSeriesRead(ids, from: snapshot)
+  func recordSeriesRead(metadata: [String] = [], counts: Set<String>, from snapshot: CatalogSnapshot) {
+    guard !metadata.isEmpty || !counts.isEmpty else { return }
+    progressRevisions[snapshot.instanceId, default: ProgressRevision()].recordMetadata(metadata, from: snapshot)
+    progressRevisions[snapshot.instanceId, default: ProgressRevision()].recordCounts(counts, from: snapshot)
   }
 
   // Retain acknowledged changes if local storage fails. Retry before any later

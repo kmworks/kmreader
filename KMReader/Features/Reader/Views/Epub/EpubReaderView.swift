@@ -738,15 +738,10 @@
           }
         } else {
           ZStack {
-            #if os(iOS)
+            if viewModel.hasContent {
               readerContent
-                .readerLoadingContent(isVisible: viewModel.hasContent)
-            #else
-              if viewModel.hasContent {
-                readerContent
-                  .transition(ReaderLoadingTransition.content)
-              }
-            #endif
+                .transition(ReaderLoadingTransition.content)
+            }
 
             if let error = viewModel.errorMessage, !viewModel.isLoading {
               ReaderUnavailableView(

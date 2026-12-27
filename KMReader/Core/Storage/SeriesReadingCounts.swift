@@ -16,8 +16,7 @@ nonisolated struct SeriesReadingCounts: Equatable {
 
   init(members: [String: ReadStatus], pending: [String: ReadStatus]) {
     self.init()
-    for (id, status) in members where pending[id] == nil { add(status) }
-    for status in pending.values { add(status) }
+    for (id, status) in members { add(pending[id] ?? status) }
   }
 
   mutating func add(_ status: ReadStatus, count: Int = 1) {
@@ -56,13 +55,14 @@ extension DatabaseOperator {
     return result
   }
 
-  func seriesForProgressRefresh(_ ids: Set<String>, from snapshot: CatalogSnapshot) throws -> [String: String] {
+  func seriesForProgressRefresh(_ ids: Set<String>, from snapshot: CatalogSnapshot) throws -> (
+    libraries: [String: String], pending: Set<String>
+  ) {
     try validate(snapshot)
     let instanceId = snapshot.instanceId
-    let current = ids.filter { progressRevisions[instanceId]?.accepts(seriesId: $0, from: snapshot) != false }
     return try read { db in
       var libraries: [String: String] = [:]
-      for chunk in Self.chunkedSQLValues(Array(current), chunkSize: Self.recordFetchChunkSize) {
+      for chunk in Self.chunkedSQLValues(Array(ids), chunkSize: Self.recordFetchChunkSize) {
         var sql = "SELECT series_id, library_id FROM komga_series WHERE instance_id = ? AND is_unavailable = 0"
         var arguments: StatementArguments = [instanceId]
         Self.appendSQLInFilter(column: "series_id", values: chunk, sql: &sql, arguments: &arguments)
@@ -70,34 +70,38 @@ extension DatabaseOperator {
           libraries[row["series_id"]] = row["library_id"]
         }
       }
-      return libraries
+      let pending = try pendingSeriesProgress(db: db, instanceId: instanceId)
+      return (libraries, Set(libraries.keys).intersection(pending.keys))
     }
   }
 
-  /// Only pending or held progress can override the server's membership. An
-  /// unrelated cached book may predate the most recent series summary.
+  /// An accepted projection settles the scan even when no observer needs a notification.
   func applySeriesProgress(
     _ members: [String: [String: ReadStatus]], from snapshot: CatalogSnapshot
-  ) throws -> Set<String> {
+  ) throws -> (accepted: Set<String>, changed: Set<String>) {
     try validate(snapshot)
     let instanceId = snapshot.instanceId
-    let ids = members.keys.filter { progressRevisions[instanceId]?.accepts(seriesId: $0, from: snapshot) != false }
-    guard !ids.isEmpty else { return [] }
-    let changed = try write { db in
+    let ids = members.keys.filter {
+      progressRevisions[instanceId]?.acceptsCounts(seriesId: $0, from: snapshot) != false
+    }
+    guard !ids.isEmpty else { return ([], []) }
+    let result = try write { db in
       let pending = try pendingSeriesProgress(db: db, instanceId: instanceId)
+      var accepted = Set<String>()
       var changed = Set<String>()
       for var series in try fetchSeriesByIds(db: db, ids: ids, instanceId: instanceId) {
         let id = series.seriesId
         guard let statuses = members[id] else { continue }
-        let counts = SeriesReadingCounts(members: statuses, pending: pending[id] ?? [:])
-        guard counts != SeriesReadingCounts(series) else { continue }
-        counts.apply(to: &series)
+        accepted.insert(id)
+        let previous = SeriesReadingCounts(series)
+        SeriesReadingCounts(members: statuses, pending: pending[id] ?? [:]).apply(to: &series)
+        guard previous != SeriesReadingCounts(series) else { continue }
         try save(series, db: db)
         changed.insert(id)
       }
-      return changed
+      return (accepted: accepted, changed: changed)
     }
-    recordSeriesRead(ids, from: snapshot)
-    return changed
+    recordSeriesRead(counts: result.accepted, from: snapshot)
+    return result
   }
 }

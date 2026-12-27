@@ -276,8 +276,6 @@
       turnPage(to: min(maxOffset, currentOffset + step))
     }
 
-    private var scrollOrigin: EpubPositionOrigin = .layout
-
     private func turnPage(to offset: CGFloat) {
       scrollDocument(to: offset)
       currentSubPageIndex = scrollPagination.pageIndex(at: offset)
@@ -371,17 +369,7 @@
         return
       }
 
-      if type == "input" {
-        scrollOrigin = .input
-        return
-      }
-      let origin: EpubPositionOrigin
-      if let id = body["inputID"] as? String {
-        guard let input = webView?.scrollInput, input.id.uuidString == id else { return }
-        origin = .navigation(input)
-      } else {
-        origin = type == "navigation" ? scrollOrigin : .layout
-      }
+      let origin = webView?.scrollOrigin(for: body) ?? .layout
       updateDocumentMetrics(from: body)
 
       if let total = body["totalPages"] as? Int {

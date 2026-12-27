@@ -18,7 +18,7 @@
       case nextChapter
     }
 
-    private var webView: WKWebView!
+    private var webView: EpubWebView!
     private var chapterIndex: Int
     private var currentSubPageIndex: Int = 0
     private var totalPagesInChapter: Int = 1
@@ -767,10 +767,6 @@
         return
       }
 
-      if type == "input" {
-        documentScrollOrigin = .input
-        return
-      }
       updateDocumentMetrics(from: body)
 
       if let total = body["totalPages"] as? Int {
@@ -824,7 +820,7 @@
           if type != "layout", nativeScroll {
             reportCurrentPosition(origin: scrollOrigin)
           } else {
-            reportCurrentPosition(origin: type == "navigation" ? documentScrollOrigin : .layout)
+            reportCurrentPosition(origin: webView.scrollOrigin(for: body))
           }
         }
       }
@@ -852,7 +848,6 @@
 
     // MARK: - UIScrollViewDelegate
 
-    private var documentScrollOrigin: EpubPositionOrigin = .layout
     private var scrollOrigin: EpubPositionOrigin = .layout
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

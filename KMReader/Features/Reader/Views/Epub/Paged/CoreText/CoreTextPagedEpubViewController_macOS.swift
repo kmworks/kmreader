@@ -265,8 +265,8 @@
         onUseWebView: { [weak viewModel] in viewModel?.useWebViewForSession() }
       )
       errorView.translatesAutoresizingMaskIntoConstraints = false
-      errorView.onBackgroundClick = { [weak self] point in
-        self?.handleTapZone(at: point, input: ReaderNavigationAction())
+      errorView.onBackgroundClick = { [weak self] point, input in
+        self?.handleTapZone(at: point, input: input)
       }
       surfaceView.addSubview(errorView)
       NSLayoutConstraint.activate([

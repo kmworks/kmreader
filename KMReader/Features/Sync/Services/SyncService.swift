@@ -287,26 +287,12 @@ nonisolated enum SyncService {
   ) async throws {
     let database = try await DatabaseOperator.database()
     try await CatalogScan.read(session: session) { scan in
-      var members: [String: ReadStatus] = [:]
-      var page = 0
-      var hasMore = true
-
-      while hasMore {
-        let result = try await BookService.getBooks(
-          seriesId: seriesId,
-          page: page,
-          size: syncPageSize,
-          browseOpts: BookBrowseOptions(),
-          session: session
-        )
-        try await scan.apply(to: database, books: result.content)
-        for book in result.content where !book.deleted {
-          members[book.id] = book.readStatus
-        }
-        hasMore = !result.last
-        page += 1
+      let members = try await SeriesService.members(
+        seriesIds: [seriesId], scope: .catalog, session: session
+      ) { books in
+        try await scan.apply(to: database, books: books)
       }
-      try await scan.finishSeries(seriesId, members: members, database: database)
+      try await scan.finishSeries(seriesId, members: members[seriesId] ?? [:], database: database)
     }
     logger.info("📚 Synced all books for series \(seriesId)")
   }
@@ -416,30 +402,32 @@ nonisolated enum SyncService {
     }
   }
 
-  static func refreshSeriesProgress(_ ids: Set<String>, snapshot: CatalogSnapshot) async {
-    do {
-      let database = try await DatabaseOperator.database()
-      let libraries = try await database.seriesForProgressRefresh(ids, from: snapshot)
-      let seriesIds = libraries.keys.sorted()
-      let batchSize = 100
-      for start in stride(from: 0, to: seriesIds.count, by: batchSize) {
-        try await database.validate(snapshot)
-        let batch = seriesIds[start...].prefix(batchSize)
-        let members = try await SeriesService.readingMembers(
-          seriesIds: Set(batch), onlyStarted: true, session: snapshot.session)
-        let changed = try await database.applySeriesProgress(members, from: snapshot)
-        for id in changed {
-          try snapshot.session.requireActive()
-          await ContentProjectionNotifier.postSeriesDidChange(
-            seriesId: id, libraryId: libraries[id], reason: .readingProgress)
+  static func refreshSeriesProgress(_ ids: Set<String>, session: InstanceSession) async {
+    let seriesIds = ids.sorted()
+    let batchSize = 100
+    for start in stride(from: 0, to: seriesIds.count, by: batchSize) {
+      var remaining = Set(seriesIds[start...].prefix(batchSize))
+      do {
+        let database = try await DatabaseOperator.database()
+        try await CatalogSnapshot.read(session: session) { snapshot in
+          let (libraries, pending) = try await database.seriesForProgressRefresh(remaining, from: snapshot)
+          guard !libraries.isEmpty else { return }
+          let members = try await SeriesService.members(
+            seriesIds: Set(libraries.keys), scope: .reading(pending: pending), session: session)
+          let result = try await database.applySeriesProgress(members, from: snapshot)
+          for id in result.changed {
+            try session.requireActive()
+            await ContentProjectionNotifier.postSeriesDidChange(
+              seriesId: id, libraryId: libraries[id], reason: .readingProgress)
+          }
+          remaining = Set(libraries.keys).subtracting(result.accepted)
+          if !remaining.isEmpty { throw CatalogSnapshot.Invalidated() }
         }
+      } catch is CancellationError {
+        return
+      } catch {
+        logger.error("Failed to refresh series progress: \(error)")
       }
-    } catch is CancellationError {
-      return
-    } catch is CatalogSnapshot.Invalidated {
-      return
-    } catch {
-      logger.error("Failed to refresh series progress: \(error)")
     }
   }
 

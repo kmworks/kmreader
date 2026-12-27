@@ -5,7 +5,7 @@
   /// Only a matching document measurement may report that gesture's landing.
   final class WebPubScrollView: EpubWebView {
     private var wheel = ReaderWheelInput()
-    var scrollInput: ReaderNavigationAction? { wheel.action }
+    override var wheelInput: ReaderNavigationAction? { wheel.action }
 
     override func scrollWheel(with event: NSEvent) {
       wheel.receive(event)

@@ -332,8 +332,8 @@
       )
       errorView.frame = CGRect(origin: .zero, size: size)
       errorView.autoresizingMask = [.width, .height]
-      errorView.onBackgroundClick = { [weak self] point in
-        self?.handleTapZone(at: point, input: ReaderNavigationAction())
+      errorView.onBackgroundClick = { [weak self] point, input in
+        self?.handleTapZone(at: point, input: input)
       }
       scrollView.addSubview(errorView)
       self.errorView = errorView

@@ -142,46 +142,35 @@ nonisolated enum SeriesService {
   static func readStatusMembers(
     seriesIds: [String], session: InstanceSession
   ) async throws -> [String: Set<String>] {
-    let members = try await readingMembers(seriesIds: Set(seriesIds), onlyStarted: false, session: session)
+    let members = try await members(seriesIds: Set(seriesIds), scope: .manual, session: session)
     return members.mapValues { Set($0.keys) }
   }
 
-  /// The same paginated membership query serves both manual selections and
-  /// partial series projections. For counts, unread books are the remainder.
-  static func readingMembers(
-    seriesIds: Set<String>, onlyStarted: Bool, session: InstanceSession
+  static func members(
+    seriesIds: Set<String>, scope: SeriesMembershipScope, session: InstanceSession,
+    onPage: ([Book]) async throws -> Void = { _ in }
   ) async throws -> [String: [String: ReadStatus]] {
     guard !seriesIds.isEmpty else { return [:] }
     var matches = Dictionary(uniqueKeysWithValues: seriesIds.map { ($0, [String: ReadStatus]()) })
     var seen = Set<String>()
-    let conditions = seriesIds.sorted().map { ["seriesId": ["operator": "is", "value": $0]] }
-    var condition: [String: Any] = ["anyOf": conditions]
-    if onlyStarted {
-      condition = [
-        "allOf": [
-          condition,
-          ["deleted": ["operator": "isFalse"]],
-          ["readStatus": ["operator": "isNot", "value": ReadStatus.unread.rawValue]],
-        ]
-      ]
-    }
-    let search = BookSearch(condition: condition)
+    let search = scope.search(seriesIds: seriesIds)
     var page = 0
     while true {
       try Task.checkCancellation()
       let result = try await BookService.getBooksList(
-        search: search, page: page, size: 1000, session: session)
+        search: search, page: page, size: 1000, sort: scope.sort, session: session)
       guard result.number == page, result.last || !result.content.isEmpty else { throw URLError(.badServerResponse) }
       for book in result.content {
         guard seriesIds.contains(book.seriesId), seen.insert(book.id).inserted else {
           throw URLError(.badServerResponse)
         }
-        matches[book.seriesId]?[book.id] = book.readStatus
+        if scope.includes(book) {
+          matches[book.seriesId]?[book.id] = book.readStatus
+        }
       }
-      if result.last {
-        guard seen.count == result.totalElements else { throw URLError(.badServerResponse) }
-        return matches
-      }
+      if result.last && seen.count != result.totalElements { throw URLError(.badServerResponse) }
+      try await onPage(result.content)
+      if result.last { return matches }
       page += 1
     }
   }

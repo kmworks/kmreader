@@ -66,7 +66,7 @@
       pressGesture.delegate = context.coordinator
       collectionView.addGestureRecognizer(pressGesture)
 
-      let clickGesture = NSClickGestureRecognizer(
+      let clickGesture = ReaderClickGestureRecognizer(
         target: context.coordinator,
         action: #selector(Coordinator.handleClick(_:))
       )
@@ -75,10 +75,7 @@
       collectionView.addGestureRecognizer(clickGesture)
       context.coordinator.pressGesture = pressGesture
 
-      let doubleClickGesture = NSClickGestureRecognizer(
-        target: context.coordinator,
-        action: #selector(Coordinator.handleDoubleClick(_:))
-      )
+      let doubleClickGesture = NSClickGestureRecognizer()
       doubleClickGesture.numberOfClicksRequired = 2
       doubleClickGesture.delegate = context.coordinator
       collectionView.addGestureRecognizer(doubleClickGesture)
@@ -151,7 +148,6 @@
       var heightCache = WebtoonPageHeightCache()
       var lastScrollTime: TimeInterval = 0
       var hasTriggeredZoomGesture: Bool = false
-      private var singleClickWorkItem: DispatchWorkItem?
       private var deferredReloadWorkItem: DispatchWorkItem?
       private var deferredCleanupWorkItem: DispatchWorkItem?
       weak var pressGesture: NSPressGestureRecognizer?
@@ -196,8 +192,6 @@
       func teardown() {
         unregisterViewModelObservation()
         scrollController?.clearTarget(self)
-        singleClickWorkItem?.cancel()
-        singleClickWorkItem = nil
         cancelDeferredMaintenance()
         sizeProbeTasks.values.forEach { $0.cancel() }
         sizeProbeTasks.removeAll()
@@ -891,9 +885,8 @@
 
       @objc func handlePress(_: NSPressGestureRecognizer) {}
 
-      @objc func handleClick(_ gesture: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        guard gesture.state == .ended else { return }
+      @objc func handleClick(_ gesture: ReaderClickGestureRecognizer) {
+        guard gesture.state == .ended, let input = gesture.input else { return }
         guard !hasTriggeredZoomGesture else { return }
         guard let cv = collectionView, let sv = scrollView else { return }
         guard viewModel?.isZoomed != true else { return }
@@ -901,18 +894,12 @@
 
         let location = gesture.location(in: cv)
         guard !isInteractiveElement(at: location, in: cv) else { return }
-        let input = ReaderNavigationAction()
-        let workItem = DispatchWorkItem { [weak self, weak cv, weak sv] in
-          guard let self, let cv, let sv else { return }
-          self.dispatchTapZoneTap(input, at: location, in: cv, scrollView: sv)
-        }
-        singleClickWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
-      }
+        let visibleBounds = sv.contentView.bounds
+        guard visibleBounds.width > 0, visibleBounds.height > 0 else { return }
 
-      @objc func handleDoubleClick(_ gesture: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        singleClickWorkItem = nil
+        let normalizedX = min(max((location.x - visibleBounds.minX) / visibleBounds.width, 0), 1)
+        let normalizedY = min(max(1 - ((location.y - visibleBounds.minY) / visibleBounds.height), 0), 1)
+        onTapZoneTap?(input, normalizedX, normalizedY)
       }
 
       @objc func handleMagnify(_ gesture: NSMagnificationGestureRecognizer) {
@@ -926,8 +913,6 @@
           let delta = gesture.magnification
           guard delta > 0.05 else { return }
           hasTriggeredZoomGesture = true
-          singleClickWorkItem?.cancel()
-          singleClickWorkItem = nil
           let location = gesture.location(in: cv)
           requestZoom(at: location)
         case .ended, .cancelled, .failed:
@@ -935,24 +920,6 @@
         default:
           break
         }
-      }
-
-      private func dispatchTapZoneTap(
-        _ input: ReaderNavigationAction,
-        at location: CGPoint,
-        in collectionView: NSCollectionView,
-        scrollView: NSScrollView
-      ) {
-        singleClickWorkItem = nil
-        guard viewModel?.isZoomed != true else { return }
-        guard !isScrollInteractionActive else { return }
-
-        let visibleBounds = scrollView.contentView.bounds
-        guard visibleBounds.width > 0, visibleBounds.height > 0 else { return }
-
-        let normalizedX = min(max((location.x - visibleBounds.minX) / visibleBounds.width, 0), 1)
-        let normalizedY = min(max(1 - ((location.y - visibleBounds.minY) / visibleBounds.height), 0), 1)
-        onTapZoneTap?(input, normalizedX, normalizedY)
       }
 
       private func scrollUp(_ screenHeight: CGFloat, input: ReaderNavigationAction) {

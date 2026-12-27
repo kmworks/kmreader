@@ -1,16 +1,26 @@
-/// Local progress and acknowledgements outlive the pending row. A catalog
-/// request only needs the clock value from before it started fetching.
+/// Local writes and receipts invalidate progress only. A newer series response
+/// supersedes both fields, while a membership read only supersedes counts.
 nonisolated struct ProgressRevision {
   private(set) var current: UInt64 = 0
   private var books: [String: UInt64] = [:]
   private var series: [String: UInt64] = [:]
-
   private var unknownParent: UInt64 = 0
-  private var summaries: [String: ContinuousClock.Instant] = [:]
+  private var metadata: [String: ContinuousClock.Instant] = [:]
+  private var counts: [String: ContinuousClock.Instant] = [:]
 
-  mutating func recordSeriesRead(_ ids: [String], from snapshot: CatalogSnapshot) {
-    for id in ids where accepts(seriesId: id, from: snapshot) {
-      summaries[id] = snapshot.started
+  func acceptsMetadata(seriesId: String, from snapshot: CatalogSnapshot) -> Bool {
+    metadata[seriesId].map { $0 <= snapshot.started } ?? true
+  }
+
+  mutating func recordMetadata(_ ids: [String], from snapshot: CatalogSnapshot) {
+    for id in ids where acceptsMetadata(seriesId: id, from: snapshot) {
+      metadata[id] = snapshot.started
+    }
+  }
+
+  mutating func recordCounts(_ ids: Set<String>, from snapshot: CatalogSnapshot) {
+    for id in ids where acceptsCounts(seriesId: id, from: snapshot) {
+      counts[id] = snapshot.started
     }
   }
 
@@ -29,8 +39,9 @@ nonisolated struct ProgressRevision {
     (books[bookId] ?? 0) <= snapshot.progressRevision
   }
 
-  func accepts(seriesId: String, from snapshot: CatalogSnapshot) -> Bool {
+  func acceptsCounts(seriesId: String, from snapshot: CatalogSnapshot) -> Bool {
     guard max(unknownParent, series[seriesId] ?? 0) <= snapshot.progressRevision else { return false }
-    return summaries[seriesId].map { $0 <= snapshot.started } ?? true
+    guard acceptsMetadata(seriesId: seriesId, from: snapshot) else { return false }
+    return counts[seriesId].map { $0 <= snapshot.started } ?? true
   }
 }

@@ -26,7 +26,6 @@
       private var clickRecognizer: NSClickGestureRecognizer?
       private var doubleClickRecognizer: NSClickGestureRecognizer?
       private var longPressRecognizer: NSPressGestureRecognizer?
-      private var singleClickWorkItem: DispatchWorkItem?
 
       init(_ parent: NativeCoverPageView) {
         self.parent = parent
@@ -91,8 +90,6 @@
         if let longPressRecognizer {
           longPressRecognizer.view?.removeGestureRecognizer(longPressRecognizer)
         }
-        singleClickWorkItem?.cancel()
-        singleClickWorkItem = nil
         panRecognizer = nil
         clickRecognizer = nil
         doubleClickRecognizer = nil
@@ -142,18 +139,18 @@
         }
       }
 
-      private var panAction: ReaderNavigationAction?
-
-      @objc private func handlePan(_ recognizer: NSPanGestureRecognizer) {
+      @objc private func handlePan(_ recognizer: ReaderPanGestureRecognizer) {
         guard let containerView else { return }
         let translation = recognizer.translation(in: containerView)
         switch recognizer.state {
-        case .began:
-          panAction = ReaderNavigationAction()
         case .changed:
           handlePanChanged(translation: translation)
         case .ended:
-          handlePanEnded(translation: translation, velocity: recognizer.velocity(in: containerView))
+          guard let input = recognizer.input else {
+            resetDragStateImmediately()
+            return
+          }
+          handlePanEnded(translation: translation, velocity: recognizer.velocity(in: containerView), input: input)
         case .cancelled, .failed:
           resetDragStateImmediately()
         default:
@@ -170,7 +167,7 @@
           panRecognizer.view?.removeGestureRecognizer(panRecognizer)
         }
 
-        let panRecognizer = NSPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        let panRecognizer = ReaderPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         panRecognizer.delegate = self
         containerView.addGestureRecognizer(panRecognizer)
         self.panRecognizer = panRecognizer
@@ -195,12 +192,12 @@
           longPressRecognizer.view?.removeGestureRecognizer(longPressRecognizer)
         }
 
-        let clickRecognizer = NSClickGestureRecognizer(target: self, action: #selector(handleClick(_:)))
+        let clickRecognizer = ReaderClickGestureRecognizer(target: self, action: #selector(handleClick(_:)))
         clickRecognizer.numberOfClicksRequired = 1
         clickRecognizer.delegate = self
         containerView.addGestureRecognizer(clickRecognizer)
 
-        let doubleClickRecognizer = NSClickGestureRecognizer(target: self, action: #selector(handleDoubleClick(_:)))
+        let doubleClickRecognizer = NSClickGestureRecognizer()
         doubleClickRecognizer.numberOfClicksRequired = 2
         doubleClickRecognizer.delegate = self
         containerView.addGestureRecognizer(doubleClickRecognizer)
@@ -416,7 +413,7 @@
         updateSlotLayout()
       }
 
-      private func handlePanEnded(translation: NSPoint, velocity: NSPoint) {
+      private func handlePanEnded(translation: NSPoint, velocity: NSPoint, input: ReaderNavigationAction) {
         guard !parent.viewModel.isZoomed else {
           resetDragStateImmediately()
           return
@@ -443,19 +440,19 @@
           || abs(primaryVelocity) > TransitionMetrics.commitVelocityThreshold
 
         if shouldCommit {
-          commitCurrentDrag()
+          commitCurrentDrag(input: input)
         } else {
           cancelDragWithAnimation()
         }
       }
 
-      private func commitCurrentDrag() {
+      private func commitCurrentDrag(input: ReaderNavigationAction) {
         guard let targetItem = pendingTargetItem else {
           cancelDragWithAnimation()
           return
         }
         let anchor = ReaderPositionAnchor(
-          action: panAction, item: targetItem, focusedPageID: targetItem.pageID,
+          action: input, item: targetItem, focusedPageID: targetItem.pageID,
           preferredSplitPart: targetItem.preferredSplitPart(preserving: parent.viewModel.captureCurrentPositionAnchor())
         )
         commitTransition(to: targetItem, positionAnchor: anchor, animation: .gesture)
@@ -994,26 +991,20 @@
         return max(min(raw, start), 0)
       }
 
-      @objc private func handleClick(_ recognizer: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        guard recognizer.state == .ended else { return }
+      @objc private func handleClick(_ recognizer: ReaderClickGestureRecognizer) {
+        guard recognizer.state == .ended, let input = recognizer.input else { return }
         guard let containerView else { return }
         guard !isTapZoneSuppressed else { return }
 
         let location = recognizer.location(in: containerView)
         guard !isInteractiveElement(at: location, in: containerView) else { return }
-        let input = ReaderNavigationAction()
-        let workItem = DispatchWorkItem { [weak self, weak containerView] in
-          guard let self, let containerView else { return }
-          self.dispatchTapZoneTap(input, at: location, in: containerView)
-        }
-        singleClickWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
-      }
-
-      @objc private func handleDoubleClick(_ recognizer: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        singleClickWorkItem = nil
+        let bounds = containerView.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        parent.onTapZoneTap(
+          input,
+          min(max(location.x / bounds.width, 0), 1),
+          min(max(1 - (location.y / bounds.height), 0), 1)
+        )
       }
 
       @objc private func handleLongPress(_: NSPressGestureRecognizer) {}
@@ -1022,20 +1013,6 @@
         parent.viewModel.isZoomed
           || isUserPanning
           || isAnimatingTransition
-      }
-
-      private func dispatchTapZoneTap(
-        _ input: ReaderNavigationAction, at location: CGPoint, in containerView: NativeCoverContainerView
-      ) {
-        singleClickWorkItem = nil
-        guard !isTapZoneSuppressed else { return }
-        let bounds = containerView.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        parent.onTapZoneTap(
-          input,
-          min(max(location.x / bounds.width, 0), 1),
-          min(max(1 - (location.y / bounds.height), 0), 1)
-        )
       }
 
       func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {

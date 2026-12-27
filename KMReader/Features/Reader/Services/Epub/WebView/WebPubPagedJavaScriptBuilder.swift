@@ -343,14 +343,6 @@
       """
     }
 
-    #if os(iOS)
-      private static let documentWheelInput = """
-        window.addEventListener('wheel', function(event) { wheelInput(null, -event.deltaY); }, { passive: true });
-        """
-    #else
-      private static let documentWheelInput = ""
-    #endif
-
     static func makeScrolledPaginationScript(
       targetPageIndex: Int,
       preferLastPage: Bool,
@@ -565,13 +557,11 @@
               scheduleMetrics('layout');
             };
             var beginInput = function(id, key) {
-              // Deliver a previous DOM move before the bridge receives the next input.
-              if (pendingMetrics?.type === 'navigation' && !pendingMetrics.inputID) {
-                window.__kmreaderPostMetrics('navigation');
+              if (pendingMetrics?.type === 'navigation' && pendingMetrics.inputID !== id) {
+                window.__kmreaderPostMetrics('navigation', pendingMetrics.inputID);
                 pendingMetrics = null;
               }
               input = { id: id, key: key, moved: false, top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
-              if (!id) { window.__kmreaderPostMetrics('input'); }
             };
             var wheelInput = function(id, delta) {
               var root = document.scrollingElement || document.documentElement;
@@ -596,17 +586,13 @@
               }
             }, { passive: true });
             window.addEventListener('scrollend', endInput, { passive: true });
-            \(documentWheelInput)
-            window.addEventListener('pointerdown', function(event) {
-              if (event.pointerType === 'mouse') { beginInput(); }
-            }, { passive: true });
+            window.addEventListener('kmreaderScrollInput', function(event) {
+              if (typeof event.detail !== 'string') return;
+              const [id, key] = event.detail.split(':');
+              if (id) { beginInput(id, key); }
+            });
             window.addEventListener('pointerup', endInput, { passive: true });
             window.addEventListener('pointercancel', endInput, { passive: true });
-            window.addEventListener('keydown', function(event) {
-              if (!event.repeat && ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
-                beginInput(null, event.key);
-              }
-            });
             window.addEventListener('keyup', function(event) {
               if (input?.key === event.key && !input.moved && input.top === window.scrollY) { endInput(); }
             });

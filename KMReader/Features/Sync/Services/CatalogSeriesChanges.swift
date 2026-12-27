@@ -3,17 +3,13 @@
 actor CatalogSeriesChanges {
   private var ids = Set<String>()
 
-  func include(_ changed: Set<String>) {
-    ids.formUnion(changed)
-  }
-
-  func resolved(_ id: String) {
-    ids.remove(id)
+  func record(affected: Set<String>, resolved: Set<String>) {
+    ids.formUnion(affected)
+    ids.subtract(resolved)
   }
 
   func refresh(session: InstanceSession) async {
     guard !ids.isEmpty, session.isActive else { return }
-    guard let snapshot = try? await ProgressSyncService.shared.catalogSnapshot(session: session) else { return }
-    await SyncService.refreshSeriesProgress(ids, snapshot: snapshot)
+    await SyncService.refreshSeriesProgress(ids, session: session)
   }
 }

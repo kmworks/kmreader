@@ -35,7 +35,6 @@
       private let scrollInput = ReaderScrollInput()
       private var scrollAction: ReaderNavigationAction?
       private var pendingNavigationTarget: ReaderPositionAnchor?
-      private var singleClickWorkItem: DispatchWorkItem?
       weak var longPressGesture: NSPressGestureRecognizer?
 
       init(_ parent: ScrollPageView) {
@@ -61,8 +60,6 @@
 
       func teardown() {
         NotificationCenter.default.removeObserver(self)
-        singleClickWorkItem?.cancel()
-        singleClickWorkItem = nil
         deferredViewModelCommitTask?.cancel()
         deferredViewModelCommitTask = nil
         visiblePreloadTask?.cancel()
@@ -889,26 +886,18 @@
         }
       }
 
-      @objc func handleClick(_ gesture: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        guard gesture.state == .ended else { return }
+      @objc func handleClick(_ gesture: ReaderClickGestureRecognizer) {
+        guard gesture.state == .ended, let input = gesture.input else { return }
         guard let scrollView else { return }
         guard !isTapZoneSuppressed(in: scrollView) else { return }
 
         let location = gesture.location(in: scrollView)
         guard !isInteractiveElement(at: location, in: scrollView) else { return }
-        let input = ReaderNavigationAction()
-        let workItem = DispatchWorkItem { [weak self, weak scrollView] in
-          guard let self, let scrollView else { return }
-          self.dispatchTapZoneTap(input, at: location, in: scrollView)
-        }
-        singleClickWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
-      }
-
-      @objc func handleDoubleClick(_ gesture: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        singleClickWorkItem = nil
+        let bounds = scrollView.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let normalizedX = min(max(location.x / bounds.width, 0), 1)
+        let normalizedY = min(max(1 - (location.y / bounds.height), 0), 1)
+        parent.onTapZoneTap(input, normalizedX, normalizedY)
       }
 
       @objc func handleLongPress(_: NSPressGestureRecognizer) {}
@@ -917,21 +906,6 @@
         parent.viewModel.isZoomed
           || isAdjustingBounds
           || engine.isUserInteracting
-      }
-
-      private func dispatchTapZoneTap(
-        _ input: ReaderNavigationAction,
-        at location: CGPoint,
-        in scrollView: NSScrollView
-      ) {
-        singleClickWorkItem = nil
-        guard !isTapZoneSuppressed(in: scrollView) else { return }
-
-        let bounds = scrollView.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        let normalizedX = min(max(location.x / bounds.width, 0), 1)
-        let normalizedY = min(max(1 - (location.y / bounds.height), 0), 1)
-        parent.onTapZoneTap(input, normalizedX, normalizedY)
       }
 
       func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {
