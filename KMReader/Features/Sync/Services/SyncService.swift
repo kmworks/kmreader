@@ -427,10 +427,14 @@ nonisolated enum SyncService {
     guard !bookIds.isEmpty || !seriesIds.isEmpty else { return }
 
     do {
+      let database = try await DatabaseOperator.database()
+      if try await database.recoverCompletedEpubProgress(instanceId: session.instanceId) {
+        await ProgressSyncService.shared.syncPendingProgress(instanceId: session.instanceId, showsNotifications: false)
+      }
       try await CatalogSnapshot.read(session: session) { snapshot in
         async let books = fetchVisited(bookIds) { try await BookService.getBook(id: $0, session: session) }
         async let series = fetchVisited(seriesIds) { try await SeriesService.getOneSeries(id: $0, session: session) }
-        try await DatabaseOperator.database().applyCatalog(books: books, series: series, from: snapshot)
+        try await database.applyCatalog(books: books, series: series, from: snapshot)
       }
     } catch is CancellationError {
       return

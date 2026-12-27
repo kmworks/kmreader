@@ -12,7 +12,7 @@
     let showingControls: Bool
     let bookTitle: String?
     let onCenterTap: () -> Void
-    let onEndReached: () -> Void
+    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeCoordinator() -> PagedCoordinator {
       PagedCoordinator(parent: self)
@@ -259,7 +259,7 @@
         return
       }
       if chapterIndex > 0 {
-        parent.viewModel.navigateToPage(chapterIndex: chapterIndex - 1, pageIndex: -1)
+        parent.viewModel.navigateToPage(chapterIndex: chapterIndex - 1, pageIndex: -1, input: ReaderNavigationAction())
       }
     }
 
@@ -271,9 +271,9 @@
         return
       }
       if chapterIndex < max(0, parent.viewModel.chapterCount - 1) {
-        parent.viewModel.navigateToPage(chapterIndex: chapterIndex + 1, pageIndex: 0)
+        parent.viewModel.navigateToPage(chapterIndex: chapterIndex + 1, pageIndex: 0, input: ReaderNavigationAction())
       } else {
-        parent.onEndReached()
+        parent.onEndReached(ReaderNavigationAction())
       }
     }
 

@@ -977,7 +977,7 @@
         guard visibleBounds.width > 0, visibleBounds.height > 0 else { return }
         let normalizedX = min(max((location.x - visibleBounds.minX) / visibleBounds.width, 0), 1)
         let normalizedY = min(max((location.y - visibleBounds.minY) / visibleBounds.height, 0), 1)
-        parent.onTapZoneTap(normalizedX, normalizedY)
+        parent.onTapZoneTap(ReaderNavigationAction(), normalizedX, normalizedY)
       }
 
       func gestureRecognizer(

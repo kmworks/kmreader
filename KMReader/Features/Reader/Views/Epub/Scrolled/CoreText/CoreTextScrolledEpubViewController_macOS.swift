@@ -18,7 +18,7 @@
     private var showingControls: Bool
     private var bookTitle: String?
     private var onCenterTap: () -> Void
-    private var onEndReached: () -> Void
+    private var onEndReached: (ReaderNavigationAction) -> Void
 
     private var scrollView: NSScrollView!
     private let documentView = CoreTextContinuousDocumentView_macOS()
@@ -67,7 +67,7 @@
       showingControls: Bool,
       bookTitle: String?,
       onCenterTap: @escaping () -> Void,
-      onEndReached: @escaping () -> Void
+      onEndReached: @escaping (ReaderNavigationAction) -> Void
     ) {
       self.viewModel = viewModel
       self.preferences = preferences
@@ -163,7 +163,7 @@
       NSLayoutConstraint.activate([top, leading, trailing, bottom])
 
       documentView.onLinkClick = { [weak self] point in self?.handleLinkClick(at: point) ?? false }
-      documentView.onTapZone = { [weak self] point in self?.handleTapZone(at: point) }
+      documentView.onTapZone = { [weak self] point, input in self?.handleTapZone(at: point, input: input) }
       documentView.onDidEndLiveResize = { [weak self] in self?.reloadIfSizeChanged() }
       documentView.translationPresenter = viewModel.translationPresenter
       documentView.translationAnchorView = view
@@ -244,7 +244,7 @@
       showingControls: Bool,
       bookTitle: String?,
       onCenterTap: @escaping () -> Void,
-      onEndReached: @escaping () -> Void
+      onEndReached: @escaping (ReaderNavigationAction) -> Void
     ) {
       let layoutAppearanceChanged = preferences != self.preferences || colorScheme != self.colorScheme
       self.preferences = preferences
@@ -345,7 +345,7 @@
       errorView.frame = CGRect(origin: .zero, size: size)
       errorView.autoresizingMask = [.width, .height]
       errorView.onBackgroundClick = { [weak self] point in
-        self?.handleTapZone(at: point)
+        self?.handleTapZone(at: point, input: ReaderNavigationAction())
       }
       scrollView.addSubview(errorView)
       self.errorView = errorView
@@ -989,7 +989,7 @@
     }
 
     /// `point` is viewport-relative (captured at click time by the surface).
-    private func handleTapZone(at point: CGPoint) {
+    private func handleTapZone(at point: CGPoint, input: ReaderNavigationAction) {
       guard isContentReady else { return }
       let size = viewportSize
       guard size.width > 0, size.height > 0 else { return }
@@ -1002,38 +1002,40 @@
       )
       switch action {
       case .previous:
-        navigateStep(offset: -1)
+        navigateStep(offset: -1, input: input)
       case .next:
-        navigateStep(offset: 1)
+        navigateStep(offset: 1, input: input)
       case .toggleControls:
         onCenterTap()
       }
     }
 
-    private func navigateStep(offset: Int) {
+    private func navigateStep(offset: Int, input: ReaderNavigationAction) {
       let step = scrollExtent * CGFloat(tapScrollPercentage / 100)
       let currentOffset = currentScrollOffset
       let forwardAtEnd = isHorizontalScrollAxis ? currentOffset <= 1 : currentOffset >= maximumOffset - 1
       let backwardAtStart = isHorizontalScrollAxis ? currentOffset >= maximumOffset - 1 : currentOffset <= 1
       if offset > 0, forwardAtEnd {
-        navigateChapter(offset: 1)
+        navigateChapter(offset: 1, input: input)
         return
       }
       if offset < 0, backwardAtStart {
-        navigateChapter(offset: -1)
+        navigateChapter(offset: -1, input: input)
         return
       }
       let axisSign: CGFloat = isHorizontalScrollAxis ? -1 : 1
-      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .input)
+      scrollToOffset(
+        currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .navigation(input))
     }
 
-    private func navigateChapter(offset: Int) {
+    private func navigateChapter(offset: Int, input: ReaderNavigationAction) {
       let targetChapter = currentChapterIndex + offset
       guard viewModel.chapterCount > targetChapter, targetChapter >= 0 else {
-        if offset > 0 { onEndReached() }
+        if offset > 0 { onEndReached(input) }
         return
       }
-      viewModel.navigateToPage(chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1)
+      viewModel.navigateToPage(
+        chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1, input: input)
     }
   }
 #endif

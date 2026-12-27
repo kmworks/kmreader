@@ -1523,7 +1523,7 @@ class ReaderViewModel: ReaderProgressOwner {
     viewItems.firstIndex(of: item)
   }
 
-  func requestNavigation(toPageID pageID: ReaderPageID?) {
+  func requestNavigation(toPageID pageID: ReaderPageID?, input: ReaderNavigationAction) {
     guard let pageID else {
       navigationTarget = nil
       return
@@ -1533,20 +1533,16 @@ class ReaderViewModel: ReaderProgressOwner {
       return
     }
     navigationTarget = ReaderPositionAnchor(
-      action: ReaderNavigationAction(),
+      action: input,
       item: item,
       focusedPageID: pageID,
       preferredSplitPart: preferredSplitPart(for: item, pageID: pageID)
     )
   }
 
-  func requestNavigation(toViewItem viewItem: ReaderViewItem?) {
-    requestNavigation(toViewItem: viewItem, splitPart: nil)
-  }
-
-  private func requestNavigation(
-    toViewItem viewItem: ReaderViewItem?,
-    splitPart explicitSplitPart: ReaderSplitPart?
+  func requestNavigation(
+    toViewItem viewItem: ReaderViewItem?, input: ReaderNavigationAction,
+    splitPart explicitSplitPart: ReaderSplitPart? = nil
   ) {
     guard
       let viewItem = matchingViewItem(
@@ -1567,7 +1563,7 @@ class ReaderViewModel: ReaderProgressOwner {
       focusedPageID = viewItem.pageID
     }
     navigationTarget = ReaderPositionAnchor(
-      action: ReaderNavigationAction(),
+      action: input,
       item: viewItem,
       focusedPageID: focusedPageID,
       preferredSplitPart: explicitSplitPart ?? preferredSplitPart(for: viewItem, pageID: focusedPageID)
@@ -1579,7 +1575,7 @@ class ReaderViewModel: ReaderProgressOwner {
   /// first pans it to the edge the step leaves through, and stepping back onto
   /// a spread lands on its end edge. Steps chain from an in-flight target, so
   /// rapid steps still visit every stop.
-  func requestPagedStep(offset: Int) -> Bool {
+  func requestPagedStep(offset: Int, input: ReaderNavigationAction) -> Bool {
     guard offset != 0 else { return false }
     let isForward = offset > 0
     let base = navigationTarget ?? captureCurrentPositionAnchor()
@@ -1599,7 +1595,7 @@ class ReaderViewModel: ReaderProgressOwner {
       let departureEdge: ReaderSpreadEdge = isForward ? .end : .start
       if !restingEdges.contains(departureEdge) {
         navigationTarget = ReaderPositionAnchor(
-          action: ReaderNavigationAction(),
+          action: input,
           item: item,
           focusedPageID: item.pageID,
           preferredSplitPart: departureEdge.splitPart
@@ -1611,7 +1607,7 @@ class ReaderViewModel: ReaderProgressOwner {
     guard let item = adjacentViewItem(offset: offset) else { return false }
     let arrivalEdge: ReaderSpreadEdge = isForward ? .start : .end
     requestNavigation(
-      toViewItem: item,
+      toViewItem: item, input: input,
       splitPart: isWholeSpread(item) ? arrivalEdge.splitPart : nil
     )
     return true

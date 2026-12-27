@@ -1002,9 +1002,10 @@
 
         let location = recognizer.location(in: containerView)
         guard !isInteractiveElement(at: location, in: containerView) else { return }
+        let input = ReaderNavigationAction()
         let workItem = DispatchWorkItem { [weak self, weak containerView] in
           guard let self, let containerView else { return }
-          self.dispatchTapZoneTap(at: location, in: containerView)
+          self.dispatchTapZoneTap(input, at: location, in: containerView)
         }
         singleClickWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
@@ -1023,12 +1024,15 @@
           || isAnimatingTransition
       }
 
-      private func dispatchTapZoneTap(at location: CGPoint, in containerView: NativeCoverContainerView) {
+      private func dispatchTapZoneTap(
+        _ input: ReaderNavigationAction, at location: CGPoint, in containerView: NativeCoverContainerView
+      ) {
         singleClickWorkItem = nil
         guard !isTapZoneSuppressed else { return }
         let bounds = containerView.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
         parent.onTapZoneTap(
+          input,
           min(max(location.x / bounds.width, 0), 1),
           min(max(1 - (location.y / bounds.height), 0), 1)
         )

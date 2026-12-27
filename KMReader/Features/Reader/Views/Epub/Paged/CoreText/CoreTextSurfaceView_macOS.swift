@@ -14,7 +14,7 @@
     /// Returns `true` when a plain click hit a link (handled immediately).
     var onLinkClick: ((CGPoint) -> Bool)?
     /// Tap-zone action for a plain click, in viewport-relative points captured at click time.
-    var onTapZone: ((CGPoint) -> Void)?
+    var onTapZone: ((CGPoint, ReaderNavigationAction) -> Void)?
     /// Called when this view finishes a live resize (window or split-view divider).
     var onDidEndLiveResize: (() -> Void)?
     /// Presents the system translation popover for the current selection (macOS 14.4+).
@@ -132,18 +132,19 @@
         return
       }
       if onLinkClick?(point) == true { return }
+      let input = ReaderNavigationAction()
       let viewportPoint = CGPoint(x: point.x - visibleRect.minX, y: point.y - visibleRect.minY)
       if selectionController.isText(at: selectionPoint(for: event)) {
         // Wait out a possible double/triple click on text before turning the page.
         cancelPendingTap()
         let work = DispatchWorkItem { [weak self] in
           self?.pendingTapWorkItem = nil
-          self?.onTapZone?(viewportPoint)
+          self?.onTapZone?(viewportPoint, input)
         }
         pendingTapWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
       } else {
-        onTapZone?(viewportPoint)
+        onTapZone?(viewportPoint, input)
       }
     }
 

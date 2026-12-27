@@ -903,9 +903,10 @@
 
         let location = gesture.location(in: scrollView)
         guard !isInteractiveElement(at: location, in: scrollView) else { return }
+        let input = ReaderNavigationAction()
         let workItem = DispatchWorkItem { [weak self, weak scrollView] in
           guard let self, let scrollView else { return }
-          self.dispatchTapZoneTap(at: location, in: scrollView)
+          self.dispatchTapZoneTap(input, at: location, in: scrollView)
         }
         singleClickWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
@@ -925,6 +926,7 @@
       }
 
       private func dispatchTapZoneTap(
+        _ input: ReaderNavigationAction,
         at location: CGPoint,
         in scrollView: NSScrollView
       ) {
@@ -935,7 +937,7 @@
         guard bounds.width > 0, bounds.height > 0 else { return }
         let normalizedX = min(max(location.x / bounds.width, 0), 1)
         let normalizedY = min(max(1 - (location.y / bounds.height), 0), 1)
-        parent.onTapZoneTap(normalizedX, normalizedY)
+        parent.onTapZoneTap(input, normalizedX, normalizedY)
       }
 
       func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {

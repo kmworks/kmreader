@@ -913,9 +913,10 @@
 
         let location = gesture.location(in: cv)
         guard !isInteractiveElement(at: location, in: cv) else { return }
+        let input = ReaderNavigationAction()
         let workItem = DispatchWorkItem { [weak self, weak cv, weak sv] in
           guard let self, let cv, let sv else { return }
-          self.dispatchTapZoneTap(at: location, in: cv, scrollView: sv)
+          self.dispatchTapZoneTap(input, at: location, in: cv, scrollView: sv)
         }
         singleClickWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
@@ -949,6 +950,7 @@
       }
 
       private func dispatchTapZoneTap(
+        _ input: ReaderNavigationAction,
         at location: CGPoint,
         in collectionView: NSCollectionView,
         scrollView: NSScrollView
@@ -962,28 +964,28 @@
 
         let normalizedX = min(max((location.x - visibleBounds.minX) / visibleBounds.width, 0), 1)
         let normalizedY = min(max(1 - ((location.y - visibleBounds.minY) / visibleBounds.height), 0), 1)
-        onTapZoneTap?(normalizedX, normalizedY)
+        onTapZoneTap?(input, normalizedX, normalizedY)
       }
 
-      private func scrollUp(_ screenHeight: CGFloat) {
+      private func scrollUp(_ screenHeight: CGFloat, input: ReaderNavigationAction) {
         guard let sv = scrollView else { return }
         let currentOrigin = sv.contentView.bounds.origin
         let scrollAmount = screenHeight * CGFloat(AppConfig.webtoonTapScrollPercentage / 100.0)
         let targetY = max(currentOrigin.y - scrollAmount, 0)
-        scrollToOffsetIfNeeded(targetY, in: sv)
+        scrollToOffsetIfNeeded(targetY, in: sv, input: input)
       }
 
-      private func scrollDown(_ screenHeight: CGFloat) {
+      private func scrollDown(_ screenHeight: CGFloat, input: ReaderNavigationAction) {
         guard let sv = scrollView, let cv = collectionView else { return }
         let currentOrigin = sv.contentView.bounds.origin
         let contentH = cv.collectionViewLayout?.collectionViewContentSize.height ?? 0
         let scrollAmount = screenHeight * CGFloat(AppConfig.webtoonTapScrollPercentage / 100.0)
         let maxY = max(contentH - screenHeight, 0)
         let targetY = min(currentOrigin.y + scrollAmount, maxY)
-        scrollToOffsetIfNeeded(targetY, in: sv)
+        scrollToOffsetIfNeeded(targetY, in: sv, input: input)
       }
 
-      func scroll(_ direction: WebtoonScrollDirection) {
+      func scroll(_ direction: WebtoonScrollDirection, input: ReaderNavigationAction) {
         guard let sv = scrollView else { return }
 
         let screenHeight = sv.contentView.bounds.height
@@ -991,13 +993,15 @@
 
         switch direction {
         case .up:
-          scrollUp(screenHeight)
+          scrollUp(screenHeight, input: input)
         case .down:
-          scrollDown(screenHeight)
+          scrollDown(screenHeight, input: input)
         }
       }
 
-      private func scrollToOffsetIfNeeded(_ targetY: CGFloat, in scrollView: NSScrollView) {
+      private func scrollToOffsetIfNeeded(
+        _ targetY: CGFloat, in scrollView: NSScrollView, input: ReaderNavigationAction
+      ) {
         let clipView = scrollView.contentView
         let currentY = clipView.bounds.origin.y
         guard abs(targetY - currentY) > WebtoonConstants.offsetEpsilon else {
@@ -1008,7 +1012,6 @@
 
         cancelDeferredMaintenance()
         preheatPages(at: targetY)
-        let action = ReaderNavigationAction()
 
         isProgrammaticScrolling = true
         if AppConfig.animateTapTurns {
@@ -1021,7 +1024,7 @@
             },
             completionHandler: { [weak self, weak scrollView, weak clipView] in
               Task { @MainActor [weak self, weak scrollView, weak clipView] in
-                self?.finishScroll(.navigation(action))
+                self?.finishScroll(.navigation(input))
                 guard let scrollView, let clipView else { return }
                 scrollView.reflectScrolledClipView(clipView)
               }
@@ -1029,7 +1032,7 @@
           )
         } else {
           clipView.scroll(to: NSPoint(x: 0, y: targetY))
-          finishScroll(.navigation(action))
+          finishScroll(.navigation(input))
           scrollView.reflectScrolledClipView(clipView)
         }
       }

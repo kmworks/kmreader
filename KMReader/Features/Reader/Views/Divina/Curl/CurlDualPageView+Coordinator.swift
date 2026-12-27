@@ -1004,6 +1004,7 @@
         let bounds = view.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
         parent.onTapZoneTap(
+          ReaderNavigationAction(),
           min(max(location.x / bounds.width, 0), 1),
           min(max(location.y / bounds.height, 0), 1)
         )

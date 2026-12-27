@@ -3,6 +3,7 @@
   import WebKit
 
   final class WebPubTapGestureRecognizer: UITapGestureRecognizer {
+    private var tapInput: ReaderNavigationAction?
     private var linkHitTest: WebPubLinkHitTest?
 
     /// Reports each touch-down in the recognizer view's coordinates, so hosts can
@@ -10,10 +11,12 @@
     var onTouchBegan: ((CGPoint) -> Void)?
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+      tapInput = nil
       linkHitTest = nil
       // Only single-touch sequences drive tap zones and image prefetches; a
       // second finger belongs to a pinch/scroll and must not replace the hit.
       if event.allTouches?.count == 1, let touch = touches.first {
+        tapInput = ReaderNavigationAction()
         onTouchBegan?(touch.location(in: view))
         var touchedView = touch.view
         while let candidate = touchedView {
@@ -28,16 +31,17 @@
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+      tapInput = nil
       linkHitTest = nil
       super.touchesCancelled(touches, with: event)
     }
 
-    func performIfNotLink(_ action: @escaping () -> Void) {
-      guard state == .ended else { return }
+    func performIfNotLink(_ action: @escaping (ReaderNavigationAction) -> Void) {
+      guard state == .ended, let input = tapInput else { return }
       if let linkHitTest {
-        linkHitTest.performIfNotLink(action)
+        linkHitTest.performIfNotLink { action(input) }
       } else {
-        action()
+        action(input)
       }
     }
   }

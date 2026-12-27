@@ -649,12 +649,12 @@
       }
     }
 
-    private func showEndPage() {
+    private func showEndPage(_ input: ReaderNavigationAction) {
       guard !showingEndPage, viewModel.canFinishBook else { return }
       #if os(iOS)
         viewModel.closeImageViewer()
       #endif
-      viewModel.commitCompletion()
+      viewModel.commitCompletion(input)
       showingEndPage = true
     }
 
@@ -1109,15 +1109,15 @@
     private func goToNextEpubPage() {
       viewModel.setControlsVisible(false)
       if isAtLastEpubPage {
-        showEndPage()
+        showEndPage(ReaderNavigationAction())
         return
       }
-      viewModel.goToNextPage()
+      viewModel.goToNextPage(ReaderNavigationAction())
     }
 
     private func goToPreviousEpubPage() {
       viewModel.setControlsVisible(false)
-      viewModel.goToPreviousPage()
+      viewModel.goToPreviousPage(ReaderNavigationAction())
     }
 
     private var keyboardCommands: [ReaderKeyboardCommand] {

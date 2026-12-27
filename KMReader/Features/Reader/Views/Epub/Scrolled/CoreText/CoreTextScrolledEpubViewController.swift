@@ -10,7 +10,7 @@
     private var colorScheme: ColorScheme
     private var tapScrollPercentage: Double
     private var animateTapTurns: Bool
-    private var onEndReached: () -> Void
+    private var onEndReached: (ReaderNavigationAction) -> Void
     private var tapZoneMode: TapZoneMode
     private var tapZoneInversionMode: TapZoneInversionMode
 
@@ -60,7 +60,7 @@
       colorScheme: ColorScheme,
       tapScrollPercentage: Double,
       animateTapTurns: Bool,
-      onEndReached: @escaping () -> Void,
+      onEndReached: @escaping (ReaderNavigationAction) -> Void,
       tapZoneMode: TapZoneMode,
       tapZoneInversionMode: TapZoneInversionMode
     ) {
@@ -170,7 +170,7 @@
       colorScheme: ColorScheme,
       tapScrollPercentage: Double,
       animateTapTurns: Bool,
-      onEndReached: @escaping () -> Void,
+      onEndReached: @escaping (ReaderNavigationAction) -> Void,
       tapZoneMode: TapZoneMode,
       tapZoneInversionMode: TapZoneInversionMode
     ) {
@@ -1072,32 +1072,34 @@
     }
 
     private func navigateStep(offset: Int) {
+      let input = ReaderNavigationAction()
       let step = scrollExtent * CGFloat(tapScrollPercentage / 100)
       let currentOffset = currentScrollOffset
       // Vertical-rl advances toward smaller x (leftward).
       let forwardAtEnd = isHorizontalScrollAxis ? currentOffset <= 1 : currentOffset >= maximumOffset - 1
       let backwardAtStart = isHorizontalScrollAxis ? currentOffset >= maximumOffset - 1 : currentOffset <= 1
       if offset > 0, forwardAtEnd {
-        navigateChapter(offset: 1)
+        navigateChapter(offset: 1, input: input)
         return
       }
       if offset < 0, backwardAtStart {
-        navigateChapter(offset: -1)
+        navigateChapter(offset: -1, input: input)
         return
       }
       let axisSign: CGFloat = isHorizontalScrollAxis ? -1 : 1
-      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .input)
+      scrollToOffset(
+        currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .navigation(input))
     }
 
-    private func navigateChapter(offset: Int) {
+    private func navigateChapter(offset: Int, input: ReaderNavigationAction) {
       let targetChapter = currentChapterIndex + offset
       guard viewModel.chapterCount > targetChapter, targetChapter >= 0 else {
         if offset > 0 {
-          onEndReached()
+          onEndReached(input)
         }
         return
       }
-      viewModel.navigateToPage(chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1)
+      viewModel.navigateToPage(chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1, input: input)
       reloadChapter(preservePosition: true)
     }
 
@@ -1123,7 +1125,7 @@
       withVelocity velocity: CGPoint,
       targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
-      guard isContentReady else { return }
+      guard isContentReady, case .navigation(let input) = scrollOrigin else { return }
       let currentOffset = currentScrollOffset
       let axisVelocity = isHorizontalScrollAxis ? velocity.x : velocity.y
       let startOverscroll = max(0, -currentOffset)
@@ -1133,14 +1135,14 @@
       if isHorizontalScrollAxis {
         // Vertical-rl starts at the right edge (x = maximumOffset) and ends at x = 0.
         if pulledPastEnd {
-          navigateChapter(offset: -1)
+          navigateChapter(offset: -1, input: input)
         } else if pulledPastStart {
-          navigateChapter(offset: 1)
+          navigateChapter(offset: 1, input: input)
         }
       } else if pulledPastStart {
-        navigateChapter(offset: -1)
+        navigateChapter(offset: -1, input: input)
       } else if pulledPastEnd {
-        navigateChapter(offset: 1)
+        navigateChapter(offset: 1, input: input)
       }
     }
 

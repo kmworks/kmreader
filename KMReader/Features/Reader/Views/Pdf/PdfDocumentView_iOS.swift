@@ -30,7 +30,7 @@
       applyPresentationConfiguration(to: pdfView, coordinator: context.coordinator)
       context.coordinator.bind(pdfView: pdfView)
       loadDocument(into: pdfView, coordinator: context.coordinator)
-      disableScrollInsetAdjustment(in: pdfView)
+      configureScrolling(in: pdfView, coordinator: context.coordinator)
       return pdfView
     }
 
@@ -92,7 +92,7 @@
 
       // usePageViewController rebuilds PDFView's internal view hierarchy, so
       // re-apply the inset lock after every configuration change.
-      disableScrollInsetAdjustment(in: pdfView)
+      configureScrolling(in: pdfView, coordinator: coordinator)
 
       coordinator.position(in: pdfView)
     }
@@ -100,12 +100,13 @@
     // PDFView's internal scroll views use .automatic inset adjustment, so a
     // status bar / safe area change (controls overlay toggles it) shifts the
     // rendered page vertically on iOS 18. Lock all of them to .never.
-    private func disableScrollInsetAdjustment(in view: UIView) {
+    private func configureScrolling(in view: UIView, coordinator: Coordinator) {
       if let scrollView = view as? UIScrollView {
         scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.panGestureRecognizer.addTarget(coordinator, action: #selector(Coordinator.scrollPan(_:)))
       }
       for subview in view.subviews {
-        disableScrollInsetAdjustment(in: subview)
+        configureScrolling(in: subview, coordinator: coordinator)
       }
     }
 
@@ -118,6 +119,8 @@
       var lastResolvedReadingDirection: ReadingDirection?
       var lastResolvedSoloCoverPage: Bool?
       private weak var observedPDFView: PDFView?
+      private weak var activeScrollView: UIScrollView?
+      private var scrollOrigin = PdfPagePositioning.Origin.presentation
       var positioning = PdfPagePositioning.idle
       private weak var singleTapRecognizer: UITapGestureRecognizer?
       private weak var doubleTapRecognizer: UITapGestureRecognizer?
@@ -218,10 +221,17 @@
         singleTapRecognizer = recognizer
       }
 
+      @objc func scrollPan(_ gesture: UIPanGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        activeScrollView = gesture.view as? UIScrollView
+        scrollOrigin = .navigation(ReaderNavigationAction())
+      }
+
       @objc
       private func handlePageChanged() {
         guard let observedPDFView else { return }
-        notifyPositionedPage(from: observedPDFView)
+        let scrolling = activeScrollView.map { $0.isDragging || $0.isDecelerating } ?? false
+        notifyPositionedPage(from: observedPDFView, origin: scrolling ? scrollOrigin : .presentation)
       }
 
       @objc

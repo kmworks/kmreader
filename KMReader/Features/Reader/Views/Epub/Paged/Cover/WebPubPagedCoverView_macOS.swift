@@ -12,7 +12,7 @@
     let showingControls: Bool
     let bookTitle: String?
     let onCenterTap: () -> Void
-    let onEndReached: () -> Void
+    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeCoordinator() -> CoverCoordinator {
       CoverCoordinator(parent: self)

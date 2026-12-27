@@ -38,6 +38,12 @@ nonisolated final class ReaderProgressVisit: Sendable {
     Self.registry.withLock { $0.visits[id]?.open = false }
   }
 
+  static func hasOpenVisit(instanceId: String, bookId: String) -> Bool {
+    registry.withLock { state in
+      state.visits.values.contains { $0.open && $0.instance == instanceId && $0.book == bookId }
+    }
+  }
+
   static func retire(instanceId: String, bookIds: Set<String>) {
     registry.withLock { state in
       state.revision += 1

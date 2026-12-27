@@ -555,9 +555,13 @@
               endInput();
               scheduleMetrics('layout');
             };
-            var navigate = function() {
+            var cancelUnusedInput = function() {
+              if (input && !input.moved && input.top === window.scrollY) { endInput(); }
+            };
+            var navigate = function(event) {
+              if (event.type === 'wheel') { cancelUnusedInput(); }
               if (!input) {
-                input = { top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
+                input = { top: window.scrollY, extent: document.scrollingElement?.scrollHeight, moved: false };
                 window.__kmreaderPostMetrics("input");
               }
             };
@@ -565,6 +569,7 @@
               if (input && input.extent !== document.scrollingElement?.scrollHeight) {
                 resize();
               } else if (input && input.top !== window.scrollY) {
+                input.moved = true;
                 input.top = window.scrollY;
                 scheduleMetrics('navigation');
               } else if (!pendingMetrics) {
@@ -574,11 +579,14 @@
             window.addEventListener('scrollend', endInput, { passive: true });
             window.addEventListener('wheel', navigate, { passive: true });
             window.addEventListener('pointermove', function(event) {
-              if (event.buttons) { navigate(); }
+              if (event.buttons) { navigate(event); }
             }, { passive: true });
+            window.addEventListener('pointerup', cancelUnusedInput, { passive: true });
+            window.addEventListener('pointercancel', cancelUnusedInput, { passive: true });
+            window.addEventListener('keyup', cancelUnusedInput);
             window.addEventListener('keydown', function(event) {
               if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
-                navigate();
+                navigate(event);
               }
             });
             window.addEventListener('resize', resize);

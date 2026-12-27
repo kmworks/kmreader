@@ -796,38 +796,6 @@ extension DatabaseOperator {
     return book.readProgress?.supersedesPosition(queuedAt: queuedAt) ?? false
   }
 
-  /// Latest local position not yet on the server: either queued for upload or held
-  /// (`needs_upload`) until the reader reconciles the remote position.
-  func progressQueuedAt(db: Database, instanceId: String, bookId: String) throws -> Date? {
-    let pending = try PendingProgress.fetchOne(
-      db, key: CompositeID.generate(instanceId: instanceId, id: bookId))?.createdAt
-    let held = try Date.fetchOne(
-      db,
-      sql: """
-        SELECT modified FROM epub_local_positions
-        WHERE instance_id = ? AND book_id = ? AND needs_upload = 1
-        """, arguments: [instanceId, bookId])
-    return [pending, held].compactMap { $0 }.max()
-  }
-
-  func fetchProgressQueueDates(db: Database, instanceId: String) throws -> [String: Date] {
-    let rows = try Row.fetchAll(
-      db,
-      sql: """
-        SELECT book_id, created_at AS queued_at FROM pending_progress WHERE instance_id = ?
-        UNION ALL
-        SELECT book_id, modified AS queued_at FROM epub_local_positions
-        WHERE instance_id = ? AND needs_upload = 1
-        """,
-      arguments: [instanceId, instanceId])
-    return Dictionary(
-      rows.map { row -> (String, Date) in
-        let bookId: String = row["book_id"]
-        let queuedAt: Date = row["queued_at"]
-        return (bookId, queuedAt)
-      }, uniquingKeysWith: max)
-  }
-
   func fetchLatestSeriesBook(
     db: Database,
     seriesId: String,

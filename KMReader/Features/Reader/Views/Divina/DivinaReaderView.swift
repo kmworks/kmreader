@@ -1619,7 +1619,7 @@ struct DivinaReaderView: View {
     }
   #endif
 
-  private func sendWebtoonScrollCommand(for step: ReaderNavigationStep) {
+  private func sendWebtoonScrollCommand(for step: ReaderNavigationStep, input: ReaderNavigationAction) {
     let direction: WebtoonScrollDirection =
       switch step {
       case .previous:
@@ -1627,7 +1627,7 @@ struct DivinaReaderView: View {
       case .next:
         .down
       }
-    webtoonScrollController.scroll(direction)
+    webtoonScrollController.scroll(direction, input: input)
   }
 
   private func loadBook(bookId: String, preserveReaderOptions: Bool) async {
@@ -1884,7 +1884,7 @@ struct DivinaReaderView: View {
   }
 
   @MainActor
-  private func navigateAcrossBoundaryIfNeeded(offset: Int) async -> Bool {
+  private func navigateAcrossBoundaryIfNeeded(offset: Int, input: ReaderNavigationAction) async -> Bool {
     guard let currentReaderPage = viewModel.currentReaderPage else { return false }
     let segmentBookId = currentReaderPage.bookId
 
@@ -1902,7 +1902,7 @@ struct DivinaReaderView: View {
     guard let adjacentItem = viewModel.adjacentViewItem(offset: offset) else {
       return false
     }
-    viewModel.requestNavigation(toViewItem: adjacentItem)
+    viewModel.requestNavigation(toViewItem: adjacentItem, input: input)
     HapticFeedback.light()
     return true
   }
@@ -1928,7 +1928,7 @@ struct DivinaReaderView: View {
 
   private func jumpToPageID(_ pageID: ReaderPageID) {
     guard pageID != viewModel.currentReaderPage?.id else { return }
-    viewModel.requestNavigation(toPageID: pageID)
+    viewModel.requestNavigation(toPageID: pageID, input: ReaderNavigationAction())
   }
 
   private func displayPageNumber(for pageID: ReaderPageID) -> Int {
@@ -2098,7 +2098,7 @@ struct DivinaReaderView: View {
   private static let tSplitSummonBand: CGFloat = 44
   private static let tSplitDismissBand: CGFloat = 150
 
-  private func handleTapZoneTap(normalizedX: CGFloat, normalizedY: CGFloat) {
+  private func handleTapZoneTap(_ input: ReaderNavigationAction, normalizedX: CGFloat, normalizedY: CGFloat) {
     let stripHeightFraction: CGFloat?
     if tapZoneMode == .tSplit, readerViewHeight > 0 {
       let band = shouldShowControls ? Self.tSplitDismissBand : Self.tSplitSummonBand
@@ -2114,25 +2114,27 @@ struct DivinaReaderView: View {
       readingDirection: readingDirection,
       stripHeightFraction: stripHeightFraction
     )
-    handleTapZoneAction(action)
+    handleTapZoneAction(action, input: input)
   }
 
-  private func handleTapZoneAction(_ action: TapZoneAction) {
+  private func handleTapZoneAction(_ action: TapZoneAction, input: ReaderNavigationAction) {
     guard viewModel.hasPages, !isPresentingModalSheet,
       !viewModel.isZoomed || panelModeController.engaged,
       !viewModel.isPageContextMenuPresented
     else { return }
     switch action {
     case .previous:
-      goToReaderPosition(.previous)
+      goToReaderPosition(.previous, input: input)
     case .next:
-      goToReaderPosition(.next)
+      goToReaderPosition(.next, input: input)
     case .toggleControls:
       toggleControls()
     }
   }
 
-  private func goToReaderPosition(_ step: ReaderNavigationStep) {
+  private func goToReaderPosition(
+    _ step: ReaderNavigationStep, input: ReaderNavigationAction = ReaderNavigationAction()
+  ) {
     guard viewModel.hasPages else { return }
     // While panel-walking, forward/back steps panels; tap, keyboard and remote all funnel
     // through here. A bookend step delegates the page turn to paged navigation.
@@ -2143,7 +2145,7 @@ struct DivinaReaderView: View {
       case .previous: forward = false
       }
       if case .turnPage(let turnForward) = panelModeController.step(forward: forward) {
-        goToPagedReaderPosition(turnForward ? .next : .previous) {
+        goToPagedReaderPosition(turnForward ? .next : .previous, input: input) {
           panelModeController.pageTurnDidNotHappen()
         }
       }
@@ -2151,14 +2153,14 @@ struct DivinaReaderView: View {
     }
     switch readingDirection {
     case .ltr, .rtl, .vertical:
-      goToPagedReaderPosition(step)
+      goToPagedReaderPosition(step, input: input)
     case .webtoon:
-      sendWebtoonScrollCommand(for: step)
+      sendWebtoonScrollCommand(for: step, input: input)
     }
   }
 
   private func goToPagedReaderPosition(
-    _ step: ReaderNavigationStep,
+    _ step: ReaderNavigationStep, input: ReaderNavigationAction,
     onNoPageChange: (() -> Void)? = nil
   ) {
     let offset: Int =
@@ -2169,9 +2171,9 @@ struct DivinaReaderView: View {
         1
       }
 
-    if !viewModel.requestPagedStep(offset: offset) {
+    if !viewModel.requestPagedStep(offset: offset, input: input) {
       Task { @MainActor in
-        if await !navigateAcrossBoundaryIfNeeded(offset: offset) {
+        if await !navigateAcrossBoundaryIfNeeded(offset: offset, input: input) {
           performBoundaryNudge(for: step)
           onNoPageChange?()
         }

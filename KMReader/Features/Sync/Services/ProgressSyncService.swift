@@ -105,9 +105,9 @@ actor ProgressSyncService {
     }
 
     do {
-      try await database.reconcileReadStatus(instanceId: instanceId)
+      try await database.recoverCompletedEpubProgress(instanceId: instanceId)
     } catch {
-      logger.error("Failed to reconcile confirmed read status: \(error)")
+      logger.error("Failed to prepare pending progress: \(error)")
       await ErrorManager.shared.alert(error: error)
       return
     }

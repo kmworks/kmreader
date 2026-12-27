@@ -51,7 +51,7 @@
 
     // Chapter navigation
     private var totalChapters: Int = 1
-    var onChapterNavigationNeeded: ((Int) -> Void)?
+    var onChapterNavigationNeeded: ((Int, ReaderNavigationAction) -> Void)?
     var navigationID = UUID()
     private var paginationNavigationID = UUID()
     private var renderedNavigationID = UUID()
@@ -83,7 +83,7 @@
 
     // Tap gesture handling
     let viewModel: EpubReaderViewModel
-    var onEndReached: (() -> Void)?
+    var onEndReached: ((ReaderNavigationAction) -> Void)?
     private var tapGestureRecognizer: UITapGestureRecognizer?
     private var longPressGestureRecognizer: UILongPressGestureRecognizer?
     private var prefetchedImageTarget: EpubImageTarget?
@@ -301,12 +301,12 @@
         readingDirection: tapReadingDirection()
       )
 
-      recognizer.performIfNotLink { [weak self] in
+      recognizer.performIfNotLink { [weak self] input in
         guard let self, let step = self.viewModel.pageTurnStep(for: action) else { return }
         if step > 0 {
-          self.scrollToNextPage()
+          self.scrollToNextPage(input)
         } else {
-          self.scrollToPreviousPage()
+          self.scrollToPreviousPage(input)
         }
       }
     }
@@ -395,6 +395,7 @@
       pageWidth: CGFloat,
       maxOffset: CGFloat
     ) {
+      guard case .navigation(let input) = scrollOrigin else { return }
       let translationX = logicalTranslationX(from: gesture)
       let velocityX = logicalVelocityX(from: gesture)
       let rawOffset = interactivePanStartOffsetX - translationX
@@ -404,17 +405,17 @@
           // Snap back to the current page while the previous chapter loads;
           // programmatic offsets never rubber-band with scrolling disabled.
           scrollToPage(currentSubPageIndex, animated: true)
-          onChapterNavigationNeeded?(chapterIndex - 1)
+          onChapterNavigationNeeded?(chapterIndex - 1, input)
           return
         }
       } else if rawOffset > maxOffset + chapterOverscrollThreshold {
         if chapterIndex < totalChapters - 1 {
           scrollToPage(currentSubPageIndex, animated: true)
-          onChapterNavigationNeeded?(chapterIndex + 1)
+          onChapterNavigationNeeded?(chapterIndex + 1, input)
           return
         }
         scrollToPage(currentSubPageIndex, animated: true)
-        onEndReached?()
+        onEndReached?(input)
         return
       }
 
@@ -452,13 +453,13 @@
       }
     }
 
-    private func scrollToPreviousPage() {
+    private func scrollToPreviousPage(_ input: ReaderNavigationAction) {
       guard isContentLoaded else { return }
 
       // If at first page of chapter, try to go to previous chapter
       if currentSubPageIndex <= 0 {
         if chapterIndex > 0 {
-          onChapterNavigationNeeded?(chapterIndex - 1)
+          onChapterNavigationNeeded?(chapterIndex - 1, input)
         }
         return
       }
@@ -466,18 +467,18 @@
       let newIndex = currentSubPageIndex - 1
       scrollToPage(newIndex, animated: animatePageTransitions)
       currentSubPageIndex = newIndex
-      reportCurrentPosition(origin: .input)
+      reportCurrentPosition(origin: .navigation(input))
     }
 
-    private func scrollToNextPage() {
+    private func scrollToNextPage(_ input: ReaderNavigationAction) {
       guard isContentLoaded else { return }
 
       // If at last page of chapter, try to go to next chapter
       if currentSubPageIndex >= totalPagesInChapter - 1 {
         if chapterIndex < totalChapters - 1 {
-          onChapterNavigationNeeded?(chapterIndex + 1)
+          onChapterNavigationNeeded?(chapterIndex + 1, input)
         } else {
-          onEndReached?()
+          onEndReached?(input)
         }
         return
       }
@@ -485,7 +486,7 @@
       let newIndex = currentSubPageIndex + 1
       scrollToPage(newIndex, animated: animatePageTransitions)
       currentSubPageIndex = newIndex
-      reportCurrentPosition(origin: .input)
+      reportCurrentPosition(origin: .navigation(input))
     }
 
     private func applyTheme() {
@@ -949,6 +950,7 @@
       withVelocity velocity: CGPoint,
       targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
+      guard case .navigation(let input) = scrollOrigin else { return }
       guard isContentLoaded else { return }
       guard !paginationLayout.usesReverseScrollLeft else { return }
       let pageWidth = webView.bounds.width
@@ -964,7 +966,7 @@
             // Cancel the scroll animation
             targetContentOffset.pointee = CGPoint(x: 0, y: 0)
             // Navigate to previous chapter
-            onChapterNavigationNeeded?(chapterIndex - 1)
+            onChapterNavigationNeeded?(chapterIndex - 1, input)
           }
           return
         }
@@ -980,9 +982,9 @@
             // Cancel the scroll animation
             targetContentOffset.pointee = CGPoint(x: maxOffset, y: 0)
             // Navigate to next chapter
-            onChapterNavigationNeeded?(chapterIndex + 1)
+            onChapterNavigationNeeded?(chapterIndex + 1, input)
           } else {
-            onEndReached?()
+            onEndReached?(input)
           }
           return
         }

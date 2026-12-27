@@ -3,11 +3,32 @@ import GRDB
 extension DatabaseOperator {
   func openReadingPosition(instanceId: String, bookId: String) throws -> ReaderOpeningPosition {
     try reconcileReadStatus(instanceId: instanceId)
-    let progress = try read { db in
-      try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)?.readProgress
+    let progress = try read { db -> ReadProgress? in
+      let record = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)
+      if let progress = record?.readProgress { return progress }
+      let queued = try queuedPositions(db: db, instanceId: instanceId, bookIds: [bookId])
+      return queued[bookId]?.readProgress(pageCount: record?.mediaPagesCount)
     }
     let visit = ReaderProgressVisit(instanceId: instanceId, bookId: bookId)
     return ReaderOpeningPosition(source: ReaderProgressSource(visit: visit), progress: progress)
+  }
+
+  /// A catalog row can be evicted independently of either upload queue.
+  func queuedPositions(db: Database, instanceId: String, bookIds: [String]) throws -> [String: PendingProgress] {
+    var positions: [String: PendingProgress] = [:]
+    for chunk in Self.chunkedSQLValues(bookIds, chunkSize: Self.recordFetchChunkSize) {
+      var sql = "SELECT * FROM pending_progress WHERE instance_id = ?"
+      var arguments: StatementArguments = [instanceId]
+      Self.appendSQLInFilter(column: "book_id", values: chunk, sql: &sql, arguments: &arguments)
+      for item in try PendingProgress.fetchAll(db, sql: sql, arguments: arguments) {
+        positions[item.bookId] = item
+      }
+      for item in try heldEpubPositions(db: db, instanceId: instanceId, bookIds: chunk) {
+        if let queued = positions[item.bookId], queued.createdAt > item.createdAt { continue }
+        positions[item.bookId] = item
+      }
+    }
+    return positions
   }
 
   /// A completed request must not delete a newer position queued during its await.

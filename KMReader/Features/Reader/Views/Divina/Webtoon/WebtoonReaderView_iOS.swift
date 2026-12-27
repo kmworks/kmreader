@@ -1030,7 +1030,7 @@
 
         let normalizedX = min(max((location.x - visibleBounds.minX) / visibleBounds.width, 0), 1)
         let normalizedY = min(max((location.y - visibleBounds.minY) / visibleBounds.height, 0), 1)
-        onTapZoneTap?(normalizedX, normalizedY)
+        onTapZoneTap?(ReaderNavigationAction(), normalizedX, normalizedY)
       }
 
       func applyDoubleTapGestureState() {
@@ -1076,14 +1076,14 @@
         return CGPoint(x: x, y: y)
       }
 
-      private func scrollUp(collectionView: UICollectionView, screenHeight: CGFloat) {
+      private func scrollUp(collectionView: UICollectionView, screenHeight: CGFloat, input: ReaderNavigationAction) {
         let currentOffset = collectionView.contentOffset.y
         let scrollAmount = screenHeight * CGFloat(AppConfig.webtoonTapScrollPercentage / 100.0)
         let targetOffset = max(currentOffset - scrollAmount, 0)
-        scrollToOffsetIfNeeded(targetOffset, in: collectionView)
+        scrollToOffsetIfNeeded(targetOffset, in: collectionView, input: input)
       }
 
-      private func scrollDown(collectionView: UICollectionView, screenHeight: CGFloat) {
+      private func scrollDown(collectionView: UICollectionView, screenHeight: CGFloat, input: ReaderNavigationAction) {
         let currentOffset = collectionView.contentOffset.y
         let scrollAmount = screenHeight * CGFloat(AppConfig.webtoonTapScrollPercentage / 100.0)
         let maxOffset = max(collectionView.contentSize.height - screenHeight, 0)
@@ -1091,10 +1091,10 @@
           currentOffset + scrollAmount,
           maxOffset
         )
-        scrollToOffsetIfNeeded(targetOffset, in: collectionView)
+        scrollToOffsetIfNeeded(targetOffset, in: collectionView, input: input)
       }
 
-      func scroll(_ direction: WebtoonScrollDirection) {
+      func scroll(_ direction: WebtoonScrollDirection, input: ReaderNavigationAction) {
         guard let collectionView else { return }
 
         let screenHeight = collectionView.bounds.height
@@ -1102,13 +1102,15 @@
 
         switch direction {
         case .up:
-          scrollUp(collectionView: collectionView, screenHeight: screenHeight)
+          scrollUp(collectionView: collectionView, screenHeight: screenHeight, input: input)
         case .down:
-          scrollDown(collectionView: collectionView, screenHeight: screenHeight)
+          scrollDown(collectionView: collectionView, screenHeight: screenHeight, input: input)
         }
       }
 
-      private func scrollToOffsetIfNeeded(_ targetOffset: CGFloat, in collectionView: UICollectionView) {
+      private func scrollToOffsetIfNeeded(
+        _ targetOffset: CGFloat, in collectionView: UICollectionView, input: ReaderNavigationAction
+      ) {
         let currentOffset = collectionView.contentOffset.y
         guard abs(targetOffset - currentOffset) > WebtoonConstants.offsetEpsilon else {
           animatedScroll = nil
@@ -1117,7 +1119,7 @@
         cancelDeferredMaintenance()
         preheatPages(at: targetOffset, in: collectionView)
         let shouldAnimate = AppConfig.animateTapTurns
-        let update = WebtoonScrollEngine.Update.navigation(ReaderNavigationAction())
+        let update = WebtoonScrollEngine.Update.navigation(input)
         animatedScroll = shouldAnimate ? update : nil
         collectionView.setContentOffset(
           CGPoint(x: 0, y: targetOffset),

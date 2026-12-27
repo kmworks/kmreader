@@ -57,7 +57,7 @@
     }
 
     func notifyPositionedPage(
-      from view: PDFView, target: Int? = nil, origin: PdfPagePositioning.Origin = .navigation(ReaderNavigationAction())
+      from view: PDFView, target: Int? = nil, origin: PdfPagePositioning.Origin
     ) {
       guard case .idle = positioning, let page = PdfPagePositioning.displayedPage(in: view),
         let document = view.document

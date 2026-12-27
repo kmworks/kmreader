@@ -14,7 +14,7 @@
     let colorScheme: ColorScheme
     let animateTapTurns: Bool
     var transitionKind: CoverTransitionKind = .slide
-    let onEndReached: () -> Void
+    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeCoordinator() -> Coordinator {
       Coordinator(self)
@@ -580,7 +580,10 @@
 
       // MARK: - Slide sessions
 
-      private func beginSlideSession(direction: SlideDirection, target: TurnTarget, isInteractive: Bool) -> Bool {
+      private func beginSlideSession(
+        direction: SlideDirection, target: TurnTarget, input: ReaderNavigationAction?
+      ) -> Bool {
+        let isInteractive = input != nil
         guard session == nil else { return false }
         guard let container = containerViewController, let current = currentController else { return false }
         current.clearTextSelection()
@@ -633,7 +636,7 @@
 
         session = SlideSession(
           direction: direction,
-          action: isInteractive ? panAction : nil,
+          action: input,
           navigationID: parent.viewModel.navigationID,
           target: target,
           originPage: currentPageIndex,
@@ -900,7 +903,7 @@
 
       func animateTransition(to target: TurnTarget) {
         let direction: SlideDirection = target.isForward ? .forward : .backward
-        guard beginSlideSession(direction: direction, target: target, isInteractive: false) else {
+        guard beginSlideSession(direction: direction, target: target, input: nil) else {
           installDeck(
             around: target.host,
             chapterIndex: target.chapterIndex,
@@ -962,10 +965,13 @@
           let translation = recognizer.translation(in: view)
           handlePanChanged(translation: translation, viewWidth: view.bounds.width)
         case .ended:
+          guard let input = panAction else { return }
+          panAction = nil
           let translation = recognizer.translation(in: view)
           let velocity = recognizer.velocity(in: view)
-          handlePanEnded(translation: translation, velocity: velocity, viewWidth: view.bounds.width)
+          handlePanEnded(input: input, translation: translation, velocity: velocity, viewWidth: view.bounds.width)
         case .cancelled, .failed:
+          panAction = nil
           cancelPan()
         default:
           break
@@ -973,7 +979,7 @@
       }
 
       private func handlePanChanged(translation: CGPoint, viewWidth: CGFloat) {
-        guard currentController != nil else { return }
+        guard let input = panAction, currentController != nil else { return }
         guard abs(translation.x) > abs(translation.y) + Metrics.directionalDragBias else { return }
         guard abs(translation.x) > Metrics.minimumDragDistance else { return }
 
@@ -996,7 +1002,7 @@
           layoutRubberband()
           return
         }
-        if beginSlideSession(direction: direction, target: target, isInteractive: true) {
+        if beginSlideSession(direction: direction, target: target, input: input) {
           let clamped = clampSessionOffset(translation.x, direction: direction, viewWidth: viewWidth)
           session?.offset = clamped
           layoutSession(offset: clamped)
@@ -1006,7 +1012,9 @@
         }
       }
 
-      private func handlePanEnded(translation: CGPoint, velocity: CGPoint, viewWidth: CGFloat) {
+      private func handlePanEnded(
+        input: ReaderNavigationAction, translation: CGPoint, velocity: CGPoint, viewWidth: CGFloat
+      ) {
         guard abs(translation.x) > abs(translation.y) + Metrics.directionalDragBias else {
           cancelPan()
           return
@@ -1023,7 +1031,7 @@
 
         let openedEndPage =
           shouldCommit && pageTurnDirectionOffset(for: translation.x) == 1 && isAtLastPage()
-          && openEndPage()
+          && openEndPage(input)
         if !openedEndPage, abs(rubberOffset) > Metrics.boundaryFeedbackMinimumOffset {
           // A rubber-banded drag with no page to land on is a boundary hit.
           HapticFeedback.light()
@@ -1165,16 +1173,16 @@
           readingDirection: tapReadingDirection()
         )
 
-        recognizer.performIfNotLink { [weak self] in
+        recognizer.performIfNotLink { [weak self] input in
           guard let self, let step = self.parent.viewModel.pageTurnStep(for: action) else { return }
           if step > 0 {
             if self.isAtLastPage() {
-              self.openEndPage()
+              self.openEndPage(input)
             } else {
-              self.parent.viewModel.goToNextPage()
+              self.parent.viewModel.goToNextPage(input)
             }
           } else {
-            self.parent.viewModel.goToPreviousPage()
+            self.parent.viewModel.goToPreviousPage(input)
           }
         }
       }
@@ -1232,12 +1240,12 @@
       /// navigation must land first as well, or saving the finished state is
       /// rejected while the request is still in flight.
       @discardableResult
-      private func openEndPage() -> Bool {
+      private func openEndPage(_ input: ReaderNavigationAction) -> Bool {
         // A failed layout also reports a page count, so require real content.
         guard currentController?.layout.isContent == true,
           parent.viewModel.navigationRequest == nil
         else { return false }
-        parent.onEndReached()
+        parent.onEndReached(input)
         return true
       }
 

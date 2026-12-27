@@ -15,7 +15,9 @@ extension DatabaseOperator {
   func finishReadingProgressScan(_ date: Date?, deferred: Set<String>, from snapshot: CatalogSnapshot) throws {
     try validate(snapshot)
     if !deferred.isEmpty {
-      let queued = try read { db in try fetchProgressQueueDates(db: db, instanceId: snapshot.instanceId) }
+      let queued = try read { db in
+        try queuedPositions(db: db, instanceId: snapshot.instanceId, bookIds: Array(deferred))
+      }
       // A queue entry disappeared during the scan. Restart with a fresh snapshot
       // so a rejected upload cannot leave the server position behind the marker.
       guard deferred.isSubset(of: queued.keys) else { throw CatalogSnapshot.Invalidated() }
@@ -54,26 +56,23 @@ extension DatabaseOperator {
 
   private func mergeBooks(_ books: [Book], from snapshot: CatalogSnapshot, db: Database) throws -> Set<String> {
     let instanceId = snapshot.instanceId
-    let existingBooks = try fetchBooksByIds(db: db, ids: books.map(\.id), instanceId: instanceId)
+    let ids = books.map(\.id)
+    let existingBooks = try fetchBooksByIds(db: db, ids: ids, instanceId: instanceId)
     let existingById = Dictionary(uniqueKeysWithValues: existingBooks.map { ($0.bookId, $0) })
-    let queuedDates: [String: Date]
-    if books.count == 1, let id = books.first?.id {
-      let date = try progressQueuedAt(db: db, instanceId: instanceId, bookId: id)
-      queuedDates = date.map { [id: $0] } ?? [:]
-    } else {
-      queuedDates = try fetchProgressQueueDates(db: db, instanceId: instanceId)
-    }
+    let queued = try queuedPositions(db: db, instanceId: instanceId, bookIds: ids)
 
     var deferred = Set<String>()
     var changedSeries = Set<String>()
-    var changes: [String: SeriesReadingCounts] = [:]
     for book in books {
       let previous = existingById[book.id]
       var record = previous ?? makeBook(book, instanceId: instanceId)
       applyBook(dto: book, to: &record)
-      if acceptsServerProgress(book, from: snapshot, queuedAt: queuedDates[book.id]) {
+      if acceptsServerProgress(book, from: snapshot, queuedAt: queued[book.id]?.createdAt) {
         record.updateReadProgress(book.readProgress)
       } else {
+        if record.readProgress == nil, let position = queued[book.id] {
+          record.updateReadProgress(position.readProgress(pageCount: record.mediaPagesCount))
+        }
         deferred.insert(book.id)
       }
       try save(record, db: db)
@@ -87,22 +86,14 @@ extension DatabaseOperator {
       let new = readingStatus(progressCompleted: record.progressCompleted, progressPage: record.progressPage)
       if !record.isUnavailable, old != new {
         changedSeries.insert(id)
-        changes[id, default: SeriesReadingCounts()].add(status: old, count: -1)
-        changes[id, default: SeriesReadingCounts()].add(status: new, count: 1)
       }
     }
 
     let parents = try fetchSeriesByIds(db: db, ids: Array(changedSeries), instanceId: instanceId)
     let known = try cachedReadingCounts(db: db, instanceId: instanceId, seriesIds: Set(parents.map(\.seriesId)))
     for var series in parents {
-      let id = series.seriesId
-      var counts = SeriesReadingCounts(series)
-      if let delta = changes[id] {
-        counts.read += delta.read
-        counts.inProgress += delta.inProgress
-        counts.unread += delta.unread
-      }
-      counts.apply(to: &series, known: known[id] ?? SeriesReadingCounts())
+      // The parent response may already include this remote change.
+      SeriesReadingCounts(series).apply(to: &series, known: known[series.seriesId] ?? SeriesReadingCounts())
       try save(series, db: db)
     }
     return deferred

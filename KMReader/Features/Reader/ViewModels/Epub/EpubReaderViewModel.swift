@@ -564,23 +564,23 @@
       downloadBytesExpected = expected
     }
 
-    func goToNextPage() {
+    func goToNextPage(_ input: ReaderNavigationAction) {
       guard !readingOrder.isEmpty else { return }
       let pageCount = chapterPageCount(at: currentChapterIndex) ?? 1
       if currentPageIndex + 1 < pageCount {
-        navigateToPage(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex + 1)
+        navigateToPage(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex + 1, input: input)
       } else if currentChapterIndex + 1 < chapterCount {
-        navigateToPage(chapterIndex: currentChapterIndex + 1, pageIndex: 0)
+        navigateToPage(chapterIndex: currentChapterIndex + 1, pageIndex: 0, input: input)
       }
     }
 
-    func goToPreviousPage() {
+    func goToPreviousPage(_ input: ReaderNavigationAction) {
       guard !readingOrder.isEmpty else { return }
       if currentPageIndex > 0 {
-        navigateToPage(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex - 1)
+        navigateToPage(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex - 1, input: input)
       } else if currentChapterIndex > 0 {
         let previousChapterIndex = currentChapterIndex - 1
-        navigateToPage(chapterIndex: previousChapterIndex, pageIndex: -1)
+        navigateToPage(chapterIndex: previousChapterIndex, pageIndex: -1, input: input)
       }
     }
 
@@ -589,7 +589,7 @@
       if chapterIndex != currentChapterIndex || currentPageIndex != 0 {
         recordCurrentPositionForReturn()
       }
-      navigateToPage(chapterIndex: chapterIndex, pageIndex: 0)
+      navigateToPage(chapterIndex: chapterIndex, pageIndex: 0, input: ReaderNavigationAction())
     }
 
     // MARK: - End Page Adjacent Books
@@ -609,13 +609,14 @@
 
     func navigateToURL(_ url: URL) {
       guard let chapterIndex = chapterIndex(for: url) else { return }
+      let input = ReaderNavigationAction()
       guard let fragment = url.fragment, !fragment.isEmpty else {
-        navigateToChapterLink(chapterIndex: chapterIndex, fragment: nil)
+        navigateToChapterLink(chapterIndex: chapterIndex, fragment: nil, input: input)
         return
       }
       // A fragment link may point at a footnote; whether it does can only be
       // read from the target document, so navigation waits for that probe.
-      beginFootnoteProbe(chapterIndex: chapterIndex, fragment: fragment)
+      beginFootnoteProbe(chapterIndex: chapterIndex, fragment: fragment, input: input)
     }
 
     private func chapterIndex(for url: URL) -> Int? {
@@ -638,18 +639,19 @@
       }
     }
 
-    private func navigateToChapterLink(chapterIndex: Int, fragment: String?) {
+    private func navigateToChapterLink(chapterIndex: Int, fragment: String?, input: ReaderNavigationAction) {
       if chapterIndex == currentChapterIndex, fragment == nil || fragment?.isEmpty == true {
         if currentPageIndex != 0 {
           recordCurrentPositionForReturn()
         }
-        navigateToPage(chapterIndex: chapterIndex, pageIndex: 0)
+        navigateToPage(chapterIndex: chapterIndex, pageIndex: 0, input: input)
         return
       }
       recordCurrentPositionForReturn()
       requestNavigation(
         chapterIndex: chapterIndex,
-        destination: fragment.flatMap { $0.isEmpty ? nil : .anchor(.fragment($0)) } ?? .page(0)
+        destination: fragment.flatMap { $0.isEmpty ? nil : .anchor(.fragment($0)) } ?? .page(0),
+        origin: .navigation(input)
       )
     }
 
@@ -680,7 +682,7 @@
 
     func returnToPreviousPosition() {
       guard let entry = positionBackStack.popLast() else { return }
-      navigateToPage(chapterIndex: entry.chapterIndex, pageIndex: entry.pageIndex)
+      navigateToPage(chapterIndex: entry.chapterIndex, pageIndex: entry.pageIndex, input: ReaderNavigationAction())
     }
 
     func navigationRequiresFullExtent(for chapterIndex: Int) -> Bool {
@@ -713,7 +715,7 @@
 
     func goToSearchResult(_ result: EpubSearchResult) {
       recordCurrentPositionForReturn()
-      requestNavigation(chapterIndex: result.chapterIndex, destination: .anchor(.text(result.location)))
+      requestNavigation(chapterIndex: result.chapterIndex, destination: .anchor(.text(result.location)), origin: .input)
     }
 
     // MARK: - Bookmarks
@@ -793,7 +795,7 @@
       {
         recordCurrentPositionForReturn()
       }
-      requestNavigation(chapterIndex: chapterIndex, destination: destination)
+      requestNavigation(chapterIndex: chapterIndex, destination: destination, origin: .input)
     }
 
     private func removeBookmark(
@@ -950,12 +952,12 @@
         return
       }
       dismissFootnote()
-      navigateToChapterLink(chapterIndex: chapterIndex, fragment: footnote.fragment)
+      navigateToChapterLink(chapterIndex: chapterIndex, fragment: footnote.fragment, input: ReaderNavigationAction())
     }
 
-    private func beginFootnoteProbe(chapterIndex: Int, fragment: String) {
+    private func beginFootnoteProbe(chapterIndex: Int, fragment: String, input: ReaderNavigationAction) {
       guard let chapterURL = chapterURL(at: chapterIndex), let resourceRootURL else {
-        navigateToChapterLink(chapterIndex: chapterIndex, fragment: fragment)
+        navigateToChapterLink(chapterIndex: chapterIndex, fragment: fragment, input: input)
         return
       }
       let token = UUID()
@@ -982,7 +984,7 @@
         if let note, note.isRenderable {
           self.footnote = note
         } else {
-          self.navigateToChapterLink(chapterIndex: chapterIndex, fragment: fragment)
+          self.navigateToChapterLink(chapterIndex: chapterIndex, fragment: fragment, input: input)
         }
       }
     }
@@ -1112,7 +1114,7 @@
       return !failedChapterIndexes.contains(lastPosition.chapterIndex)
     }
 
-    func commitCompletion() {
+    func commitCompletion(_ input: ReaderNavigationAction) {
       guard !incognito else {
         logger.debug("⏭️ [Progress/Epub] Skip end sync: incognito mode enabled")
         return
@@ -1134,7 +1136,7 @@
         "🏁 [Progress/Epub] Trigger end sync: book=\(bookId), chapterIndex=\(lastPosition.chapterIndex), pageIndex=\(lastPosition.pageIndex)"
       )
       updateLocation(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
-      guard beginNavigation(ReaderNavigationAction(), from: displayedPosition), !hasReachedEnd else { return }
+      guard beginNavigation(input, from: displayedPosition), !hasReachedEnd else { return }
       progressSession?.choose(displayedPosition)
       hasReachedEnd = true
       updateProgression(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
@@ -1470,14 +1472,16 @@
       requestNavigation(chapterIndex: position.chapterIndex, destination: .lastPage, origin: .layout)
     }
 
-    func navigateToPage(chapterIndex: Int, pageIndex: Int) {
+    func navigateToPage(chapterIndex: Int, pageIndex: Int, input: ReaderNavigationAction) {
       guard !readingOrder.isEmpty else { return }
       let chapter = max(0, min(chapterIndex, readingOrder.count - 1))
-      requestNavigation(chapterIndex: chapter, destination: pageIndex < 0 ? .lastPage : .page(max(0, pageIndex)))
+      requestNavigation(
+        chapterIndex: chapter, destination: pageIndex < 0 ? .lastPage : .page(max(0, pageIndex)),
+        origin: .navigation(input))
     }
 
     private func navigateToProgression(
-      chapterIndex: Int, progression: Double, origin: EpubPositionOrigin = .input
+      chapterIndex: Int, progression: Double, origin: EpubPositionOrigin
     ) {
       requestNavigation(
         chapterIndex: chapterIndex, destination: .fraction(min(max(progression, 0), 1)),
@@ -1486,7 +1490,7 @@
     }
 
     private func requestNavigation(
-      chapterIndex: Int, destination: EpubNavigationDestination, origin: EpubPositionOrigin = .input
+      chapterIndex: Int, destination: EpubNavigationDestination, origin: EpubPositionOrigin
     ) {
       guard readingOrder.indices.contains(chapterIndex) else { return }
       dismissFootnote()
@@ -1776,9 +1780,11 @@
 
       recordCurrentPositionForReturn()
       if knownPageCount(at: resolved.chapterIndex) != nil {
-        navigateToPage(chapterIndex: resolved.chapterIndex, pageIndex: resolved.pageIndex)
+        navigateToPage(
+          chapterIndex: resolved.chapterIndex, pageIndex: resolved.pageIndex, input: ReaderNavigationAction())
       } else {
-        navigateToProgression(chapterIndex: resolved.chapterIndex, progression: resolved.chapterFraction)
+        navigateToProgression(
+          chapterIndex: resolved.chapterIndex, progression: resolved.chapterFraction, origin: .input)
       }
       return true
     }

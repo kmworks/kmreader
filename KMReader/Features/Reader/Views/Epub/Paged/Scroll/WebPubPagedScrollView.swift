@@ -15,7 +15,7 @@
     let animatePageTransitions: Bool
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
-    let onEndReached: () -> Void
+    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeCoordinator() -> Coordinator {
       Coordinator(self)
@@ -54,12 +54,12 @@
       )
 
       vc.onEndReached = onEndReached
-      vc.onChapterNavigationNeeded = { [weak viewModel] targetChapterIndex in
+      vc.onChapterNavigationNeeded = { [weak viewModel] targetChapterIndex, input in
         guard let viewModel = viewModel else { return }
 
         viewModel.navigateToPage(
           chapterIndex: targetChapterIndex,
-          pageIndex: targetChapterIndex < viewModel.currentChapterIndex ? -1 : 0
+          pageIndex: targetChapterIndex < viewModel.currentChapterIndex ? -1 : 0, input: input
         )
       }
       vc.navigationID = viewModel.navigationID

@@ -15,7 +15,7 @@
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
     let animateTapTurns: Bool
-    let onEndReached: () -> Void
+    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeCoordinator() -> Coordinator {
       Coordinator(self)
@@ -1073,16 +1073,16 @@
           readingDirection: tapReadingDirection()
         )
 
-        recognizer.performIfNotLink { [weak self] in
+        recognizer.performIfNotLink { [weak self] input in
           guard let self, let step = self.parent.viewModel.pageTurnStep(for: action) else { return }
           if step > 0 {
             if self.isAtLastPage() {
-              self.openEndPage()
+              self.openEndPage(input)
             } else {
-              self.parent.viewModel.goToNextPage()
+              self.parent.viewModel.goToNextPage(input)
             }
           } else {
-            self.parent.viewModel.goToPreviousPage()
+            self.parent.viewModel.goToPreviousPage(input)
           }
         }
       }
@@ -1140,12 +1140,12 @@
       /// navigation must land first as well, or saving the finished state is
       /// rejected while the request is still in flight.
       @discardableResult
-      private func openEndPage() -> Bool {
+      private func openEndPage(_ input: ReaderNavigationAction) -> Bool {
         // A failed layout also reports a page count, so require real content.
         guard currentChapterController?.layout.isContent == true,
           parent.viewModel.navigationRequest == nil
         else { return false }
-        parent.onEndReached()
+        parent.onEndReached(input)
         return true
       }
 
@@ -1216,7 +1216,7 @@
           }
 
           if atLastPage && isNextTap {
-            openEndPage()
+            openEndPage(ReaderNavigationAction())
             return false
           }
         } else if let panGesture = gestureRecognizer as? UIPanGestureRecognizer {
@@ -1233,7 +1233,7 @@
 
           if horizontalGestureSignalIsForward(directionSignal) {
             if atLastPage {
-              openEndPage()
+              openEndPage(ReaderNavigationAction())
               return false
             }
           } else if isAtFirstPage {

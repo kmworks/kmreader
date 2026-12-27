@@ -100,6 +100,8 @@
       var lastResolvedReadingDirection: ReadingDirection?
       var lastResolvedSoloCoverPage: Bool?
       private weak var observedPDFView: PDFView?
+      private weak var activeScrollView: NSScrollView?
+      private var scrollOrigin = PdfPagePositioning.Origin.presentation
       var positioning = PdfPagePositioning.idle
       private weak var singleClickRecognizer: NSClickGestureRecognizer?
       private weak var doubleClickRecognizer: NSClickGestureRecognizer?
@@ -115,6 +117,10 @@
         self.onPageChange = onPageChange
         self.onSingleTap = onSingleTap
         super.init()
+        NotificationCenter.default.addObserver(
+          self, selector: #selector(scrollBegan(_:)), name: NSScrollView.willStartLiveScrollNotification, object: nil)
+        NotificationCenter.default.addObserver(
+          self, selector: #selector(scrollEnded(_:)), name: NSScrollView.didEndLiveScrollNotification, object: nil)
       }
 
       deinit {
@@ -185,10 +191,24 @@
         singleClickRecognizer = recognizer
       }
 
+      @objc private func scrollBegan(_ notification: Notification) {
+        guard let observedPDFView, let scroll = notification.object as? NSScrollView,
+          scroll.isDescendant(of: observedPDFView)
+        else { return }
+        activeScrollView = scroll
+        scrollOrigin = .navigation(ReaderNavigationAction())
+      }
+
+      @objc private func scrollEnded(_ notification: Notification) {
+        guard let scroll = notification.object as? NSScrollView, scroll === activeScrollView else { return }
+        activeScrollView = nil
+        scrollOrigin = .presentation
+      }
+
       @objc
       private func handlePageChanged() {
         guard let observedPDFView else { return }
-        notifyPositionedPage(from: observedPDFView)
+        notifyPositionedPage(from: observedPDFView, origin: activeScrollView == nil ? .presentation : scrollOrigin)
       }
 
       @objc
