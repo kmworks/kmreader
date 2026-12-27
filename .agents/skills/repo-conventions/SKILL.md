@@ -15,6 +15,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 
 ### Settings, Position & Spreads
 
+- Reader presentation state and displayed content are separate lifetimes: `ReaderPresentationManager.currentSession` drives presentation (cover/window, progress, Handoff, Live Activity), while `displayedSession` is what the surface renders and is retained through the dismiss animation, released only when dismissal completes (cover `onDismiss`, macOS window disappear). Closing must never swap the book for a placeholder mid-animation; the zoom transition source also reads `displayedSession`.
 - `ReaderSettingsSheet` is DIVINA-only and holds persisted DIVINA preferences only; session-only options (such as page rotation) belong in the reader controls or platform command menu. Rotation is session-only and paged DIVINA only, never Webtoon.
 - Settings shared by all readers (DIVINA, EPUB, PDF) live in `ReaderPreferencesView` (`SettingsSection.reading`), never in `ReaderSettingsSheet`.
 - `ReaderViewModel` owns the committed semantic position (`ReaderViewItem` + focused `ReaderPageID`).

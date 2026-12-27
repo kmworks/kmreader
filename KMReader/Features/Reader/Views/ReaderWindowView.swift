@@ -17,7 +17,7 @@
 
     var body: some View {
       Group {
-        if let session = readerPresentation.currentSession {
+        if let session = readerPresentation.displayedSession ?? readerPresentation.currentSession {
           BookReaderView(
             sessionID: session.id,
             book: session.book,

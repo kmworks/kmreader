@@ -22,7 +22,10 @@ import SwiftUI
     var body: some View {
       Color.clear
         .frame(width: 0, height: 0)
-        .fullScreenCover(isPresented: isReaderPresented) {
+        .fullScreenCover(
+          isPresented: isReaderPresented,
+          onDismiss: { readerPresentation.handleReaderCoverDismissed() }
+        ) {
           ReaderContentView(readerPresentation: readerPresentation)
             // The cover sits above the root view's mask, so it needs its own.
             .overlay {
@@ -43,7 +46,7 @@ import SwiftUI
 
     var body: some View {
       Group {
-        if let session = readerPresentation.currentSession {
+        if let session = readerPresentation.displayedSession ?? readerPresentation.currentSession {
           BookReaderView(
             sessionID: session.id,
             book: session.book,
