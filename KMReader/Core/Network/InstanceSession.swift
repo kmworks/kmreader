@@ -73,40 +73,11 @@ nonisolated final class InstanceSession: Sendable {
     }
   }
 
-  /// Coalesces concurrent liveness probes within this session and briefly reuses a
-  /// negative verdict, so a burst of failures against a stopped server costs one probe
-  /// instead of one per item. Positive verdicts are never cached.
-  actor LivenessProbe {
-    private var inFlight: Task<Bool, Never>?
-    private var lastNegativeAt: ContinuousClock.Instant?
-
-    /// Pass `negativeCacheDuration: .zero` to ignore a stored negative verdict while
-    /// still sharing the probe already in flight.
-    func run(
-      negativeCacheDuration: Duration,
-      _ perform: @Sendable @escaping () async -> Bool
-    ) async -> Bool {
-      if let lastNegativeAt, ContinuousClock.now - lastNegativeAt < negativeCacheDuration {
-        return false
-      }
-      if let inFlight { return await inFlight.value }
-      let task = Task {
-        defer { self.inFlight = nil }
-        let isAnswering = await perform()
-        self.lastNegativeAt = isAnswering ? nil : .now
-        return isAnswering
-      }
-      inFlight = task
-      return await task.value
-    }
-  }
-
   let instanceId: String
   let route: Route
   let urlSession: URLSession
   let reLoginCoordinator = ReLoginCoordinator()
   let failureTracker = FailureTracker()
-  let livenessProbe = LivenessProbe()
 
   var isLocal: Bool { instanceId == LocalInstance.instanceId }
 

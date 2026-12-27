@@ -36,8 +36,7 @@ enum SeriesBatchActions {
       await withTaskGroup(of: Void.self) { group in
         for seriesId in outcome.succeeded {
           group.addTask {
-            _ = try? await SyncService.syncSeriesDetail(
-              seriesId: seriesId, session: session, deletesMissingItem: false)
+            _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId, session: session)
             try? await SyncService.syncAllSeriesBooks(seriesId: seriesId, session: session)
             guard session.isActive else { return }
             await ContentProjectionNotifier.postSeriesBooksDidChange(
