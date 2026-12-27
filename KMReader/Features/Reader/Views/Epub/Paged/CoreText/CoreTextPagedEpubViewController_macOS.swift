@@ -450,7 +450,7 @@
     }
 
     private func commitPage(
-      at pageIndex: Int,
+      at pageIndex: Int, origin: EpubPositionOrigin = .layout,
       resolvedAnchor: EpubContentAnchor? = nil,
       anchorWasFound: Bool = true
     ) {
@@ -467,7 +467,7 @@
           pageIndex: pageIndex,
           layout: chapterLoadFailed ? .failed : .content(pageCount: max(1, displayLists.count)),
           navigationID: navigationID,
-          anchorWasFound: anchorWasFound,
+          origin: origin, anchorWasFound: anchorWasFound,
           resolvedAnchor: resolvedAnchor
         )
       )
@@ -524,7 +524,7 @@
       let target = currentPageIndex + offset
       if displayLists.indices.contains(target) {
         presentPage(at: target, animated: animatePageTransitions)
-        commitPage(at: target)
+        commitPage(at: target, origin: .navigation)
         return
       }
       let targetChapter = currentChapterIndex + offset

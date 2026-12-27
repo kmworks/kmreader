@@ -958,7 +958,9 @@
       scrollToOffset(targetOffset, animated: animated, landingPageIndex: landingPageIndex)
     }
 
-    private func scrollToOffset(_ offset: CGFloat, animated: Bool, landingPageIndex: Int? = nil) {
+    private func scrollToOffset(
+      _ offset: CGFloat, animated: Bool, landingPageIndex: Int? = nil, origin: EpubPositionOrigin = .layout
+    ) {
       let target = min(maximumOffset, max(0, offset))
       if animated {
         tapTurnAnimationToken += 1
@@ -974,17 +976,17 @@
             self.installViewportSnapshot(
               pending.snapshot, anchorOffset: pending.anchorOffset, previousAnchorY: pending.previousAnchorY)
           }
-          self.updatePageFromScroll(landingPageIndex: landingPageIndex)
+          self.updatePageFromScroll(origin: origin, landingPageIndex: landingPageIndex)
           self.requestViewportLayoutIfNeeded()
         }
       } else {
         setScrollOffset(target, animated: false)
-        updatePageFromScroll(landingPageIndex: landingPageIndex)
+        updatePageFromScroll(origin: origin, landingPageIndex: landingPageIndex)
       }
     }
 
     private func updatePageFromScroll(
-      resolvedAnchor: EpubContentAnchor? = nil,
+      origin: EpubPositionOrigin = .layout, resolvedAnchor: EpubContentAnchor? = nil,
       anchorWasFound: Bool = true,
       landingPageIndex: Int? = nil
     ) {
@@ -1018,7 +1020,7 @@
         EpubPageLanding(
           chapterIndex: currentChapterIndex, pageIndex: pageIndex,
           layout: errorView != nil ? .failed : .content(pageCount: currentPageCount), navigationID: navigationID,
-          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor,
+          origin: origin, anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor,
           persistsPageCount: viewportPagination == nil
         ))
     }
@@ -1084,7 +1086,7 @@
         return
       }
       let axisSign: CGFloat = isHorizontalScrollAxis ? -1 : 1
-      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns)
+      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .navigation)
     }
 
     private func navigateChapter(offset: Int) {
@@ -1107,7 +1109,9 @@
       guard isContentReady else { return }
       selectionController.visibleRectDidChange()
       updateDocumentVisibleRect()
-      updatePageFromScroll()
+      if scrollView.isDragging || scrollView.isDecelerating {
+        updatePageFromScroll(origin: .navigation)
+      }
       requestViewportLayoutIfNeeded()
     }
 

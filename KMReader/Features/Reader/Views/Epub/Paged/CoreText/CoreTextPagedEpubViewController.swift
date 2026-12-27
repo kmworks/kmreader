@@ -311,7 +311,7 @@
         message: message, theme: theme,
         onUseWebView: { [weak viewModel] in viewModel?.useWebViewForSession() })
       pageViewController.setViewControllers([controller], direction: .forward, animated: false)
-      commitPage(at: 0, notify: true)
+      commitPage(at: 0)
       showContent()
     }
 
@@ -443,7 +443,7 @@
       }
       pageViewController.dataSource = self
       pageViewController.setViewControllers([controller], direction: .forward, animated: false)
-      commitPage(at: pageIndex, notify: true)
+      commitPage(at: pageIndex)
       showContent()
     }
 
@@ -456,7 +456,7 @@
       guard isContentReady else { return }
       if viewModel.targetChapterIndex == currentChapterIndex { navigationID = viewModel.navigationID }
       if chapterLoadFailed {
-        commitPage(at: 0, notify: true)
+        commitPage(at: 0)
         return
       }
       guard !displayLists.isEmpty, let targetPage = viewModel.targetPageIndex else { return }
@@ -467,7 +467,7 @@
       if pageIndex != currentPageIndex || anchor != nil {
         showPage(at: pageIndex, animated: anchor == nil && animatePageTransitions)
       } else {
-        commitPage(at: pageIndex, notify: true)
+        commitPage(at: pageIndex)
       }
     }
 
@@ -491,11 +491,11 @@
           if pendingPageCommitIndex == pageIndex { pendingPageCommitIndex = nil }
           return
         }
-        commitPage(at: pageIndex, notify: true)
+        commitPage(at: pageIndex, origin: .navigation)
       }
     }
 
-    private func commitPage(at pageIndex: Int, notify: Bool) {
+    private func commitPage(at pageIndex: Int, origin: EpubPositionOrigin = .layout) {
       guard navigationID == viewModel.navigationID else { return }
       pendingPageCommitIndex = nil
       if pageIndex != currentPageIndex {
@@ -505,24 +505,22 @@
       updatePlaceOffset()
       refreshRunningLabels()
       bindSelectionToCurrentPage()
-      if notify {
-        let pendingAnchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor
-        let resolvedPage = pendingAnchor.flatMap { anchor -> Int? in
-          guard
-            let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets)
-          else { return nil }
-          return CoreTextEpubAnchorResolver.page(for: range, in: displayLists)
-        }
-        let resolvedAnchor = pageIndex == (resolvedPage ?? 0) ? pendingAnchor : nil
-        viewModel.commitPosition(
-          EpubPageLanding(
-            chapterIndex: currentChapterIndex, pageIndex: pageIndex,
-            layout: chapterLoadFailed ? .failed : .content(pageCount: max(1, displayLists.count)),
-            navigationID: navigationID,
-            anchorWasFound: resolvedPage != nil,
-            resolvedAnchor: resolvedAnchor
-          ))
+      let pendingAnchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor
+      let resolvedPage = pendingAnchor.flatMap { anchor -> Int? in
+        guard
+          let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets)
+        else { return nil }
+        return CoreTextEpubAnchorResolver.page(for: range, in: displayLists)
       }
+      let resolvedAnchor = pageIndex == (resolvedPage ?? 0) ? pendingAnchor : nil
+      viewModel.commitPosition(
+        EpubPageLanding(
+          chapterIndex: currentChapterIndex, pageIndex: pageIndex,
+          layout: chapterLoadFailed ? .failed : .content(pageCount: max(1, displayLists.count)),
+          navigationID: navigationID,
+          origin: origin, anchorWasFound: pendingAnchor == nil || resolvedPage != nil,
+          resolvedAnchor: resolvedAnchor
+        ))
     }
 
     private func updatePlaceOffset() {
@@ -719,7 +717,7 @@
         return
       }
       guard pendingPageCommitIndex != pageController.pageIndex else { return }
-      commitPage(at: pageController.pageIndex, notify: true)
+      commitPage(at: pageController.pageIndex, origin: .navigation)
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

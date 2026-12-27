@@ -436,7 +436,7 @@
       scrollToPage(targetPage, animated: animatePageTransitions)
       if targetPage != currentSubPageIndex {
         currentSubPageIndex = targetPage
-        reportCurrentPosition()
+        reportCurrentPosition(origin: .navigation)
       }
     }
 
@@ -465,7 +465,7 @@
       let newIndex = currentSubPageIndex - 1
       scrollToPage(newIndex, animated: animatePageTransitions)
       currentSubPageIndex = newIndex
-      reportCurrentPosition()
+      reportCurrentPosition(origin: .navigation)
     }
 
     private func scrollToNextPage() {
@@ -484,7 +484,7 @@
       let newIndex = currentSubPageIndex + 1
       scrollToPage(newIndex, animated: animatePageTransitions)
       currentSubPageIndex = newIndex
-      reportCurrentPosition()
+      reportCurrentPosition(origin: .navigation)
     }
 
     private func applyTheme() {
@@ -764,13 +764,15 @@
       )
     }
 
-    private func reportCurrentPosition(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
+    private func reportCurrentPosition(
+      origin: EpubPositionOrigin = .layout, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true
+    ) {
       refreshRunningLabels()
       onPageDidChange?(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
-          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
+          origin: origin, anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
     }
 
@@ -995,7 +997,7 @@
 
       if clampedIndex != currentSubPageIndex {
         currentSubPageIndex = clampedIndex
-        reportCurrentPosition()
+        reportCurrentPosition(origin: .navigation)
       }
     }
 

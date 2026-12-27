@@ -1164,8 +1164,8 @@ struct DivinaReaderView: View {
     }
     .animation(ReaderLoadingTransition.animation, value: viewModel.isLoading)
     .animation(ReaderLoadingTransition.animation, value: viewModel.hasPages)
-    .onChange(of: viewModel.currentReaderPage?.id) { oldPageID, newPageID in
-      handleReaderPageChange(from: oldPageID, to: newPageID)
+    .onChange(of: viewModel.currentReaderPage?.id) { _, newPageID in
+      handleReaderPageChange(to: newPageID)
       refreshPanelModeCurrentPage()
     }
   }
@@ -1282,12 +1282,7 @@ struct DivinaReaderView: View {
     #endif
   }
 
-  private func handleReaderPageChange(
-    from oldPageID: ReaderPageID?,
-    to newPageID: ReaderPageID?
-  ) {
-    let previousSnapshot = viewModel.captureProgressSnapshot(for: oldPageID, arriving: false)
-    let currentSnapshot = viewModel.captureProgressSnapshot(for: newPageID, arriving: true)
+  private func handleReaderPageChange(to newPageID: ReaderPageID?) {
     if let newPageID {
       syncPresentedBookIfCrossedSegmentBoundary(toSegmentBookId: newPageID.bookId)
     }
@@ -1295,7 +1290,6 @@ struct DivinaReaderView: View {
     #if os(iOS)
       updateReaderLiveActivityProgress()
     #endif
-    viewModel.enqueueProgressChange(from: previousSnapshot, to: currentSnapshot)
     schedulePageMaintenanceAfterPageChange()
     // Treat page changes as user activity: if we're inside the post-
     // resume auto-hide window, restart the timer so the overlay stays
@@ -1648,6 +1642,7 @@ struct DivinaReaderView: View {
     // Load book info to get read progress page and series reading direction
     var initialPageNumber: Int? = nil
 
+    let source = viewModel.beginReading(bookId: bookId)
     let resolvedBook = await contentService.resolveBook(
       bookId: bookId,
       currentBook: { currentBook },
@@ -1746,6 +1741,7 @@ struct DivinaReaderView: View {
 
     await viewModel.loadPages(
       book: activeBook,
+      source: source,
       initialPageNumber: resumePageNumber,
       previousBook: nil,
       nextBook: nil

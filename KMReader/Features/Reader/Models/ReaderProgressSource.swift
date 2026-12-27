@@ -5,17 +5,15 @@ import os
 /// Only a new navigation can replace a retired source. The registry retains no readers.
 nonisolated final class ReaderProgressSource: Sendable {
   private static let active = OSAllocatedUnfairLock(
-    initialState: [UUID: (instance: String, book: String, series: String)]())
+    initialState: [UUID: (instance: String, book: String)]())
   private let id = UUID()
   let instanceId: String
   let bookId: String
-  let seriesId: String
 
-  init(instanceId: String, bookId: String, seriesId: String) {
+  init(instanceId: String, bookId: String) {
     self.instanceId = instanceId
     self.bookId = bookId
-    self.seriesId = seriesId
-    Self.active.withLock { $0[id] = (instanceId, bookId, seriesId) }
+    Self.active.withLock { $0[id] = (instanceId, bookId) }
   }
 
   deinit {
@@ -24,14 +22,10 @@ nonisolated final class ReaderProgressSource: Sendable {
 
   var isCurrent: Bool { Self.active.withLock { $0[id] != nil } }
 
-  static func retire(instanceId: String, target: ReadStatusTarget, memberIds: Set<String>) {
+  static func retire(instanceId: String, bookIds: Set<String>) {
     active.withLock { sources in
       sources = sources.filter { _, source in
-        guard source.instance == instanceId else { return true }
-        switch target {
-        case .book(let id): return source.book != id
-        case .series(let id): return source.series != id && !memberIds.contains(source.book)
-        }
+        source.instance != instanceId || !bookIds.contains(source.book)
       }
     }
   }

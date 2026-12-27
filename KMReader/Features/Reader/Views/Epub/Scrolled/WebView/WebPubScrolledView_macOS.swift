@@ -255,7 +255,7 @@
         return
       }
       let step = pageHeight * CGFloat(parent.tapScrollPercentage / 100.0)
-      scrollDocument(to: max(0, currentOffset - step))
+      turnPage(to: max(0, currentOffset - step))
     }
 
     private func scrollToNextPage() {
@@ -272,7 +272,13 @@
         return
       }
       let step = pageHeight * CGFloat(parent.tapScrollPercentage / 100.0)
-      scrollDocument(to: min(maxOffset, currentOffset + step))
+      turnPage(to: min(maxOffset, currentOffset + step))
+    }
+
+    private func turnPage(to offset: CGFloat) {
+      scrollDocument(to: offset)
+      currentSubPageIndex = scrollPagination.pageIndex(at: offset)
+      updateViewModelLocation(from: currentSubPageIndex, origin: .navigation)
     }
 
     private func scrollDocument(to targetOffset: CGFloat, animated: Bool = true) {
@@ -403,18 +409,19 @@
         currentSubPageIndex = actualPage
       }
 
-      updateViewModelLocation(from: currentSubPageIndex)
+      updateViewModelLocation(from: currentSubPageIndex, origin: type == "navigation" ? .navigation : .layout)
     }
 
     private func updateViewModelLocation(
-      from pageIndex: Int, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true
+      from pageIndex: Int, origin: EpubPositionOrigin = .layout, resolvedAnchor: EpubContentAnchor? = nil,
+      anchorWasFound: Bool = true
     ) {
       let normalizedPageIndex = max(0, pageIndex)
       parent.viewModel.commitPosition(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: normalizedPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
-          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
+          origin: origin, anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
       updateOverlayLabels()
     }

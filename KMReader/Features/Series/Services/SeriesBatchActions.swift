@@ -16,7 +16,7 @@ enum SeriesBatchActions {
     let session = APIClient.shared.session
     let members: [String: Set<String>]
     do {
-      members = isLocal ? [:] : try await SeriesService.legacyProgressMembers(seriesIds: ids, session: session)
+      members = isLocal ? [:] : try await SeriesService.readStatusMembers(seriesIds: ids, session: session)
     } catch {
       if !(error is CancellationError) { ErrorManager.shared.alert(error: error) }
       return BatchOperationOutcome(succeeded: [], failed: ids, firstError: error)
@@ -31,7 +31,7 @@ enum SeriesBatchActions {
         }
       } else {
         try await SeriesService.setReadStatus(
-          seriesId: seriesId, completed: read, legacyMembers: members[seriesId] ?? [], session: session)
+          seriesId: seriesId, completed: read, bookIds: members[seriesId] ?? [], session: session)
       }
     }
 

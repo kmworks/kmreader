@@ -533,25 +533,34 @@
               return;
             }
             window.__kmreaderScrollMetricsInstalled = true;
-            var scheduled = false;
+            var pendingMetrics = null;
             var scheduleMetrics = function(type) {
-              if (scheduled) { return; }
-              scheduled = true;
+              if (pendingMetrics) {
+                if (type !== 'scroll') { pendingMetrics = type; }
+                return;
+              }
+              pendingMetrics = type;
               window.requestAnimationFrame(function() {
-                scheduled = false;
-                window.__kmreaderPostMetrics(type || 'scroll');
+                var origin = pendingMetrics;
+                pendingMetrics = null;
+                window.__kmreaderPostMetrics(origin);
               });
             };
-            window.addEventListener('scroll', function() {
-              scheduleMetrics('scroll');
+            var resize = function() { scheduleMetrics('layout'); };
+            var navigate = function() { scheduleMetrics('navigation'); };
+            window.addEventListener('scroll', function() { scheduleMetrics('scroll'); }, { passive: true });
+            window.addEventListener('wheel', navigate, { passive: true });
+            window.addEventListener('pointermove', function(event) {
+              if (event.buttons) { navigate(); }
             }, { passive: true });
-            window.addEventListener('resize', function() {
-              scheduleMetrics('scroll');
+            window.addEventListener('keydown', function(event) {
+              if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+                navigate();
+              }
             });
+            window.addEventListener('resize', resize);
             if (window.visualViewport) {
-              window.visualViewport.addEventListener('resize', function() {
-                scheduleMetrics('scroll');
-              }, { passive: true });
+              window.visualViewport.addEventListener('resize', resize, { passive: true });
             }
           };
 

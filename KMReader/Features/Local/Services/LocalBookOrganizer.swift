@@ -56,7 +56,7 @@ enum LocalBookOrganizer {
     showsNotification: Bool
   ) async throws {
     let database = try await DatabaseOperator.database()
-    try await database.setReadStatus(.series(seriesId), completed: completed, instanceId: LocalInstance.instanceId)
+    try await database.setLocalSeriesReadStatus(seriesId: seriesId, completed: completed)
 
     await ContentProjectionNotifier.postSeriesBooksDidChange(
       seriesId: seriesId,

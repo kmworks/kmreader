@@ -287,7 +287,6 @@ nonisolated extension PendingProgress: FetchableRecord, MutablePersistableRecord
     case id
     case instanceId = "instance_id"
     case bookId = "book_id"
-    case seriesId = "series_id"
     case page
     case completed
     case createdAt = "created_at"

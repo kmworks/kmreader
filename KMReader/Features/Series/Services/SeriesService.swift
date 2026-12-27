@@ -131,22 +131,22 @@ nonisolated enum SeriesService {
   }
 
   static func markAsRead(seriesId: String, session: InstanceSession = .current) async throws {
-    let members = try await legacyProgressMembers(seriesIds: [seriesId], session: session)
+    let members = try await readStatusMembers(seriesIds: [seriesId], session: session)
     try await setReadStatus(
-      seriesId: seriesId, completed: true, legacyMembers: members[seriesId] ?? [], session: session)
+      seriesId: seriesId, completed: true, bookIds: members[seriesId] ?? [], session: session)
   }
 
   static func markAsUnread(seriesId: String, session: InstanceSession = .current) async throws {
-    let members = try await legacyProgressMembers(seriesIds: [seriesId], session: session)
+    let members = try await readStatusMembers(seriesIds: [seriesId], session: session)
     try await setReadStatus(
-      seriesId: seriesId, completed: false, legacyMembers: members[seriesId] ?? [], session: session)
+      seriesId: seriesId, completed: false, bookIds: members[seriesId] ?? [], session: session)
   }
 
   static func setReadStatus(
-    seriesId: String, completed: Bool, legacyMembers: Set<String>, session: InstanceSession
+    seriesId: String, completed: Bool, bookIds: Set<String>, session: InstanceSession
   ) async throws {
     try await ProgressSyncService.shared.setReadStatus(
-      .series(seriesId), completed: completed, session: session, legacyMembers: legacyMembers
+      .series(seriesId, bookIds: bookIds), completed: completed, session: session
     ) {
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/v1/series/\(seriesId)/read-progress",
@@ -156,26 +156,32 @@ nonisolated enum SeriesService {
     }
   }
 
-  /// Only pre-migration positions evicted from the catalog need a membership lookup.
-  /// Resolve the selection together, leaving unrelated or inaccessible positions alone.
-  static func legacyProgressMembers(
+  /// Resolve the entire selection together. An evicted or moved book can still have queued progress.
+  static func readStatusMembers(
     seriesIds: [String], session: InstanceSession
   ) async throws -> [String: Set<String>] {
     guard !seriesIds.isEmpty else { return [:] }
-    var unknown = try await DatabaseOperator.database().unassignedProgressIds(instanceId: session.instanceId)
-    guard !unknown.isEmpty else { return [:] }
     var matches: [String: Set<String>] = [:]
-    let conditions = seriesIds.map { ["seriesId": ["operator": "is", "value": $0]] }
+    let selection = Set(seriesIds)
+    var seen = Set<String>()
+    let conditions = selection.sorted().map { ["seriesId": ["operator": "is", "value": $0]] }
     let search = BookSearch(condition: ["anyOf": conditions])
     var page = 0
     while true {
       try Task.checkCancellation()
       let result = try await BookService.getBooksList(
         search: search, page: page, size: 1000, session: session)
-      for book in result.content where unknown.remove(book.id) != nil {
+      guard result.number == page, result.last || !result.content.isEmpty else { throw URLError(.badServerResponse) }
+      for book in result.content {
+        guard selection.contains(book.seriesId), seen.insert(book.id).inserted else {
+          throw URLError(.badServerResponse)
+        }
         matches[book.seriesId, default: []].insert(book.id)
       }
-      if result.last || unknown.isEmpty { return matches }
+      if result.last {
+        guard seen.count == result.totalElements else { throw URLError(.badServerResponse) }
+        return matches
+      }
       page += 1
     }
   }

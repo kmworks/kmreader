@@ -35,7 +35,7 @@ actor ProgressSyncService {
   /// Admit independent batch changes together, but never overlap the same target or replay.
   func setReadStatus(
     _ target: ReadStatusTarget, completed: Bool, session: InstanceSession,
-    legacyMembers: Set<String> = [], send: () async throws -> Void
+    send: () async throws -> Void
   ) async throws {
     let instanceId = session.instanceId
     let database = try await DatabaseOperator.database()
@@ -56,7 +56,7 @@ actor ProgressSyncService {
     try await database.invalidateCatalog(instanceId: instanceId)
     try await send()
     try await database.confirmReadStatus(
-      ConfirmedReadStatus(target: target, completed: completed, legacyMembers: legacyMembers), instanceId: instanceId)
+      ConfirmedReadStatus(target: target, completed: completed), instanceId: instanceId)
   }
 
   /// Sends queued progress to the server. When a push is already in

@@ -524,13 +524,15 @@
       )
     }
 
-    private func reportCurrentPosition(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
+    private func reportCurrentPosition(
+      origin: EpubPositionOrigin = .layout, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true
+    ) {
       refreshRunningLabels()
       onPageDidChange?(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
-          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
+          origin: origin, anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
     }
 
@@ -680,7 +682,7 @@
       let clampedIndex = max(0, min(totalPagesInChapter - 1, newPageIndex))
       if clampedIndex != currentSubPageIndex {
         currentSubPageIndex = clampedIndex
-        reportCurrentPosition()
+        reportCurrentPosition(origin: .navigation)
       }
     }
 
@@ -805,14 +807,17 @@
         loadingIndicator?.stopAnimating()
         webView.alpha = 1
         reportCurrentPosition()
-      } else if type == "scroll" {
+      } else if type == "scroll" || type == "layout" || type == "navigation" {
         let actualPage = max(
           0,
           min(totalPagesInChapter - 1, body["currentPage"] as? Int ?? currentSubPageIndex)
         )
         if currentSubPageIndex != actualPage {
           currentSubPageIndex = actualPage
-          reportCurrentPosition()
+          let scrollView = webView.scrollView
+          reportCurrentPosition(
+            origin: type == "navigation" || (type == "scroll" && (scrollView.isDragging || scrollView.isDecelerating))
+              ? .navigation : .layout)
         }
       }
     }
@@ -995,7 +1000,7 @@
 
       if clampedIndex != currentSubPageIndex {
         currentSubPageIndex = clampedIndex
-        reportCurrentPosition()
+        reportCurrentPosition(origin: .navigation)
       }
     }
 

@@ -70,11 +70,11 @@ actor ReaderProgressDispatchService {
     }
   }
 
-  func resumeEpubSynchronization(instanceId: String, bookId: String) async {
+  func resumeEpubSynchronization(source: ReaderProgressSource) async {
     do {
       let database = try await DatabaseOperator.database()
-      guard try await database.releaseLocalEpubProgression(instanceId: instanceId, bookId: bookId) else { return }
-      enqueueUpload(instanceId: instanceId, bookId: bookId, trigger: "resume")
+      guard try await database.releaseLocalEpubProgression(source: source) else { return }
+      enqueueUpload(instanceId: source.instanceId, bookId: source.bookId, trigger: "resume")
     } catch {
       await MainActor.run { ErrorManager.shared.alert(error: error) }
     }

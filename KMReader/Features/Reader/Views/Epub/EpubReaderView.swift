@@ -730,12 +730,7 @@
               openAdjacentBook(adjacentBook)
             },
             onReturn: {
-              // Issue the semantic last-page request before remounting the reader,
-              // so a relayout on the end page (rotation, resize) lands on the new
-              // last page instead of committing a stale index that ends completion.
-              if let lastPosition = viewModel.lastPagePosition() {
-                viewModel.navigateToPage(chapterIndex: lastPosition.chapterIndex, pageIndex: -1)
-              }
+              viewModel.restoreLastPage()
               showingEndPage = false
             },
             onClose: {

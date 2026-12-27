@@ -255,7 +255,7 @@
       if currentSubPageIndex > 0 {
         let page = currentSubPageIndex - 1
         scrollToPage(page, animated: animatePageTransitions)
-        commitPage(page)
+        commitPage(page, origin: .navigation)
         return
       }
       if chapterIndex > 0 {
@@ -267,7 +267,7 @@
       if currentSubPageIndex < totalPagesInChapter - 1 {
         let page = currentSubPageIndex + 1
         scrollToPage(page, animated: animatePageTransitions)
-        commitPage(page)
+        commitPage(page, origin: .navigation)
         return
       }
       if chapterIndex < max(0, parent.viewModel.chapterCount - 1) {
@@ -277,13 +277,16 @@
       }
     }
 
-    private func commitPage(_ pageIndex: Int, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
+    private func commitPage(
+      _ pageIndex: Int, origin: EpubPositionOrigin = .layout, resolvedAnchor: EpubContentAnchor? = nil,
+      anchorWasFound: Bool = true
+    ) {
       currentSubPageIndex = max(0, pageIndex)
       parent.viewModel.commitPosition(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
-          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
+          origin: origin, anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
       updateOverlayLabels()
     }

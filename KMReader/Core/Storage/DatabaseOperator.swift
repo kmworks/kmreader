@@ -87,8 +87,7 @@ actor DatabaseOperator {
   func reconcileReadStatus(instanceId: String) throws {
     while let change = uncommittedStatuses[instanceId]?.first {
       try setReadStatus(
-        change.target, completed: change.completed, instanceId: instanceId,
-        legacyMembers: change.legacyMembers)
+        change.target, completed: change.completed, instanceId: instanceId)
       uncommittedStatuses[instanceId]?.removeFirst()
     }
     uncommittedStatuses[instanceId] = nil

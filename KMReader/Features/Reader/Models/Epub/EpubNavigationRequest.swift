@@ -4,12 +4,12 @@ struct EpubNavigationRequest: Equatable {
   let id: UUID
   let chapterIndex: Int
   let destination: EpubNavigationDestination
-  let restoresRemoteProgress: Bool
+  let origin: EpubPositionOrigin
 
-  init(id: UUID, chapterIndex: Int, destination: EpubNavigationDestination, restoresRemoteProgress: Bool = false) {
+  init(id: UUID, chapterIndex: Int, destination: EpubNavigationDestination, origin: EpubPositionOrigin = .layout) {
     self.id = id
     self.chapterIndex = chapterIndex
     self.destination = destination
-    self.restoresRemoteProgress = restoresRemoteProgress
+    self.origin = origin
   }
 }

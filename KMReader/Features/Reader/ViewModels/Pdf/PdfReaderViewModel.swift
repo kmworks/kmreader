@@ -78,7 +78,7 @@
       bookId = book.id
       instanceId = AppConfig.current.instanceId
       downloadInfo = book.downloadInfo
-      progressSource = ReaderProgressSource(instanceId: instanceId, bookId: book.id, seriesId: book.seriesId)
+      progressSource = ReaderProgressSource(instanceId: instanceId, bookId: book.id)
       progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: book.isInProgress)
       if book.isCompleted {
         initialPageNumber = 1
@@ -173,7 +173,7 @@
       currentPageNumber = normalizedPage
       guard moved else { return }
       if let source = progressSource, !source.isCurrent {
-        progressSource = ReaderProgressSource(instanceId: instanceId, bookId: bookId, seriesId: source.seriesId)
+        progressSource = ReaderProgressSource(instanceId: instanceId, bookId: bookId)
       }
 
       guard !bookId.isEmpty else { return }

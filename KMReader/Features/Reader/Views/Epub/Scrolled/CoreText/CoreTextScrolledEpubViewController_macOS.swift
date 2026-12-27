@@ -56,7 +56,6 @@
     private var restoreProgression: Double?
     private var isContentReady = false
     private var lastLayoutSize: CGSize = .zero
-    private var programmaticScrollTarget: CGFloat?
 
     init(
       viewModel: EpubReaderViewModel,
@@ -180,6 +179,12 @@
         self,
         selector: #selector(liveScrollWillStart),
         name: NSScrollView.willStartLiveScrollNotification,
+        object: scrollView
+      )
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(liveScrollDidMove),
+        name: NSScrollView.didLiveScrollNotification,
         object: scrollView
       )
       NotificationCenter.default.addObserver(
@@ -556,7 +561,6 @@
         adjustedY = min(maximumOffset, max(0, adjustedY))
       }
       if shifted || abs(adjustedY - scrollView.contentView.bounds.origin.y) > 0.01 {
-        programmaticScrollTarget = adjustedY
         scrollView.contentView.setBoundsOrigin(CGPoint(x: 0, y: adjustedY))
         scrollView.reflectScrolledClipView(scrollView.contentView)
       }
@@ -588,7 +592,6 @@
       } else {
         documentView.contentInsetX = 0
       }
-      programmaticScrollTarget = 0
       scrollView.contentView.setBoundsOrigin(.zero)
       scrollView.reflectScrolledClipView(scrollView.contentView)
 
@@ -853,6 +856,11 @@
       isLiveScrolling = true
     }
 
+    @objc private func liveScrollDidMove() {
+      guard isContentReady else { return }
+      updatePageFromScroll(origin: .navigation)
+    }
+
     @objc private func liveScrollDidEnd() {
       isLiveScrolling = false
       requestViewportLayoutIfNeeded()
@@ -861,21 +869,12 @@
     @objc private func clipViewBoundsDidChange() {
       documentView.visibleRectDidChange()
       guard isContentReady else { return }
-      if let target = programmaticScrollTarget {
-        if abs(currentScrollOffset - target) < 0.5 {
-          programmaticScrollTarget = nil
-        } else {
-          return
-        }
-      }
-      updatePageFromScroll()
       requestViewportLayoutIfNeeded()
     }
 
     private func setScrollOrigin(_ offset: CGFloat) {
       let target = min(maximumOffset, max(0, offset))
       let point = isHorizontalScrollAxis ? CGPoint(x: target, y: 0) : CGPoint(x: 0, y: target)
-      programmaticScrollTarget = target
       scrollView.contentView.setBoundsOrigin(point)
       scrollView.reflectScrolledClipView(scrollView.contentView)
     }
@@ -899,14 +898,15 @@
       scrollToOffset(targetOffset, animated: animated, landingPageIndex: landingPageIndex)
     }
 
-    private func scrollToOffset(_ offset: CGFloat, animated: Bool, landingPageIndex: Int? = nil) {
+    private func scrollToOffset(
+      _ offset: CGFloat, animated: Bool, landingPageIndex: Int? = nil, origin: EpubPositionOrigin = .layout
+    ) {
       let target = min(maximumOffset, max(0, offset))
       if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
         tapTurnAnimationToken += 1
         let token = tapTurnAnimationToken
         let generation = layoutGeneration
         isAnimatingTapTurn = true
-        programmaticScrollTarget = target
         NSAnimationContext.runAnimationGroup { context in
           context.duration = 0.25
           context.allowsImplicitAnimation = true
@@ -917,24 +917,22 @@
           Task { @MainActor in
             guard let self, generation == self.layoutGeneration, token == self.tapTurnAnimationToken else { return }
             self.isAnimatingTapTurn = false
-            self.programmaticScrollTarget = nil
             if let pending = self.pendingViewportSnapshot {
               self.installViewportSnapshot(
                 pending.snapshot, anchorOffset: pending.anchorOffset, previousAnchorY: pending.previousAnchorY)
             }
-            self.updatePageFromScroll(landingPageIndex: landingPageIndex)
+            self.updatePageFromScroll(origin: origin, landingPageIndex: landingPageIndex)
             self.requestViewportLayoutIfNeeded()
           }
         }
       } else {
         setScrollOrigin(target)
-        programmaticScrollTarget = nil
-        updatePageFromScroll(landingPageIndex: landingPageIndex)
+        updatePageFromScroll(origin: origin, landingPageIndex: landingPageIndex)
       }
     }
 
     private func updatePageFromScroll(
-      resolvedAnchor: EpubContentAnchor? = nil,
+      origin: EpubPositionOrigin = .layout, resolvedAnchor: EpubContentAnchor? = nil,
       anchorWasFound: Bool = true,
       landingPageIndex: Int? = nil
     ) {
@@ -968,7 +966,7 @@
           pageIndex: pageIndex,
           layout: errorView != nil ? .failed : .content(pageCount: currentPageCount),
           navigationID: navigationID,
-          anchorWasFound: anchorWasFound,
+          origin: origin, anchorWasFound: anchorWasFound,
           resolvedAnchor: resolvedAnchor,
           persistsPageCount: viewportPagination == nil
         )
@@ -1023,7 +1021,7 @@
         return
       }
       let axisSign: CGFloat = isHorizontalScrollAxis ? -1 : 1
-      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns)
+      scrollToOffset(currentOffset + step * CGFloat(offset) * axisSign, animated: animateTapTurns, origin: .navigation)
     }
 
     private func navigateChapter(offset: Int) {
