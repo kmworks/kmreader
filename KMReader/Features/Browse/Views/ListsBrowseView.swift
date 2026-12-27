@@ -27,6 +27,8 @@ struct ListsBrowseView: View {
   @State private var scopeStore = LibraryScopeStore()
   @State private var scopeSelectionStore = LibraryScopeSelectionStore.shared
   @State private var showLibraryPicker = false
+  @State private var showCreateCollection = false
+  @State private var showCreateReadList = false
   @State private var initialLoadDone = false
   @State private var initializedLoadKey: String?
   @State private var collectionsReloadTask: Task<Void, Never>?
@@ -71,10 +73,26 @@ struct ListsBrowseView: View {
           showLibraryPicker: $showLibraryPicker,
           scope: $scopeSelectionStore.scope)
       }
+
+      #if os(iOS) || os(macOS)
+        if current.isLocal {
+          ToolbarItem(placement: .primaryAction) {
+            createMenu
+          }
+        }
+      #endif
     }
     .sheet(isPresented: $showLibraryPicker) {
       LibraryPickerSheet()
     }
+    #if os(iOS) || os(macOS)
+      .sheet(isPresented: $showCreateCollection) {
+        CreateCollectionSheet(seriesIds: []) { _ in }
+      }
+      .sheet(isPresented: $showCreateReadList) {
+        CreateReadListSheet(bookIds: []) { _ in }
+      }
+    #endif
     .task(id: loadKey) {
       // Returning from a pushed child re-fires this task; skip re-fires for
       // the same key so the strips don't re-sync or reset pagination.
@@ -136,6 +154,27 @@ struct ListsBrowseView: View {
       }
     }
   }
+
+  #if os(iOS) || os(macOS)
+    /// Sections without items are hidden, so their pages can't be the only place
+    /// to create a list.
+    private var createMenu: some View {
+      Menu {
+        Button {
+          showCreateCollection = true
+        } label: {
+          Label("Create Collection", systemImage: ContentIcon.collection)
+        }
+        Button {
+          showCreateReadList = true
+        } label: {
+          Label("Create Read List", systemImage: ContentIcon.readList)
+        }
+      } label: {
+        Label("Create New", systemImage: AppIcon.add)
+      }
+    }
+  #endif
 
   private func reloadAll() async {
     async let loadCollections: Void = collectionsViewModel.loadCollections(

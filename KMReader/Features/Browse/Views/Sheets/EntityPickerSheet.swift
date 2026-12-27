@@ -80,7 +80,7 @@ struct EntityPickerSheet<CreateSheet: View>: View {
       } label: {
         Label("Create New", systemImage: AppIcon.addRow)
       }
-      .disabled(!current.isAdmin)
+      .disabled(!current.capabilities.canEditLists)
 
       HStack(spacing: 12) {
         Button(action: confirmSelection) {
