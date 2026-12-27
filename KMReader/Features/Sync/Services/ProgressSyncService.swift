@@ -238,7 +238,9 @@ actor ProgressSyncService {
       logger.debug(
         "🔄 Refreshing book after progress sync: book=\(bookId), reason=\(isStaleSkip ? "stale-skip" : "completed")"
       )
-      if let book = try? await SyncService.syncBook(bookId: bookId, session: session) {
+      if let book = try? await SyncService.syncBook(
+        bookId: bookId, session: session, deletesMissingItem: false)
+      {
         seriesIdsToRefresh.insert(book.seriesId)
       }
     }
@@ -246,7 +248,8 @@ actor ProgressSyncService {
     for seriesId in seriesIdsToRefresh {
       guard !Task.isCancelled, session.isActive else { return }
       logger.debug("🔄 Refreshing series after progress sync: series=\(seriesId)")
-      _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId, session: session)
+      _ = try? await SyncService.syncSeriesDetail(
+        seriesId: seriesId, session: session, deletesMissingItem: false)
     }
 
     if successCount > 0 {

@@ -179,8 +179,12 @@ nonisolated enum SyncService {
     }
   }
 
+  /// Background refresh loops pass `deletesMissingItem: false` so a run of missing items
+  /// never fans out into one liveness probe per item.
   static func syncSeriesDetail(
-    seriesId: String, session: InstanceSession = .current
+    seriesId: String,
+    session: InstanceSession = .current,
+    deletesMissingItem: Bool = true
   ) async throws -> Series {
     let database = try await DatabaseOperator.database()
     do {
@@ -189,15 +193,17 @@ nonisolated enum SyncService {
       await database.upsertSeries(dto: series, instanceId: session.instanceId)
       return series
     } catch APIError.notFound {
-      try await confirmNotFound(session: session)
-      let instanceId = session.instanceId
-      let item = try? await database.fetchSeriesDisplayItem(seriesId: seriesId, instanceId: instanceId)
-      await database.deleteSeries(id: seriesId, instanceId: instanceId)
-      await ContentProjectionNotifier.postSeriesDidChange(
-        seriesId: seriesId,
-        libraryId: item?.series.libraryId,
-        refreshDelay: 0
-      )
+      if deletesMissingItem {
+        try await confirmNotFound(session: session)
+        let instanceId = session.instanceId
+        let item = try? await database.fetchSeriesDisplayItem(seriesId: seriesId, instanceId: instanceId)
+        await database.deleteSeries(id: seriesId, instanceId: instanceId)
+        await ContentProjectionNotifier.postSeriesDidChange(
+          seriesId: seriesId,
+          libraryId: item?.series.libraryId,
+          refreshDelay: 0
+        )
+      }
       throw APIError.notFound(message: "Series not found", url: nil, response: nil, request: nil)
     }
   }
@@ -412,7 +418,13 @@ nonisolated enum SyncService {
     logger.info("📖 Synced all books for readlist \(readListId)")
   }
 
-  static func syncBook(bookId: String, session: InstanceSession = .current) async throws -> Book {
+  /// Background refresh loops pass `deletesMissingItem: false` so a run of missing items
+  /// never fans out into one liveness probe per item.
+  static func syncBook(
+    bookId: String,
+    session: InstanceSession = .current,
+    deletesMissingItem: Bool = true
+  ) async throws -> Book {
     let database = try await DatabaseOperator.database()
     do {
       let book = try await BookService.getBook(id: bookId, session: session)
@@ -424,17 +436,19 @@ nonisolated enum SyncService {
       try session.requireActive()
       return stored ?? book
     } catch APIError.notFound {
-      try await confirmNotFound(session: session)
-      let instanceId = session.instanceId
-      let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId)
-      await database.deleteBook(id: bookId, instanceId: instanceId)
-      await ContentProjectionNotifier.postBookAndSeriesDidChange(
-        bookId: bookId,
-        instanceId: instanceId,
-        seriesId: item?.seriesId,
-        libraryId: item?.book.libraryId,
-        refreshDelay: 0
-      )
+      if deletesMissingItem {
+        try await confirmNotFound(session: session)
+        let instanceId = session.instanceId
+        let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId)
+        await database.deleteBook(id: bookId, instanceId: instanceId)
+        await ContentProjectionNotifier.postBookAndSeriesDidChange(
+          bookId: bookId,
+          instanceId: instanceId,
+          seriesId: item?.seriesId,
+          libraryId: item?.book.libraryId,
+          refreshDelay: 0
+        )
+      }
       throw APIError.notFound(message: "Book not found", url: nil, response: nil, request: nil)
     }
   }
