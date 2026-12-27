@@ -166,33 +166,38 @@ extension OfflineManager {
   }
 
   func syncMissingOfflineEpubProgressions(instanceId: String) async {
-    let bookIds =
-      (try? await DatabaseOperator.database().fetchOfflineEpubBookIdsMissingProgression(
+    let books =
+      (try? await DatabaseOperator.database().fetchOfflineEpubBooksMissingProgression(
         instanceId: instanceId
       )) ?? []
-    guard !bookIds.isEmpty else { return }
+    guard !books.isEmpty else { return }
 
     logger.info(
-      "📥 Syncing missing EPUB progression for \(bookIds.count) offline books with non-zero progress"
+      "📥 Syncing missing EPUB progression for \(books.count) offline books with non-zero progress"
     )
 
     var syncedCount = 0
     var failedCount = 0
 
-    for bookId in bookIds {
+    for book in books {
+      let bookId = book.bookId
       let remoteState = await BookService.fetchRemoteWebPubProgression(bookId: bookId)
 
       switch remoteState {
       case .available(let progression):
-        try? await DatabaseOperator.database().updateBookEpubProgression(
+        _ = try? await DatabaseOperator.database().updateBookEpubProgression(
           bookId: bookId,
-          progression: progression
+          instanceId: instanceId,
+          progression: progression,
+          expectedProgressModified: book.progressModified
         )
         syncedCount += 1
       case .missing:
-        try? await DatabaseOperator.database().updateBookEpubProgression(
+        _ = try? await DatabaseOperator.database().updateBookEpubProgression(
           bookId: bookId,
-          progression: nil
+          instanceId: instanceId,
+          progression: nil,
+          expectedProgressModified: book.progressModified
         )
         syncedCount += 1
         logger.info(
@@ -204,9 +209,11 @@ extension OfflineManager {
           "⚠️ Failed to sync missing EPUB progression for offline book \(bookId): \(error.localizedDescription)"
         )
       case .invalidPayload(let error):
-        try? await DatabaseOperator.database().updateBookEpubProgression(
+        _ = try? await DatabaseOperator.database().updateBookEpubProgression(
           bookId: bookId,
-          progression: nil
+          instanceId: instanceId,
+          progression: nil,
+          expectedProgressModified: book.progressModified
         )
         syncedCount += 1
         logger.warning(

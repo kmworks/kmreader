@@ -818,7 +818,9 @@ extension DatabaseOperator {
     }
   }
 
-  func fetchOfflineEpubBookIdsMissingProgression(instanceId: String) async -> [String] {
+  func fetchOfflineEpubBooksMissingProgression(
+    instanceId: String
+  ) async -> [(bookId: String, progressModified: Date?)] {
     guard
       let results = try? read({ db in
         try KomgaBook.fetchAll(
@@ -837,13 +839,13 @@ extension DatabaseOperator {
     else {
       return []
     }
-    var bookIds: [String] = []
+    var books: [(bookId: String, progressModified: Date?)] = []
     for book in results {
       if case .unknown = await decodeStoredEpubProgressionState(book.epubProgressionRaw) {
-        bookIds.append(book.bookId)
+        books.append((book.bookId, book.readProgress?.lastModified))
       }
     }
-    return bookIds
+    return books
   }
 
   /// Returns the `modified` timestamp of the cached Readium locator for each

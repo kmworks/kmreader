@@ -149,7 +149,7 @@ nonisolated enum SeriesService {
         method: "DELETE",
         session: session
       )
-      await ProgressSyncService.shared.discardPendingProgress(
+      await DatabaseOperator.databaseIfConfigured()?.clearReadingProgress(
         seriesId: seriesId, instanceId: session.instanceId)
     }
   }
