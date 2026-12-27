@@ -20,17 +20,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Restore SPM and compilation caches
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
-          key: ci-${{ runner.arch }}-${{ github.job }}-${{ github.run_id }}
-          restore-keys: |
-            ci-${{ runner.arch }}-${{ github.job }}-
-            ci-${{ runner.arch }}-
-
+      # SPM and Xcode compilation caches live on the runner's persistent APFS cache disk.
       - name: Show Xcode version
         run: xcodebuild -version
 
@@ -44,17 +34,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Restore SPM and compilation caches
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
-          key: ci-${{ runner.arch }}-${{ github.job }}-${{ github.run_id }}
-          restore-keys: |
-            ci-${{ runner.arch }}-${{ github.job }}-
-            ci-${{ runner.arch }}-
-
+      # SPM and Xcode compilation caches live on the runner's persistent APFS cache disk.
       - name: Show Xcode version
         run: xcodebuild -version
 
@@ -68,17 +48,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Restore SPM and compilation caches
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            ~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex
-          key: ci-${{ runner.arch }}-${{ github.job }}-${{ github.run_id }}
-          restore-keys: |
-            ci-${{ runner.arch }}-${{ github.job }}-
-            ci-${{ runner.arch }}-
-
+      # SPM and Xcode compilation caches live on the runner's persistent APFS cache disk.
       - name: Show Xcode version
         run: xcodebuild -version
 
