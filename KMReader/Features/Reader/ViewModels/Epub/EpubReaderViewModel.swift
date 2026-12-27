@@ -61,7 +61,7 @@
     private var resumeBaseline: R2Progression?
     private var resumeSyncState: EpubResumeSyncState = .ready
     var remoteProgressOffer: EpubRemoteProgressOffer? {
-      guard let progression = resumeSyncState.offeredProgression,
+      guard progressSource?.isCurrent == true, let progression = resumeSyncState.offeredProgression,
         let chapterIndex = chapterIndexForHref(progression.locator.href)
       else { return nil }
       let deviceName = progression.device.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -111,6 +111,7 @@
     // Where the session started, kept as a chapter and page rather than a
     // global page: global pages shift as chapters get measured.
     private var sessionStartPosition: (chapterIndex: Int, pageIndex: Int)?
+    private var progressSource: ReaderProgressSource?
     private var progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: false)
     /// The reader reached the end page and has not left the last page since.
     /// That page's own position falls short of the end, so progress saved
@@ -207,6 +208,8 @@
       bookTitle = book.metadata.title
       downloadInfo = book.downloadInfo
       self.seriesReadingDirection = seriesReadingDirection
+      progressSource = ReaderProgressSource(
+        instanceId: AppConfig.current.instanceId, bookId: book.id, seriesId: book.seriesId)
       progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: book.isInProgress)
       let shouldResumeFromProgression = !book.isCompleted
       fallbackPageNumber = shouldResumeFromProgression ? book.readProgress?.page : nil
@@ -370,7 +373,7 @@
         }
         guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else { return }
 
-        if let savedProgression {
+        if let savedProgression, progressSource?.isCurrent == true {
           logger.debug(
             "Fetched saved progression: href=\(savedProgression.locator.href), progression=\(savedProgression.locator.locations?.progression ?? 0)"
           )
@@ -1067,43 +1070,15 @@
 
     @discardableResult
     func flushProgress() -> Task<Void, Never>? {
-      guard navigationRequest == nil else { return progressionPersistenceTask }
-      let chapterIndex = currentChapterIndex
-      let pageIndex = currentPageIndex
-      updateLocation(chapterIndex: chapterIndex, pageIndex: pageIndex)
-      guard currentLocation != nil else {
-        logger.debug("⏭️ [Progress/Epub] Skip flush: current location unavailable")
-        return progressionPersistenceTask
-      }
-      guard !incognito else {
-        logger.debug("⏭️ [Progress/Epub] Skip flush: incognito mode enabled")
-        return progressionPersistenceTask
-      }
-      guard !bookId.isEmpty else {
-        logger.warning("⚠️ [Progress/Epub] Skip flush: missing book ID")
-        return progressionPersistenceTask
-      }
-      guard !failedChapterIndexes.contains(chapterIndex) else {
-        logger.debug(
-          "⏭️ [Progress/Epub] Skip flush: chapter failed to render, book=\(bookId), chapterIndex=\(chapterIndex)"
-        )
-        return progressionPersistenceTask
-      }
-      guard isProgressRecordingEligible(chapterIndex: chapterIndex, pageIndex: pageIndex) else {
-        logger.debug(
-          "⏭️ [Progress/Epub] Skip flush: below recording threshold, book=\(bookId), chapterIndex=\(chapterIndex), pageIndex=\(pageIndex)"
-        )
-        return progressionPersistenceTask
-      }
-      progressRecordingGate.markRecorded()
+      progressionPersistenceTask
+    }
 
-      let snapshotBookId = bookId
-      logger.debug(
-        "🚿 [Progress/Epub] Flush requested from EPUB reader: book=\(snapshotBookId), chapterIndex=\(chapterIndex), pageIndex=\(pageIndex)"
-      )
-
-      updateProgression(chapterIndex: chapterIndex, pageIndex: pageIndex)
-      return progressionPersistenceTask
+    /// Retired saves stay invalid even after navigation resumes on a new source.
+    private func resumeRecordingAfterNavigation() {
+      guard let source = progressSource, !source.isCurrent else { return }
+      progressionCheckTask?.cancel()
+      resumeSyncState = .ready
+      progressSource = ReaderProgressSource(instanceId: instanceId, bookId: bookId, seriesId: source.seriesId)
     }
 
     var chapterCount: Int {
@@ -1172,6 +1147,7 @@
       )
       updateLocation(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
       progressRecordingGate.markRecorded()
+      if !hasReachedEnd { resumeRecordingAfterNavigation() }
       hasReachedEnd = true
       updateProgression(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
     }
@@ -1466,6 +1442,11 @@
         }
         navigationRequest = nil
       }
+      if landing.layout.isContent, !acceptsRemote, committedContentLocation != nil,
+        landing.chapterIndex != currentChapterIndex || landing.pageIndex != currentPageIndex
+      {
+        resumeRecordingAfterNavigation()
+      }
       let pageIndex = max(0, min(landing.pageIndex, pageCount - 1))
       if landing.chapterIndex != currentChapterIndex || pageIndex != currentPageIndex {
         dismissFootnote()
@@ -1481,7 +1462,6 @@
         landing.layout.isContent
         ? pageLocation(chapterIndex: landing.chapterIndex, pageIndex: pageIndex) : nil
       pageDidChange()
-      if acceptsRemote, landing.layout.isContent { flushProgress() }
     }
 
     func navigateToPage(chapterIndex: Int, pageIndex: Int) {
@@ -1966,6 +1946,7 @@
         "📮 [Progress/Epub] Submit to dispatch service: book=\(activeBookId), href=\(locator.href), globalPage=\(globalPageNumber)"
       )
 
+      guard let source = progressSource, source.isCurrent else { return }
       let capturedInstanceId = instanceId
       let persistenceMode: ProgressPersistenceMode =
         capturedInstanceId == LocalInstance.instanceId
@@ -1975,7 +1956,7 @@
       progressionPersistenceTask = Task {
         await previous?.value
         await ReaderProgressDispatchService.shared.submitEpubProgression(
-          instanceId: capturedInstanceId, bookId: activeBookId,
+          source: source,
           globalPageNumber: globalPageNumber, progression: progression,
           mode: persistenceMode)
       }
@@ -2139,25 +2120,38 @@
       guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else {
         return .failed
       }
-      let remoteState = await BookService.fetchRemoteWebPubProgression(bookId: bookId)
-      guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else {
-        return .failed
-      }
-
-      switch remoteState {
-      case .available(let progression):
-        await database.updateBookEpubProgression(bookId: bookId, instanceId: instanceId, progression: progression)
-        return .available(progression)
-      case .missing:
-        if let page = fallbackPageNumber, page > 1 {
+      let session = InstanceSession.current
+      guard session.instanceId == instanceId, let source = progressSource, source.isCurrent else { return .missing }
+      do {
+        let snapshot = try await ProgressSyncService.shared.catalogSnapshot(session: session)
+        let remoteState = await BookService.fetchRemoteWebPubProgression(bookId: bookId, session: session)
+        guard source.isCurrent, progressSource === source, !Task.isCancelled else { return .missing }
+        let progression: R2Progression
+        let fallback: Date?
+        switch remoteState {
+        case .available(let remote):
+          progression = remote
+          fallback = nil
+        case .missing:
+          guard let page = fallbackPageNumber, page > 1, let modified = fallbackPageModified else { return .missing }
+          fallback = modified
           guard
             let mapped = await restoreProgressionFromServerPage(
-              bookId: bookId, instanceId: instanceId, page: page, database: database)
+              bookId: bookId, instanceId: instanceId, page: page)
           else { return .failed }
-          return .available(mapped)
+          progression = mapped
+        case .retryableFailure, .invalidPayload:
+          return .failed
         }
+        guard progressSource === source,
+          try await database.applyEpubProgression(
+            bookId: bookId, progression: progression, from: snapshot, origin: .reader(source, fallback: fallback)),
+          source.isCurrent
+        else { return .missing }
+        return .available(progression)
+      } catch is CatalogSnapshot.Invalidated {
         return .missing
-      case .retryableFailure, .invalidPayload:
+      } catch {
         return .failed
       }
     }
@@ -2222,7 +2216,7 @@
     }
 
     func acceptRemoteProgression() {
-      guard let progression = resumeSyncState.offeredProgression,
+      guard progressSource?.isCurrent == true, let progression = resumeSyncState.offeredProgression,
         let chapter = chapterIndexForHref(progression.locator.href), canRestore(progression)
       else { return }
       resumeBaseline = progression
@@ -2235,7 +2229,7 @@
     private func persistChosenPosition() {
       guard navigationRequest == nil, committedContentLocation != nil else { return }
       progressRecordingGate.markRecorded()
-      flushProgress()
+      pageDidChange()
     }
 
     /// Maps a page-based server read progress to a locator using the WebPub
@@ -2245,8 +2239,7 @@
     private func restoreProgressionFromServerPage(
       bookId: String,
       instanceId: String,
-      page: Int,
-      database: DatabaseOperator
+      page: Int
     ) async -> R2Progression? {
       guard
         let progression = await EpubPageProgressionMapper.shared.progression(
@@ -2270,7 +2263,6 @@
       let mapped = R2Progression(
         modified: fallbackPageModified ?? progression.modified,
         device: progression.device, locator: progression.locator)
-      await database.updateBookEpubProgression(bookId: bookId, instanceId: instanceId, progression: mapped)
       logger.info(
         "📖 [Progress/Epub] Resumed from page-based server progress: book=\(bookId), page=\(page), href=\(progression.locator.href)"
       )

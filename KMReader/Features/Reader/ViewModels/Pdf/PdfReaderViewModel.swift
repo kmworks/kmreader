@@ -31,6 +31,7 @@
     @ObservationIgnored
     private var progressPersistenceTask: Task<Void, Never>?
     private var sessionStartPageNumber: Int?
+    private var progressSource: ReaderProgressSource?
     private var progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: false)
 
     init(incognito: Bool) {
@@ -77,6 +78,7 @@
       bookId = book.id
       instanceId = AppConfig.current.instanceId
       downloadInfo = book.downloadInfo
+      progressSource = ReaderProgressSource(instanceId: instanceId, bookId: book.id, seriesId: book.seriesId)
       progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: book.isInProgress)
       if book.isCompleted {
         initialPageNumber = 1
@@ -166,8 +168,13 @@
         return
       }
 
+      let moved = currentPageNumber != normalizedPage
       pageCount = normalizedTotal
       currentPageNumber = normalizedPage
+      guard moved else { return }
+      if let source = progressSource, !source.isCurrent {
+        progressSource = ReaderProgressSource(instanceId: instanceId, bookId: bookId, seriesId: source.seriesId)
+      }
 
       guard !bookId.isEmpty else { return }
       guard normalizedTotal > 0 else { return }
@@ -209,14 +216,12 @@
 
     /// Saves run one after another, so an earlier page never lands on top of a later one.
     private func persistProgress(page: Int, completed: Bool) {
-      let instanceId = instanceId
-      let bookId = bookId
+      guard let source = progressSource else { return }
       let previous = progressPersistenceTask
       progressPersistenceTask = Task {
         await previous?.value
         await ReaderProgressDispatchService.shared.submitPageProgress(
-          instanceId: instanceId,
-          bookId: bookId,
+          source: source,
           page: page,
           completed: completed
         )
@@ -234,28 +239,7 @@
 
     @discardableResult
     func flushProgress() -> Task<Void, Never>? {
-      guard !bookId.isEmpty else { return nil }
-      guard !incognito else {
-        logger.debug("⏭️ [Progress/Page] Skip PDF flush: incognito mode enabled")
-        return nil
-      }
-      guard currentPageNumber > 0, pageCount > 0 else { return progressPersistenceTask }
-
-      let completed = currentPageNumber >= pageCount
-      guard isProgressRecordingEligible(page: currentPageNumber, totalPages: pageCount, completed: completed)
-      else {
-        logger.debug(
-          "⏭️ [Progress/Page] Skip PDF flush: below recording threshold, book=\(bookId), page=\(currentPageNumber)"
-        )
-        return progressPersistenceTask
-      }
-      progressRecordingGate.markRecorded()
-
-      logger.debug(
-        "🚿 [Progress/Page] Flush requested from PDF reader: book=\(bookId), page=\(currentPageNumber)"
-      )
-      persistProgress(page: currentPageNumber, completed: completed)
-      return progressPersistenceTask
+      progressPersistenceTask
     }
 
     private func ensureOfflineReady(downloadInfo: DownloadInfo, instanceId: String) async throws {

@@ -282,41 +282,34 @@ extension DatabaseOperator {
     }
   }
 
-  func updateReadingProgress(bookId: String, page: Int, completed: Bool) {
-    let instanceId = AppConfig.current.instanceId
-    do {
-      try write { db in
-        try setReadingProgress(
-          db: db, instanceId: instanceId, bookId: bookId,
-          page: page, completed: completed, date: Date())
-      }
-    } catch {
-      logger.error("Failed to update reading progress: \(error)")
-    }
-  }
-
   /// A comic or PDF page and its upload intent become durable in one transaction.
   func saveLocalPageProgress(
-    instanceId: String, bookId: String, page: Int, completed: Bool
-  ) throws {
+    source: ReaderProgressSource, page: Int, completed: Bool
+  ) throws -> Bool {
+    try reconcileReadStatus(instanceId: source.instanceId)
+    guard source.isCurrent else { return false }
+    let instanceId = source.instanceId
+    let bookId = source.bookId
     let now = Date()
     try write { db in
-      try setReadingProgress(
+      let seriesId = try setReadingProgress(
         db: db, instanceId: instanceId, bookId: bookId,
         page: page, completed: completed, date: now)
       guard instanceId != LocalInstance.instanceId else { return }
       let pending = PendingProgress(
         instanceId: instanceId, bookId: bookId,
+        seriesId: seriesId ?? source.seriesId,
         page: page, completed: completed, createdAt: now)
       try save(pending, db: db)
     }
+    return true
   }
 
   private func setReadingProgress(
     db: Database, instanceId: String, bookId: String,
     page: Int, completed: Bool, date: Date
-  ) throws {
-    guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }
+  ) throws -> String? {
+    guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return nil }
     let oldStatus = readingStatus(
       progressCompleted: book.progressCompleted,
       progressPage: book.progressPage
@@ -338,7 +331,7 @@ extension DatabaseOperator {
       progressPage: book.progressPage
     )
     if oldStatus != newStatus {
-      updateSeriesReadingCounts(
+      try updateSeriesReadingCounts(
         db: db,
         seriesId: book.seriesId,
         instanceId: instanceId,
@@ -346,72 +339,9 @@ extension DatabaseOperator {
         newStatus: newStatus
       )
     }
+    return book.seriesId
   }
 
-  /// Clears all reading progress so the book returns to the unread state
-  /// (matching Komga's `DELETE /api/v1/books/{id}/read-progress`).
-  func clearReadingProgress(bookId: String, instanceId: String) {
-    do {
-      try write { db in
-        let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)
-        try clearReadingProgress(db: db, book: book, bookId: bookId, instanceId: instanceId)
-      }
-    } catch {
-      logger.error("Failed to clear reading progress: \(error)")
-    }
-  }
-
-  func clearReadingProgress(seriesId: String, instanceId: String) {
-    do {
-      try write { db in
-        for book in try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId) {
-          try clearReadingProgress(db: db, book: book)
-        }
-      }
-    } catch {
-      logger.error("Failed to clear reading progress of series: \(error)")
-    }
-  }
-
-  func clearReadingProgress(db: Database, book: KomgaBook) throws {
-    try clearReadingProgress(db: db, book: book, bookId: book.bookId, instanceId: book.instanceId)
-  }
-
-  /// The queued upload and EPUB device position go even without a catalog record, since
-  /// either one left behind can re-upload or restore the cleared position.
-  func clearReadingProgress(
-    db: Database,
-    book: KomgaBook?,
-    bookId: String,
-    instanceId: String
-  ) throws {
-    try PendingProgress
-      .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
-      .deleteAll(db)
-    try db.execute(
-      sql: "DELETE FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
-      arguments: [instanceId, bookId]
-    )
-
-    guard var book, book.readProgressRaw != nil || book.epubProgressionRaw != nil else { return }
-    let oldStatus = readingStatus(
-      progressCompleted: book.progressCompleted,
-      progressPage: book.progressPage
-    )
-    book.updateReadProgress(nil)
-    book.epubProgressionRaw = nil
-    try save(book, db: db)
-
-    if oldStatus != 0 {
-      updateSeriesReadingCounts(
-        db: db,
-        seriesId: book.seriesId,
-        instanceId: instanceId,
-        oldStatus: oldStatus,
-        newStatus: 0
-      )
-    }
-  }
 }
 
 extension DatabaseOperator {

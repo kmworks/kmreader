@@ -303,8 +303,12 @@ actor OfflineManager {
       let database = try await DatabaseOperator.database()
       guard let seriesId = await database.fetchMissingSeriesId(bookId: bookId, instanceId: instanceId)
       else { return }
-      let series = try await SeriesService.getOneSeries(id: seriesId)
-      await database.upsertSeries(dto: series, instanceId: instanceId)
+      let session = InstanceSession.current
+      guard session.instanceId == instanceId else { return }
+      try await CatalogSnapshot.read(session: session) { snapshot in
+        let series = try await SeriesService.getOneSeries(id: seriesId, session: session)
+        try await database.applyCatalog(series: [series], from: snapshot)
+      }
       await database.syncSeriesDownloadStatus(seriesId: seriesId, instanceId: instanceId)
     } catch {
       logger.warning("⚠️ Failed to backfill series row for book \(bookId): \(error)")

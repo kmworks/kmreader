@@ -285,6 +285,33 @@ nonisolated enum LocalDatabase {
       }
     }
 
+    migrator.registerMigration("00022_progress_series_membership") { db in
+      try db.create(index: "idx_pending_progress_book", on: "pending_progress", columns: ["instance_id", "book_id"])
+      for table in ["pending_progress", "epub_local_positions"] {
+        try db.alter(table: table) { $0.add(column: "series_id", .text) }
+        try db.execute(
+          sql: """
+            UPDATE \(table) SET series_id = (
+              SELECT series_id FROM komga_books
+              WHERE id = \(table).instance_id || '_' || \(table).book_id
+            )
+            """)
+        try db.create(index: "idx_\(table)_series", on: table, columns: ["instance_id", "series_id"])
+        for (name, event) in [("insert", "INSERT"), ("move", "UPDATE OF series_id")] {
+          let condition = name == "move" ? "WHEN OLD.series_id IS NOT NEW.series_id" : ""
+          try db.execute(
+            sql: """
+              CREATE TRIGGER \(table)_book_\(name) AFTER \(event) ON komga_books \(condition)
+              BEGIN
+                UPDATE \(table) SET series_id = NEW.series_id
+                WHERE instance_id = NEW.instance_id AND book_id = NEW.book_id
+                  AND series_id IS NOT NEW.series_id;
+              END
+              """)
+        }
+      }
+    }
+
     try migrator.migrate(writer)
   }
 

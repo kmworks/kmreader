@@ -4,8 +4,9 @@
 
 import Foundation
 
-struct ReaderPageProgressSnapshot: Equatable, Sendable {
-  let bookId: String
+struct ReaderPageProgressSnapshot: Sendable {
+  let source: ReaderProgressSource
+  var bookId: String { source.bookId }
   let page: Int
   let completed: Bool
 }

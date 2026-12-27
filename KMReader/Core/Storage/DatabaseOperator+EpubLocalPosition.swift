@@ -17,11 +17,17 @@ extension DatabaseOperator {
   /// The device position and its upload intent become durable in one transaction.
   /// Remote refreshes only update the book's separate progression cache.
   func saveLocalEpubProgression(
-    instanceId: String, bookId: String, progression: R2Progression,
+    source: ReaderProgressSource, progression: R2Progression,
     page: Int, mode: ProgressPersistenceMode
   ) throws -> Bool {
+    try reconcileReadStatus(instanceId: source.instanceId)
+    guard source.isCurrent else { return false }
+    let instanceId = source.instanceId
+    let bookId = source.bookId
     let data = try R2ProgressionCodec.makeEncoder().encode(progression)
     return try write { db in
+      let record = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)
+      let seriesId = record?.seriesId ?? source.seriesId
       let modified = try Date.fetchOne(
         db,
         sql: "SELECT modified FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
@@ -29,13 +35,13 @@ extension DatabaseOperator {
       if let modified, modified > progression.modified { return false }
       try db.execute(
         sql: """
-          INSERT INTO epub_local_positions (instance_id, book_id, progression, modified, page, needs_upload)
-          VALUES (?, ?, ?, ?, ?, ?)
+          INSERT INTO epub_local_positions (instance_id, book_id, series_id, progression, modified, page, needs_upload)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(instance_id, book_id) DO UPDATE SET
-            progression = excluded.progression, modified = excluded.modified,
+            series_id = excluded.series_id, progression = excluded.progression, modified = excluded.modified,
             page = excluded.page, needs_upload = excluded.needs_upload
-          """, arguments: [instanceId, bookId, data, progression.modified, page, mode == .deferred])
-      if var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) {
+          """, arguments: [instanceId, bookId, seriesId, data, progression.modified, page, mode == .deferred])
+      if var book = record {
         let previous = readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage)
         let fraction = min(max(Double(progression.locator.locations?.totalProgression ?? 0), 0), 1)
         let completed = fraction >= 0.999_999
@@ -50,7 +56,7 @@ extension DatabaseOperator {
         try save(book, db: db)
         let current = readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage)
         if previous != current {
-          updateSeriesReadingCounts(
+          try updateSeriesReadingCounts(
             db: db, seriesId: book.seriesId, instanceId: instanceId,
             oldStatus: previous, newStatus: current)
         }
@@ -61,7 +67,7 @@ extension DatabaseOperator {
       if mode == .synced {
         let pending = PendingProgress(
           instanceId: instanceId, bookId: bookId,
-          page: page, completed: false, progressionData: data, createdAt: progression.modified)
+          seriesId: seriesId, page: page, completed: false, progressionData: data, createdAt: progression.modified)
         try save(pending, db: db)
       }
       return true
@@ -83,12 +89,13 @@ extension DatabaseOperator {
 
   /// Releases the persisted held snapshot without changing its reading timestamp.
   func releaseLocalEpubProgression(instanceId: String, bookId: String) throws -> Bool {
-    try write { db in
+    try reconcileReadStatus(instanceId: instanceId)
+    return try write { db in
       guard
         let row = try Row.fetchOne(
           db,
           sql: """
-            SELECT progression, modified, page FROM epub_local_positions
+            SELECT progression, modified, page, series_id FROM epub_local_positions
             WHERE instance_id = ? AND book_id = ? AND needs_upload = 1
             """, arguments: [instanceId, bookId])
       else { return false }
@@ -96,8 +103,8 @@ extension DatabaseOperator {
       let modified: Date = row["modified"]
       let page: Int = row["page"]
       let pending = PendingProgress(
-        instanceId: instanceId, bookId: bookId, page: page,
-        completed: false, progressionData: data, createdAt: modified)
+        instanceId: instanceId, bookId: bookId, seriesId: row["series_id"],
+        page: page, completed: false, progressionData: data, createdAt: modified)
       try save(pending, db: db)
       try db.execute(
         sql: """

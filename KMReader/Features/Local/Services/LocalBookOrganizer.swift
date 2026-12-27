@@ -19,8 +19,7 @@ enum LocalBookOrganizer {
         bookId: bookId, instanceId: LocalInstance.instanceId)
     else { return }
 
-    let lastPage = item.book.media.pagesCount
-    await database.updateReadingProgress(bookId: bookId, page: lastPage, completed: true)
+    try await database.setReadStatus(.book(bookId), completed: true, instanceId: LocalInstance.instanceId)
     await postReadStatusChange(bookId: bookId, seriesId: item.book.seriesId)
     if showsNotification {
       ErrorManager.shared.notify(message: String(localized: "notification.book.markedRead"))
@@ -34,8 +33,7 @@ enum LocalBookOrganizer {
         bookId: bookId, instanceId: LocalInstance.instanceId)
     else { return }
 
-    await database.clearReadingProgress(
-      bookId: bookId, instanceId: LocalInstance.instanceId)
+    try await database.setReadStatus(.book(bookId), completed: false, instanceId: LocalInstance.instanceId)
     await postReadStatusChange(bookId: bookId, seriesId: item.book.seriesId)
     if showsNotification {
       ErrorManager.shared.notify(message: String(localized: "notification.book.markedUnread"))
@@ -58,8 +56,7 @@ enum LocalBookOrganizer {
     showsNotification: Bool
   ) async throws {
     let database = try await DatabaseOperator.database()
-    try await database.setLocalSeriesReadStatus(
-      instanceId: LocalInstance.instanceId, seriesId: seriesId, completed: completed)
+    try await database.setReadStatus(.series(seriesId), completed: completed, instanceId: LocalInstance.instanceId)
 
     await ContentProjectionNotifier.postSeriesBooksDidChange(
       seriesId: seriesId,

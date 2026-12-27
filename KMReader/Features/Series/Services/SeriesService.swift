@@ -131,26 +131,52 @@ nonisolated enum SeriesService {
   }
 
   static func markAsRead(seriesId: String, session: InstanceSession = .current) async throws {
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
-      let _: EmptyResponse = try await apiClient.request(
-        path: "/api/v1/series/\(seriesId)/read-progress",
-        method: "POST",
-        session: session
-      )
-      await ProgressSyncService.shared.discardPendingProgress(
-        seriesId: seriesId, instanceId: session.instanceId)
-    }
+    let members = try await legacyProgressMembers(seriesIds: [seriesId], session: session)
+    try await setReadStatus(
+      seriesId: seriesId, completed: true, legacyMembers: members[seriesId] ?? [], session: session)
   }
 
   static func markAsUnread(seriesId: String, session: InstanceSession = .current) async throws {
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
+    let members = try await legacyProgressMembers(seriesIds: [seriesId], session: session)
+    try await setReadStatus(
+      seriesId: seriesId, completed: false, legacyMembers: members[seriesId] ?? [], session: session)
+  }
+
+  static func setReadStatus(
+    seriesId: String, completed: Bool, legacyMembers: Set<String>, session: InstanceSession
+  ) async throws {
+    try await ProgressSyncService.shared.setReadStatus(
+      .series(seriesId), completed: completed, session: session, legacyMembers: legacyMembers
+    ) {
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/v1/series/\(seriesId)/read-progress",
-        method: "DELETE",
+        method: completed ? "POST" : "DELETE",
         session: session
       )
-      await DatabaseOperator.databaseIfConfigured()?.clearReadingProgress(
-        seriesId: seriesId, instanceId: session.instanceId)
+    }
+  }
+
+  /// Only pre-migration positions evicted from the catalog need a membership lookup.
+  /// Resolve the selection together, leaving unrelated or inaccessible positions alone.
+  static func legacyProgressMembers(
+    seriesIds: [String], session: InstanceSession
+  ) async throws -> [String: Set<String>] {
+    guard !seriesIds.isEmpty else { return [:] }
+    var unknown = try await DatabaseOperator.database().unassignedProgressIds(instanceId: session.instanceId)
+    guard !unknown.isEmpty else { return [:] }
+    var matches: [String: Set<String>] = [:]
+    let conditions = seriesIds.map { ["seriesId": ["operator": "is", "value": $0]] }
+    let search = BookSearch(condition: ["anyOf": conditions])
+    var page = 0
+    while true {
+      try Task.checkCancellation()
+      let result = try await BookService.getBooksList(
+        search: search, page: page, size: 1000, session: session)
+      for book in result.content where unknown.remove(book.id) != nil {
+        matches[book.seriesId, default: []].insert(book.id)
+      }
+      if result.last || unknown.isEmpty { return matches }
+      page += 1
     }
   }
 

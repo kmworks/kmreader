@@ -73,6 +73,47 @@ actor DatabaseOperator {
   private static let sharedStore = SharedStore()
   nonisolated static let recordFetchChunkSize = 900
 
+  private var catalogRevisions: [String: UUID] = [:]
+
+  // Retain acknowledged changes if local storage fails. Retry before any later
+  // progress writer or replay can use the old queue.
+  private var uncommittedStatuses: [String: [ConfirmedReadStatus]] = [:]
+
+  func confirmReadStatus(_ change: ConfirmedReadStatus, instanceId: String) throws {
+    uncommittedStatuses[instanceId, default: []].append(change)
+    try reconcileReadStatus(instanceId: instanceId)
+  }
+
+  func reconcileReadStatus(instanceId: String) throws {
+    while let change = uncommittedStatuses[instanceId]?.first {
+      try setReadStatus(
+        change.target, completed: change.completed, instanceId: instanceId,
+        legacyMembers: change.legacyMembers)
+      uncommittedStatuses[instanceId]?.removeFirst()
+    }
+    uncommittedStatuses[instanceId] = nil
+  }
+
+  func invalidateCatalog(instanceId: String) throws {
+    try reconcileReadStatus(instanceId: instanceId)
+    catalogRevisions[instanceId] = UUID()
+  }
+
+  func catalogSnapshot(session: InstanceSession) throws -> CatalogSnapshot {
+    try Task.checkCancellation()
+    try session.requireActive()
+    try reconcileReadStatus(instanceId: session.instanceId)
+    return CatalogSnapshot(session: session, revision: catalogRevisions[session.instanceId])
+  }
+
+  func validate(_ snapshot: CatalogSnapshot) throws {
+    try Task.checkCancellation()
+    try snapshot.session.requireActive()
+    guard catalogRevisions[snapshot.instanceId] == snapshot.revision else {
+      throw CatalogSnapshot.Invalidated()
+    }
+  }
+
   let dbQueue: DatabaseQueue
   let logger = AppLogger(.database)
 

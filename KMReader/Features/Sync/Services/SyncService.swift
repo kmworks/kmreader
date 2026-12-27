@@ -121,18 +121,19 @@ nonisolated enum SyncService {
     guard session.instanceId == instanceId, session.isActive else { return }
     do {
       let database = try await DatabaseOperator.database()
-      var page = 0
-      var hasMore = true
-      let filters = SeriesSearchFilters(libraryIds: [libraryId])
-      let condition = SeriesSearch.buildCondition(filters: filters)
-      let search = SeriesSearch(condition: condition)
-      while hasMore {
-        let result = try await SeriesService.getSeriesList(
-          search: search, page: page, size: syncPageSize, session: session)
-        try session.requireActive()
-        await database.upsertSeriesList(result.content, instanceId: instanceId)
-        hasMore = !result.last
-        page += 1
+      try await CatalogSnapshot.read(session: session) { snapshot in
+        var page = 0
+        var hasMore = true
+        let filters = SeriesSearchFilters(libraryIds: [libraryId])
+        let condition = SeriesSearch.buildCondition(filters: filters)
+        let search = SeriesSearch(condition: condition)
+        while hasMore {
+          let result = try await SeriesService.getSeriesList(
+            search: search, page: page, size: syncPageSize, session: session)
+          try await database.applyCatalog(series: result.content, from: snapshot)
+          hasMore = !result.last
+          page += 1
+        }
       }
       logger.info("📚 Synced series for library \(libraryId)")
     } catch {
@@ -149,20 +150,16 @@ nonisolated enum SyncService {
     session: InstanceSession? = nil
   ) async throws -> Page<Series> {
     let session = session ?? InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await SeriesService.getSeries(
-      libraryIds: libraryIds,
-      page: page,
-      size: size,
-      browseOpts: browseOpts ?? SeriesBrowseOptions(),
-      searchTerm: searchTerm,
-      session: session
-    )
-
-    try session.requireActive()
-    await database.upsertSeriesList(result.content, instanceId: session.instanceId)
-
-    return result
+    return try await CatalogSnapshot.series(session: session) {
+      try await SeriesService.getSeries(
+        libraryIds: libraryIds,
+        page: page,
+        size: size,
+        browseOpts: browseOpts ?? SeriesBrowseOptions(),
+        searchTerm: searchTerm,
+        session: session
+      )
+    }
   }
 
   static func syncSeriesDetail(
@@ -170,10 +167,11 @@ nonisolated enum SyncService {
   ) async throws -> Series {
     let database = try await DatabaseOperator.database()
     do {
-      let series = try await SeriesService.getOneSeries(id: seriesId, session: session)
-      try session.requireActive()
-      await database.upsertSeries(dto: series, instanceId: session.instanceId)
-      return series
+      return try await CatalogSnapshot.read(session: session) { snapshot in
+        let series = try await SeriesService.getOneSeries(id: seriesId, session: session)
+        try await database.applyCatalog(series: [series], from: snapshot)
+        return series
+      }
     } catch APIError.notFound {
       let instanceId = session.instanceId
       let item = try? await database.fetchSeriesDisplayItem(seriesId: seriesId, instanceId: instanceId)
@@ -189,22 +187,18 @@ nonisolated enum SyncService {
 
   static func syncNewSeries(libraryIds: [String]?, page: Int, size: Int) async throws -> Page<Series> {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await SeriesService.getNewSeries(
-      libraryIds: libraryIds, page: page, size: size, session: session)
-    try session.requireActive()
-    await database.upsertSeriesList(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.series(session: session) {
+      try await SeriesService.getNewSeries(
+        libraryIds: libraryIds, page: page, size: size, session: session)
+    }
   }
 
   static func syncUpdatedSeries(libraryIds: [String]?, page: Int, size: Int) async throws -> Page<Series> {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await SeriesService.getUpdatedSeries(
-      libraryIds: libraryIds, page: page, size: size, session: session)
-    try session.requireActive()
-    await database.upsertSeriesList(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.series(session: session) {
+      try await SeriesService.getUpdatedSeries(
+        libraryIds: libraryIds, page: page, size: size, session: session)
+    }
   }
 
   static func syncBooks(
@@ -214,17 +208,15 @@ nonisolated enum SyncService {
     browseOpts: BookBrowseOptions? = nil,
   ) async throws -> Page<Book> {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await BookService.getBooks(
-      seriesId: seriesId,
-      page: page,
-      size: size,
-      browseOpts: browseOpts ?? BookBrowseOptions(),
-      session: session
-    )
-    try session.requireActive()
-    await database.upsertBooks(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.books(session: session) {
+      try await BookService.getBooks(
+        seriesId: seriesId,
+        page: page,
+        size: size,
+        browseOpts: browseOpts ?? BookBrowseOptions(),
+        session: session
+      )
+    }
   }
 
   static func syncBooksList(
@@ -234,19 +226,15 @@ nonisolated enum SyncService {
     sort: String?
   ) async throws -> Page<Book> {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await BookService.getBooksList(
-      search: search,
-      page: page,
-      size: size,
-      sort: sort.map { [$0] },
-      session: session
-    )
-
-    try session.requireActive()
-    await database.upsertBooks(result.content, instanceId: session.instanceId)
-
-    return result
+    return try await CatalogSnapshot.books(session: session) {
+      try await BookService.getBooksList(
+        search: search,
+        page: page,
+        size: size,
+        sort: sort.map { [$0] },
+        session: session
+      )
+    }
   }
 
   static func syncBrowseBooks(
@@ -258,64 +246,52 @@ nonisolated enum SyncService {
     session: InstanceSession? = nil
   ) async throws -> Page<Book> {
     let session = session ?? InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await BookService.getBrowseBooks(
-      libraryIds: libraryIds,
-      page: page,
-      size: size,
-      browseOpts: browseOpts,
-      searchTerm: searchTerm,
-      session: session
-    )
-
-    try session.requireActive()
-    await database.upsertBooks(result.content, instanceId: session.instanceId)
-
-    return result
+    return try await CatalogSnapshot.books(session: session) {
+      try await BookService.getBrowseBooks(
+        libraryIds: libraryIds,
+        page: page,
+        size: size,
+        browseOpts: browseOpts,
+        searchTerm: searchTerm,
+        session: session
+      )
+    }
   }
 
   static func syncBooksOnDeck(libraryIds: [String]?, page: Int, size: Int) async throws -> Page<Book> {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await BookService.getBooksOnDeck(
-      libraryIds: libraryIds, page: page, size: size, session: session)
-    try session.requireActive()
-    await database.upsertBooks(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.books(session: session) {
+      try await BookService.getBooksOnDeck(
+        libraryIds: libraryIds, page: page, size: size, session: session)
+    }
   }
 
   static func syncRecentlyReadBooks(libraryIds: [String]?, page: Int, size: Int) async throws -> Page<Book> {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await BookService.getRecentlyReadBooks(
-      libraryIds: libraryIds, page: page, size: size, session: session)
-    try session.requireActive()
-    await database.upsertBooks(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.books(session: session) {
+      try await BookService.getRecentlyReadBooks(
+        libraryIds: libraryIds, page: page, size: size, session: session)
+    }
   }
 
   static func syncRecentlyAddedBooks(libraryIds: [String]?, page: Int, size: Int) async throws -> Page<
     Book
   > {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await BookService.getRecentlyAddedBooks(
-      libraryIds: libraryIds, page: page, size: size, session: session)
-    try session.requireActive()
-    await database.upsertBooks(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.books(session: session) {
+      try await BookService.getRecentlyAddedBooks(
+        libraryIds: libraryIds, page: page, size: size, session: session)
+    }
   }
 
   static func syncRecentlyReleasedBooks(libraryIds: [String]?, page: Int, size: Int) async throws -> Page<
     Book
   > {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await BookService.getRecentlyReleasedBooks(
-      libraryIds: libraryIds, page: page, size: size, session: session)
-    try session.requireActive()
-    await database.upsertBooks(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.books(session: session) {
+      try await BookService.getRecentlyReleasedBooks(
+        libraryIds: libraryIds, page: page, size: size, session: session)
+    }
   }
 
   /// Sync all books for a series (all pages) - used before offline policy operations.
@@ -324,21 +300,22 @@ nonisolated enum SyncService {
     seriesId: String, session: InstanceSession = .current
   ) async throws {
     let database = try await DatabaseOperator.database()
-    var page = 0
-    var hasMore = true
+    try await CatalogSnapshot.read(session: session) { snapshot in
+      var page = 0
+      var hasMore = true
 
-    while hasMore {
-      let result = try await BookService.getBooks(
-        seriesId: seriesId,
-        page: page,
-        size: syncPageSize,
-        browseOpts: BookBrowseOptions(),
-        session: session
-      )
-      try session.requireActive()
-      await database.upsertBooks(result.content, instanceId: session.instanceId)
-      hasMore = !result.last
-      page += 1
+      while hasMore {
+        let result = try await BookService.getBooks(
+          seriesId: seriesId,
+          page: page,
+          size: syncPageSize,
+          browseOpts: BookBrowseOptions(),
+          session: session
+        )
+        try await database.applyCatalog(books: result.content, from: snapshot)
+        hasMore = !result.last
+        page += 1
+      }
     }
     logger.info("📚 Synced all books for series \(seriesId)")
   }
@@ -348,20 +325,23 @@ nonisolated enum SyncService {
   static func syncAllCollectionSeries(
     collectionId: String, session: InstanceSession = .current
   ) async throws {
-    var page = 0
-    var hasMore = true
+    try await CatalogSnapshot.read(session: session) { snapshot in
+      var page = 0
+      var hasMore = true
 
-    while hasMore {
-      let result = try await syncCollectionSeries(
-        collectionId: collectionId,
-        page: page,
-        size: syncPageSize,
-        browseOpts: CollectionSeriesBrowseOptions(),
-        libraryIds: nil,
-        session: session
-      )
-      hasMore = !result.last
-      page += 1
+      while hasMore {
+        let result = try await CollectionService.getCollectionSeries(
+          collectionId: collectionId,
+          page: page,
+          size: syncPageSize,
+          browseOpts: CollectionSeriesBrowseOptions(),
+          libraryIds: nil,
+          session: session
+        )
+        try await DatabaseOperator.database().applyCatalog(series: result.content, from: snapshot)
+        hasMore = !result.last
+        page += 1
+      }
     }
     logger.info("📚 Synced all series for collection \(collectionId)")
   }
@@ -372,42 +352,44 @@ nonisolated enum SyncService {
     readListId: String, session: InstanceSession = .current
   ) async throws {
     let database = try await DatabaseOperator.database()
-    var page = 0
-    var hasMore = true
-    var bookIds: [String] = []
+    try await CatalogSnapshot.read(session: session) { snapshot in
+      var page = 0
+      var hasMore = true
+      var bookIds: [String] = []
 
-    while hasMore {
-      let result = try await ReadListService.getReadListBooks(
-        readListId: readListId,
-        page: page,
-        size: syncPageSize,
-        browseOpts: ReadListBookBrowseOptions(),
-        libraryIds: nil,
-        session: session
-      )
-      try session.requireActive()
-      await database.upsertBooks(result.content, instanceId: session.instanceId)
-      bookIds.append(contentsOf: result.content.map(\.id))
-      hasMore = !result.last
-      page += 1
+      while hasMore {
+        let result = try await ReadListService.getReadListBooks(
+          readListId: readListId,
+          page: page,
+          size: syncPageSize,
+          browseOpts: ReadListBookBrowseOptions(),
+          libraryIds: nil,
+          session: session
+        )
+        try await database.applyCatalog(books: result.content, from: snapshot)
+        bookIds.append(contentsOf: result.content.map(\.id))
+        hasMore = !result.last
+        page += 1
+      }
+      try await database.replaceReadListBookIds(
+        readListId: readListId, from: snapshot, bookIds: bookIds)
     }
-    try session.requireActive()
-    await database.replaceReadListBookIds(
-      readListId: readListId, instanceId: session.instanceId, bookIds: bookIds)
     logger.info("📖 Synced all books for readlist \(readListId)")
   }
 
   static func syncBook(bookId: String, session: InstanceSession = .current) async throws -> Book {
     let database = try await DatabaseOperator.database()
     do {
-      let book = try await BookService.getBook(id: bookId, session: session)
-      try session.requireActive()
-      let instanceId = session.instanceId
-      await database.upsertBook(dto: book, instanceId: instanceId)
-      // The stored book can be ahead: progress waiting for upload survives the refresh.
-      let stored = await database.fetchBook(id: bookId, instanceId: instanceId)
-      try session.requireActive()
-      return stored ?? book
+      return try await CatalogSnapshot.read(session: session) { snapshot in
+        let book = try await BookService.getBook(id: bookId, session: session)
+        try session.requireActive()
+        let instanceId = session.instanceId
+        try await database.applyCatalog(books: [book], from: snapshot)
+        // The stored book can be ahead: progress waiting for upload survives the refresh.
+        let stored = await database.fetchBook(id: bookId, instanceId: instanceId)
+        try session.requireActive()
+        return stored ?? book
+      }
     } catch APIError.notFound {
       let instanceId = session.instanceId
       let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId)
@@ -426,19 +408,16 @@ nonisolated enum SyncService {
   static func syncBookAndSeries(bookId: String, seriesId: String) async throws {
     let session = InstanceSession.current
     let database = try await DatabaseOperator.database()
-    async let bookTask = BookService.getBook(id: bookId, session: session)
-    async let seriesTask = SeriesService.getOneSeries(id: seriesId, session: session)
+    try await CatalogSnapshot.read(session: session) { snapshot in
+      async let bookTask = BookService.getBook(id: bookId, session: session)
+      async let seriesTask = SeriesService.getOneSeries(id: seriesId, session: session)
 
-    let book = try await bookTask
-    let series = try await seriesTask
-
-    try session.requireActive()
-    let instanceId = session.instanceId
-    await database.upsertBook(dto: book, instanceId: instanceId)
-    await database.upsertSeries(dto: series, instanceId: instanceId)
+      let book = try await bookTask
+      let series = try await seriesTask
+      try await database.applyCatalog(books: [book], series: [series], from: snapshot)
+    }
   }
 
-  /// Batch sync multiple books and series concurrently with a single commit
   static func syncVisitedItems(
     bookIds: Set<String>,
     seriesIds: Set<String>,
@@ -448,39 +427,32 @@ nonisolated enum SyncService {
     guard !bookIds.isEmpty || !seriesIds.isEmpty else { return }
 
     do {
-      let database = try await DatabaseOperator.database()
-      let instanceId = session.instanceId
-
-      // Fetch all books and series concurrently
-      await withTaskGroup(of: Void.self) { group in
-        for bookId in bookIds {
-          group.addTask {
-            do {
-              let book = try await BookService.getBook(id: bookId, session: session)
-              try session.requireActive()
-              await database.upsertBook(dto: book, instanceId: instanceId)
-            } catch {
-              // Silently ignore individual fetch failures
-            }
-          }
-        }
-
-        for seriesId in seriesIds {
-          group.addTask {
-            do {
-              let series = try await SeriesService.getOneSeries(id: seriesId, session: session)
-              try session.requireActive()
-              await database.upsertSeries(dto: series, instanceId: instanceId)
-            } catch {
-              // Silently ignore individual fetch failures
-            }
-          }
-        }
-      }
-
-      // Single commit after all fetches complete
+      let snapshot = try await ProgressSyncService.shared.catalogSnapshot(session: session)
+      async let books = fetchVisited(bookIds) { try await BookService.getBook(id: $0, session: session) }
+      async let series = fetchVisited(seriesIds) { try await SeriesService.getOneSeries(id: $0, session: session) }
+      try await DatabaseOperator.database().applyCatalog(books: books, series: series, from: snapshot)
+    } catch is CancellationError {
+      return
+    } catch is CatalogSnapshot.Invalidated {
+      // The manual operation owns the follow-up refresh.
+      return
     } catch {
-      logger.error("❌ Failed to sync visited items: \(error)")
+      logger.error("Failed to refresh visited items: \(error)")
+    }
+  }
+
+  private static func fetchVisited<Item: Sendable>(
+    _ ids: Set<String>, fetch: @escaping @Sendable (String) async throws -> Item
+  ) async -> [Item] {
+    await withTaskGroup(of: Item?.self) { group in
+      for id in ids {
+        group.addTask { try? await fetch(id) }
+      }
+      var items: [Item] = []
+      for await item in group {
+        if let item { items.append(item) }
+      }
+      return items
     }
   }
 
@@ -553,19 +525,17 @@ nonisolated enum SyncService {
     ordered: Bool = true,
     session: InstanceSession = .current
   ) async throws -> Page<Series> {
-    let database = try await DatabaseOperator.database()
-    let result = try await CollectionService.getCollectionSeries(
-      collectionId: collectionId,
-      page: page,
-      size: size,
-      browseOpts: browseOpts,
-      libraryIds: libraryIds,
-      ordered: ordered,
-      session: session
-    )
-    try session.requireActive()
-    await database.upsertSeriesList(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.series(session: session) {
+      try await CollectionService.getCollectionSeries(
+        collectionId: collectionId,
+        page: page,
+        size: size,
+        browseOpts: browseOpts,
+        libraryIds: libraryIds,
+        ordered: ordered,
+        session: session
+      )
+    }
   }
 
   static func syncReadLists(
@@ -626,19 +596,17 @@ nonisolated enum SyncService {
     ordered: Bool = true
   ) async throws -> Page<Book> {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await ReadListService.getReadListBooks(
-      readListId: readListId,
-      page: page,
-      size: size,
-      browseOpts: browseOpts,
-      libraryIds: libraryIds,
-      ordered: ordered,
-      session: session
-    )
-    try session.requireActive()
-    await database.upsertBooks(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.books(session: session) {
+      try await ReadListService.getReadListBooks(
+        readListId: readListId,
+        page: page,
+        size: size,
+        browseOpts: browseOpts,
+        libraryIds: libraryIds,
+        ordered: ordered,
+        session: session
+      )
+    }
   }
 
   static func syncSmartListBooks(
@@ -649,18 +617,16 @@ nonisolated enum SyncService {
     sort: [String]?
   ) async throws -> Page<Book> {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await SmartListService.getSmartListBooks(
-      smartListId: smartListId,
-      search: search,
-      page: page,
-      size: size,
-      sort: sort,
-      session: session
-    )
-    try session.requireActive()
-    await database.upsertBooks(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.books(session: session) {
+      try await SmartListService.getSmartListBooks(
+        smartListId: smartListId,
+        search: search,
+        page: page,
+        size: size,
+        sort: sort,
+        session: session
+      )
+    }
   }
 
   static func syncSmartListSeries(
@@ -671,18 +637,16 @@ nonisolated enum SyncService {
     sort: [String]?
   ) async throws -> Page<Series> {
     let session = InstanceSession.current
-    let database = try await DatabaseOperator.database()
-    let result = try await SmartListService.getSmartListSeries(
-      smartListId: smartListId,
-      search: search,
-      page: page,
-      size: size,
-      sort: sort,
-      session: session
-    )
-    try session.requireActive()
-    await database.upsertSeriesList(result.content, instanceId: session.instanceId)
-    return result
+    return try await CatalogSnapshot.series(session: session) {
+      try await SmartListService.getSmartListSeries(
+        smartListId: smartListId,
+        search: search,
+        page: page,
+        size: size,
+        sort: sort,
+        session: session
+      )
+    }
   }
 
   static func syncBookReadLists(bookId: String) async {

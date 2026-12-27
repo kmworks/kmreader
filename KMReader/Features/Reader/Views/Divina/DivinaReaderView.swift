@@ -1286,8 +1286,8 @@ struct DivinaReaderView: View {
     from oldPageID: ReaderPageID?,
     to newPageID: ReaderPageID?
   ) {
-    let previousSnapshot = viewModel.captureProgressSnapshot(for: oldPageID)
-    let currentSnapshot = viewModel.captureProgressSnapshot(for: newPageID)
+    let previousSnapshot = viewModel.captureProgressSnapshot(for: oldPageID, arriving: false)
+    let currentSnapshot = viewModel.captureProgressSnapshot(for: newPageID, arriving: true)
     if let newPageID {
       syncPresentedBookIfCrossedSegmentBoundary(toSegmentBookId: newPageID.bookId)
     }

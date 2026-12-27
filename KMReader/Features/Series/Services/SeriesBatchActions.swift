@@ -14,6 +14,13 @@ enum SeriesBatchActions {
   ) async -> BatchOperationOutcome {
     let isLocal = AppConfig.current.isLocal
     let session = APIClient.shared.session
+    let members: [String: Set<String>]
+    do {
+      members = isLocal ? [:] : try await SeriesService.legacyProgressMembers(seriesIds: ids, session: session)
+    } catch {
+      if !(error is CancellationError) { ErrorManager.shared.alert(error: error) }
+      return BatchOperationOutcome(succeeded: [], failed: ids, firstError: error)
+    }
     let outcome = await controller.run(ids: ids) { seriesId in
       if isLocal {
         if read {
@@ -22,10 +29,9 @@ enum SeriesBatchActions {
           try await LocalBookOrganizer.markSeriesAsUnread(
             seriesId: seriesId, showsNotification: false)
         }
-      } else if read {
-        try await SeriesService.markAsRead(seriesId: seriesId, session: session)
       } else {
-        try await SeriesService.markAsUnread(seriesId: seriesId, session: session)
+        try await SeriesService.setReadStatus(
+          seriesId: seriesId, completed: read, legacyMembers: members[seriesId] ?? [], session: session)
       }
     }
 

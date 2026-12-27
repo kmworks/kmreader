@@ -54,35 +54,24 @@ actor SyncWorker {
       }
 
       guard session.isActive else { return cancelledResult }
-      var seriesSyncSucceeded = await syncSeriesIncremental(
-        instanceId: request.instanceId,
-        since: lastSyncedAt.series,
-        database: database,
-        session: session,
-        onProgress: onProgress
-      )
-      guard session.isActive else { return cancelledResult }
-      if seriesSyncSucceeded && request.forceFullSync {
-        seriesSyncSucceeded = await reconcileSeriesDeletions(
-          instanceId: request.instanceId,
-          database: database,
-          session: session,
-          onProgress: onProgress
-        )
-      }
-      guard session.isActive else { return cancelledResult }
-      if !seriesSyncSucceeded {
-        hasFailures = true
-      } else {
-        do {
-          try await database.updateSeriesLastSyncedAt(
-            instanceId: request.instanceId,
-            date: syncStartTime
+      do {
+        try await CatalogSnapshot.read(session: session) { snapshot in
+          try await syncSeriesIncremental(
+            snapshot: snapshot,
+            since: lastSyncedAt.series,
+            database: database,
+            onProgress: onProgress
           )
-        } catch {
-          hasFailures = true
-          logger.error("❌ Failed to update series lastSyncedAt: \(error)")
+          try session.requireActive()
+          if request.forceFullSync {
+            try await reconcileSeriesDeletions(snapshot: snapshot, database: database, onProgress: onProgress)
+          }
+          try await database.updateSeriesLastSyncedAt(from: snapshot, date: syncStartTime)
         }
+      } catch {
+        if error is CancellationError || !session.isActive { return cancelledResult }
+        hasFailures = true
+        logger.error("Failed to sync series: \(error)")
       }
 
       guard session.isActive else { return cancelledResult }
@@ -96,41 +85,31 @@ actor SyncWorker {
       }
 
       guard session.isActive else { return cancelledResult }
-      var booksSyncSucceeded = await syncBooksIncremental(
-        instanceId: request.instanceId,
-        since: lastSyncedAt.books,
-        database: database,
-        session: session,
-        onProgress: onProgress
-      )
-      guard session.isActive else { return cancelledResult }
-      if booksSyncSucceeded && request.forceFullSync {
-        booksSyncSucceeded = await reconcileBookDeletions(
-          instanceId: request.instanceId,
-          database: database,
-          session: session,
-          onProgress: onProgress
-        )
-      }
-      guard session.isActive else { return cancelledResult }
-      if !booksSyncSucceeded {
-        hasFailures = true
-      } else {
-        do {
-          try await database.updateBooksLastSyncedAt(
-            instanceId: request.instanceId,
-            date: syncStartTime
+      do {
+        try await CatalogSnapshot.read(session: session) { snapshot in
+          try await syncBooksIncremental(
+            snapshot: snapshot,
+            since: lastSyncedAt.books,
+            database: database,
+            onProgress: onProgress
           )
-        } catch {
-          hasFailures = true
-          logger.error("❌ Failed to update books lastSyncedAt: \(error)")
+          try session.requireActive()
+          if request.forceFullSync {
+            try await reconcileBookDeletions(snapshot: snapshot, database: database, onProgress: onProgress)
+          }
+          try await database.updateBooksLastSyncedAt(from: snapshot, date: syncStartTime)
         }
+      } catch {
+        if error is CancellationError || !session.isActive { return cancelledResult }
+        hasFailures = true
+        logger.error("Failed to sync books: \(error)")
       }
 
       guard session.isActive else { return cancelledResult }
       let readingProgressSynced = await syncReadingProgress(session: session)
       guard session.isActive else { return cancelledResult }
 
+      if !readingProgressSynced { hasFailures = true }
       if hasFailures {
         logger.warning("⚠️ Sync completed with errors for instance: \(request.instanceId)")
       } else {
@@ -159,94 +138,85 @@ actor SyncWorker {
       return false
     }
 
-    let marker = AppConfig.recentlyReadRecordTime(instanceId: instanceId)
-    // Incremental pulls run on a 30s foreground debounce, so keep the page
-    // small; the marker scan paginates when more changed. The initial pull
-    // (no marker) fetches a single larger page of recently-read books.
-    let pageSize = marker == nil ? recentlyReadInitialPageSize : recentlyReadIncrementalPageSize
-    var page = 0
-    var shouldContinue = true
-    var latestServerReadDate = marker
-    var syncedCount = 0
-    var syncedBookIds: [String] = []
-
     do {
-      while shouldContinue {
-        let result = try await BookService.getBooksList(
-          search: BookSearch(condition: nil),
-          page: page,
-          size: pageSize,
-          sort: ["readProgress.readDate,desc"],
-          session: session
-        )
+      try await CatalogSnapshot.read(session: session) { snapshot in
+        let marker = AppConfig.recentlyReadRecordTime(instanceId: instanceId)
+        // Incremental pulls run on a 30s foreground debounce, so keep the page
+        // small; the marker scan paginates when more changed. The initial pull
+        // (no marker) fetches a single larger page of recently-read books.
+        let pageSize = marker == nil ? recentlyReadInitialPageSize : recentlyReadIncrementalPageSize
+        var page = 0
+        var shouldContinue = true
+        var latestServerReadDate = marker
+        var syncedCount = 0
+        var syncedBookIds: [String] = []
 
-        let books = result.content
-        guard !books.isEmpty else { break }
-
-        if let newestInPage = books.compactMap({ $0.readProgress?.readDate }).max() {
-          if let currentLatest = latestServerReadDate {
-            latestServerReadDate = max(currentLatest, newestInPage)
-          } else {
-            latestServerReadDate = newestInPage
-          }
-        }
-
-        let booksToSync: [Book]
-        if let marker {
-          booksToSync = books.filter { book in
-            guard let readDate = book.readProgress?.readDate else { return false }
-            return readDate > marker
-          }
-          let reachedMarker = books.contains { book in
-            guard let readDate = book.readProgress?.readDate else { return true }
-            return readDate <= marker
-          }
-          shouldContinue = !result.last && !reachedMarker
-        } else {
-          booksToSync = books.filter { $0.readProgress?.readDate != nil }
-          shouldContinue = false
-        }
-
-        if !booksToSync.isEmpty {
-          await database.upsertReadingProgressBooks(
-            booksToSync,
-            instanceId: instanceId
-          )
-          syncedCount += booksToSync.count
-          syncedBookIds.append(contentsOf: booksToSync.map { $0.id })
-          try await refreshDownloadedEpubProgressions(
-            books: booksToSync,
-            instanceId: instanceId,
-            database: database,
+        while shouldContinue {
+          let result = try await BookService.getBooksList(
+            search: BookSearch(condition: nil),
+            page: page,
+            size: pageSize,
+            sort: ["readProgress.readDate,desc"],
             session: session
           )
+
+          let books = result.content
+          guard !books.isEmpty else { break }
+
+          if let newestInPage = books.compactMap({ $0.readProgress?.readDate }).max() {
+            if let currentLatest = latestServerReadDate {
+              latestServerReadDate = max(currentLatest, newestInPage)
+            } else {
+              latestServerReadDate = newestInPage
+            }
+          }
+
+          let booksToSync: [Book]
+          if let marker {
+            booksToSync = books.filter { book in
+              guard let readDate = book.readProgress?.readDate else { return false }
+              return readDate > marker
+            }
+            let reachedMarker = books.contains { book in
+              guard let readDate = book.readProgress?.readDate else { return true }
+              return readDate <= marker
+            }
+            shouldContinue = !result.last && !reachedMarker
+          } else {
+            booksToSync = books.filter { $0.readProgress?.readDate != nil }
+            shouldContinue = false
+          }
+
+          if !booksToSync.isEmpty {
+            try await database.applyReadingProgress(booksToSync, from: snapshot)
+            syncedCount += booksToSync.count
+            syncedBookIds.append(contentsOf: booksToSync.map { $0.id })
+            try await refreshDownloadedEpubProgressions(books: booksToSync, database: database, snapshot: snapshot)
+          }
+
+          page += 1
         }
 
-        page += 1
-      }
+        // Never advance the marker for a session that ended mid-sync, or the
+        // remaining changes would be skipped when the user comes back.
+        try await database.finishReadingProgressScan(latestServerReadDate, from: snapshot)
 
-      // Never advance the marker for a session that ended mid-sync, or the
-      // remaining changes would be skipped when the user comes back.
-      try session.requireActive()
-      if let latestServerReadDate {
-        AppConfig.setRecentlyReadRecordTime(latestServerReadDate, instanceId: instanceId)
-      }
+        // Notify so dashboard cover badges and any BookQueryItemView reload the
+        // freshly-pulled progress. Without this, the incremental upsert updates the
+        // GRDB cache but the already-rendered cards (which reload on
+        // `.bookProjectionDidChange`, not via live DB observation) keep showing
+        // stale progress until the book is opened.
+        if !syncedBookIds.isEmpty {
+          await ContentProjectionNotifier.postBooksDidChange(
+            bookIds: syncedBookIds,
+            reason: .readingProgress
+          )
+        }
 
-      // Notify so dashboard cover badges and any BookQueryItemView reload the
-      // freshly-pulled progress. Without this, the incremental upsert updates the
-      // GRDB cache but the already-rendered cards (which reload on
-      // `.bookProjectionDidChange`, not via live DB observation) keep showing
-      // stale progress until the book is opened.
-      if !syncedBookIds.isEmpty {
-        await ContentProjectionNotifier.postBooksDidChange(
-          bookIds: syncedBookIds,
-          reason: .readingProgress
+        logger.debug(
+          "📘 Synced latest recently-read progress: count=\(syncedCount), marker=\(String(describing: latestServerReadDate))"
         )
       }
-
-      logger.debug(
-        "📘 Synced latest recently-read progress: count=\(syncedCount), marker=\(String(describing: latestServerReadDate))"
-      )
       return true
     } catch {
       if error is CancellationError || !session.isActive { return false }
@@ -266,11 +236,10 @@ actor SyncWorker {
   /// be re-fetched per book here; otherwise reopening the book offline resumes
   /// from a stale position.
   private func refreshDownloadedEpubProgressions(
-    books: [Book],
-    instanceId: String,
-    database: DatabaseOperator,
-    session: InstanceSession
+    books: [Book], database: DatabaseOperator, snapshot: CatalogSnapshot
   ) async throws {
+    let instanceId = snapshot.instanceId
+    let session = snapshot.session
     let inProgress = books.filter { $0.isInProgress }
     guard !inProgress.isEmpty else { return }
 
@@ -293,6 +262,7 @@ actor SyncWorker {
 
     var refreshedCount = 0
     for checkpoint in checkpoints {
+      try await database.validate(snapshot)
       guard let serverLastModified = lastModifiedByBookId[checkpoint.bookId] else { continue }
       if let localModified = checkpoint.progressionModified,
         serverLastModified <= localModified.addingTimeInterval(epubProgressionSkewTolerance)
@@ -303,12 +273,9 @@ actor SyncWorker {
       let remote = await BookService.fetchRemoteWebPubProgression(bookId: checkpoint.bookId, session: session)
       switch remote {
       case .available(let progression):
-        if await database.updateBookEpubProgression(
-          bookId: checkpoint.bookId,
-          instanceId: instanceId,
-          progression: progression,
-          expectedProgressModified: serverLastModified
-        ) {
+        if try await database.applyEpubProgression(
+          bookId: checkpoint.bookId, progression: progression, from: snapshot, origin: .progress(serverLastModified))
+        {
           refreshedCount += 1
         }
       case .missing:
@@ -321,23 +288,16 @@ actor SyncWorker {
           ? await EpubPageProgressionMapper.shared.progression(bookId: checkpoint.bookId, page: page)
           : nil
         if let mapped {
-          if await database.updateBookEpubProgression(
-            bookId: checkpoint.bookId,
-            instanceId: instanceId,
-            progression: mapped,
-            expectedProgressModified: serverLastModified
-          ) {
+          if try await database.applyEpubProgression(
+            bookId: checkpoint.bookId, progression: mapped, from: snapshot, origin: .progress(serverLastModified))
+          {
             refreshedCount += 1
           }
         } else if checkpoint.progressionModified == nil {
           // Never downgrade a locally cached locator on a missing-shaped
           // response; only record "missing" when there is no local position.
-          await database.updateBookEpubProgression(
-            bookId: checkpoint.bookId,
-            instanceId: instanceId,
-            progression: nil,
-            expectedProgressModified: serverLastModified
-          )
+          try await database.applyEpubProgression(
+            bookId: checkpoint.bookId, progression: nil, from: snapshot, origin: .progress(serverLastModified))
         }
       case .retryableFailure(let error):
         if error is CancellationError { throw CancellationError() }
@@ -432,129 +392,110 @@ actor SyncWorker {
   }
 
   private func syncSeriesIncremental(
-    instanceId: String,
+    snapshot: CatalogSnapshot,
     since: Date,
     database: DatabaseOperator,
-    session: InstanceSession,
     onProgress: SyncProgressHandler
-  ) async -> Bool {
+  ) async throws {
+    let session = snapshot.session
     await report(
       .series,
       progress: 0.0,
       stage: .seriesIncremental,
       onProgress: onProgress
     )
-    do {
-      var page = 0
-      var shouldContinue = true
+    var page = 0
+    var shouldContinue = true
 
-      while shouldContinue {
-        let result = try await SeriesService.getSeriesList(
-          search: SeriesSearch(condition: nil),
-          page: page,
-          size: syncPageSize,
-          sort: "lastModified,desc",
-          session: session
-        )
+    while shouldContinue {
+      let result = try await SeriesService.getSeriesList(
+        search: SeriesSearch(condition: nil),
+        page: page,
+        size: syncPageSize,
+        sort: "lastModified,desc",
+        session: session
+      )
 
-        var itemsToSync: [Series] = []
-        for series in result.content {
-          if series.lastModified > since {
-            itemsToSync.append(series)
-          } else {
-            shouldContinue = false
-            break
-          }
-        }
-
-        if !itemsToSync.isEmpty {
-          await database.upsertSeriesList(itemsToSync, instanceId: instanceId)
-        }
-
-        page += 1
-        if result.last {
+      var itemsToSync: [Series] = []
+      for series in result.content {
+        if series.lastModified > since {
+          itemsToSync.append(series)
+        } else {
           shouldContinue = false
+          break
         }
-
-        await report(
-          .series,
-          progress: incrementalProgress(
-            processedPages: page,
-            totalPages: result.totalPages,
-            finished: !shouldContinue
-          ),
-          stage: .seriesIncremental,
-          onProgress: onProgress
-        )
       }
-      logger.info("📚 Synced series incrementally")
-      return true
-    } catch {
-      if error is CancellationError || !session.isActive { return false }
-      logger.error("❌ Failed to sync series: \(error)")
+
+      if !itemsToSync.isEmpty {
+        try await database.applyCatalog(series: itemsToSync, from: snapshot)
+      }
+
+      page += 1
+      if result.last {
+        shouldContinue = false
+      }
+
       await report(
         .series,
-        progress: 1.0,
+        progress: incrementalProgress(
+          processedPages: page,
+          totalPages: result.totalPages,
+          finished: !shouldContinue
+        ),
         stage: .seriesIncremental,
         onProgress: onProgress
       )
-      return false
     }
+    logger.info("📚 Synced series incrementally")
   }
 
   private func reconcileSeriesDeletions(
-    instanceId: String,
+    snapshot: CatalogSnapshot,
     database: DatabaseOperator,
-    session: InstanceSession,
     onProgress: SyncProgressHandler
-  ) async -> Bool {
+  ) async throws {
+    let instanceId = snapshot.instanceId
+    let session = snapshot.session
     await report(
       .series,
       progress: 0.0,
       stage: .seriesReconcile,
       onProgress: onProgress
     )
+    let localCount = await database.fetchTotalSeriesCount(instanceId: instanceId)
     do {
-      let localCount = await database.fetchTotalSeriesCount(instanceId: instanceId)
-      do {
-        let remoteCount = try await fetchRemoteSeriesCountForDeletionReconcile(session: session)
-        if localCount <= remoteCount {
-          logger.debug(
-            "⏭️ Skipped series reconcile: localCount=\(localCount), remoteCount=\(remoteCount)"
-          )
-          await report(
-            .series,
-            progress: 1.0,
-            stage: .seriesReconcile,
-            onProgress: onProgress
-          )
-          return true
-        }
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch {
-        logger.warning(
-          "⚠️ Failed to preflight series reconcile counts, fallback to full scan: \(error)"
+      let remoteCount = try await fetchRemoteSeriesCountForDeletionReconcile(session: session)
+      if localCount <= remoteCount {
+        logger.debug(
+          "⏭️ Skipped series reconcile: localCount=\(localCount), remoteCount=\(remoteCount)"
         )
+        await report(
+          .series,
+          progress: 1.0,
+          stage: .seriesReconcile,
+          onProgress: onProgress
+        )
+        return
       }
-
-      let remoteSeriesIds = try await fetchAllSeriesIdsForDeletionReconcile(
-        instanceId: instanceId,
-        session: session,
-        onProgress: onProgress
-      )
-      let deletedCount = await database.deleteSeriesNotIn(
-        remoteSeriesIds,
-        instanceId: instanceId
-      )
-      if deletedCount > 0 {
-        logger.info("🧹 Removed \(deletedCount) stale series")
-      }
-      return true
+    } catch is CancellationError {
+      throw CancellationError()
     } catch {
-      if error is CancellationError || !session.isActive { return false }
-      logger.error("❌ Failed to reconcile stale series: \(error)")
-      return false
+      logger.warning(
+        "⚠️ Failed to preflight series reconcile counts, fallback to full scan: \(error)"
+      )
+    }
+
+    let remoteSeriesIds = try await fetchAllSeriesIdsForDeletionReconcile(
+      instanceId: instanceId,
+      session: session,
+      onProgress: onProgress
+    )
+    let deletedCount = try await database.deleteSeriesNotIn(
+      remoteSeriesIds,
+      from: snapshot
+    )
+    if deletedCount > 0 {
+      logger.info("🧹 Removed \(deletedCount) stale series")
     }
   }
 
@@ -614,139 +555,120 @@ actor SyncWorker {
   }
 
   private func syncBooksIncremental(
-    instanceId: String,
+    snapshot: CatalogSnapshot,
     since: Date,
     database: DatabaseOperator,
-    session: InstanceSession,
     onProgress: SyncProgressHandler
-  ) async -> Bool {
+  ) async throws {
+    let session = snapshot.session
     await report(
       .books,
       progress: 0.0,
       stage: .booksIncremental,
       onProgress: onProgress
     )
-    do {
-      var page = 0
-      var shouldContinue = true
+    var page = 0
+    var shouldContinue = true
 
-      while shouldContinue {
-        let result = try await BookService.getBooksList(
-          search: BookSearch(condition: nil),
-          page: page,
-          size: syncPageSize,
-          sort: ["lastModified,desc"],
-          session: session
-        )
+    while shouldContinue {
+      let result = try await BookService.getBooksList(
+        search: BookSearch(condition: nil),
+        page: page,
+        size: syncPageSize,
+        sort: ["lastModified,desc"],
+        session: session
+      )
 
-        var itemsToSync: [Book] = []
-        for book in result.content {
-          if book.lastModified > since {
-            itemsToSync.append(book)
-          } else {
-            shouldContinue = false
-            break
-          }
-        }
-
-        if !itemsToSync.isEmpty {
-          await database.upsertBooks(itemsToSync, instanceId: instanceId)
-        }
-
-        page += 1
-        if result.last {
+      var itemsToSync: [Book] = []
+      for book in result.content {
+        if book.lastModified > since {
+          itemsToSync.append(book)
+        } else {
           shouldContinue = false
+          break
         }
-
-        await report(
-          .books,
-          progress: incrementalProgress(
-            processedPages: page,
-            totalPages: result.totalPages,
-            finished: !shouldContinue
-          ),
-          stage: .booksIncremental,
-          onProgress: onProgress
-        )
       }
-      logger.info("📖 Synced books incrementally")
-      return true
-    } catch {
-      if error is CancellationError || !session.isActive { return false }
-      logger.error("❌ Failed to sync books: \(error)")
+
+      if !itemsToSync.isEmpty {
+        try await database.applyCatalog(books: itemsToSync, from: snapshot)
+      }
+
+      page += 1
+      if result.last {
+        shouldContinue = false
+      }
+
       await report(
         .books,
-        progress: 1.0,
+        progress: incrementalProgress(
+          processedPages: page,
+          totalPages: result.totalPages,
+          finished: !shouldContinue
+        ),
         stage: .booksIncremental,
         onProgress: onProgress
       )
-      return false
     }
+    logger.info("📖 Synced books incrementally")
   }
 
   private func reconcileBookDeletions(
-    instanceId: String,
+    snapshot: CatalogSnapshot,
     database: DatabaseOperator,
-    session: InstanceSession,
     onProgress: SyncProgressHandler
-  ) async -> Bool {
+  ) async throws {
+    let instanceId = snapshot.instanceId
+    let session = snapshot.session
     await report(
       .books,
       progress: 0.0,
       stage: .booksReconcile,
       onProgress: onProgress
     )
+    let localCount = await database.fetchTotalBooksCount(instanceId: instanceId)
     do {
-      let localCount = await database.fetchTotalBooksCount(instanceId: instanceId)
-      do {
-        let remoteCount = try await fetchRemoteBookCountForDeletionReconcile(session: session)
-        if localCount <= remoteCount {
-          logger.debug(
-            "⏭️ Skipped book reconcile: localCount=\(localCount), remoteCount=\(remoteCount)"
-          )
-          await report(
-            .books,
-            progress: 1.0,
-            stage: .booksReconcile,
-            onProgress: onProgress
-          )
-          return true
-        }
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch {
-        logger.warning(
-          "⚠️ Failed to preflight book reconcile counts, fallback to full scan: \(error)"
+      let remoteCount = try await fetchRemoteBookCountForDeletionReconcile(session: session)
+      if localCount <= remoteCount {
+        logger.debug(
+          "⏭️ Skipped book reconcile: localCount=\(localCount), remoteCount=\(remoteCount)"
         )
+        await report(
+          .books,
+          progress: 1.0,
+          stage: .booksReconcile,
+          onProgress: onProgress
+        )
+        return
       }
-
-      let remoteBookIds = try await fetchAllBookIdsForDeletionReconcile(
-        instanceId: instanceId,
-        session: session,
-        onProgress: onProgress
-      )
-      let deletedCount = await database.deleteBooksNotIn(
-        remoteBookIds,
-        instanceId: instanceId
-      )
-      if deletedCount > 0 {
-        do {
-          let cleanupResult = try await OfflineManager.shared.cleanupOrphanedFiles()
-          if cleanupResult.deletedCount > 0 {
-            logger.info(
-              "🧹 Cleaned \(cleanupResult.deletedCount) orphaned offline directories after stale book removal"
-            )
-          }
-        } catch {
-          logger.error("❌ Failed to clean offline directories after stale book removal: \(error)")
-        }
-        logger.info("🧹 Removed \(deletedCount) stale books")
-      }
-      return true
+    } catch is CancellationError {
+      throw CancellationError()
     } catch {
-      if error is CancellationError || !session.isActive { return false }
-      logger.error("❌ Failed to reconcile stale books: \(error)")
-      return false
+      logger.warning(
+        "⚠️ Failed to preflight book reconcile counts, fallback to full scan: \(error)"
+      )
+    }
+
+    let remoteBookIds = try await fetchAllBookIdsForDeletionReconcile(
+      instanceId: instanceId,
+      session: session,
+      onProgress: onProgress
+    )
+    let deletedCount = try await database.deleteBooksNotIn(
+      remoteBookIds,
+      from: snapshot
+    )
+    if deletedCount > 0 {
+      do {
+        let cleanupResult = try await OfflineManager.shared.cleanupOrphanedFiles()
+        if cleanupResult.deletedCount > 0 {
+          logger.info(
+            "🧹 Cleaned \(cleanupResult.deletedCount) orphaned offline directories after stale book removal"
+          )
+        }
+      } catch {
+        logger.error("❌ Failed to clean offline directories after stale book removal: \(error)")
+      }
+      logger.info("🧹 Removed \(deletedCount) stale books")
     }
   }
 

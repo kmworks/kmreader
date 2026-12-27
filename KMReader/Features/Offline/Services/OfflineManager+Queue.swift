@@ -166,68 +166,39 @@ extension OfflineManager {
   }
 
   func syncMissingOfflineEpubProgressions(instanceId: String) async {
-    let books =
-      (try? await DatabaseOperator.database().fetchOfflineEpubBooksMissingProgression(
-        instanceId: instanceId
-      )) ?? []
-    guard !books.isEmpty else { return }
-
-    logger.info(
-      "📥 Syncing missing EPUB progression for \(books.count) offline books with non-zero progress"
-    )
-
-    var syncedCount = 0
-    var failedCount = 0
-
-    for book in books {
-      let bookId = book.bookId
-      let remoteState = await BookService.fetchRemoteWebPubProgression(bookId: bookId)
-
-      switch remoteState {
-      case .available(let progression):
-        _ = try? await DatabaseOperator.database().updateBookEpubProgression(
-          bookId: bookId,
-          instanceId: instanceId,
-          progression: progression,
-          expectedProgressModified: book.progressModified
-        )
-        syncedCount += 1
-      case .missing:
-        _ = try? await DatabaseOperator.database().updateBookEpubProgression(
-          bookId: bookId,
-          instanceId: instanceId,
-          progression: nil,
-          expectedProgressModified: book.progressModified
-        )
-        syncedCount += 1
-        logger.info(
-          "⏭️ Marked missing remote EPUB progression as handled for offline book \(bookId)"
-        )
-      case .retryableFailure(let error):
-        failedCount += 1
-        logger.warning(
-          "⚠️ Failed to sync missing EPUB progression for offline book \(bookId): \(error.localizedDescription)"
-        )
-      case .invalidPayload(let error):
-        _ = try? await DatabaseOperator.database().updateBookEpubProgression(
-          bookId: bookId,
-          instanceId: instanceId,
-          progression: nil,
-          expectedProgressModified: book.progressModified
-        )
-        syncedCount += 1
-        logger.warning(
-          "⏭️ Ignoring non-retryable remote EPUB progression payload for offline book \(bookId): \(error.localizedDescription)"
-        )
+    let session = InstanceSession.current
+    guard session.instanceId == instanceId, !session.isLocal else { return }
+    do {
+      let database = try await DatabaseOperator.database()
+      let snapshot = try await ProgressSyncService.shared.catalogSnapshot(session: session)
+      let books = await database.fetchOfflineEpubBooksMissingProgression(instanceId: instanceId)
+      for book in books {
+        try await database.validate(snapshot)
+        let remote = await BookService.fetchRemoteWebPubProgression(bookId: book.bookId, session: session)
+        let progression: R2Progression?
+        switch remote {
+        case .available(let value): progression = value
+        case .missing: progression = nil
+        case .invalidPayload(let error):
+          logger.warning("Ignoring invalid offline EPUB progression: \(error)")
+          progression = nil
+        case .retryableFailure(let error):
+          if error is CancellationError { return }
+          logger.warning("Could not fetch offline EPUB progression: \(error)")
+          continue
+        }
+        try await database.applyEpubProgression(
+          bookId: book.bookId, progression: progression,
+          from: snapshot, origin: .progress(book.progressModified))
       }
+    } catch is CancellationError {
+      return
+    } catch is CatalogSnapshot.Invalidated {
+      // The next queue pass reselects missing positions from the current catalog.
+      return
+    } catch {
+      logger.error("Could not cache offline EPUB progression: \(error)")
     }
-
-    if syncedCount > 0 {
-    }
-
-    logger.info(
-      "✅ Finished syncing missing EPUB progression for offline books: synced=\(syncedCount), failed=\(failedCount)"
-    )
   }
 
   enum DownloadStartOutcome {

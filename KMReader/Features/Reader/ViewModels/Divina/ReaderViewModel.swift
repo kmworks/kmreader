@@ -120,6 +120,7 @@ class ReaderViewModel {
   @ObservationIgnored
   private var sessionStartsByBookId: [String: SessionStart] = [:]
   @ObservationIgnored
+  private var progressSources: [String: ReaderProgressSource] = [:]
   private var progressRecordingGatesByBookId: [String: ReaderProgressRecordingGate] = [:]
 
   /// Where the session reached a book: the baseline for its recording threshold.
@@ -806,6 +807,7 @@ class ReaderViewModel {
     cancelMangaTranslation()
     nextBookOfflineState = nil
     sessionStartsByBookId.removeAll()
+    progressSources.removeAll()
     progressRecordingGatesByBookId.removeAll()
     readerPagesVersion &+= 1
   }
@@ -1337,10 +1339,17 @@ class ReaderViewModel {
     pageLoadScheduler.clearPreloadedImages()
   }
 
-  func captureProgressSnapshot(for pageID: ReaderPageID?) -> ReaderPageProgressSnapshot? {
+  func captureProgressSnapshot(for pageID: ReaderPageID?, arriving: Bool) -> ReaderPageProgressSnapshot? {
     guard let pageID, let readerPage = readerPage(for: pageID) else { return nil }
+    let bookId = readerPage.bookId
+    if arriving, progressSources[bookId]?.isCurrent != true,
+      let book = currentBook(forSegmentBookId: bookId)
+    {
+      progressSources[bookId] = ReaderProgressSource(instanceId: instanceId, bookId: bookId, seriesId: book.seriesId)
+    }
+    guard let source = progressSources[bookId], source.isCurrent else { return nil }
     return ReaderPageProgressSnapshot(
-      bookId: readerPage.bookId,
+      source: source,
       page: readerPage.pageNumber,
       completed: isBookCompleted(for: readerPage)
     )
@@ -1436,8 +1445,7 @@ class ReaderViewModel {
         "🚿 [Progress/Page] Flush committed book boundary: book=\(previousSnapshot.bookId), page=\(previousSnapshot.page), completed=\(previousSnapshot.completed)"
       )
       await ReaderProgressDispatchService.shared.submitPageProgress(
-        instanceId: instanceId,
-        bookId: previousSnapshot.bookId,
+        source: previousSnapshot.source,
         page: previousSnapshot.page,
         completed: previousSnapshot.completed
       )
@@ -1451,8 +1459,7 @@ class ReaderViewModel {
       "📝 [Progress/Page] Dispatch committed snapshot: book=\(currentSnapshot.bookId), page=\(currentSnapshot.page), completed=\(currentSnapshot.completed)"
     )
     await ReaderProgressDispatchService.shared.submitPageProgress(
-      instanceId: instanceId,
-      bookId: currentSnapshot.bookId,
+      source: currentSnapshot.source,
       page: currentSnapshot.page,
       completed: currentSnapshot.completed
     )
@@ -1463,18 +1470,7 @@ class ReaderViewModel {
 
   @discardableResult
   func flushProgress() -> Task<Void, Never>? {
-    guard !incognitoMode else {
-      logger.debug("⏭️ [Progress/Page] Skip flush: incognito mode enabled")
-      return nil
-    }
-
-    let snapshot = captureProgressSnapshot(for: currentReaderPage?.id)
-
-    logger.debug(
-      "🚿 [Progress/Page] Flush requested from reader: book=\(snapshot?.bookId ?? "unknown"), hasCurrentPage=\(snapshot != nil)"
-    )
-    enqueueProgressChange(from: snapshot, to: nil)
-    return progressDispatchTail
+    progressDispatchTail
   }
 
   private func isBookCompleted(for readerPage: ReaderPage) -> Bool {

@@ -540,7 +540,9 @@ extension DatabaseOperator {
     }
   }
 
-  func updateSeriesLastSyncedAt(instanceId: String, date: Date) throws {
+  func updateSeriesLastSyncedAt(from snapshot: CatalogSnapshot, date: Date) throws {
+    try validate(snapshot)
+    let instanceId = snapshot.instanceId
     guard let uuid = UUID(uuidString: instanceId) else { return }
     try write { db in
       guard var instance = try KomgaInstance.fetchOne(db, key: uuid) else { return }
@@ -549,7 +551,9 @@ extension DatabaseOperator {
     }
   }
 
-  func updateBooksLastSyncedAt(instanceId: String, date: Date) throws {
+  func updateBooksLastSyncedAt(from snapshot: CatalogSnapshot, date: Date) throws {
+    try validate(snapshot)
+    let instanceId = snapshot.instanceId
     guard let uuid = UUID(uuidString: instanceId) else { return }
     try write { db in
       guard var instance = try KomgaInstance.fetchOne(db, key: uuid) else { return }
@@ -832,6 +836,7 @@ extension DatabaseOperator {
             AND download_status_raw = 'downloaded'
             AND media_profile = 'EPUB'
             AND COALESCE(progress_page, 0) > 0
+            AND COALESCE(progress_completed, 0) = 0
             """,
           arguments: [instanceId]
         )
@@ -1097,7 +1102,8 @@ extension DatabaseOperator {
   /// Current queued position of one book, re-read right before uploading so a
   /// slow replay never sends a position the reader has already moved past.
   func fetchPendingProgress(bookId: String, instanceId: String) throws -> PendingProgressSummary? {
-    try read { db in
+    try reconcileReadStatus(instanceId: instanceId)
+    return try read { db in
       guard
         let pending = try PendingProgress.fetchOne(
           db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
@@ -1114,36 +1120,6 @@ extension DatabaseOperator {
     }
   }
 
-  /// Discards a book's queued position and any held EPUB upload, so releasing
-  /// held uploads later cannot recreate what a manual read status replaced.
-  func deletePendingProgress(bookId: String, instanceId: String) {
-    _ = try? write { db in
-      try PendingProgress
-        .filter(Column("instance_id") == instanceId && Column("book_id") == bookId)
-        .deleteAll(db)
-      try db.execute(
-        sql: "UPDATE epub_local_positions SET needs_upload = 0 WHERE instance_id = ? AND book_id = ?",
-        arguments: [instanceId, bookId])
-    }
-  }
-
-  func deletePendingProgress(seriesId: String, instanceId: String) {
-    _ = try? write { db in
-      let seriesBookIds =
-        KomgaBook
-        .filter(KomgaBook.Columns.instanceId == instanceId && KomgaBook.Columns.seriesId == seriesId)
-        .select(KomgaBook.Columns.bookId)
-      try PendingProgress
-        .filter(Column("instance_id") == instanceId && seriesBookIds.contains(Column("book_id")))
-        .deleteAll(db)
-      try db.execute(
-        sql: """
-          UPDATE epub_local_positions SET needs_upload = 0
-          WHERE instance_id = ?
-            AND book_id IN (SELECT book_id FROM komga_books WHERE instance_id = ? AND series_id = ?)
-          """, arguments: [instanceId, instanceId, seriesId])
-    }
-  }
 }
 
 extension DatabaseOperator {
