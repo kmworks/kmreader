@@ -175,6 +175,15 @@ actor ProgressSyncService {
           if let statusCode = apiError.statusCode, (400..<500).contains(statusCode),
             ![401, 408, 429].contains(statusCode)
           {
+            guard await ServerEndpointProbeService.isServerAnswering(session) else {
+              // A proxy answered for a stopped server, and would for every other item too.
+              guard !Task.isCancelled, session.isActive else { return }
+              logger.info(
+                "⏸️ Kept pending item id=\(item.id) queued: the server doesn't answer (\(statusCode))"
+              )
+              failureCount += 1
+              break
+            }
             logger.info(
               "⏭️ Ignored non-retryable progress error (\(statusCode)) for book \(item.bookId) (pending id=\(item.id))"
             )
@@ -219,7 +228,9 @@ actor ProgressSyncService {
       logger.debug(
         "🔄 Refreshing book after progress sync: book=\(bookId), reason=\(isStaleSkip ? "stale-skip" : "completed")"
       )
-      if let book = try? await SyncService.syncBook(bookId: bookId, session: session) {
+      if let book = try? await SyncService.syncBook(
+        bookId: bookId, session: session, deletesMissingItem: false)
+      {
         seriesIdsToRefresh.insert(book.seriesId)
       }
     }
@@ -227,7 +238,8 @@ actor ProgressSyncService {
     for seriesId in seriesIdsToRefresh {
       guard !Task.isCancelled, session.isActive else { return }
       logger.debug("🔄 Refreshing series after progress sync: series=\(seriesId)")
-      _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId, session: session)
+      _ = try? await SyncService.syncSeriesDetail(
+        seriesId: seriesId, session: session, deletesMissingItem: false)
     }
 
     if successCount > 0 {

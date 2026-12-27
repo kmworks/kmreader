@@ -10,6 +10,38 @@ import Foundation
 nonisolated enum ServerEndpointProbeService {
   private static let logger = AppLogger(.api)
 
+  /// How long a negative probe verdict stands in for a fresh probe. Long enough to
+  /// absorb a burst of failures, short enough never to mask the 30s download recovery poll.
+  private static let livenessWindow: Duration = .seconds(15)
+
+  /// Whether the server of `session` itself answers and accepts the login. One failed request
+  /// can't tell: a proxy may answer for a stopped server, even with "not found" for everything.
+  ///
+  /// Bound to the exact `session` that failed: a route or instance change makes the answer
+  /// inconclusive and returns false. A negative answer is reused for `livenessWindow` so a
+  /// burst of failures sends one probe; positive answers are never cached. Pass
+  /// `bypassCache: true` when polling for recovery.
+  static func isServerAnswering(
+    _ session: InstanceSession,
+    bypassCache: Bool = false
+  ) async -> Bool {
+    guard !Task.isCancelled, APIClient.shared.isActive(session) else { return false }
+    let isAnswering = await session.livenessProbe.run(
+      negativeCacheDuration: bypassCache ? .zero : livenessWindow
+    ) {
+      let status = await probe(
+        endpoint: session.route.endpoint,
+        authToken: session.route.authToken,
+        authMethod: session.route.authMethod,
+        sessionToken: session.route.authMethod == .apiKey ? session.sessionToken : nil,
+        timeout: AppConfig.authTimeout
+      )
+      if case .reachable = status { return true }
+      return false
+    }
+    return isAnswering && !Task.isCancelled && APIClient.shared.isActive(session)
+  }
+
   static func probe(
     endpoint: ServerEndpoint,
     authToken: String,

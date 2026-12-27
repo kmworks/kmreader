@@ -49,7 +49,7 @@ extension OfflineManager {
         guard !Task.isCancelled, instanceId == AppConfig.current.instanceId,
           !AppConfig.isOffline, !AppConfig.offlinePaused
         else { return }
-      } while await !isServerAnswering()
+      } while await !isServerAnswering(bypassCache: true)
       await runScheduledSync(id: currentID, instanceId: instanceId)
     }
   }
