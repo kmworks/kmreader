@@ -74,9 +74,17 @@ actor DatabaseOperator {
   nonisolated static let recordFetchChunkSize = 900
 
   private(set) var catalogRevisions: [String: CatalogRevision] = [:]
+  private(set) var deferredEpubProgress: [String: DeferredEpubProgress] = [:]
 
-  func progressChanged(instanceId: String, bookId: String, seriesId: String?) {
+  func progressChanged(
+    instanceId: String, bookId: String, seriesId: String?, deferred: DeferredEpubProgress? = nil
+  ) {
+    deferredEpubProgress[CompositeID.generate(instanceId: instanceId, id: bookId)] = deferred
     catalogRevisions[instanceId, default: CatalogRevision()].advance(bookId: bookId, seriesId: seriesId)
+  }
+
+  func endDeferredEpubProgress(id: String) {
+    deferredEpubProgress[id] = nil
   }
 
   func recordLocatorRead(bookId: String, from snapshot: CatalogSnapshot) {

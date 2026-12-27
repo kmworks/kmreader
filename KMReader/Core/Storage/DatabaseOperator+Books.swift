@@ -611,50 +611,93 @@ extension DatabaseOperator {
     return progression
   }
 
-  /// Resolve the position and its cache write in one transaction. A reader can
-  /// use a newer winning locator only while its original progress is still current.
+  /// A reader may offer a position even when its cache has moved on.
+  /// Resolve against one committed book and keep cache failures out of the decision.
+  func resolveEpubResume(
+    _ candidate: EpubResumeCandidate, for source: ReaderProgressSource, from snapshot: CatalogSnapshot
+  ) throws -> R2Progression? {
+    let revision = try currentRevision(for: snapshot)
+    guard source.isOpen, source.instanceId == snapshot.instanceId else { return nil }
+    let id = source.bookId
+    let newer = revision.hasNewerLocator(bookId: id, than: snapshot)
+    let book: KomgaBook?
+    do {
+      book = try read { db in
+        try fetchBookRecord(db: db, id: id, instanceId: source.instanceId)
+      }
+    } catch {
+      guard case .remote(let remote) = candidate else { throw error }
+      logger.warning("Could not read EPUB cache for \(id): \(error)")
+      return remote
+    }
+    switch candidate {
+    case .remote(let remote):
+      guard !newer, revision.acceptsProgress(bookId: id, from: snapshot),
+        book?.progressCompleted != true
+      else { return remote }
+    case .mapped(let mapped, let expected):
+      guard let book, !expected.completed else { return nil }
+      let stored = book.readProgress
+      let held = deferredEpubProgress[CompositeID.generate(instanceId: source.instanceId, id: id)]
+      let ownTurn = held?.continues(expected, for: source, stored: stored) == true
+      guard ownTurn || (!revision.hasLocalChange(bookId: id, since: snapshot) && stored == expected)
+      else { return nil }
+      if newer {
+        guard case .available(let winner) = EpubProgressionRecord(raw: book.epubProgressionRaw) else { return nil }
+        return winner
+      }
+      if ownTurn { return mapped }
+    }
+    if let book {
+      do {
+        try write { db in
+          try cacheEpubProgression(candidate.locator, for: book, db: db)
+        }
+        recordLocatorRead(bookId: id, from: snapshot)
+      } catch {
+        logger.warning("Could not cache EPUB position for \(id): \(error)")
+      }
+    }
+    return candidate.locator
+  }
+
   @discardableResult
-  func applyEpubProgression(_ update: EpubProgressionWrite, from snapshot: CatalogSnapshot) throws
-    -> EpubProgressionRecord?
-  {
+  func applyEpubProgression(_ update: EpubProgressionWrite, from snapshot: CatalogSnapshot) throws -> Bool {
     let bookId = update.bookId
     let instanceId = snapshot.instanceId
     let revision = try currentRevision(for: snapshot)
-    if let reader = update.reader {
-      guard reader.instanceId == instanceId, reader.bookId == bookId, reader.isOpen else { return nil }
-    } else {
-      try revision.validateScan(snapshot)
-    }
-    guard !revision.hasLocalChange(bookId: bookId, since: snapshot) else { return nil }
-    let superseded = revision.hasNewerLocator(bookId: bookId, than: snapshot)
-    let result: EpubProgressionRecord? = try write { db in
-      guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return nil }
+    try revision.validateScan(snapshot)
+    guard !revision.hasLocalChange(bookId: bookId, since: snapshot),
+      !revision.hasNewerLocator(bookId: bookId, than: snapshot)
+    else { return false }
+    let applied = try write { db in
+      guard let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return false }
       switch update {
-      case .position(_, let expected, _, let reader):
-        guard !expected.completed, book.readProgress == expected else { return nil }
-        if reader != nil, superseded { return EpubProgressionRecord(raw: book.epubProgressionRaw) }
+      case .position(_, let expected, _):
+        guard !expected.completed, book.readProgress == expected else { return false }
       case .fill(let entry, _):
         guard case .unknown(let observed) = entry.cache, book.epubProgressionRaw == observed,
           book.readProgress == entry.progress, !entry.progress.completed
-        else { return nil }
-      case .reader:
-        guard revision.acceptsMetadata(bookId: bookId, from: snapshot), book.progressCompleted != true
-        else { return nil }
+        else { return false }
       case .replay(let item, _):
         guard revision.acceptsMetadata(bookId: bookId, from: snapshot), item.instanceId == instanceId,
           let pending = try PendingProgress.fetchOne(db, key: item.id),
           pending.createdAt == item.createdAt, pending.progressionData == item.progressionData
-        else { return nil }
+        else { return false }
       }
-      guard !superseded else { return nil }
-      let record = update.locator.map(EpubProgressionRecord.available) ?? .missing
-      book.epubProgressionRaw = try R2ProgressionCodec.makeEncoder().encode(record)
-      try save(book, db: db)
-      return record
+      try cacheEpubProgression(update.locator, for: book, db: db)
+      return true
     }
     // A negative lookup cannot supersede an in-flight page mapping.
-    if !superseded, case .available = result { recordLocatorRead(bookId: bookId, from: snapshot) }
-    return result
+    if applied, update.locator != nil { recordLocatorRead(bookId: bookId, from: snapshot) }
+    return applied
+  }
+
+  private func cacheEpubProgression(_ locator: R2Progression?, for book: KomgaBook, db: Database) throws {
+    let record = locator.map(EpubProgressionRecord.available) ?? .missing
+    var book = book
+    book.epubProgressionRaw = try R2ProgressionCodec.makeEncoder().encode(record)
+    try save(book, db: db)
   }
 
   func fetchTOC(id: String) -> [ReaderTOCEntry]? {

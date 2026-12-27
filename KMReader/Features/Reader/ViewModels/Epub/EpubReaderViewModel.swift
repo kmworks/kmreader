@@ -1964,35 +1964,25 @@
         guard isCurrent() else { return .superseded }
         let remoteState = await BookService.fetchRemoteWebPubProgression(bookId: source.bookId, session: session)
         guard isCurrent() else { return .superseded }
-        let progression: R2Progression
+        let candidate: EpubResumeCandidate
         switch remoteState {
         case .available(let remote):
-          // Direct server choices remain available even if the cache was superseded.
-          progression = remote
-          do {
-            try await database.applyEpubProgression(.reader(source, remote), from: snapshot)
-          } catch {
-            logger.debug("Skipped EPUB locator cache write for \(source.bookId): \(error)")
-          }
+          candidate = .remote(remote)
         case .missing:
           guard let progress = opening.progress, !progress.completed, progress.page > 1 else { return .missing }
           guard
             let mapped = try await EpubPageProgressionMapper.shared.progression(
               bookId: source.bookId, progress: progress, session: session), canRestore(mapped)
           else { return .failed }
-          guard isCurrent() else { return .superseded }
-          let update = EpubProgressionWrite.position(
-            bookId: source.bookId, progress: progress, locator: mapped, reader: source)
-          guard
-            case .available(let resolved) = try await database.applyEpubProgression(
-              update, from: snapshot)
-          else { return isCurrent() ? .missing : .superseded }
-          progression = resolved
+          candidate = .mapped(mapped, from: progress)
         case .retryableFailure, .invalidPayload:
           return .failed
         }
 
         guard isCurrent() else { return .superseded }
+        let resolved = try await database.resolveEpubResume(candidate, for: source, from: snapshot)
+        guard isCurrent() else { return .superseded }
+        guard let progression = resolved else { return .missing }
         return .available(progression)
       } catch {
         return isCurrent() ? .failed : .superseded

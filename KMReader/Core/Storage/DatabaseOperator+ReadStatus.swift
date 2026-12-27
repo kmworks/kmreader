@@ -65,5 +65,8 @@ extension DatabaseOperator {
         try save(series, db: db)
       }
     }
+    for id in members {
+      endDeferredEpubProgress(id: CompositeID.generate(instanceId: instanceId, id: id))
+    }
   }
 }

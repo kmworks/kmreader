@@ -292,7 +292,7 @@ actor SyncWorker {
         continue
       }
 
-      guard try await database.applyEpubProgression(update, from: snapshot) != nil else {
+      guard try await database.applyEpubProgression(update, from: snapshot) else {
         throw CatalogSnapshot.Invalidated()
       }
       if update.locator != nil { refreshedCount += 1 }

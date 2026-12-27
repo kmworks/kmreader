@@ -537,7 +537,11 @@
             window.__kmreaderScrollMetricsInstalled = true;
             var pendingMetrics = null;
             var input = null;
-            var endInput = function() { input = null; };
+            var wheel = null;
+            var endInput = function() {
+              input = null;
+              wheel = null;
+            };
             window.__kmreaderEndScrollInput = function() {
               endInput();
               pendingMetrics = null;
@@ -556,41 +560,70 @@
               endInput();
               scheduleMetrics('layout');
             };
-            var beginInput = function(id, key) {
+            var prepareInput = function(id, key) {
+              endInput();
               if (pendingMetrics?.type === 'navigation' && pendingMetrics.inputID !== id) {
                 window.__kmreaderPostMetrics('navigation', pendingMetrics.inputID);
                 pendingMetrics = null;
               }
-              input = { id: id, key: key, moved: false, top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
+              return { id, key, moved: false, top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
             };
-            var wheelInput = function(id, delta) {
+            // WebKit can coalesce native ticks or scroll without delivering a
+            // DOM wheel. The gesture ID survives, but each measurement expires.
+            const measureWheel = event => {
+              const sample = { ...wheel, event };
+              input = sample;
+              window.requestAnimationFrame(() => {
+                if (input !== sample) return;
+                // A cancelable wheel can defer its default scroll until the next render.
+                if (!event?.cancelable || event.defaultPrevented) {
+                  input = null;
+                  return;
+                }
+                window.requestAnimationFrame(() => {
+                  if (input === sample) input = null;
+                });
+              });
+            };
+            window.__kmreaderWheelInput = function(id, delta) {
               var root = document.scrollingElement || document.documentElement;
               var limit = Math.max(0, root.scrollHeight - root.clientHeight);
-              // A wheel against the boundary produces neither scroll nor scrollend.
               if (!delta || (delta > 0 ? window.scrollY <= 0 : window.scrollY >= limit)) {
                 endInput();
                 return;
               }
-              if (!input || input.id !== id || input.key !== 'wheel') { beginInput(id, 'wheel'); }
+              wheel = prepareInput(id, 'wheel');
+              measureWheel();
               return true;
             };
-            window.__kmreaderWheelInput = wheelInput;
-            window.addEventListener('scroll', function() {
+            window.addEventListener('wheel', function(event) {
+              if (wheel && event.isTrusted && event.deltaY) measureWheel(event);
+            }, { capture: true, passive: true });
+            window.addEventListener('scroll', function(event) {
+              if (input?.key === 'wheel' && (event.target !== document || input.event?.defaultPrevented)) {
+                input = null;
+              }
+              if (event.target !== document) return;
+              if (wheel) wheel.top = window.scrollY;
               if (input && input.extent !== document.scrollingElement?.scrollHeight) {
                 resize();
               } else if (input && input.top !== window.scrollY) {
-                input.moved = true;
-                input.top = window.scrollY;
                 scheduleMetrics('navigation', input.id);
+                if (input.key === 'wheel') {
+                  input = null;
+                } else {
+                  input.moved = true;
+                  input.top = window.scrollY;
+                }
               } else if (!pendingMetrics) {
                 scheduleMetrics('scroll');
               }
-            }, { passive: true });
+            }, { capture: true, passive: true });
             window.addEventListener('scrollend', endInput, { passive: true });
             window.addEventListener('kmreaderScrollInput', function(event) {
               if (typeof event.detail !== 'string') return;
               const [id, key] = event.detail.split(':');
-              if (id) { beginInput(id, key); }
+              if (id) { input = prepareInput(id, key); }
             });
             const endDrag = () => { if (input?.key === 'mouse') { endInput(); } };
             window.addEventListener('pointerup', endDrag, { passive: true });

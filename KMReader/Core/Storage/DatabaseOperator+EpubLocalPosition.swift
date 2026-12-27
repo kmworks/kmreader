@@ -24,14 +24,15 @@ extension DatabaseOperator {
     guard source.isCurrent else { return false }
     let instanceId = source.instanceId
     let bookId = source.bookId
+    let id = CompositeID.generate(instanceId: instanceId, id: bookId)
     let data = try R2ProgressionCodec.makeEncoder().encode(progression)
-    let result = try write { db -> (saved: Bool, seriesId: String?) in
+    let result = try write { db -> (seriesId: String?, deferred: DeferredEpubProgress?)? in
       let record = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)
       let modified = try Date.fetchOne(
         db,
         sql: "SELECT modified FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
         arguments: [instanceId, bookId])
-      if let modified, modified > progression.modified { return (false, nil) }
+      if let modified, modified > progression.modified { return nil }
       try db.execute(
         sql: """
           INSERT INTO epub_local_positions (instance_id, book_id, progression, modified, page, needs_upload)
@@ -40,13 +41,16 @@ extension DatabaseOperator {
             progression = excluded.progression, modified = excluded.modified,
             page = excluded.page, needs_upload = excluded.needs_upload
           """, arguments: [instanceId, bookId, data, progression.modified, page, mode == .deferred])
+      let previousProgress = record?.readProgress
+      var projection: ReadProgress?
       if var book = record {
         let previous = book.readStatus
         book.updateReadProgress(
           ReadProgress(
             progression: progression, pageCount: book.mediaPagesCount, fallbackPage: page,
-            created: book.readProgress?.created))
+            created: previousProgress?.created))
         try save(book, db: db)
+        projection = book.readProgress
         let current = book.readStatus
         if previous != current {
           try updateSeriesReadingCounts(
@@ -61,12 +65,18 @@ extension DatabaseOperator {
         try save(pending, db: db)
       } else if mode == .deferred {
         // A held position replaces the previous upload intent.
-        try PendingProgress.deleteOne(db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
+        try PendingProgress.deleteOne(db, key: id)
       }
-      return (true, record?.seriesId)
+      let deferred =
+        mode == .deferred
+        ? DeferredEpubProgress(
+          source: source, replacing: previousProgress, with: projection, pending: deferredEpubProgress[id])
+        : nil
+      return (record?.seriesId, deferred)
     }
-    if result.saved { progressChanged(instanceId: instanceId, bookId: bookId, seriesId: result.seriesId) }
-    return result.saved
+    guard let result else { return false }
+    progressChanged(instanceId: instanceId, bookId: bookId, seriesId: result.seriesId, deferred: result.deferred)
+    return true
   }
 
   func heldEpubPositions(db: Database, instanceId: String, bookIds: [String] = []) throws -> [PendingProgress] {
@@ -86,12 +96,16 @@ extension DatabaseOperator {
   func releaseLocalEpubProgression(source: ReaderProgressSource) throws -> Bool {
     try reconcileReadStatus(instanceId: source.instanceId)
     guard source.isOpen, !Task.isCancelled else { return false }
-    return try write { db in
+    let id = CompositeID.generate(instanceId: source.instanceId, id: source.bookId)
+    if let owner = deferredEpubProgress[id]?.source, owner !== source, owner.isOpen { return false }
+    let released = try write { db in
       guard let held = try heldEpubPositions(db: db, instanceId: source.instanceId, bookIds: [source.bookId]).first
       else { return false }
       try release(held, db: db)
       return true
     }
+    endDeferredEpubProgress(id: id)
+    return released
   }
 
   /// A finished book has no resume prompt on the next open. Only replay it
@@ -99,14 +113,16 @@ extension DatabaseOperator {
   @discardableResult
   func recoverCompletedEpubProgress(instanceId: String) throws -> Bool {
     try reconcileReadStatus(instanceId: instanceId)
-    return try write { db in
+    let released = try write { db in
       let completed = try heldEpubPositions(db: db, instanceId: instanceId).filter {
         !ReaderProgressVisit.hasOpenVisit(instanceId: instanceId, bookId: $0.bookId)
           && $0.readProgress(pageCount: nil).completed
       }
       for item in completed { try release(item, db: db) }
-      return !completed.isEmpty
+      return completed.map(\.id)
     }
+    for id in released { endDeferredEpubProgress(id: id) }
+    return !released.isEmpty
   }
 
   private func release(_ held: PendingProgress, db: Database) throws {

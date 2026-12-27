@@ -331,7 +331,7 @@ actor ProgressSyncService {
               bookId: item.bookId, session: session
             )
             if try await database.applyEpubProgression(
-              .replay(item, serverProgression), from: snapshot) != nil
+              .replay(item, serverProgression), from: snapshot)
             {
               logger.debug(
                 "💾 Refreshed local EPUB progression from server after stale-skip: book=\(item.bookId)"
