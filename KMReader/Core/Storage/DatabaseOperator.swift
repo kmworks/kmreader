@@ -87,8 +87,9 @@ actor DatabaseOperator {
     deferredEpubProgress[id] = nil
   }
 
-  func recordLocatorRead(bookId: String, from snapshot: CatalogSnapshot) {
-    catalogRevisions[snapshot.instanceId]?.recordLocator(bookId: bookId, from: snapshot)
+  func recordLocatorRead(for book: KomgaBook, from snapshot: CatalogSnapshot) {
+    catalogRevisions[snapshot.instanceId]?.recordLocator(
+      bookId: book.bookId, progress: book.readProgress, from: snapshot)
   }
 
   func recordCatalogRead(

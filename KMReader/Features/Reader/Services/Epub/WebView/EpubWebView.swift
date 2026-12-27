@@ -27,7 +27,6 @@
 
     #if os(macOS)
       func scrollWheel(_ input: ReaderNavigationAction, delta: CGFloat) {
-        // The document flushes any pending measurement before acknowledging a new owner.
         evaluateJavaScript(
           "window.__kmreaderWheelInput?.('\(input.id.uuidString)', \(delta))"
         ) { [weak self] result, _ in

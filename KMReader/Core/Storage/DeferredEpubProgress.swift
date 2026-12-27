@@ -18,7 +18,7 @@ nonisolated struct DeferredEpubProgress: Sendable {
     }
   }
 
-  func continues(_ progress: ReadProgress, for reader: ReaderProgressSource, stored: ReadProgress?) -> Bool {
+  func continues(_ progress: ReadProgress?, for reader: ReaderProgressSource, stored: ReadProgress?) -> Bool {
     source === reader && base == progress && current == stored
   }
 }

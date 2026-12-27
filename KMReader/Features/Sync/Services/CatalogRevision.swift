@@ -7,7 +7,7 @@ nonisolated struct CatalogRevision {
   private var order: UInt64 = 0
   private var invalidatedThrough: UInt64 = 0
   private var bookReads: [String: UInt64] = [:]
-  private var locatorReads: [String: UInt64] = [:]
+  private var locatorReads: [String: (order: UInt64, progress: ReadProgress?)] = [:]
   private var bookChanges: [String: UInt64] = [:]
   private var metadata: [String: UInt64] = [:]
   private var counts: [String: UInt64] = [:]
@@ -59,16 +59,17 @@ nonisolated struct CatalogRevision {
     acceptsMetadata(bookId: bookId, from: snapshot) && !hasLocalChange(bookId: bookId, since: snapshot)
   }
 
-  mutating func recordLocator(bookId: String, from snapshot: CatalogSnapshot) {
-    locatorReads[bookId] = snapshot.order
+  mutating func recordLocator(bookId: String, progress: ReadProgress?, from snapshot: CatalogSnapshot) {
+    locatorReads[bookId] = (snapshot.order, progress)
   }
 
   func hasLocalChange(bookId: String, since snapshot: CatalogSnapshot) -> Bool {
     (bookChanges[bookId] ?? 0) > snapshot.order
   }
 
-  func hasNewerLocator(bookId: String, than snapshot: CatalogSnapshot) -> Bool {
-    (locatorReads[bookId] ?? 0) > snapshot.order
+  func newerLocatorRead(bookId: String, than snapshot: CatalogSnapshot) -> (order: UInt64, progress: ReadProgress?)? {
+    guard let read = locatorReads[bookId], read.order > snapshot.order else { return nil }
+    return read
   }
 
   func acceptsMetadata(seriesId: String, from snapshot: CatalogSnapshot) -> Bool {

@@ -1962,30 +1962,31 @@
         let database = try await DatabaseOperator.database()
         let snapshot = try await database.catalogSnapshot(session: session)
         guard isCurrent() else { return .superseded }
-        let remoteState = await BookService.fetchRemoteWebPubProgression(bookId: source.bookId, session: session)
+        let candidate = await fetchResumeCandidate(for: opening, session: session)
         guard isCurrent() else { return .superseded }
-        let candidate: EpubResumeCandidate
-        switch remoteState {
-        case .available(let remote):
-          candidate = .remote(remote)
-        case .missing:
-          guard let progress = opening.progress, !progress.completed, progress.page > 1 else { return .missing }
-          guard
-            let mapped = try await EpubPageProgressionMapper.shared.progression(
-              bookId: source.bookId, progress: progress, session: session), canRestore(mapped)
-          else { return .failed }
-          candidate = .mapped(mapped, from: progress)
-        case .retryableFailure, .invalidPayload:
-          return .failed
-        }
-
-        guard isCurrent() else { return .superseded }
-        let resolved = try await database.resolveEpubResume(candidate, for: source, from: snapshot)
-        guard isCurrent() else { return .superseded }
-        guard let progression = resolved else { return .missing }
-        return .available(progression)
+        let result = try await database.resolveEpubResume(candidate, for: source, from: snapshot)
+        return isCurrent() ? result : .superseded
       } catch {
         return isCurrent() ? .failed : .superseded
+      }
+    }
+
+    private func fetchResumeCandidate(
+      for opening: ReaderOpeningPosition, session: InstanceSession
+    ) async -> EpubResumeCandidate {
+      let source = opening.source
+      switch await BookService.fetchRemoteWebPubProgression(bookId: source.bookId, session: session) {
+      case .available(let remote):
+        return .remote(remote)
+      case .missing:
+        guard let progress = opening.progress, !progress.completed, progress.page > 1 else { return .missing }
+        guard source.isOpen, progressSource === source,
+          let mapped = try? await EpubPageProgressionMapper.shared.progression(
+            bookId: source.bookId, progress: progress, session: session), canRestore(mapped)
+        else { return .failed }
+        return .mapped(mapped, from: progress)
+      case .retryableFailure, .invalidPayload:
+        return .failed
       }
     }
 
