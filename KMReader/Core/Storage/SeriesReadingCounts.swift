@@ -14,11 +14,6 @@ nonisolated struct SeriesReadingCounts: Equatable {
     self.init(read: series.booksReadCount, inProgress: series.booksInProgressCount)
   }
 
-  init(members: [String: ReadStatus], pending: [String: ReadStatus]) {
-    self.init()
-    for (id, status) in members { add(pending[id] ?? status) }
-  }
-
   mutating func add(_ status: ReadStatus, count: Int = 1) {
     switch status {
     case .read: read += count
@@ -77,12 +72,12 @@ extension DatabaseOperator {
 
   /// An accepted projection settles the scan even when no observer needs a notification.
   func applySeriesProgress(
-    _ members: [String: [String: ReadStatus]], from snapshot: CatalogSnapshot
+    _ members: SeriesMembership, from snapshot: CatalogSnapshot
   ) throws -> (accepted: Set<String>, changed: Set<String>) {
     try validate(snapshot)
     let instanceId = snapshot.instanceId
-    let ids = members.keys.filter {
-      progressRevisions[instanceId]?.acceptsCounts(seriesId: $0, from: snapshot) != false
+    let ids = members.statuses.keys.filter {
+      catalogRevisions[instanceId]?.acceptsCounts(seriesId: $0, from: snapshot) != false
     }
     guard !ids.isEmpty else { return ([], []) }
     let result = try write { db in
@@ -91,17 +86,17 @@ extension DatabaseOperator {
       var changed = Set<String>()
       for var series in try fetchSeriesByIds(db: db, ids: ids, instanceId: instanceId) {
         let id = series.seriesId
-        guard let statuses = members[id] else { continue }
+        guard let counts = members.readingCounts(seriesId: id, pending: pending[id] ?? [:]) else { continue }
         accepted.insert(id)
         let previous = SeriesReadingCounts(series)
-        SeriesReadingCounts(members: statuses, pending: pending[id] ?? [:]).apply(to: &series)
+        counts.apply(to: &series)
         guard previous != SeriesReadingCounts(series) else { continue }
         try save(series, db: db)
         changed.insert(id)
       }
       return (accepted: accepted, changed: changed)
     }
-    recordSeriesRead(counts: result.accepted, from: snapshot)
+    recordCatalogRead(counts: result.accepted, from: snapshot)
     return result
   }
 }

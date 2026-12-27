@@ -7,13 +7,9 @@
     @Bindable var viewModel: EpubReaderViewModel
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
-    let tapScrollPercentage: Double
-    let animateTapTurns: Bool
     let overlayPreferences: EpubOverlayPreferences
     let showingControls: Bool
     let bookTitle: String?
-    let onCenterTap: () -> Void
-    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeCoordinator() -> Coordinator {
       Coordinator(parent: self)
@@ -49,7 +45,7 @@
   }
 
   @MainActor
-  final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, NSGestureRecognizerDelegate {
+  final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     let epubResourceSchemeHandler = EpubResourceSchemeHandler()
     private var parent: WebPubScrolledView
     private weak var rootView: NSView?
@@ -77,12 +73,10 @@
     private var isContentLoaded = false
     private var pendingDestination: EpubNavigationDestination?
     private var readyToken: Int = 0
-    private var lastKnownDocumentScrollTop: CGFloat = 0
     private var lastKnownDocumentContentHeight: CGFloat = 0
     private var lastKnownDocumentViewportHeight: CGFloat = 0
     private var chapterTitle: String?
     private var totalProgression: Double?
-    private var animateTapTurns = true
 
     init(parent: WebPubScrolledView) {
       self.parent = parent
@@ -134,7 +128,6 @@
         || readiumProperties != readiumPayload.properties
         || publicationLanguage != parent.viewModel.publicationLanguage
         || publicationReadingProgression != parent.viewModel.publicationReadingProgression
-        || animateTapTurns != parent.animateTapTurns
 
       navigationID = parent.viewModel.navigationID
       chapterIndex = selectedChapterIndex
@@ -146,7 +139,6 @@
       publicationLanguage = parent.viewModel.publicationLanguage
       publicationReadingProgression = parent.viewModel.publicationReadingProgression
       chapterTitle = currentLocation?.title
-      animateTapTurns = parent.animateTapTurns
       totalProgression = currentLocation.flatMap { location in
         parent.viewModel.totalProgression(location: location, chapterProgress: nil)
       }
@@ -175,7 +167,6 @@
       guard let chapterURL, let rootURL else { return }
       isContentLoaded = false
       readyToken += 1
-      lastKnownDocumentScrollTop = 0
       lastKnownDocumentContentHeight = 0
       lastKnownDocumentViewportHeight = 0
       totalPagesInChapter = 1
@@ -243,55 +234,11 @@
       }
     }
 
-    private func scrollToPreviousPage() {
-      guard chapterIndex >= 0 else { return }
-      let pageHeight = effectiveViewportHeight
-      guard pageHeight > 0 else { return }
-      let currentOffset = lastKnownDocumentScrollTop
-      if currentOffset <= 1 {
-        if chapterIndex > 0 {
-          parent.viewModel.navigateToPage(
-            chapterIndex: chapterIndex - 1, pageIndex: -1, input: ReaderNavigationAction())
-        }
-        return
-      }
-      let step = pageHeight * CGFloat(parent.tapScrollPercentage / 100.0)
-      turnPage(to: max(0, currentOffset - step))
-    }
-
-    private func scrollToNextPage() {
-      let pageHeight = effectiveViewportHeight
-      guard pageHeight > 0 else { return }
-      let maxOffset = max(0, effectiveContentHeight - pageHeight)
-      let currentOffset = lastKnownDocumentScrollTop
-      if currentOffset >= maxOffset - 1 {
-        if chapterIndex < max(0, parent.viewModel.chapterCount - 1) {
-          parent.viewModel.navigateToPage(chapterIndex: chapterIndex + 1, pageIndex: 0, input: ReaderNavigationAction())
-        } else {
-          parent.onEndReached(ReaderNavigationAction())
-        }
-        return
-      }
-      let step = pageHeight * CGFloat(parent.tapScrollPercentage / 100.0)
-      turnPage(to: min(maxOffset, currentOffset + step))
-    }
-
-    private func turnPage(to offset: CGFloat) {
-      scrollDocument(to: offset)
-      currentSubPageIndex = scrollPagination.pageIndex(at: offset)
-      updateViewModelLocation(from: currentSubPageIndex, origin: .input)
-    }
-
-    private func scrollDocument(to targetOffset: CGFloat, animated: Bool = true) {
-      guard let webView else { return }
-      let clampedOffset = max(0, targetOffset)
-      lastKnownDocumentScrollTop = clampedOffset
-      let offset = Double(clampedOffset)
-      let duration = animated && animateTapTurns ? 0.3 : 0
+    private func scrollToStart() {
       let js = WebPubPagedJavaScriptBuilder.makeScrollDocumentScript(
-        targetOffset: offset, duration: duration, token: readyToken
+        targetOffset: 0, duration: 0, token: readyToken
       )
-      webView.evaluateJavaScript(js, completionHandler: nil)
+      webView?.evaluateJavaScript(js, completionHandler: nil)
     }
 
     /// Lands on an in-chapter anchor (footnote, cross-reference). The
@@ -354,7 +301,7 @@
         return
       }
 
-      parent.viewModel.followLink(EpubWebView.link(url, in: webView))
+      parent.viewModel.followLink(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
       decisionHandler(.cancel)
     }
 
@@ -395,7 +342,7 @@
         if let webView, let anchor = parent.viewModel.pendingAnchorNavigation(for: chapterIndex) {
           scrollToAnchor(anchor.anchor, on: webView) { [weak self] found in
             guard let self, navigationID == anchor.id, parent.viewModel.navigationID == anchor.id else { return }
-            if !found { scrollDocument(to: 0, animated: false) }
+            if !found { scrollToStart() }
             let requestID = navigationID
             webView.evaluateJavaScript("window.scrollY") { [weak self] result, _ in
               guard let self, self.navigationID == requestID, self.parent.viewModel.navigationID == requestID else {
@@ -434,9 +381,6 @@
       }
       if let viewportHeight = body["viewportHeight"] as? Double, viewportHeight > 0 {
         lastKnownDocumentViewportHeight = CGFloat(viewportHeight)
-      }
-      if let scrollTop = body["scrollTop"] as? Double, scrollTop >= 0 {
-        lastKnownDocumentScrollTop = CGFloat(scrollTop)
       }
     }
 
@@ -477,10 +421,6 @@
       webView.evaluateJavaScript(js) { _, _ in
         completion?()
       }
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {
-      true
     }
   }
 #endif

@@ -623,7 +623,9 @@ extension DatabaseOperator {
   ) async throws -> Bool {
     let raw = try await encodeEpubProgressionRecord(progression: progression)
     try validate(snapshot)
-    guard progressRevisions[snapshot.instanceId]?.accepts(bookId: bookId, from: snapshot) != false else { return false }
+    guard catalogRevisions[snapshot.instanceId]?.acceptsProgress(bookId: bookId, from: snapshot) != false else {
+      return false
+    }
     return try write { db in
       guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: snapshot.instanceId)
       else { return false }
@@ -791,7 +793,7 @@ extension DatabaseOperator {
   /// Progress waiting for upload is ahead of the server's copy, so it only gives way
   /// to a position another client recorded later.
   func acceptsServerProgress(_ book: Book, from snapshot: CatalogSnapshot, queuedAt: Date?) -> Bool {
-    guard progressRevisions[snapshot.instanceId]?.accepts(bookId: book.id, from: snapshot) != false else {
+    guard catalogRevisions[snapshot.instanceId]?.acceptsProgress(bookId: book.id, from: snapshot) != false else {
       return false
     }
     guard let queuedAt else { return true }

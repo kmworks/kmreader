@@ -15,7 +15,7 @@ extension DatabaseOperator {
       try mergeSeries(series, from: snapshot, refresh: &refresh, resolved: &resolved, db: db)
       return deferred
     }
-    recordSeriesRead(metadata: series.map(\.id), counts: resolved, from: snapshot)
+    recordCatalogRead(books: books.map(\.id), metadata: series.map(\.id), counts: resolved, from: snapshot)
     return (deferred, refresh, resolved)
   }
 
@@ -30,7 +30,7 @@ extension DatabaseOperator {
       guard deferred.isSubset(of: queued.keys) else { throw CatalogSnapshot.Invalidated() }
       return
     }
-    if let date { AppConfig.setRecentlyReadRecordTime(date, instanceId: snapshot.instanceId) }
+    if let date { AppConfig.advanceRecentlyReadRecordTime(date, instanceId: snapshot.instanceId) }
   }
 
   private func makeBook(_ book: Book, instanceId: String) -> KomgaBook {
@@ -69,6 +69,13 @@ extension DatabaseOperator {
     var deferred = Set<String>()
     for book in books {
       let previous = existingById[book.id]
+      // A committed unread row is a position too. Do not reconstruct it
+      // from an older response, or move the book back to its old parent.
+      if catalogRevisions[instanceId]?.acceptsMetadata(bookId: book.id, from: snapshot) == false {
+        guard previous != nil else { throw CatalogSnapshot.Invalidated() }
+        deferred.insert(book.id)
+        continue
+      }
       var record = previous ?? makeBook(book, instanceId: instanceId)
       applyBook(dto: book, to: &record)
       if acceptsServerProgress(book, from: snapshot, queuedAt: queued[book.id]?.createdAt) {
@@ -104,7 +111,7 @@ extension DatabaseOperator {
     let existing = try fetchSeriesByIds(db: db, ids: seriesList.map(\.id), instanceId: instanceId)
     let parents = Dictionary(uniqueKeysWithValues: existing.map { ($0.seriesId, $0) })
     let pending = try pendingSeriesProgress(db: db, instanceId: instanceId)
-    let revision = progressRevisions[instanceId]
+    let revision = catalogRevisions[instanceId]
     for series in seriesList {
       guard revision?.acceptsMetadata(seriesId: series.id, from: snapshot) != false else { continue }
       let acceptsCounts = revision?.acceptsCounts(seriesId: series.id, from: snapshot) != false

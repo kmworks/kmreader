@@ -6,11 +6,6 @@
 import SwiftUI
 
 struct DivinaReaderView: View {
-  private enum ReaderNavigationStep {
-    case previous
-    case next
-  }
-
   let sessionID: UUID
   let book: Book
   let incognito: Bool
@@ -757,7 +752,7 @@ struct DivinaReaderView: View {
       if isShowingEndPage {
         if let step = readerNavigationStep(forTVMove: direction) {
           logger.debug("📺 \(source) move on end page: go to \(String(describing: step)) page")
-          goToReaderPosition(step)
+          goToReaderPosition(step, input: ReaderNavigationAction())
           return true
         }
 
@@ -768,7 +763,7 @@ struct DivinaReaderView: View {
       guard let step = readerNavigationStep(forTVMove: direction) else {
         return false
       }
-      goToReaderPosition(step)
+      goToReaderPosition(step, input: ReaderNavigationAction())
       return true
     }
 
@@ -1458,15 +1453,15 @@ struct DivinaReaderView: View {
   }
 
   #if os(iOS)
-    private func handlePencilAction(_ action: ReaderPencilAction) {
+    private func handlePencilAction(_ action: ReaderPencilAction, input: ReaderNavigationAction) {
       guard isPencilCaptureEnabled else { return }
       switch action {
       case .off:
         break
       case .nextPage:
-        goToReaderPosition(.next)
+        goToReaderPosition(.next, input: input)
       case .previousPage:
-        goToReaderPosition(.previous)
+        goToReaderPosition(.previous, input: input)
       case .toggleControls:
         toggleControls()
       case .showTableOfContents:
@@ -1500,7 +1495,7 @@ struct DivinaReaderView: View {
       case .toggleControls:
         toggleControls()
       case .nextPage:
-        goToReaderPosition(.next)
+        goToReaderPosition(.next, input: ReaderNavigationAction())
       }
       return true
     }
@@ -1559,63 +1554,16 @@ struct DivinaReaderView: View {
 
     guard viewModel.hasPages else { return false }
 
-    switch readingDirection {
-    case .ltr:
-      switch event.key {
-      case .rightArrow:
-        goToReaderPosition(.next)
-        return true
-      case .leftArrow:
-        goToReaderPosition(.previous)
-        return true
-      default:
-        return false
-      }
-    case .rtl:
-      switch event.key {
-      case .leftArrow:
-        goToReaderPosition(.next)
-        return true
-      case .rightArrow:
-        goToReaderPosition(.previous)
-        return true
-      default:
-        return false
-      }
-    case .vertical:
-      switch event.key {
-      case .downArrow:
-        goToReaderPosition(.next)
-        return true
-      case .upArrow:
-        goToReaderPosition(.previous)
-        return true
-      default:
-        return false
-      }
-    case .webtoon:
-      switch event.key {
-      case .downArrow:
-        goToReaderPosition(.next)
-        return true
-      case .upArrow:
-        goToReaderPosition(.previous)
-        return true
-      default:
-        return false
-      }
-    }
+    guard let step = ReaderNavigationStep(key: event.key, direction: readingDirection) else { return false }
+    goToReaderPosition(step, input: ReaderNavigationAction())
+    return true
   }
 
   #if os(iOS)
     private func handleVolumeButton(isVolumeUp: Bool) {
       guard isVolumeButtonCaptureEnabled else { return }
-      switch readingDirection {
-      case .ltr, .vertical, .webtoon:
-        goToReaderPosition(isVolumeUp ? .next : .previous)
-      case .rtl:
-        goToReaderPosition(isVolumeUp ? .previous : .next)
-      }
+      let step = ReaderNavigationStep(volumeUp: isVolumeUp, direction: readingDirection)
+      goToReaderPosition(step, input: ReaderNavigationAction())
     }
   #endif
 
@@ -2133,7 +2081,7 @@ struct DivinaReaderView: View {
   }
 
   private func goToReaderPosition(
-    _ step: ReaderNavigationStep, input: ReaderNavigationAction = ReaderNavigationAction()
+    _ step: ReaderNavigationStep, input: ReaderNavigationAction
   ) {
     guard viewModel.hasPages else { return }
     // While panel-walking, forward/back steps panels; tap, keyboard and remote all funnel

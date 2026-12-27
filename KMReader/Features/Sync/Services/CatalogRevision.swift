@@ -1,0 +1,58 @@
+import Foundation
+
+/// One order per instance. Local changes take effect immediately. A remote
+/// read claims its place in that order only after its transaction commits.
+nonisolated struct CatalogRevision {
+  let id = UUID()
+  private var order: UInt64 = 0
+  private var bookReads: [String: UInt64] = [:]
+  private var bookChanges: [String: UInt64] = [:]
+  private var metadata: [String: UInt64] = [:]
+  private var counts: [String: UInt64] = [:]
+  private var unknownParent: UInt64 = 0
+
+  mutating func snapshot(session: InstanceSession) -> CatalogSnapshot {
+    CatalogSnapshot(session: session, revision: id, order: nextOrder())
+  }
+
+  private mutating func nextOrder() -> UInt64 {
+    order += 1
+    return order
+  }
+
+  mutating func advance(bookId: String, seriesId: String?) {
+    let change = nextOrder()
+    bookChanges[bookId] = change
+    if let seriesId {
+      counts[seriesId] = change
+    } else {
+      // An evicted book could belong to any outstanding summary.
+      unknownParent = change
+    }
+  }
+
+  mutating func record(
+    bookIds: [String], seriesIds: [String], countIds: Set<String>, from snapshot: CatalogSnapshot
+  ) {
+    for id in bookIds { bookReads[id] = max(bookReads[id] ?? 0, snapshot.order) }
+    for id in seriesIds { metadata[id] = max(metadata[id] ?? 0, snapshot.order) }
+    for id in countIds { counts[id] = max(counts[id] ?? 0, snapshot.order) }
+  }
+
+  func acceptsMetadata(bookId: String, from snapshot: CatalogSnapshot) -> Bool {
+    (bookReads[bookId] ?? 0) <= snapshot.order
+  }
+
+  func acceptsProgress(bookId: String, from snapshot: CatalogSnapshot) -> Bool {
+    acceptsMetadata(bookId: bookId, from: snapshot) && (bookChanges[bookId] ?? 0) <= snapshot.order
+  }
+
+  func acceptsMetadata(seriesId: String, from snapshot: CatalogSnapshot) -> Bool {
+    (metadata[seriesId] ?? 0) <= snapshot.order
+  }
+
+  func acceptsCounts(seriesId: String, from snapshot: CatalogSnapshot) -> Bool {
+    acceptsMetadata(seriesId: seriesId, from: snapshot)
+      && max(unknownParent, counts[seriesId] ?? 0) <= snapshot.order
+  }
+}

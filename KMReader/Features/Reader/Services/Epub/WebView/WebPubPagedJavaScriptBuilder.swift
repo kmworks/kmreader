@@ -572,6 +572,7 @@
                 return;
               }
               if (!input || input.id !== id || input.key !== 'wheel') { beginInput(id, 'wheel'); }
+              return true;
             };
             window.__kmreaderWheelInput = wheelInput;
             window.addEventListener('scroll', function() {
@@ -591,8 +592,9 @@
               const [id, key] = event.detail.split(':');
               if (id) { beginInput(id, key); }
             });
-            window.addEventListener('pointerup', endInput, { passive: true });
-            window.addEventListener('pointercancel', endInput, { passive: true });
+            const endDrag = () => { if (input?.key === 'mouse') { endInput(); } };
+            window.addEventListener('pointerup', endDrag, { passive: true });
+            window.addEventListener('pointercancel', endDrag, { passive: true });
             window.addEventListener('keyup', function(event) {
               if (input?.key === event.key && !input.moved && input.top === window.scrollY) { endInput(); }
             });

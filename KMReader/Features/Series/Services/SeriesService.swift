@@ -143,14 +143,14 @@ nonisolated enum SeriesService {
     seriesIds: [String], session: InstanceSession
   ) async throws -> [String: Set<String>] {
     let members = try await members(seriesIds: Set(seriesIds), scope: .manual, session: session)
-    return members.mapValues { Set($0.keys) }
+    return members.statuses.mapValues { Set($0.keys) }
   }
 
   static func members(
     seriesIds: Set<String>, scope: SeriesMembershipScope, session: InstanceSession,
     onPage: ([Book]) async throws -> Void = { _ in }
-  ) async throws -> [String: [String: ReadStatus]] {
-    guard !seriesIds.isEmpty else { return [:] }
+  ) async throws -> SeriesMembership {
+    guard !seriesIds.isEmpty else { return SeriesMembership(scope: scope, statuses: [:]) }
     var matches = Dictionary(uniqueKeysWithValues: seriesIds.map { ($0, [String: ReadStatus]()) })
     var seen = Set<String>()
     let search = scope.search(seriesIds: seriesIds)
@@ -170,7 +170,7 @@ nonisolated enum SeriesService {
       }
       if result.last && seen.count != result.totalElements { throw URLError(.badServerResponse) }
       try await onPage(result.content)
-      if result.last { return matches }
+      if result.last { return SeriesMembership(scope: scope, statuses: matches) }
       page += 1
     }
   }

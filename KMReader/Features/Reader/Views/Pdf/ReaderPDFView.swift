@@ -4,6 +4,29 @@
   final class ReaderPDFView: PDFView {
     weak var coordinator: PdfDocumentView.Coordinator?
 
+    private var pointer: (input: ReaderNavigationAction, action: PDFAction?)?
+
+    func beginPointer(_ input: ReaderNavigationAction, at point: CGPoint) {
+      let action = page(for: point, nearest: false).flatMap { page in
+        page.annotation(at: convert(point, to: page))?.action
+      }
+      pointer = (input, action)
+    }
+
+    func beginDrag() -> PdfPagePositioning.Origin {
+      defer { pointer = nil }
+      return pointer.map { .navigation($0.input) } ?? .presentation
+    }
+
+    private func origin(for action: PDFAction) -> PdfPagePositioning.Origin {
+      #if os(macOS)
+        if let keyInput { return .navigation(keyInput) }
+      #endif
+      defer { pointer = nil }
+      guard let pointer, pointer.action === action else { return .presentation }
+      return .navigation(pointer.input)
+    }
+
     // PDFKit handles internal links and named page actions outside the scroll
     // lifecycle. Coalesce their synchronous page notifications into one landing.
     override func perform(_ action: PDFAction) {
@@ -13,14 +36,19 @@
         super.perform(action)
         return
       }
-      let input = ReaderNavigationAction()
+      let origin = origin(for: action)
       coordinator.positioning = .applying
       super.perform(action)
       coordinator.positioning = .idle
-      coordinator.notifyPositionedPage(from: self, origin: .navigation(input))
+      coordinator.notifyPositionedPage(from: self, origin: origin)
     }
 
     #if os(iOS)
+      override func didMoveToWindow() {
+        super.didMoveToWindow()
+        pointer = nil
+      }
+
       override func layoutSubviews() {
         super.layoutSubviews()
         coordinator?.position(in: self)
@@ -49,6 +77,7 @@
       override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+        pointer = nil
         wheelMonitor = nil
         wheelEvent = nil
         wheel = ReaderWheelInput()

@@ -892,26 +892,17 @@
                 animateTapTurns: animateEpubTapTurns,
                 overlayPreferences: epubOverlayPreferences,
                 showingControls: shouldShowControls,
-                bookTitle: currentBook?.metadata.title,
-                onCenterTap: {
-                  toggleControls()
-                },
-                onEndReached: showEndPage
+                bookTitle: currentBook?.metadata.title
               )
             // Fade and refresh are DIVINA-only; EPUB falls back to its default paged scroll.
             case .scroll, .fade, .refresh, .pageCurl:
               WebPubPagedScrollView(
                 viewModel: viewModel,
-                animatePageTransitions: animateEpubTapTurns,
                 preferences: activeThemePreferences,
                 colorScheme: readerColorScheme,
                 overlayPreferences: epubOverlayPreferences,
                 showingControls: shouldShowControls,
-                bookTitle: currentBook?.metadata.title,
-                onCenterTap: {
-                  toggleControls()
-                },
-                onEndReached: showEndPage
+                bookTitle: currentBook?.metadata.title
               )
             }
           case .scrolled:
@@ -919,15 +910,9 @@
               viewModel: viewModel,
               preferences: activeThemePreferences,
               colorScheme: readerColorScheme,
-              tapScrollPercentage: epubTapScrollPercentage,
-              animateTapTurns: animateEpubTapTurns,
               overlayPreferences: epubOverlayPreferences,
               showingControls: shouldShowControls,
-              bookTitle: currentBook?.metadata.title,
-              onCenterTap: {
-                toggleControls()
-              },
-              onEndReached: showEndPage
+              bookTitle: currentBook?.metadata.title
             )
           }
         }
@@ -1090,18 +1075,13 @@
       viewModel.toggleControls()
     }
 
-    private func goToNextEpubPage() {
+    private func goToReaderPosition(_ step: ReaderNavigationStep, input: ReaderNavigationAction) {
       viewModel.setControlsVisible(false)
-      if isAtLastEpubPage {
-        showEndPage(ReaderNavigationAction())
-        return
+      switch step {
+      case .next where isAtLastEpubPage: showEndPage(input)
+      case .next: viewModel.goToNextPage(input)
+      case .previous: viewModel.goToPreviousPage(input)
       }
-      viewModel.goToNextPage(ReaderNavigationAction())
-    }
-
-    private func goToPreviousEpubPage() {
-      viewModel.setControlsVisible(false)
-      viewModel.goToPreviousPage(ReaderNavigationAction())
     }
 
     private var keyboardCommands: [ReaderKeyboardCommand] {
@@ -1225,15 +1205,15 @@
     #endif
 
     #if os(iOS)
-      private func handlePencilAction(_ action: ReaderPencilAction) {
+      private func handlePencilAction(_ action: ReaderPencilAction, input: ReaderNavigationAction) {
         guard isPencilCaptureEnabled else { return }
         switch action {
         case .off:
           break
         case .nextPage:
-          goToNextEpubPage()
+          goToReaderPosition(.next, input: input)
         case .previousPage:
-          goToPreviousEpubPage()
+          goToReaderPosition(.previous, input: input)
         case .toggleControls:
           toggleControls()
         case .showTableOfContents:
@@ -1272,7 +1252,7 @@
           toggleControls()
         case .nextPage:
           guard viewModel.hasContent else { return false }
-          goToNextEpubPage()
+          goToReaderPosition(.next, input: ReaderNavigationAction())
         }
         return true
       }
@@ -1305,41 +1285,11 @@
 
       guard viewModel.hasContent else { return false }
 
-      switch dismissGestureReadingDirection {
-      case .ltr:
-        switch event.key {
-        case .rightArrow:
-          goToNextEpubPage()
-          return true
-        case .leftArrow:
-          goToPreviousEpubPage()
-          return true
-        default:
-          return false
-        }
-      case .rtl:
-        switch event.key {
-        case .leftArrow:
-          goToNextEpubPage()
-          return true
-        case .rightArrow:
-          goToPreviousEpubPage()
-          return true
-        default:
-          return false
-        }
-      case .vertical, .webtoon:
-        switch event.key {
-        case .downArrow:
-          goToNextEpubPage()
-          return true
-        case .upArrow:
-          goToPreviousEpubPage()
-          return true
-        default:
-          return false
-        }
+      guard let step = ReaderNavigationStep(key: event.key, direction: dismissGestureReadingDirection) else {
+        return false
       }
+      goToReaderPosition(step, input: ReaderNavigationAction())
+      return true
     }
 
     private func hideKeyboardHelp() {
@@ -1357,20 +1307,8 @@
     #if os(iOS)
       private func handleVolumeButton(isVolumeUp: Bool) {
         guard isVolumeButtonCaptureEnabled else { return }
-        switch dismissGestureReadingDirection {
-        case .ltr, .vertical, .webtoon:
-          if isVolumeUp {
-            goToNextEpubPage()
-          } else {
-            goToPreviousEpubPage()
-          }
-        case .rtl:
-          if isVolumeUp {
-            goToPreviousEpubPage()
-          } else {
-            goToNextEpubPage()
-          }
-        }
+        let step = ReaderNavigationStep(volumeUp: isVolumeUp, direction: dismissGestureReadingDirection)
+        goToReaderPosition(step, input: ReaderNavigationAction())
       }
     #endif
 

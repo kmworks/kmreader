@@ -825,7 +825,7 @@
       }
 
       decisionHandler(.cancel)
-      onLinkTap?(EpubWebView.link(url, in: webView))
+      onLinkTap?(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
     }
 
     func userContentController(

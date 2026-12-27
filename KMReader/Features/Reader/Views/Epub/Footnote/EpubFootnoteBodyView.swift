@@ -81,7 +81,7 @@
         }
         decisionHandler(.cancel, preferences)
         if url.scheme == EpubResourceScheme.scheme {
-          onOpenLink(EpubWebView.link(url, in: webView))
+          onOpenLink(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
         }
       }
     }

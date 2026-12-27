@@ -73,18 +73,17 @@ actor DatabaseOperator {
   private static let sharedStore = SharedStore()
   nonisolated static let recordFetchChunkSize = 900
 
-  private var catalogRevisions: [String: UUID] = [:]
-
-  private(set) var progressRevisions: [String: ProgressRevision] = [:]
+  private(set) var catalogRevisions: [String: CatalogRevision] = [:]
 
   func progressChanged(instanceId: String, bookId: String, seriesId: String?) {
-    progressRevisions[instanceId, default: ProgressRevision()].advance(bookId: bookId, seriesId: seriesId)
+    catalogRevisions[instanceId, default: CatalogRevision()].advance(bookId: bookId, seriesId: seriesId)
   }
 
-  func recordSeriesRead(metadata: [String] = [], counts: Set<String>, from snapshot: CatalogSnapshot) {
-    guard !metadata.isEmpty || !counts.isEmpty else { return }
-    progressRevisions[snapshot.instanceId, default: ProgressRevision()].recordMetadata(metadata, from: snapshot)
-    progressRevisions[snapshot.instanceId, default: ProgressRevision()].recordCounts(counts, from: snapshot)
+  func recordCatalogRead(
+    books: [String] = [], metadata: [String] = [], counts: Set<String>, from snapshot: CatalogSnapshot
+  ) {
+    catalogRevisions[snapshot.instanceId, default: CatalogRevision()].record(
+      bookIds: books, seriesIds: metadata, countIds: counts, from: snapshot)
   }
 
   // Retain acknowledged changes if local storage fails. Retry before any later
@@ -105,23 +104,20 @@ actor DatabaseOperator {
 
   func invalidateCatalog(instanceId: String) throws {
     try reconcileReadStatus(instanceId: instanceId)
-    catalogRevisions[instanceId] = UUID()
-    progressRevisions[instanceId] = nil
+    catalogRevisions[instanceId] = nil
   }
 
   func catalogSnapshot(session: InstanceSession) throws -> CatalogSnapshot {
     try Task.checkCancellation()
     try session.requireActive()
     try reconcileReadStatus(instanceId: session.instanceId)
-    return CatalogSnapshot(
-      session: session, revision: catalogRevisions[session.instanceId],
-      progressRevision: progressRevisions[session.instanceId]?.current ?? 0)
+    return catalogRevisions[session.instanceId, default: CatalogRevision()].snapshot(session: session)
   }
 
   func validate(_ snapshot: CatalogSnapshot) throws {
     try Task.checkCancellation()
     try snapshot.session.requireActive()
-    guard catalogRevisions[snapshot.instanceId] == snapshot.revision else {
+    guard catalogRevisions[snapshot.instanceId]?.id == snapshot.revision else {
       throw CatalogSnapshot.Invalidated()
     }
   }

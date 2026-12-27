@@ -4,24 +4,37 @@
   class EpubWebView: WKWebView, WKScriptMessageHandler {
     private var pendingInput: ReaderNavigationAction?
     private var documentInput: ReaderNavigationAction?
-    private var activation: EpubLinkActivation?
-    var wheelInput: ReaderNavigationAction? { nil }
+    private var activation: (link: EpubLinkActivation, frame: WKFrameInfo)?
+    private var scrollInput: ReaderNavigationAction?
 
-    static func link(_ url: URL, in webView: WKWebView) -> EpubLinkActivation {
+    static func link(_ url: URL, from frame: WKFrameInfo, in webView: WKWebView) -> EpubLinkActivation {
       let reader = webView as? EpubWebView
       defer { reader?.activation = nil }
-      guard let activation = reader?.activation, activation.url == url else {
+      guard let activation = reader?.activation, activation.link.url == url,
+        activation.frame.isMainFrame == frame.isMainFrame, activation.frame.request.url == frame.request.url
+      else {
         return EpubLinkActivation(url: url, input: nil)
       }
-      return activation
+      return activation.link
     }
 
     func scrollOrigin(for metrics: [String: Any]) -> EpubPositionOrigin {
-      guard metrics["type"] as? String == "navigation", let id = metrics["inputID"] as? String else { return .layout }
-      if let documentInput, documentInput.id.uuidString == id { return .navigation(documentInput) }
-      if let wheelInput, wheelInput.id.uuidString == id { return .navigation(wheelInput) }
-      return .layout
+      guard metrics["type"] as? String == "navigation", let scrollInput,
+        metrics["inputID"] as? String == scrollInput.id.uuidString
+      else { return .layout }
+      return .navigation(scrollInput)
     }
+
+    #if os(macOS)
+      func scrollWheel(_ input: ReaderNavigationAction, delta: CGFloat) {
+        // The document flushes any pending measurement before acknowledging a new owner.
+        evaluateJavaScript(
+          "window.__kmreaderWheelInput?.('\(input.id.uuidString)', \(delta))"
+        ) { [weak self] result, _ in
+          if result as? Bool == true { self?.scrollInput = input }
+        }
+      }
+    #endif
 
     static func resetDocumentScripts(in controller: WKUserContentController) {
       controller.removeAllUserScripts()
@@ -43,43 +56,70 @@
       let source = """
         (() => {
           const send = value => window.webkit.messageHandlers.readerInput.postMessage(value);
-          let pending, activation;
-          window.readerInput = (isPointer, id) => {
-            pending = { isPointer, id };
-            return id;
-          };
-          const claim = (isPointer, scrollKey) => {
-            const id = pending?.isPointer === isPointer ? pending.id : null;
-            pending = null;
-            if (id && scrollKey) {
-              // Let the previous frame flush before the native owner changes.
-              window.dispatchEvent(new CustomEvent('kmreaderScrollInput', { detail: id + ':' + scrollKey }));
-            }
+          if (window === window.top) {
+            let pending;
+            window.readerInput = (isPointer, id) => {
+              pending = { isPointer, id };
+              return id;
+            };
+            window.claimReaderInput = isPointer => {
+              const id = pending?.isPointer === isPointer ? pending.id : null;
+              pending = null;
+              return id;
+            };
+            send(null);
+          }
+          const claim = isPointer => {
+            // Same-origin publication frames share one native dispatch.
+            let id;
+            try { id = window.top.claimReaderInput(isPointer); } catch { return null; }
             send(id ? { down: id } : null);
             return id;
           };
-          send(null);
+          const scroll = (id, key) => {
+            if (!id || window !== window.top) return;
+            window.dispatchEvent(new CustomEvent('kmreaderScrollInput', { detail: id + ':' + key }));
+            send({ scroll: id });
+          };
+          let activation, drag;
           window.addEventListener('pointerdown', event => {
             if (!event.isTrusted || !event.isPrimary || event.button !== 0) return;
-            activation = claim(true, event.pointerType === 'mouse' ? 'mouse' : null);
+            activation = claim(true);
+            drag = event.pointerType === 'mouse' ? activation : null;
+            if (drag && event.clientX >= document.documentElement.clientWidth) {
+              scroll(drag, 'mouse');
+              drag = null;
+            }
           }, true);
+          window.addEventListener('pointermove', event => {
+            if (!drag || !event.isTrusted || !event.isPrimary || !(event.buttons & 1)) return;
+            // Text selection scrolls only when the drag reaches a viewport edge.
+            if (!event.movementY || (event.clientY > 0 && event.clientY < window.innerHeight)) return;
+            scroll(drag, 'mouse');
+            drag = null;
+          }, true);
+          window.addEventListener('pointerup', () => { drag = null; }, true);
+          window.addEventListener('pointercancel', () => { drag = activation = null; }, true);
           window.addEventListener('keydown', event => {
             if (!event.isTrusted || event.repeat) return;
-            const moves = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key);
-            const id = claim(false, moves ? event.key : null);
+            const id = claim(false);
+            if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+              scroll(id, event.key);
+            }
             activation = event.key === 'Enter' ? id : null;
           }, true);
-          window.addEventListener('pointercancel', () => { activation = null; }, true);
           window.addEventListener('click', event => {
-            const link = event.isTrusted && event.target.closest?.('a[href], area[href]');
-            send(link && activation ? { id: activation, url: link.href } : null);
+            const id = activation;
             activation = null;
+            if (!event.isTrusted || !id) return;
+            const link = event.target.closest?.('a[href], area[href]');
+            if (link) send({ id, url: new URL(link.getAttribute('href'), link.baseURI).href });
           }, true);
         })();
         """
       controller.addUserScript(
         WKUserScript(
-          source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+          source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
     }
 
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {
@@ -99,8 +139,8 @@
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
       activation = nil
-      guard message.frameInfo.isMainFrame else { return }
       guard let body = message.body as? [String: String] else {
+        if message.frameInfo.isMainFrame { scrollInput = nil }
         documentInput = nil
         return
       }
@@ -109,10 +149,14 @@
         pendingInput = nil
         return
       }
+      if let id = body["scroll"], message.frameInfo.isMainFrame {
+        scrollInput = documentInput?.id.uuidString == id ? documentInput : nil
+        return
+      }
       guard let href = body["url"], let url = URL(string: href), let id = body["id"],
         let action = documentInput, action.id.uuidString == id
       else { return }
-      activation = EpubLinkActivation(url: url, input: action)
+      activation = (EpubLinkActivation(url: url, input: action), message.frameInfo)
     }
 
     #if os(macOS)

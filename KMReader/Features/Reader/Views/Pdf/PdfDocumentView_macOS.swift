@@ -106,8 +106,6 @@
       private weak var singleClickRecognizer: NSClickGestureRecognizer?
       private weak var doubleClickRecognizer: NSClickGestureRecognizer?
       private weak var longPressRecognizer: NSPressGestureRecognizer?
-      private var singleClickWorkItem: DispatchWorkItem?
-      private var lastDoubleClickTime: Date = .distantPast
       private var hadSelectionAtClickStart = false
 
       init(
@@ -184,7 +182,12 @@
           return
         }
 
-        let recognizer = NSClickGestureRecognizer(target: self, action: #selector(handleSingleClick(_:)))
+        let recognizer = ReaderClickGestureRecognizer(target: self, action: #selector(handleSingleClick(_:)))
+        recognizer.onPress = { [weak self] input, event in
+          guard let self, let observedPDFView else { return }
+          hadSelectionAtClickStart = observedPDFView.currentSelection != nil
+          observedPDFView.beginPointer(input, at: observedPDFView.convert(event.locationInWindow, from: nil))
+        }
         recognizer.numberOfClicksRequired = 1
         recognizer.delegate = self
         pdfView.addGestureRecognizer(recognizer)
@@ -196,7 +199,8 @@
           scroll.isDescendant(of: observedPDFView)
         else { return }
         activeScrollView = scroll
-        scrollOrigin = .navigation(observedPDFView.currentEventAction ?? ReaderNavigationAction())
+        scrollOrigin =
+          observedPDFView.currentEventAction.map(PdfPagePositioning.Origin.navigation) ?? observedPDFView.beginDrag()
       }
 
       @objc private func scrollEnded(_ notification: Notification) {
@@ -213,20 +217,13 @@
       }
 
       @objc
-      private func handleDoubleClick(_ recognizer: NSClickGestureRecognizer) {
-        guard recognizer.state == .ended else { return }
-        singleClickWorkItem?.cancel()
-        lastDoubleClickTime = Date()
-      }
+      private func handleDoubleClick(_: NSClickGestureRecognizer) {}
 
       @objc
       private func handleLongPress(_: NSPressGestureRecognizer) {}
 
       @objc
       private func handleSingleClick(_ recognizer: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        if Date().timeIntervalSince(lastDoubleClickTime) < 0.35 { return }
-
         guard let pdfView = recognizer.view as? PDFView else { return }
         if hadSelectionAtClickStart || pdfView.currentSelection != nil {
           hadSelectionAtClickStart = false
@@ -242,11 +239,7 @@
           y: max(0, min(1, 1.0 - (location.y / size.height)))
         )
 
-        let item = DispatchWorkItem { [weak self] in
-          self?.onSingleTap(normalizedPoint)
-        }
-        singleClickWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: item)
+        onSingleTap(normalizedPoint)
       }
 
       func gestureRecognizer(
@@ -261,13 +254,6 @@
         shouldRequireFailureOf otherGestureRecognizer: NSGestureRecognizer
       ) -> Bool {
         gestureRecognizer === singleClickRecognizer && otherGestureRecognizer === longPressRecognizer
-      }
-
-      func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {
-        if gestureRecognizer === singleClickRecognizer || gestureRecognizer === doubleClickRecognizer {
-          hadSelectionAtClickStart = (observedPDFView?.currentSelection != nil)
-        }
-        return true
       }
     }
   }

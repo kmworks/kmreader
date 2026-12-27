@@ -5,9 +5,8 @@ nonisolated struct CatalogSnapshot: Sendable {
   struct Invalidated: Error {}
 
   let session: InstanceSession
-  let revision: UUID?
-  let progressRevision: UInt64
-  let started = ContinuousClock.now
+  let revision: UUID
+  let order: UInt64
   var instanceId: String { session.instanceId }
 
   static func read<T>(

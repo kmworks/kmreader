@@ -24,9 +24,9 @@ nonisolated struct CatalogScan: Sendable {
     return result.deferred
   }
 
-  func finishSeries(_ id: String, members: [String: ReadStatus], database: DatabaseOperator) async throws {
-    let result = try await database.applySeriesProgress([id: members], from: snapshot)
-    await changes.record(affected: [id], resolved: result.accepted)
+  func finishSeries(_ members: SeriesMembership, database: DatabaseOperator) async throws {
+    let result = try await database.applySeriesProgress(members, from: snapshot)
+    await changes.record(affected: Set(members.statuses.keys), resolved: result.accepted)
   }
 
   static func books(session: InstanceSession, fetch: () async throws -> Page<Book>) async throws -> Page<Book> {

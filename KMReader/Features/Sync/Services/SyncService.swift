@@ -292,7 +292,7 @@ nonisolated enum SyncService {
       ) { books in
         try await scan.apply(to: database, books: books)
       }
-      try await scan.finishSeries(seriesId, members: members[seriesId] ?? [:], database: database)
+      try await scan.finishSeries(members, database: database)
     }
     logger.info("📚 Synced all books for series \(seriesId)")
   }

@@ -2,10 +2,13 @@
   import AppKit
 
   final class ReaderClickGestureRecognizer: NSClickGestureRecognizer {
+    var onPress: ((ReaderNavigationAction, NSEvent) -> Void)?
     private(set) var input: ReaderNavigationAction?
 
     override func mouseDown(with event: NSEvent) {
-      input = ReaderNavigationAction()
+      let press = ReaderNavigationAction()
+      input = press
+      onPress?(press, event)
       super.mouseDown(with: event)
     }
 

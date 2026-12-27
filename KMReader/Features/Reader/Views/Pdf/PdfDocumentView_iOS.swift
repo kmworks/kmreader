@@ -118,7 +118,7 @@
       var lastResolvedPagePresentation: PdfPagePresentation?
       var lastResolvedReadingDirection: ReadingDirection?
       var lastResolvedSoloCoverPage: Bool?
-      private weak var observedPDFView: PDFView?
+      private weak var observedPDFView: ReaderPDFView?
       private weak var activeScrollView: UIScrollView?
       private var scrollOrigin = PdfPagePositioning.Origin.presentation
       var positioning = PdfPagePositioning.idle
@@ -149,7 +149,7 @@
         NotificationCenter.default.removeObserver(self)
       }
 
-      func bind(pdfView: PDFView) {
+      func bind(pdfView: ReaderPDFView) {
         if let observedPDFView {
           NotificationCenter.default.removeObserver(
             self,
@@ -224,7 +224,7 @@
       @objc func scrollPan(_ gesture: UIPanGestureRecognizer) {
         guard gesture.state == .began else { return }
         activeScrollView = gesture.view as? UIScrollView
-        scrollOrigin = .navigation(ReaderNavigationAction())
+        scrollOrigin = observedPDFView?.beginDrag() ?? .presentation
       }
 
       @objc
@@ -274,7 +274,8 @@
         // the end point measured in handleSingleTap. touch.view is a private
         // subview with its own origin/scroll offset, so mixing the two spaces
         // inflates the movement and rejects every tap.
-        if gestureRecognizer === singleTapRecognizer, let pdfView = gestureRecognizer.view {
+        if gestureRecognizer === singleTapRecognizer, let pdfView = observedPDFView {
+          pdfView.beginPointer(ReaderNavigationAction(), at: touch.location(in: pdfView))
           singleTapStartPoint = touch.location(in: pdfView)
           singleTapStartTime = touch.timestamp
         }

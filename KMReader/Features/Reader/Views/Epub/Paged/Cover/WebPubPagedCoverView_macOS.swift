@@ -11,8 +11,6 @@
     let overlayPreferences: EpubOverlayPreferences
     let showingControls: Bool
     let bookTitle: String?
-    let onCenterTap: () -> Void
-    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeCoordinator() -> CoverCoordinator {
       CoverCoordinator(parent: self)
@@ -53,7 +51,7 @@
   }
 
   @MainActor
-  final class CoverCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, NSGestureRecognizerDelegate {
+  final class CoverCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     let epubResourceSchemeHandler = EpubResourceSchemeHandler()
     private enum NavigationDirection {
       case forward
@@ -742,7 +740,7 @@
         return
       }
 
-      parent.viewModel.followLink(EpubWebView.link(url, in: webView))
+      parent.viewModel.followLink(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
       decisionHandler(.cancel)
     }
 
@@ -845,10 +843,6 @@
       webView.evaluateJavaScript(js) { _, _ in
         completion?()
       }
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {
-      true
     }
   }
 #endif

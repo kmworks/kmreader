@@ -342,7 +342,7 @@
           || url.scheme == "file"
           || url.scheme == nil
         if isInBookLink {
-          host?.onLinkTap?(EpubWebView.link(url, in: webView))
+          host?.onLinkTap?(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
           decisionHandler(.cancel, preferences)
           return
         }
