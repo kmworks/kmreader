@@ -38,7 +38,7 @@
       controller.add(WeakWKScriptMessageHandler(delegate: self), name: "readerBridge")
       config.userContentController = controller
 
-      webView = WKWebView(frame: .zero, configuration: config)
+      webView = EpubWebView(frame: .zero, configuration: config)
       refreshDocumentStartUserScript()
       webView.navigationDelegate = self
       webView.scrollView.isScrollEnabled = false
@@ -78,7 +78,7 @@
     // white window. The didFinish injection stays as the idempotent fallback.
     private func refreshDocumentStartUserScript() {
       guard let controller = webView?.configuration.userContentController else { return }
-      controller.removeAllUserScripts()
+      EpubWebView.resetDocumentScripts(in: controller)
       let js = WebPubThemeJavaScriptBuilder.makeInjectCSSScript(
         contentCSS: configuration.contentCSS,
         readiumProperties: configuration.readiumProperties,
@@ -266,7 +266,7 @@
       }
     }
 
-    func handleLinkTap(at point: CGPoint, in hostView: UIView) -> Bool {
+    func handleLinkTap(at point: CGPoint, in hostView: UIView, input: ReaderNavigationAction) -> Bool {
       false
     }
 
@@ -342,7 +342,7 @@
           || url.scheme == "file"
           || url.scheme == nil
         if isInBookLink {
-          host?.onLinkTap?(url)
+          host?.onLinkTap?(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
           decisionHandler(.cancel, preferences)
           return
         }

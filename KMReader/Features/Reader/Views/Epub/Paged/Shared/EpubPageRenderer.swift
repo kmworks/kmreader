@@ -19,7 +19,7 @@
     func scrollToPage(_ pageIndex: Int, completion: (() -> Void)?)
     func scrollToPageAndSettle(_ pageIndex: Int, completion: @escaping () -> Void)
     func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void)
-    func handleLinkTap(at point: CGPoint, in hostView: UIView) -> Bool
+    func handleLinkTap(at point: CGPoint, in hostView: UIView, input: ReaderNavigationAction) -> Bool
     func requestImageTarget(at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void)
     var textSelectionHandlePans: [UIPanGestureRecognizer] { get }
     var isTextSelectionGestureActive: Bool { get }

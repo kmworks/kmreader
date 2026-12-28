@@ -40,7 +40,7 @@
 
     /// Registers in-book links before asynchronous navigation begins.
     var onDocumentLoadFailed: ((Error, Int, URL?) -> Void)?
-    var onLinkTap: ((URL) -> Void)?
+    var onLinkTap: ((EpubLinkActivation) -> Void)?
     /// Opens the full-screen viewer for a long-pressed page image.
     var onViewImage: ((EpubImageTarget) -> Void)?
     /// Exposes the current link command without consuming it.
@@ -51,7 +51,7 @@
 
     // Chapter navigation
     private var totalChapters: Int = 1
-    var onChapterNavigationNeeded: ((Int) -> Void)?
+    var onChapterNavigationNeeded: ((Int, ReaderNavigationAction) -> Void)?
     var navigationID = UUID()
     private var paginationNavigationID = UUID()
     private var renderedNavigationID = UUID()
@@ -83,7 +83,7 @@
 
     // Tap gesture handling
     let viewModel: EpubReaderViewModel
-    var onEndReached: (() -> Void)?
+    var onEndReached: ((ReaderNavigationAction) -> Void)?
     private var tapGestureRecognizer: UITapGestureRecognizer?
     private var longPressGestureRecognizer: UILongPressGestureRecognizer?
     private var prefetchedImageTarget: EpubImageTarget?
@@ -202,7 +202,7 @@
 
       applyContainerInsets()
 
-      webView = WKWebView(frame: .zero, configuration: config)
+      webView = EpubWebView(frame: .zero, configuration: config)
       webView.navigationDelegate = self
       refreshDocumentStartUserScript()
       webView.scrollView.delegate = self
@@ -301,12 +301,12 @@
         readingDirection: tapReadingDirection()
       )
 
-      recognizer.performIfNotLink { [weak self] in
+      recognizer.performIfNotLink { [weak self] input in
         guard let self, let step = self.viewModel.pageTurnStep(for: action) else { return }
         if step > 0 {
-          self.scrollToNextPage()
+          self.scrollToNextPage(input)
         } else {
-          self.scrollToPreviousPage()
+          self.scrollToPreviousPage(input)
         }
       }
     }
@@ -326,6 +326,7 @@
 
       switch gesture.state {
       case .began:
+        scrollOrigin = .input
         viewModel.setControlsVisible(false)
         interactivePanStartOffsetX =
           paginationLayout.usesReverseScrollLeft
@@ -394,6 +395,7 @@
       pageWidth: CGFloat,
       maxOffset: CGFloat
     ) {
+      guard case .navigation(let input) = scrollOrigin else { return }
       let translationX = logicalTranslationX(from: gesture)
       let velocityX = logicalVelocityX(from: gesture)
       let rawOffset = interactivePanStartOffsetX - translationX
@@ -403,17 +405,17 @@
           // Snap back to the current page while the previous chapter loads;
           // programmatic offsets never rubber-band with scrolling disabled.
           scrollToPage(currentSubPageIndex, animated: true)
-          onChapterNavigationNeeded?(chapterIndex - 1)
+          onChapterNavigationNeeded?(chapterIndex - 1, input)
           return
         }
       } else if rawOffset > maxOffset + chapterOverscrollThreshold {
         if chapterIndex < totalChapters - 1 {
           scrollToPage(currentSubPageIndex, animated: true)
-          onChapterNavigationNeeded?(chapterIndex + 1)
+          onChapterNavigationNeeded?(chapterIndex + 1, input)
           return
         }
         scrollToPage(currentSubPageIndex, animated: true)
-        onEndReached?()
+        onEndReached?(input)
         return
       }
 
@@ -436,7 +438,7 @@
       scrollToPage(targetPage, animated: animatePageTransitions)
       if targetPage != currentSubPageIndex {
         currentSubPageIndex = targetPage
-        reportCurrentPosition()
+        reportCurrentPosition(origin: scrollOrigin)
       }
     }
 
@@ -451,13 +453,13 @@
       }
     }
 
-    private func scrollToPreviousPage() {
+    private func scrollToPreviousPage(_ input: ReaderNavigationAction) {
       guard isContentLoaded else { return }
 
       // If at first page of chapter, try to go to previous chapter
       if currentSubPageIndex <= 0 {
         if chapterIndex > 0 {
-          onChapterNavigationNeeded?(chapterIndex - 1)
+          onChapterNavigationNeeded?(chapterIndex - 1, input)
         }
         return
       }
@@ -465,18 +467,18 @@
       let newIndex = currentSubPageIndex - 1
       scrollToPage(newIndex, animated: animatePageTransitions)
       currentSubPageIndex = newIndex
-      reportCurrentPosition()
+      reportCurrentPosition(origin: .navigation(input))
     }
 
-    private func scrollToNextPage() {
+    private func scrollToNextPage(_ input: ReaderNavigationAction) {
       guard isContentLoaded else { return }
 
       // If at last page of chapter, try to go to next chapter
       if currentSubPageIndex >= totalPagesInChapter - 1 {
         if chapterIndex < totalChapters - 1 {
-          onChapterNavigationNeeded?(chapterIndex + 1)
+          onChapterNavigationNeeded?(chapterIndex + 1, input)
         } else {
-          onEndReached?()
+          onEndReached?(input)
         }
         return
       }
@@ -484,7 +486,7 @@
       let newIndex = currentSubPageIndex + 1
       scrollToPage(newIndex, animated: animatePageTransitions)
       currentSubPageIndex = newIndex
-      reportCurrentPosition()
+      reportCurrentPosition(origin: .navigation(input))
     }
 
     private func applyTheme() {
@@ -736,7 +738,7 @@
     private func refreshDocumentStartUserScript() {
       guard isViewLoaded else { return }
       let controller = webView.configuration.userContentController
-      controller.removeAllUserScripts()
+      EpubWebView.resetDocumentScripts(in: controller)
       let js = WebPubThemeJavaScriptBuilder.makeInjectCSSScript(
         contentCSS: contentCSS,
         readiumProperties: readiumProperties,
@@ -764,13 +766,15 @@
       )
     }
 
-    private func reportCurrentPosition(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
+    private func reportCurrentPosition(
+      origin: EpubPositionOrigin = .layout, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true
+    ) {
       refreshRunningLabels()
       onPageDidChange?(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
-          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
+          origin: origin, anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
     }
 
@@ -821,7 +825,7 @@
       }
 
       decisionHandler(.cancel)
-      onLinkTap?(url)
+      onLinkTap?(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
     }
 
     func userContentController(
@@ -924,7 +928,10 @@
 
     // MARK: - UIScrollViewDelegate
 
+    private var scrollOrigin: EpubPositionOrigin = .layout
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+      scrollOrigin = .input
       viewModel.setControlsVisible(false)
     }
 
@@ -943,6 +950,7 @@
       withVelocity velocity: CGPoint,
       targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
+      guard case .navigation(let input) = scrollOrigin else { return }
       guard isContentLoaded else { return }
       guard !paginationLayout.usesReverseScrollLeft else { return }
       let pageWidth = webView.bounds.width
@@ -958,7 +966,7 @@
             // Cancel the scroll animation
             targetContentOffset.pointee = CGPoint(x: 0, y: 0)
             // Navigate to previous chapter
-            onChapterNavigationNeeded?(chapterIndex - 1)
+            onChapterNavigationNeeded?(chapterIndex - 1, input)
           }
           return
         }
@@ -974,9 +982,9 @@
             // Cancel the scroll animation
             targetContentOffset.pointee = CGPoint(x: maxOffset, y: 0)
             // Navigate to next chapter
-            onChapterNavigationNeeded?(chapterIndex + 1)
+            onChapterNavigationNeeded?(chapterIndex + 1, input)
           } else {
-            onEndReached?()
+            onEndReached?(input)
           }
           return
         }
@@ -995,7 +1003,7 @@
 
       if clampedIndex != currentSubPageIndex {
         currentSubPageIndex = clampedIndex
-        reportCurrentPosition()
+        reportCurrentPosition(origin: scrollOrigin)
       }
     }
 

@@ -64,7 +64,7 @@
       collectionView.addGestureRecognizer(doubleTapGesture)
       context.coordinator.doubleTapGesture = doubleTapGesture
 
-      let singleTapGesture = UITapGestureRecognizer(
+      let singleTapGesture = ReaderTapGestureRecognizer(
         target: context.coordinator,
         action: #selector(Coordinator.handleSingleTap(_:))
       )
@@ -137,8 +137,9 @@
       var onZoomRequest: ((ReaderPageID, CGPoint) -> Void)?
       weak var scrollController: WebtoonScrollController?
       var lastPagesCount: Int = 0
-      var isUserScrolling: Bool = false
-      var isProgrammaticAnimatedScroll: Bool = false
+      private var scrollAction: ReaderNavigationAction?
+      var isUserScrolling: Bool { scrollAction != nil }
+      var animatedScroll: WebtoonScrollEngine.Update?
       var pageWidth: CGFloat = 0
       var readerBackground: ReaderBackground = .system
       var tapZoneMode: TapZoneMode = .defaultLayout
@@ -190,10 +191,10 @@
 
       private var isScrollInteractionActive: Bool {
         guard let collectionView else {
-          return isUserScrolling || isProgrammaticAnimatedScroll
+          return isUserScrolling || animatedScroll != nil
         }
         return isUserScrolling
-          || isProgrammaticAnimatedScroll
+          || animatedScroll != nil
           || collectionView.isDragging
           || collectionView.isDecelerating
           || collectionView.isTracking
@@ -286,7 +287,7 @@
               guard let self else { return }
               collectionView.layoutIfNeeded()
               _ = self.restoreScrollAnchor(scrollAnchor, in: collectionView)
-              self.updateCurrentPage()
+              self.updateCurrentPage(.presentation)
             })
         }
       }
@@ -313,7 +314,7 @@
               {
                 self.requestInitialScroll(pageID, delay: WebtoonConstants.layoutReadyDelay)
               }
-              self.updateCurrentPage()
+              self.updateCurrentPage(.presentation)
             })
         }
       }
@@ -439,7 +440,7 @@
               focusedPageID: targetPageID
             )
             if viewModel.captureCurrentPositionAnchor() != committedAnchor {
-              viewModel.updateCurrentPosition(anchor: committedAnchor)
+              viewModel.updateCurrentPosition(anchor: committedAnchor.withAction(navigationTarget.action))
             }
             clearNavigationTargetIfMatching(navigationTarget)
           } else {
@@ -589,7 +590,7 @@
           currentPageID: pendingPageID,
           preCapturedOffset: latestCapturedOffset
         )
-        updateCurrentPage()
+        updateCurrentPage(.presentation)
       }
 
       private func cancelDeferredMaintenance() {
@@ -681,7 +682,7 @@
         guard let itemIndex = itemIndex(forPageID: pageID) else { return }
 
         if collectionView.contentSize.height > 0 {
-          isProgrammaticAnimatedScroll = animated
+          animatedScroll = animated ? .presentation : nil
           collectionView.scrollToItem(
             at: IndexPath(item: itemIndex, section: 0),
             at: .top,
@@ -699,7 +700,7 @@
             let collectionView = self.collectionView
           else { return }
           guard let itemIndex = self.scrollEngine.itemIndex(forPageID: pageID) else { return }
-          self.isProgrammaticAnimatedScroll = animated
+          self.animatedScroll = animated ? .presentation : nil
           collectionView.scrollToItem(
             at: IndexPath(item: itemIndex, section: 0),
             at: .top,
@@ -733,6 +734,7 @@
         scrollEngine.hasScrolledToInitialPage = true
         collectionView.scrollToItem(at: indexPath, at: .top, animated: false)
         collectionView.layoutIfNeeded()
+        updateCurrentPage(.presentation)
       }
 
       // MARK: - UICollectionViewDataSource
@@ -852,13 +854,13 @@
 
       func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         cancelDeferredMaintenance()
-        isUserScrolling = true
-        isProgrammaticAnimatedScroll = false
+        scrollAction = ReaderNavigationAction()
+        animatedScroll = nil
       }
 
       func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if isUserScrolling {
-          updateCurrentPage(commitToViewModel: false)
+        if let scrollAction {
+          updateCurrentPage(.tracking(scrollAction))
         }
       }
 
@@ -873,19 +875,22 @@
       }
 
       func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        isProgrammaticAnimatedScroll = false
-        finalizeScrollInteraction()
+        guard let animatedScroll else { return }
+        self.animatedScroll = nil
+        finalizeScrollInteraction(animatedScroll)
       }
 
-      private func finalizeScrollInteraction() {
-        isUserScrolling = false
+      private func finalizeScrollInteraction(_ requested: WebtoonScrollEngine.Update? = nil) {
+        guard let update = requested ?? scrollAction.map(WebtoonScrollEngine.Update.navigation) else { return }
+        scrollAction = nil
+        updateCurrentPage(update)
         applyPendingMeasuredLayoutUpdatesIfNeeded()
-        updateCurrentPage()
         scheduleDeferredPendingReloadIfNeeded()
         scheduleDeferredCleanupIfNeeded()
       }
 
-      private func updateCurrentPage(commitToViewModel: Bool = true) {
+      private func updateCurrentPage(_ update: WebtoonScrollEngine.Update) {
+        if update == .presentation && (isUserScrolling || animatedScroll != nil) { return }
         guard let collectionView = collectionView else { return }
         let totalItems = scrollEngine.itemCount
         guard totalItems > 0 else { return }
@@ -904,33 +909,7 @@
           collectionView.layoutAttributesForItem(at: IndexPath(item: itemIndex, section: 0))?.frame
         }
 
-        guard
-          let resolvedPageID = scrollEngine.resolvedPageID(
-            forItemIndex: newCurrentItemIndex,
-            viewModel: viewModel
-          )
-        else {
-          return
-        }
-
-        if scrollEngine.currentPageID != resolvedPageID {
-          commitLastPageBeforeBookBoundaryIfNeeded(nextPageID: resolvedPageID)
-          scrollEngine.currentPageID = resolvedPageID
-        }
-        if commitToViewModel, viewModel?.currentReaderPage?.id != resolvedPageID {
-          viewModel?.updateCurrentPosition(pageID: resolvedPageID)
-        }
-      }
-
-      private func commitLastPageBeforeBookBoundaryIfNeeded(nextPageID: ReaderPageID) {
-        let currentBookId = scrollEngine.currentPageID?.bookId ?? viewModel?.currentReaderPage?.bookId
-        guard let currentBookId,
-          viewModel?.isSegmentBook(currentBookId, before: nextPageID.bookId) == true,
-          let lastPageID = viewModel?.lastPageID(forSegmentBookId: currentBookId),
-          viewModel?.currentReaderPage?.id != lastPageID
-        else { return }
-
-        viewModel?.updateCurrentPosition(pageID: lastPageID)
+        scrollEngine.update(update, at: newCurrentItemIndex, in: viewModel)
       }
 
       // MARK: - Image Loading
@@ -990,7 +969,8 @@
         requestZoom(at: location)
       }
 
-      @objc func handleSingleTap(_ gesture: UITapGestureRecognizer) {
+      @objc func handleSingleTap(_ gesture: ReaderTapGestureRecognizer) {
+        guard let input = gesture.tapInput else { return }
         guard gesture.state == .ended else { return }
         guard !hasTriggeredZoomGesture else { return }
         guard let collectionView else { return }
@@ -998,7 +978,7 @@
         guard !isScrollInteractionActive else { return }
 
         let location = gesture.location(in: collectionView)
-        dispatchTapZoneTap(at: location, in: collectionView)
+        dispatchTapZoneTap(input, at: location, in: collectionView)
       }
 
       @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
@@ -1042,7 +1022,9 @@
         onZoomRequest?(result.pageID, result.anchor)
       }
 
-      private func dispatchTapZoneTap(at location: CGPoint, in collectionView: UICollectionView) {
+      private func dispatchTapZoneTap(
+        _ input: ReaderNavigationAction, at location: CGPoint, in collectionView: UICollectionView
+      ) {
         guard viewModel?.isZoomed != true else { return }
         guard !isScrollInteractionActive else { return }
 
@@ -1051,7 +1033,7 @@
 
         let normalizedX = min(max((location.x - visibleBounds.minX) / visibleBounds.width, 0), 1)
         let normalizedY = min(max((location.y - visibleBounds.minY) / visibleBounds.height, 0), 1)
-        onTapZoneTap?(normalizedX, normalizedY)
+        onTapZoneTap?(input, normalizedX, normalizedY)
       }
 
       func applyDoubleTapGestureState() {
@@ -1097,14 +1079,14 @@
         return CGPoint(x: x, y: y)
       }
 
-      private func scrollUp(collectionView: UICollectionView, screenHeight: CGFloat) {
+      private func scrollUp(collectionView: UICollectionView, screenHeight: CGFloat, input: ReaderNavigationAction) {
         let currentOffset = collectionView.contentOffset.y
         let scrollAmount = screenHeight * CGFloat(AppConfig.webtoonTapScrollPercentage / 100.0)
         let targetOffset = max(currentOffset - scrollAmount, 0)
-        scrollToOffsetIfNeeded(targetOffset, in: collectionView)
+        scrollToOffsetIfNeeded(targetOffset, in: collectionView, input: input)
       }
 
-      private func scrollDown(collectionView: UICollectionView, screenHeight: CGFloat) {
+      private func scrollDown(collectionView: UICollectionView, screenHeight: CGFloat, input: ReaderNavigationAction) {
         let currentOffset = collectionView.contentOffset.y
         let scrollAmount = screenHeight * CGFloat(AppConfig.webtoonTapScrollPercentage / 100.0)
         let maxOffset = max(collectionView.contentSize.height - screenHeight, 0)
@@ -1112,10 +1094,10 @@
           currentOffset + scrollAmount,
           maxOffset
         )
-        scrollToOffsetIfNeeded(targetOffset, in: collectionView)
+        scrollToOffsetIfNeeded(targetOffset, in: collectionView, input: input)
       }
 
-      func scroll(_ direction: WebtoonScrollDirection) {
+      func scroll(_ direction: WebtoonScrollDirection, input: ReaderNavigationAction) {
         guard let collectionView else { return }
 
         let screenHeight = collectionView.bounds.height
@@ -1123,28 +1105,31 @@
 
         switch direction {
         case .up:
-          scrollUp(collectionView: collectionView, screenHeight: screenHeight)
+          scrollUp(collectionView: collectionView, screenHeight: screenHeight, input: input)
         case .down:
-          scrollDown(collectionView: collectionView, screenHeight: screenHeight)
+          scrollDown(collectionView: collectionView, screenHeight: screenHeight, input: input)
         }
       }
 
-      private func scrollToOffsetIfNeeded(_ targetOffset: CGFloat, in collectionView: UICollectionView) {
+      private func scrollToOffsetIfNeeded(
+        _ targetOffset: CGFloat, in collectionView: UICollectionView, input: ReaderNavigationAction
+      ) {
         let currentOffset = collectionView.contentOffset.y
         guard abs(targetOffset - currentOffset) > WebtoonConstants.offsetEpsilon else {
-          isProgrammaticAnimatedScroll = false
+          animatedScroll = nil
           return
         }
         cancelDeferredMaintenance()
         preheatPages(at: targetOffset, in: collectionView)
         let shouldAnimate = AppConfig.animateTapTurns
-        isProgrammaticAnimatedScroll = shouldAnimate
+        let update = WebtoonScrollEngine.Update.navigation(input)
+        animatedScroll = shouldAnimate ? update : nil
         collectionView.setContentOffset(
           CGPoint(x: 0, y: targetOffset),
           animated: shouldAnimate
         )
         if !shouldAnimate {
-          finalizeScrollInteraction()
+          finalizeScrollInteraction(update)
         }
       }
 

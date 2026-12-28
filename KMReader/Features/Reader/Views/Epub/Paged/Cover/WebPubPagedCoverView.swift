@@ -14,7 +14,7 @@
     let colorScheme: ColorScheme
     let animateTapTurns: Bool
     var transitionKind: CoverTransitionKind = .slide
-    let onEndReached: () -> Void
+    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeCoordinator() -> Coordinator {
       Coordinator(self)
@@ -73,13 +73,17 @@
         let subPageIndex: Int
         let isCrossChapter: Bool
         let isForward: Bool
+        var destination: EpubNavigationDestination {
+          isCrossChapter && !isForward ? .lastPage : .page(subPageIndex)
+        }
       }
 
+      private var panAction: ReaderNavigationAction?
       private(set) var session: SlideSession?
 
       struct SlideSession {
         let direction: SlideDirection
-        let isInteractive: Bool
+        let action: ReaderNavigationAction?
         let navigationID: UUID
         let target: TurnTarget
         let originPage: Int
@@ -226,8 +230,8 @@
           )
         else { return nil }
         wireController(controller)
-        controller.onLinkTap = { [weak self] url in
-          self?.parent.viewModel.navigateToURL(url)
+        controller.onLinkTap = { [weak self] link in
+          self?.parent.viewModel.followLink(link)
         }
         controller.pendingAnchorProvider = { [weak self, weak controller] chapterIndex in
           guard let self, let controller, self.currentController === controller, self.session == nil else { return nil }
@@ -288,7 +292,7 @@
           let pageIndex = landing.pageIndex
           self.currentChapterIndex = chapterIndex
           self.currentPageIndex = pageIndex
-          self.parent.viewModel.commitPosition(landing)
+          self.parent.viewModel.receiveLanding(landing)
         }
         if parent.renderingEngine == .coreText {
           controller.isTextSelectionHostActive = { [weak self, weak controller] in
@@ -341,9 +345,7 @@
         controller.view.isHidden = false
         controller.view.layer.zPosition = 1
         configureSlot(controller.view, isFront: true)
-        if controller.currentSubPageIndex != subPageIndex,
-          parent.viewModel.navigationRequest?.destination.requiresFullExtent != true
-        {
+        if controller.currentSubPageIndex != subPageIndex, !controller.destination.requiresFullExtent {
           controller.scrollToPageIndex(subPageIndex)
         }
 
@@ -533,7 +535,8 @@
       }
 
       func commitLocation(
-        chapterIndex: Int, pageIndex: Int, notify: Bool, isInteractive: Bool = false, navigationID: UUID? = nil
+        chapterIndex: Int, pageIndex: Int, notify: Bool, action: ReaderNavigationAction? = nil,
+        navigationID: UUID? = nil
       ) {
         let requestID = navigationID ?? currentController?.navigationID ?? parent.viewModel.navigationID
         currentChapterIndex = chapterIndex
@@ -547,19 +550,25 @@
           }
           return
         }
+        if let action {
+          guard parent.viewModel.navigationID == requestID,
+            let controller = currentController, controller.chapterIndex == chapterIndex
+          else {
+            navigateToPendingTarget()
+            reconfigureHosts()
+            return
+          }
+          controller.finishInteractiveNavigation(action, in: parent.viewModel)
+          return
+        }
         Task { @MainActor in
           guard parent.viewModel.navigationID == requestID else {
             navigateToPendingTarget()
             reconfigureHosts()
             return
           }
-          if isInteractive, let controller = currentController {
-            controller.finishInteractiveNavigation()
-            parent.viewModel.commitInteractiveNavigation(
-              chapterIndex: chapterIndex, pageIndex: pageIndex, layout: controller.layout
-            )
-          } else if let controller = currentController, controller.layout.pageCount != nil {
-            parent.viewModel.commitPosition(
+          if let controller = currentController, controller.layout.pageCount != nil {
+            parent.viewModel.receiveLanding(
               EpubPageLanding(
                 chapterIndex: chapterIndex, pageIndex: controller.currentSubPageIndex,
                 layout: controller.layout, navigationID: requestID
@@ -571,7 +580,10 @@
 
       // MARK: - Slide sessions
 
-      private func beginSlideSession(direction: SlideDirection, target: TurnTarget, isInteractive: Bool) -> Bool {
+      private func beginSlideSession(
+        direction: SlideDirection, target: TurnTarget, input: ReaderNavigationAction?
+      ) -> Bool {
+        let isInteractive = input != nil
         guard session == nil else { return false }
         guard let container = containerViewController, let current = currentController else { return false }
         current.clearTextSelection()
@@ -624,7 +636,7 @@
 
         session = SlideSession(
           direction: direction,
-          isInteractive: isInteractive,
+          action: input,
           navigationID: parent.viewModel.navigationID,
           target: target,
           originPage: currentPageIndex,
@@ -817,6 +829,9 @@
           detachRefreshSweep(from: session.overlay)
           session.overlay.removeFromSuperview()
           self.session = nil
+          if session.action != nil {
+            target.host.prepareInteractiveDestination(target.destination)
+          }
           if target.isCrossChapter {
             installDeck(
               around: target.host,
@@ -835,7 +850,7 @@
             chapterIndex: target.chapterIndex,
             pageIndex: target.subPageIndex,
             notify: true,
-            isInteractive: session.isInteractive,
+            action: session.action,
             navigationID: session.navigationID
           )
         } else {
@@ -888,7 +903,7 @@
 
       func animateTransition(to target: TurnTarget) {
         let direction: SlideDirection = target.isForward ? .forward : .backward
-        guard beginSlideSession(direction: direction, target: target, isInteractive: false) else {
+        guard beginSlideSession(direction: direction, target: target, input: nil) else {
           installDeck(
             around: target.host,
             chapterIndex: target.chapterIndex,
@@ -943,16 +958,20 @@
 
         switch recognizer.state {
         case .began:
+          panAction = ReaderNavigationAction()
           currentController?.clearTextSelection()
           parent.viewModel.setControlsVisible(false)
         case .changed:
           let translation = recognizer.translation(in: view)
           handlePanChanged(translation: translation, viewWidth: view.bounds.width)
         case .ended:
+          guard let input = panAction else { return }
+          panAction = nil
           let translation = recognizer.translation(in: view)
           let velocity = recognizer.velocity(in: view)
-          handlePanEnded(translation: translation, velocity: velocity, viewWidth: view.bounds.width)
+          handlePanEnded(input: input, translation: translation, velocity: velocity, viewWidth: view.bounds.width)
         case .cancelled, .failed:
+          panAction = nil
           cancelPan()
         default:
           break
@@ -960,7 +979,7 @@
       }
 
       private func handlePanChanged(translation: CGPoint, viewWidth: CGFloat) {
-        guard currentController != nil else { return }
+        guard let input = panAction, currentController != nil else { return }
         guard abs(translation.x) > abs(translation.y) + Metrics.directionalDragBias else { return }
         guard abs(translation.x) > Metrics.minimumDragDistance else { return }
 
@@ -983,7 +1002,7 @@
           layoutRubberband()
           return
         }
-        if beginSlideSession(direction: direction, target: target, isInteractive: true) {
+        if beginSlideSession(direction: direction, target: target, input: input) {
           let clamped = clampSessionOffset(translation.x, direction: direction, viewWidth: viewWidth)
           session?.offset = clamped
           layoutSession(offset: clamped)
@@ -993,7 +1012,9 @@
         }
       }
 
-      private func handlePanEnded(translation: CGPoint, velocity: CGPoint, viewWidth: CGFloat) {
+      private func handlePanEnded(
+        input: ReaderNavigationAction, translation: CGPoint, velocity: CGPoint, viewWidth: CGFloat
+      ) {
         guard abs(translation.x) > abs(translation.y) + Metrics.directionalDragBias else {
           cancelPan()
           return
@@ -1010,7 +1031,7 @@
 
         let openedEndPage =
           shouldCommit && pageTurnDirectionOffset(for: translation.x) == 1 && isAtLastPage()
-          && openEndPage()
+          && openEndPage(input)
         if !openedEndPage, abs(rubberOffset) > Metrics.boundaryFeedbackMinimumOffset {
           // A rubber-banded drag with no page to land on is a boundary hit.
           HapticFeedback.light()
@@ -1135,7 +1156,7 @@
         if let current = currentController {
           let point = current.view.convert(recognizer.location(in: recognizer.view), from: recognizer.view)
           if current.handleTextSelectionTap(at: point) { return }
-          if current.handleLinkTap(at: point) { return }
+          if let input = recognizer.tapInput, current.handleLinkTap(at: point, input: input) { return }
         }
         let location = recognizer.location(in: recognizer.view)
         let size = recognizer.view?.bounds.size ?? .zero
@@ -1152,16 +1173,16 @@
           readingDirection: tapReadingDirection()
         )
 
-        recognizer.performIfNotLink { [weak self] in
+        recognizer.performIfNotLink { [weak self] input in
           guard let self, let step = self.parent.viewModel.pageTurnStep(for: action) else { return }
           if step > 0 {
             if self.isAtLastPage() {
-              self.openEndPage()
+              self.openEndPage(input)
             } else {
-              self.parent.viewModel.goToNextPage()
+              self.parent.viewModel.goToNextPage(input)
             }
           } else {
-            self.parent.viewModel.goToPreviousPage()
+            self.parent.viewModel.goToPreviousPage(input)
           }
         }
       }
@@ -1219,12 +1240,12 @@
       /// navigation must land first as well, or saving the finished state is
       /// rejected while the request is still in flight.
       @discardableResult
-      private func openEndPage() -> Bool {
+      private func openEndPage(_ input: ReaderNavigationAction) -> Bool {
         // A failed layout also reports a page count, so require real content.
         guard currentController?.layout.isContent == true,
           parent.viewModel.navigationRequest == nil
         else { return false }
-        parent.onEndReached()
+        parent.onEndReached(input)
         return true
       }
 

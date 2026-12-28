@@ -11,7 +11,7 @@
     let showingControls: Bool
     let bookTitle: String?
     let onCenterTap: () -> Void
-    let onEndReached: () -> Void
+    let onEndReached: (ReaderNavigationAction) -> Void
 
     func makeNSViewController(context: Context) -> CoreTextScrolledEpubViewController_macOS {
       CoreTextScrolledEpubViewController_macOS(

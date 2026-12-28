@@ -310,59 +310,14 @@ struct OneshotDetailView: View {
     }
   }
 
-  private func markOneshotAsRead() {
-    guard let book = book else { return }
+  private func setReadStatus(completed: Bool) {
+    guard let book else { return }
+    let session = InstanceSession.current
     Task {
-      do {
-        if current.isLocal {
-          try await LocalBookOrganizer.markAsRead(bookId: book.id)
-          await refreshOneshotData()
-          return
-        }
-        try await BookService.markAsRead(bookId: book.id)
-        _ = try? await SyncService.syncBookAndSeries(bookId: book.id, seriesId: seriesId)
-        await ContentProjectionNotifier.postBookAndSeriesDidChange(
-          bookId: book.id,
-          seriesId: seriesId,
-          reason: .readingProgress
-        )
-        await DashboardSectionRefreshNotifier.postReadStatusChanged(
-          source: .manual,
-          reason: "Book read status changed"
-        )
-        ErrorManager.shared.notify(message: String(localized: "notification.book.markedRead"))
-        await refreshOneshotData()
-      } catch {
-        ErrorManager.shared.alert(error: error)
-      }
-    }
-  }
-
-  private func markOneshotAsUnread() {
-    guard let book = book else { return }
-    Task {
-      do {
-        if current.isLocal {
-          try await LocalBookOrganizer.markAsUnread(bookId: book.id)
-          await refreshOneshotData()
-          return
-        }
-        try await BookService.markAsUnread(bookId: book.id)
-        _ = try? await SyncService.syncBookAndSeries(bookId: book.id, seriesId: seriesId)
-        await ContentProjectionNotifier.postBookAndSeriesDidChange(
-          bookId: book.id,
-          seriesId: seriesId,
-          reason: .readingProgress
-        )
-        await DashboardSectionRefreshNotifier.postReadStatusChanged(
-          source: .manual,
-          reason: "Book read status changed"
-        )
-        ErrorManager.shared.notify(message: String(localized: "notification.book.markedUnread"))
-        await refreshOneshotData()
-      } catch {
-        ErrorManager.shared.alert(error: error)
-      }
+      let outcome = await ReadStatusOperation.books(seriesId: seriesId).run(
+        ids: [book.id], completed: completed, session: session)
+      guard session.isActive, !outcome.succeeded.isEmpty else { return }
+      await refreshOneshotData()
     }
   }
 
@@ -526,7 +481,7 @@ struct OneshotDetailView: View {
       if let book = book {
         if !book.isCompleted {
           Button {
-            markOneshotAsRead()
+            setReadStatus(completed: true)
           } label: {
             Label("Mark as Read", systemImage: AppIcon.markRead)
           }
@@ -534,7 +489,7 @@ struct OneshotDetailView: View {
 
         if book.hasStartedReading {
           Button {
-            markOneshotAsUnread()
+            setReadStatus(completed: false)
           } label: {
             Label("Mark as Unread", systemImage: AppIcon.markUnread)
           }

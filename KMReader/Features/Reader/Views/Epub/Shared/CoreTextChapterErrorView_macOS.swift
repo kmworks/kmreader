@@ -12,7 +12,8 @@
     private let webViewHintLabel = NSTextField(wrappingLabelWithString: "")
     private let onUseWebView: () -> Void
     /// Plain clicks outside the "Read with WebView" button (tap zones / toggling chrome).
-    var onBackgroundClick: ((CGPoint) -> Void)?
+    var onBackgroundClick: ((CGPoint, ReaderNavigationAction) -> Void)?
+    private var clickInput: ReaderNavigationAction?
 
     init(message: String, theme: ReaderTheme, onUseWebView: @escaping () -> Void) {
       self.onUseWebView = onUseWebView
@@ -77,8 +78,14 @@
 
     override var isFlipped: Bool { true }
 
+    override func mouseDown(with event: NSEvent) {
+      clickInput = ReaderNavigationAction()
+    }
+
     override func mouseUp(with event: NSEvent) {
-      onBackgroundClick?(convert(event.locationInWindow, from: nil))
+      guard let input = clickInput else { return }
+      clickInput = nil
+      onBackgroundClick?(convert(event.locationInWindow, from: nil), input)
     }
 
     @objc private func useWebView() {

@@ -11,8 +11,6 @@
     let overlayPreferences: EpubOverlayPreferences
     let showingControls: Bool
     let bookTitle: String?
-    let onCenterTap: () -> Void
-    let onEndReached: () -> Void
 
     func makeCoordinator() -> CoverCoordinator {
       CoverCoordinator(parent: self)
@@ -32,7 +30,7 @@
       rootView.wantsLayer = true
       rootView.layer?.masksToBounds = true
 
-      let webView = WKWebView(frame: .zero, configuration: configuration)
+      let webView = EpubWebView(frame: .zero, configuration: configuration)
       webView.navigationDelegate = context.coordinator
       webView.allowsBackForwardNavigationGestures = false
       webView.setValue(false, forKey: "drawsBackground")
@@ -53,7 +51,7 @@
   }
 
   @MainActor
-  final class CoverCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, NSGestureRecognizerDelegate {
+  final class CoverCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     let epubResourceSchemeHandler = EpubResourceSchemeHandler()
     private enum NavigationDirection {
       case forward
@@ -662,7 +660,7 @@
     private func commitPage(_ pageIndex: Int, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
       currentSubPageIndex = max(0, pageIndex)
       updateProgressDisplay(for: currentSubPageIndex)
-      parent.viewModel.commitPosition(
+      parent.viewModel.receiveLanding(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
@@ -742,7 +740,7 @@
         return
       }
 
-      parent.viewModel.navigateToURL(url)
+      parent.viewModel.followLink(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
       decisionHandler(.cancel)
     }
 
@@ -821,7 +819,7 @@
 
     private func refreshDocumentStartUserScript(on webView: WKWebView) {
       let controller = webView.configuration.userContentController
-      controller.removeAllUserScripts()
+      EpubWebView.resetDocumentScripts(in: controller)
       let script = WebPubThemeJavaScriptBuilder.makeInjectCSSScript(
         contentCSS: contentCSS,
         readiumProperties: readiumProperties,
@@ -845,10 +843,6 @@
       webView.evaluateJavaScript(js) { _, _ in
         completion?()
       }
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {
-      true
     }
   }
 #endif

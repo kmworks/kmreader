@@ -73,6 +73,73 @@ actor DatabaseOperator {
   private static let sharedStore = SharedStore()
   nonisolated static let recordFetchChunkSize = 900
 
+  private(set) var catalogRevisions: [String: CatalogRevision] = [:]
+  private(set) var deferredEpubProgress: [String: DeferredEpubProgress] = [:]
+
+  func progressChanged(
+    instanceId: String, bookId: String, seriesId: String?, deferred: DeferredEpubProgress? = nil
+  ) {
+    deferredEpubProgress[CompositeID.generate(instanceId: instanceId, id: bookId)] = deferred
+    catalogRevisions[instanceId, default: CatalogRevision()].advance(bookId: bookId, seriesId: seriesId)
+  }
+
+  func endDeferredEpubProgress(id: String) {
+    deferredEpubProgress[id] = nil
+  }
+
+  func recordLocatorRead(for book: KomgaBook, from snapshot: CatalogSnapshot) {
+    catalogRevisions[snapshot.instanceId]?.recordLocator(
+      bookId: book.bookId, progress: book.readProgress, from: snapshot)
+  }
+
+  func recordCatalogRead(
+    books: [String] = [], metadata: [String] = [], counts: Set<String>, from snapshot: CatalogSnapshot
+  ) {
+    catalogRevisions[snapshot.instanceId, default: CatalogRevision()].record(
+      bookIds: books, seriesIds: metadata, countIds: counts, from: snapshot)
+  }
+
+  // Retain acknowledged changes if local storage fails. Retry before any later
+  // progress writer or replay can use the old queue.
+  private var uncommittedStatuses: [String: ConfirmedReadStatus] = [:]
+
+  func confirmReadStatus(_ change: ConfirmedReadStatus, instanceId: String) throws {
+    ReaderProgressVisit.retire(instanceId: instanceId, bookIds: change.target.bookIds)
+    uncommittedStatuses[instanceId] = change
+    try reconcileReadStatus(instanceId: instanceId)
+  }
+
+  func reconcileReadStatus(instanceId: String) throws {
+    guard let change = uncommittedStatuses[instanceId] else { return }
+    try projectReadStatus(change.target, completed: change.completed, instanceId: instanceId)
+    uncommittedStatuses[instanceId] = nil
+  }
+
+  func invalidateCatalog(instanceId: String) throws {
+    try reconcileReadStatus(instanceId: instanceId)
+    catalogRevisions[instanceId]?.invalidateScans()
+  }
+
+  func catalogSnapshot(session: InstanceSession) throws -> CatalogSnapshot {
+    try Task.checkCancellation()
+    try session.requireActive()
+    try reconcileReadStatus(instanceId: session.instanceId)
+    return catalogRevisions[session.instanceId, default: CatalogRevision()].snapshot(session: session)
+  }
+
+  func validate(_ snapshot: CatalogSnapshot) throws {
+    try currentRevision(for: snapshot).validateScan(snapshot)
+  }
+
+  func currentRevision(for snapshot: CatalogSnapshot) throws -> CatalogRevision {
+    try Task.checkCancellation()
+    try snapshot.session.requireActive()
+    guard let revision = catalogRevisions[snapshot.instanceId], revision.id == snapshot.revision else {
+      throw CatalogSnapshot.Invalidated()
+    }
+    return revision
+  }
+
   let dbQueue: DatabaseQueue
   let logger = AppLogger(.database)
 
@@ -284,16 +351,6 @@ extension DatabaseOperator {
       return .inProgress
     }
     return .unread
-  }
-
-  nonisolated func readingStatus(progressCompleted: Bool?, progressPage: Int?) -> Int {
-    if progressCompleted == true {
-      return 2
-    }
-    if (progressPage ?? 0) > 0 {
-      return 1
-    }
-    return 0
   }
 
   nonisolated static func matchesBookMetadataFilter(

@@ -30,9 +30,14 @@
       self.destination = destination
     }
 
-    func finishInteractiveNavigation() {
-      guard layout.pageCount != nil else { return }
-      destination = .page(currentSubPageIndex)
+    func finishInteractiveNavigation(_ action: ReaderNavigationAction, in viewModel: EpubReaderViewModel) {
+      viewModel.commitInteractiveNavigation(
+        action, chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout, destination: destination)
+      if let request = viewModel.navigationRequest {
+        prepareNavigation(request)
+      } else {
+        destination = .page(currentSubPageIndex)
+      }
     }
 
     private func reportLanding(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
@@ -47,7 +52,7 @@
     var totalPagesInChapter: Int
     private var lastLayoutSize: CGSize = .zero
     private var onPageCountReady: ((Int) -> Void)?
-    var onLinkTap: ((URL) -> Void)?
+    var onLinkTap: ((EpubLinkActivation) -> Void)?
     // The view model retains a link command until the resolved landing is acknowledged.
     var requiresFullExtentProvider: ((Int) -> Bool)?
     var pendingAnchorProvider: ((Int) -> EpubAnchorNavigation?)?
@@ -361,8 +366,8 @@
       renderer?.scrollToPageAndSettle(pageIndex, completion: completion)
     }
 
-    func handleLinkTap(at point: CGPoint) -> Bool {
-      renderer?.handleLinkTap(at: point, in: view) ?? false
+    func handleLinkTap(at point: CGPoint, input: ReaderNavigationAction) -> Bool {
+      renderer?.handleLinkTap(at: point, in: view, input: input) ?? false
     }
 
     func requestImageTarget(at point: CGPoint, completion: @escaping (EpubImageTarget?) -> Void) {

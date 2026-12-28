@@ -9,7 +9,7 @@
   struct EpubFootnotePopupView: View {
     let footnote: EpubFootnote
     let theme: ReaderTheme
-    let onOpenLink: (URL) -> Void
+    let onOpenLink: (EpubLinkActivation) -> Void
     let onOpenFullNote: () -> Void
     let onDismiss: () -> Void
 

@@ -9,7 +9,7 @@
     let footnote: EpubFootnote
     let theme: ReaderTheme
     let onContentHeightChange: (CGFloat) -> Void
-    let onOpenLink: (URL) -> Void
+    let onOpenLink: (EpubLinkActivation) -> Void
 
     func makeHTML() -> String {
       EpubFootnoteDocument.html(
@@ -26,16 +26,16 @@
       private(set) var loadedHTML: String?
       private var lastReportedHeight: CGFloat = 0
       private var onContentHeightChange: (CGFloat) -> Void
-      private var onOpenLink: (URL) -> Void
+      private var onOpenLink: (EpubLinkActivation) -> Void
 
-      init(onContentHeightChange: @escaping (CGFloat) -> Void, onOpenLink: @escaping (URL) -> Void) {
+      init(onContentHeightChange: @escaping (CGFloat) -> Void, onOpenLink: @escaping (EpubLinkActivation) -> Void) {
         self.onContentHeightChange = onContentHeightChange
         self.onOpenLink = onOpenLink
       }
 
       func update(
         onContentHeightChange: @escaping (CGFloat) -> Void,
-        onOpenLink: @escaping (URL) -> Void
+        onOpenLink: @escaping (EpubLinkActivation) -> Void
       ) {
         self.onContentHeightChange = onContentHeightChange
         self.onOpenLink = onOpenLink
@@ -81,7 +81,7 @@
         }
         decisionHandler(.cancel, preferences)
         if url.scheme == EpubResourceScheme.scheme {
-          onOpenLink(url)
+          onOpenLink(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
         }
       }
     }

@@ -53,7 +53,7 @@
     @State private var showingDetailSheet = false
     @State private var searchQuery = ""
     @State private var targetPageNumber: Int?
-    @State private var navigationToken = UUID()
+    @State private var navigationToken = ReaderNavigationAction()
     @State private var keyboardHelpTimer: Timer?
     @State private var showKeyboardHelp = false
 
@@ -132,7 +132,7 @@
             currentPage: viewModel.currentPageNumber,
             readingDirection: readingDirection,
             onJump: { page in
-              requestPageNavigation(to: page)
+              requestPageNavigation(to: page, input: ReaderNavigationAction())
             }
           )
         }
@@ -146,7 +146,7 @@
             runSearch(query: query)
           },
           onSelectResult: { result in
-            requestPageNavigation(to: result.pageNumber)
+            requestPageNavigation(to: result.pageNumber, input: ReaderNavigationAction())
           }
         )
       }
@@ -157,7 +157,7 @@
           scrollTargetID: currentTOCSelection.scrollTargetID,
           onSelect: { entry in
             showingTOCSheet = false
-            requestPageNavigation(to: entry.pageIndex + 1)
+            requestPageNavigation(to: entry.pageIndex + 1, input: ReaderNavigationAction())
           }
         )
       }
@@ -171,9 +171,7 @@
       )
       .iPadIgnoresSafeArea()
       .task(id: book.id) {
-        readerPresentation.registerFlushHandler(for: sessionID) {
-          viewModel.flushProgress()
-        }
+        guard readerPresentation.registerProgressOwner(viewModel, for: sessionID) else { return }
         await loadBook()
       }
       .onAppear {
@@ -203,15 +201,6 @@
         // visible while the user is actively flipping pages and only fades
         // after a real pause.
         resetAutoHideAfterResumeIfPending()
-      }
-      .onChange(of: viewModel.documentURL) { _, newURL in
-        guard newURL != nil else { return }
-        guard viewModel.pageCount > 0 else { return }
-
-        let targetPage = documentInitialPage
-        DispatchQueue.main.async {
-          forcePageNavigation(to: targetPage)
-        }
       }
       .onDisappear {
         logger.debug(
@@ -393,8 +382,8 @@
               initialPageNumber: documentInitialPage,
               targetPageNumber: targetPageNumber,
               navigationToken: navigationToken,
-              onPageChange: { pageNumber, totalPages in
-                viewModel.updateCurrentPage(pageNumber: pageNumber, totalPages: totalPages)
+              onPageChange: { pageNumber, totalPages, origin in
+                viewModel.updateCurrentPage(pageNumber: pageNumber, totalPages: totalPages, origin: origin)
               },
               onSingleTap: { normalizedPoint in
                 handleSingleTap(normalizedPoint: normalizedPoint)
@@ -605,20 +594,13 @@
       direction == .webtoon ? .vertical : direction
     }
 
-    private func requestPageNavigation(to page: Int) {
+    private func requestPageNavigation(to page: Int, input: ReaderNavigationAction) {
       guard viewModel.pageCount > 0 else { return }
       let clamped = max(1, min(page, viewModel.pageCount))
       guard clamped != viewModel.currentPageNumber else { return }
       targetPageNumber = clamped
-      navigationToken = UUID()
+      navigationToken = input
       showingControls = false
-    }
-
-    private func forcePageNavigation(to page: Int) {
-      guard viewModel.pageCount > 0 else { return }
-      let clamped = max(1, min(page, viewModel.pageCount))
-      targetPageNumber = clamped
-      navigationToken = UUID()
     }
 
     private func closeReader() {
@@ -792,15 +774,15 @@
     #endif
 
     #if os(iOS)
-      private func handlePencilAction(_ action: ReaderPencilAction) {
+      private func handlePencilAction(_ action: ReaderPencilAction, input: ReaderNavigationAction) {
         guard isPencilCaptureEnabled else { return }
         switch action {
         case .off:
           break
         case .nextPage:
-          goToNextPage()
+          goToReaderPosition(.next, input: input)
         case .previousPage:
-          goToPreviousPage()
+          goToReaderPosition(.previous, input: input)
         case .toggleControls:
           toggleControls()
         case .showTableOfContents:
@@ -837,7 +819,7 @@
           toggleControls()
         case .nextPage:
           guard viewModel.pageCount > 0 else { return false }
-          goToNextPage()
+          goToReaderPosition(.next, input: ReaderNavigationAction())
         }
         return true
       }
@@ -887,69 +869,22 @@
 
       guard viewModel.pageCount > 0 else { return false }
 
-      switch readingDirection {
-      case .ltr:
-        switch event.key {
-        case .rightArrow:
-          goToNextPage()
-          return true
-        case .leftArrow:
-          goToPreviousPage()
-          return true
-        default:
-          return false
-        }
-      case .rtl:
-        switch event.key {
-        case .leftArrow:
-          goToNextPage()
-          return true
-        case .rightArrow:
-          goToPreviousPage()
-          return true
-        default:
-          return false
-        }
-      case .vertical, .webtoon:
-        switch event.key {
-        case .downArrow:
-          goToNextPage()
-          return true
-        case .upArrow:
-          goToPreviousPage()
-          return true
-        default:
-          return false
-        }
-      }
+      guard let step = ReaderNavigationStep(key: event.key, direction: readingDirection) else { return false }
+      goToReaderPosition(step, input: ReaderNavigationAction())
+      return true
     }
 
     #if os(iOS)
       private func handleVolumeButton(isVolumeUp: Bool) {
         guard isVolumeButtonCaptureEnabled else { return }
-        switch readingDirection {
-        case .ltr, .vertical, .webtoon:
-          if isVolumeUp {
-            goToNextPage()
-          } else {
-            goToPreviousPage()
-          }
-        case .rtl:
-          if isVolumeUp {
-            goToPreviousPage()
-          } else {
-            goToNextPage()
-          }
-        }
+        let step = ReaderNavigationStep(volumeUp: isVolumeUp, direction: readingDirection)
+        goToReaderPosition(step, input: ReaderNavigationAction())
       }
     #endif
 
-    private func goToNextPage() {
-      requestPageNavigation(to: viewModel.currentPageNumber + 1)
-    }
-
-    private func goToPreviousPage() {
-      requestPageNavigation(to: viewModel.currentPageNumber - 1)
+    private func goToReaderPosition(_ step: ReaderNavigationStep, input: ReaderNavigationAction) {
+      let offset = step == .next ? 1 : -1
+      requestPageNavigation(to: viewModel.currentPageNumber + offset, input: input)
     }
 
     private func toggleFullscreenIfSupported() -> Bool {

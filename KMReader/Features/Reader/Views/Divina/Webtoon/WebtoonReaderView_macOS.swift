@@ -66,7 +66,7 @@
       pressGesture.delegate = context.coordinator
       collectionView.addGestureRecognizer(pressGesture)
 
-      let clickGesture = NSClickGestureRecognizer(
+      let clickGesture = ReaderClickGestureRecognizer(
         target: context.coordinator,
         action: #selector(Coordinator.handleClick(_:))
       )
@@ -75,10 +75,7 @@
       collectionView.addGestureRecognizer(clickGesture)
       context.coordinator.pressGesture = pressGesture
 
-      let doubleClickGesture = NSClickGestureRecognizer(
-        target: context.coordinator,
-        action: #selector(Coordinator.handleDoubleClick(_:))
-      )
+      let doubleClickGesture = NSClickGestureRecognizer()
       doubleClickGesture.numberOfClicksRequired = 2
       doubleClickGesture.delegate = context.coordinator
       collectionView.addGestureRecognizer(doubleClickGesture)
@@ -95,17 +92,7 @@
       scrollController.target = context.coordinator
       context.coordinator.scheduleInitialScroll()
 
-      NotificationCenter.default.addObserver(
-        context.coordinator,
-        selector: #selector(Coordinator.scrollViewDidScroll(_:)),
-        name: NSView.boundsDidChangeNotification,
-        object: scrollView.contentView)
-      NotificationCenter.default.addObserver(
-        context.coordinator,
-        selector: #selector(Coordinator.scrollViewDidEndScroll(_:)),
-        name: NSScrollView.didEndLiveScrollNotification,
-        object: scrollView)
-
+      context.coordinator.observeScrolling(in: scrollView)
       return scrollView
     }
 
@@ -150,7 +137,8 @@
       var onZoomRequest: ((ReaderPageID, CGPoint) -> Void)?
       weak var scrollController: WebtoonScrollController?
       var lastPagesCount: Int = 0
-      var isUserScrolling: Bool = false
+      private let scrollInput = ReaderScrollInput()
+      var isUserScrolling: Bool { scrollInput.action != nil }
       var isProgrammaticScrolling: Bool = false
       var pageWidth: CGFloat = 0
       var readerBackground: ReaderBackground = .system
@@ -160,7 +148,6 @@
       var heightCache = WebtoonPageHeightCache()
       var lastScrollTime: TimeInterval = 0
       var hasTriggeredZoomGesture: Bool = false
-      private var singleClickWorkItem: DispatchWorkItem?
       private var deferredReloadWorkItem: DispatchWorkItem?
       private var deferredCleanupWorkItem: DispatchWorkItem?
       weak var pressGesture: NSPressGestureRecognizer?
@@ -205,8 +192,6 @@
       func teardown() {
         unregisterViewModelObservation()
         scrollController?.clearTarget(self)
-        singleClickWorkItem?.cancel()
-        singleClickWorkItem = nil
         cancelDeferredMaintenance()
         sizeProbeTasks.values.forEach { $0.cancel() }
         sizeProbeTasks.removeAll()
@@ -329,7 +314,7 @@
           Task { @MainActor [weak self] in
             guard let self else { return }
             _ = self.restoreScrollAnchor(scrollAnchor)
-            self.updateCurrentPage()
+            self.updateCurrentPage(.presentation)
           }
         }
       }
@@ -355,7 +340,7 @@
             {
               self.requestInitialScroll(pageID, delay: WebtoonConstants.layoutReadyDelay)
             }
-            self.updateCurrentPage()
+            self.updateCurrentPage(.presentation)
           }
         }
       }
@@ -481,7 +466,7 @@
               focusedPageID: targetPageID
             )
             if viewModel.captureCurrentPositionAnchor() != committedAnchor {
-              viewModel.updateCurrentPosition(anchor: committedAnchor)
+              viewModel.updateCurrentPosition(anchor: committedAnchor.withAction(navigationTarget.action))
             }
             clearNavigationTargetIfMatching(navigationTarget)
           } else {
@@ -609,7 +594,7 @@
           currentPageID: pendingPageID,
           preCapturedOffset: latestCapturedOffset
         )
-        updateCurrentPage()
+        updateCurrentPage(.presentation)
       }
 
       private func cancelDeferredMaintenance() {
@@ -650,18 +635,10 @@
         )
       }
 
-      private func finalizeProgrammaticScroll() {
+      private func finishScroll(_ update: WebtoonScrollEngine.Update) {
         isProgrammaticScrolling = false
+        updateCurrentPage(update)
         applyPendingMeasuredLayoutUpdatesIfNeeded()
-        updateCurrentPage()
-        scheduleDeferredPendingReloadIfNeeded()
-        scheduleDeferredCleanupIfNeeded()
-      }
-
-      private func finalizeScrollInteraction() {
-        isUserScrolling = false
-        applyPendingMeasuredLayoutUpdatesIfNeeded()
-        updateCurrentPage()
         scheduleDeferredPendingReloadIfNeeded()
         scheduleDeferredCleanupIfNeeded()
       }
@@ -678,14 +655,14 @@
               cv.animator().scroll(attr.frame.origin)
             } completionHandler: { [weak self] in
               Task { @MainActor [weak self] in
-                self?.finalizeProgrammaticScroll()
+                self?.finishScroll(.presentation)
               }
             }
           } else {
             cv.scroll(attr.frame.origin)
             // Reset flag after immediate scroll
             Task { @MainActor [weak self] in
-              self?.finalizeProgrammaticScroll()
+              self?.finishScroll(.presentation)
             }
           }
         }
@@ -709,7 +686,7 @@
           cv.scroll(attr.frame.origin)
           // Reset flag after immediate scroll
           Task { @MainActor [weak self] in
-            self?.finalizeProgrammaticScroll()
+            self?.finishScroll(.presentation)
           }
         } else {
           requestInitialScroll(pageID, delay: WebtoonConstants.initialScrollRetryDelay)
@@ -825,22 +802,22 @@
 
       // MARK: - Scroll
 
-      @objc func scrollViewDidScroll(_ notification: Notification) {
-        if !isProgrammaticScrolling {
-          if !isUserScrolling {
-            cancelDeferredMaintenance()
-          }
-          isUserScrolling = true
+      func observeScrolling(in view: NSScrollView) {
+        scrollInput.onStart = { [weak self] _ in self?.cancelDeferredMaintenance() }
+        scrollInput.onMove = { [weak self] action in
+          guard let self, !isProgrammaticScrolling else { return }
+          lastScrollTime = Date().timeIntervalSinceReferenceDate
+          updateCurrentPage(.tracking(action))
         }
-        lastScrollTime = Date().timeIntervalSinceReferenceDate
-        updateCurrentPage(commitToViewModel: false)
+        scrollInput.onEnd = { [weak self] action, _ in
+          guard let self, !isProgrammaticScrolling else { return }
+          finishScroll(.navigation(action))
+        }
+        scrollInput.observe(view)
       }
 
-      @objc func scrollViewDidEndScroll(_ notification: Notification) {
-        finalizeScrollInteraction()
-      }
-
-      private func updateCurrentPage(commitToViewModel: Bool = true) {
+      private func updateCurrentPage(_ update: WebtoonScrollEngine.Update) {
+        if update == .presentation && (isUserScrolling || isProgrammaticScrolling) { return }
         guard let cv = collectionView, let sv = scrollView else { return }
         let totalItems = scrollEngine.itemCount
         guard totalItems > 0 else { return }
@@ -859,33 +836,7 @@
           cv.layoutAttributesForItem(at: IndexPath(item: itemIndex, section: 0))?.frame
         }
 
-        guard
-          let resolvedPageID = scrollEngine.resolvedPageID(
-            forItemIndex: newCurrentItemIndex,
-            viewModel: viewModel
-          )
-        else {
-          return
-        }
-
-        if scrollEngine.currentPageID != resolvedPageID {
-          commitLastPageBeforeBookBoundaryIfNeeded(nextPageID: resolvedPageID)
-          scrollEngine.currentPageID = resolvedPageID
-        }
-        if commitToViewModel, viewModel?.currentReaderPage?.id != resolvedPageID {
-          viewModel?.updateCurrentPosition(pageID: resolvedPageID)
-        }
-      }
-
-      private func commitLastPageBeforeBookBoundaryIfNeeded(nextPageID: ReaderPageID) {
-        let currentBookId = scrollEngine.currentPageID?.bookId ?? viewModel?.currentReaderPage?.bookId
-        guard let currentBookId,
-          viewModel?.isSegmentBook(currentBookId, before: nextPageID.bookId) == true,
-          let lastPageID = viewModel?.lastPageID(forSegmentBookId: currentBookId),
-          viewModel?.currentReaderPage?.id != lastPageID
-        else { return }
-
-        viewModel?.updateCurrentPosition(pageID: lastPageID)
+        scrollEngine.update(update, at: newCurrentItemIndex, in: viewModel)
       }
 
       // MARK: - Image Loading
@@ -934,9 +885,8 @@
 
       @objc func handlePress(_: NSPressGestureRecognizer) {}
 
-      @objc func handleClick(_ gesture: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        guard gesture.state == .ended else { return }
+      @objc func handleClick(_ gesture: ReaderClickGestureRecognizer) {
+        guard gesture.state == .ended, let input = gesture.input else { return }
         guard !hasTriggeredZoomGesture else { return }
         guard let cv = collectionView, let sv = scrollView else { return }
         guard viewModel?.isZoomed != true else { return }
@@ -944,17 +894,12 @@
 
         let location = gesture.location(in: cv)
         guard !isInteractiveElement(at: location, in: cv) else { return }
-        let workItem = DispatchWorkItem { [weak self, weak cv, weak sv] in
-          guard let self, let cv, let sv else { return }
-          self.dispatchTapZoneTap(at: location, in: cv, scrollView: sv)
-        }
-        singleClickWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
-      }
+        let visibleBounds = sv.contentView.bounds
+        guard visibleBounds.width > 0, visibleBounds.height > 0 else { return }
 
-      @objc func handleDoubleClick(_ gesture: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        singleClickWorkItem = nil
+        let normalizedX = min(max((location.x - visibleBounds.minX) / visibleBounds.width, 0), 1)
+        let normalizedY = min(max(1 - ((location.y - visibleBounds.minY) / visibleBounds.height), 0), 1)
+        onTapZoneTap?(input, normalizedX, normalizedY)
       }
 
       @objc func handleMagnify(_ gesture: NSMagnificationGestureRecognizer) {
@@ -968,8 +913,6 @@
           let delta = gesture.magnification
           guard delta > 0.05 else { return }
           hasTriggeredZoomGesture = true
-          singleClickWorkItem?.cancel()
-          singleClickWorkItem = nil
           let location = gesture.location(in: cv)
           requestZoom(at: location)
         case .ended, .cancelled, .failed:
@@ -979,42 +922,25 @@
         }
       }
 
-      private func dispatchTapZoneTap(
-        at location: CGPoint,
-        in collectionView: NSCollectionView,
-        scrollView: NSScrollView
-      ) {
-        singleClickWorkItem = nil
-        guard viewModel?.isZoomed != true else { return }
-        guard !isScrollInteractionActive else { return }
-
-        let visibleBounds = scrollView.contentView.bounds
-        guard visibleBounds.width > 0, visibleBounds.height > 0 else { return }
-
-        let normalizedX = min(max((location.x - visibleBounds.minX) / visibleBounds.width, 0), 1)
-        let normalizedY = min(max(1 - ((location.y - visibleBounds.minY) / visibleBounds.height), 0), 1)
-        onTapZoneTap?(normalizedX, normalizedY)
-      }
-
-      private func scrollUp(_ screenHeight: CGFloat) {
+      private func scrollUp(_ screenHeight: CGFloat, input: ReaderNavigationAction) {
         guard let sv = scrollView else { return }
         let currentOrigin = sv.contentView.bounds.origin
         let scrollAmount = screenHeight * CGFloat(AppConfig.webtoonTapScrollPercentage / 100.0)
         let targetY = max(currentOrigin.y - scrollAmount, 0)
-        scrollToOffsetIfNeeded(targetY, in: sv)
+        scrollToOffsetIfNeeded(targetY, in: sv, input: input)
       }
 
-      private func scrollDown(_ screenHeight: CGFloat) {
+      private func scrollDown(_ screenHeight: CGFloat, input: ReaderNavigationAction) {
         guard let sv = scrollView, let cv = collectionView else { return }
         let currentOrigin = sv.contentView.bounds.origin
         let contentH = cv.collectionViewLayout?.collectionViewContentSize.height ?? 0
         let scrollAmount = screenHeight * CGFloat(AppConfig.webtoonTapScrollPercentage / 100.0)
         let maxY = max(contentH - screenHeight, 0)
         let targetY = min(currentOrigin.y + scrollAmount, maxY)
-        scrollToOffsetIfNeeded(targetY, in: sv)
+        scrollToOffsetIfNeeded(targetY, in: sv, input: input)
       }
 
-      func scroll(_ direction: WebtoonScrollDirection) {
+      func scroll(_ direction: WebtoonScrollDirection, input: ReaderNavigationAction) {
         guard let sv = scrollView else { return }
 
         let screenHeight = sv.contentView.bounds.height
@@ -1022,18 +948,20 @@
 
         switch direction {
         case .up:
-          scrollUp(screenHeight)
+          scrollUp(screenHeight, input: input)
         case .down:
-          scrollDown(screenHeight)
+          scrollDown(screenHeight, input: input)
         }
       }
 
-      private func scrollToOffsetIfNeeded(_ targetY: CGFloat, in scrollView: NSScrollView) {
+      private func scrollToOffsetIfNeeded(
+        _ targetY: CGFloat, in scrollView: NSScrollView, input: ReaderNavigationAction
+      ) {
         let clipView = scrollView.contentView
         let currentY = clipView.bounds.origin.y
         guard abs(targetY - currentY) > WebtoonConstants.offsetEpsilon else {
           isProgrammaticScrolling = false
-          updateCurrentPage()
+          updateCurrentPage(.presentation)
           return
         }
 
@@ -1051,7 +979,7 @@
             },
             completionHandler: { [weak self, weak scrollView, weak clipView] in
               Task { @MainActor [weak self, weak scrollView, weak clipView] in
-                self?.finalizeProgrammaticScroll()
+                self?.finishScroll(.navigation(input))
                 guard let scrollView, let clipView else { return }
                 scrollView.reflectScrolledClipView(clipView)
               }
@@ -1059,7 +987,7 @@
           )
         } else {
           clipView.scroll(to: NSPoint(x: 0, y: targetY))
-          finalizeProgrammaticScroll()
+          finishScroll(.navigation(input))
           scrollView.reflectScrolledClipView(clipView)
         }
       }
