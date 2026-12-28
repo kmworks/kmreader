@@ -5,14 +5,11 @@
 
   struct WebPubPagedScrollView: NSViewRepresentable {
     @Bindable var viewModel: EpubReaderViewModel
-    let animatePageTransitions: Bool
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
     let overlayPreferences: EpubOverlayPreferences
     let showingControls: Bool
     let bookTitle: String?
-    let onCenterTap: () -> Void
-    let onEndReached: () -> Void
 
     func makeCoordinator() -> PagedCoordinator {
       PagedCoordinator(parent: self)
@@ -31,7 +28,7 @@
       let rootView = NSView(frame: .zero)
       rootView.wantsLayer = true
 
-      let webView = WKWebView(frame: .zero, configuration: configuration)
+      let webView = EpubWebView(frame: .zero, configuration: configuration)
       webView.navigationDelegate = context.coordinator
       webView.allowsBackForwardNavigationGestures = false
       webView.setValue(false, forKey: "drawsBackground")
@@ -51,7 +48,7 @@
   }
 
   @MainActor
-  final class PagedCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, NSGestureRecognizerDelegate {
+  final class PagedCoordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     let epubResourceSchemeHandler = EpubResourceSchemeHandler()
     private var parent: WebPubPagedScrollView
     private weak var rootView: NSView?
@@ -83,7 +80,6 @@
     private var chapterTitle: String?
     private var totalProgression: Double?
     private var isAwaitingPaginationReady = false
-    private var animatePageTransitions = true
 
     private var paginationLayout: WebPubPaginationLayout {
       WebPubPaginationLayout.resolve(
@@ -156,7 +152,6 @@
       totalProgression = currentLocation.flatMap { location in
         parent.viewModel.totalProgression(location: location, chapterProgress: nil)
       }
-      animatePageTransitions = parent.animatePageTransitions
 
       pendingDestination = parent.viewModel.navigationRequest?.destination ?? .page(max(0, selectedPageIndex))
 
@@ -251,48 +246,25 @@
       }
     }
 
-    private func goToPreviousPage() {
-      if currentSubPageIndex > 0 {
-        let page = currentSubPageIndex - 1
-        scrollToPage(page, animated: animatePageTransitions)
-        commitPage(page)
-        return
-      }
-      if chapterIndex > 0 {
-        parent.viewModel.navigateToPage(chapterIndex: chapterIndex - 1, pageIndex: -1)
-      }
-    }
-
-    private func goToNextPage() {
-      if currentSubPageIndex < totalPagesInChapter - 1 {
-        let page = currentSubPageIndex + 1
-        scrollToPage(page, animated: animatePageTransitions)
-        commitPage(page)
-        return
-      }
-      if chapterIndex < max(0, parent.viewModel.chapterCount - 1) {
-        parent.viewModel.navigateToPage(chapterIndex: chapterIndex + 1, pageIndex: 0)
-      } else {
-        parent.onEndReached()
-      }
-    }
-
-    private func commitPage(_ pageIndex: Int, resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
+    private func commitPage(
+      _ pageIndex: Int, origin: EpubPositionOrigin = .layout, resolvedAnchor: EpubContentAnchor? = nil,
+      anchorWasFound: Bool = true
+    ) {
       currentSubPageIndex = max(0, pageIndex)
-      parent.viewModel.commitPosition(
+      parent.viewModel.receiveLanding(
         EpubPageLanding(
           chapterIndex: chapterIndex, pageIndex: currentSubPageIndex,
           layout: .content(pageCount: totalPagesInChapter), navigationID: renderedNavigationID,
-          anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
+          origin: origin, anchorWasFound: anchorWasFound, resolvedAnchor: resolvedAnchor
         ))
       updateOverlayLabels()
     }
 
-    private func scrollToPage(_ pageIndex: Int, animated: Bool) {
+    private func scrollToStart() {
       guard let webView else { return }
       let js = WebPubPagedJavaScriptBuilder.makeScrollToPageScript(
-        pageIndex: pageIndex,
-        animated: animated,
+        pageIndex: 0,
+        animated: false,
         paginationLayout: paginationLayout
       )
       webView.evaluateJavaScript(js, completionHandler: nil)
@@ -359,7 +331,7 @@
         return
       }
 
-      parent.viewModel.navigateToURL(url)
+      parent.viewModel.followLink(EpubWebView.link(url, from: navigationAction.sourceFrame, in: webView))
       decisionHandler(.cancel)
     }
 
@@ -406,7 +378,7 @@
         scrollToAnchor(anchor.anchor, on: webView) { [weak self] resolvedPage in
           guard let self, navigationID == anchor.id, parent.viewModel.navigationID == anchor.id else { return }
           let page = resolvedPage ?? 0
-          if resolvedPage == nil { scrollToPage(0, animated: false) }
+          if resolvedPage == nil { scrollToStart() }
           commitPage(page, resolvedAnchor: anchor.anchor, anchorWasFound: resolvedPage != nil)
         }
       }
@@ -432,7 +404,7 @@
 
     private func refreshDocumentStartUserScript(on webView: WKWebView) {
       let controller = webView.configuration.userContentController
-      controller.removeAllUserScripts()
+      EpubWebView.resetDocumentScripts(in: controller)
       let script = WebPubThemeJavaScriptBuilder.makeInjectCSSScript(
         contentCSS: contentCSS,
         readiumProperties: readiumProperties,
@@ -456,10 +428,6 @@
       webView.evaluateJavaScript(js) { _, _ in
         completion?()
       }
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {
-      true
     }
   }
 #endif

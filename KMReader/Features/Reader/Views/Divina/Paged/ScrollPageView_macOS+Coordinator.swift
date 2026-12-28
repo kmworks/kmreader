@@ -32,8 +32,9 @@
       private var visiblePreloadItem: ReaderViewItem?
       private var programmaticScrollToken: Int = 0
       private var lastObservedClipBounds: CGRect = .zero
+      private let scrollInput = ReaderScrollInput()
+      private var scrollAction: ReaderNavigationAction?
       private var pendingNavigationTarget: ReaderPositionAnchor?
-      private var singleClickWorkItem: DispatchWorkItem?
       weak var longPressGesture: NSPressGestureRecognizer?
 
       init(_ parent: ScrollPageView) {
@@ -52,18 +53,13 @@
           name: NSView.boundsDidChangeNotification,
           object: scrollView.contentView
         )
-        NotificationCenter.default.addObserver(
-          self,
-          selector: #selector(handleDidEndLiveScroll(_:)),
-          name: NSScrollView.didEndLiveScrollNotification,
-          object: scrollView
-        )
+        scrollInput.onStart = { [weak self] action in self?.scrollAction = action }
+        scrollInput.onEnd = { [weak self] _, completion in self?.finishUserScroll(completion) }
+        scrollInput.observe(scrollView)
       }
 
       func teardown() {
         NotificationCenter.default.removeObserver(self)
-        singleClickWorkItem?.cancel()
-        singleClickWorkItem = nil
         deferredViewModelCommitTask?.cancel()
         deferredViewModelCommitTask = nil
         visiblePreloadTask?.cancel()
@@ -744,7 +740,7 @@
           let navigationAnchor = strictNavigationAnchor(for: navigationTarget),
           navigationAnchor.item == item
         {
-          return (navigationAnchor, navigationTarget)
+          return (navigationAnchor.withAction(navigationTarget.action), navigationTarget)
         }
 
         let capturedAnchor = parent.viewModel.captureCurrentPositionAnchor()
@@ -753,7 +749,7 @@
           ?? item.pageID
         return (
           ReaderPositionAnchor(
-            item: item,
+            action: scrollAction, item: item,
             focusedPageID: focusedPageID,
             preferredSplitPart: item.preferredSplitPart(preserving: capturedAnchor)
           ),
@@ -768,6 +764,7 @@
         guard parent.viewModel.navigationTarget == navigationTarget else { return }
         if parent.viewModel.captureCurrentPositionAnchor() != anchor {
           parent.viewModel.updateCurrentPosition(anchor: anchor)
+          if anchor.action == scrollAction { scrollAction = nil }
         }
         if let navigationTarget {
           clearNavigationTargetIfCurrent(navigationTarget)
@@ -869,7 +866,7 @@
         }
       }
 
-      @objc private func handleDidEndLiveScroll(_ notification: Notification) {
+      private func finishUserScroll(_ completion: ReaderScrollInput.Completion) {
         guard let scrollView, let collectionView else { return }
 
         _ = engine.endUserInteraction()
@@ -878,30 +875,29 @@
           in: scrollView,
           collectionView: collectionView
         )
-        if !appliedQueuedItems, parent.viewModel.navigationTarget == nil {
+        guard !appliedQueuedItems, parent.viewModel.navigationTarget == nil else { return }
+        switch completion {
+        case .gesture:
           snapToNearestItemIfNeeded(in: scrollView, collectionView: collectionView, animated: true)
+        case .discrete:
+          // Keep the offset between ticks. Only a gesture has a final snap.
+          commitCenteredItem(in: collectionView)
+          scrollAction = nil
         }
       }
 
-      @objc func handleClick(_ gesture: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        guard gesture.state == .ended else { return }
+      @objc func handleClick(_ gesture: ReaderClickGestureRecognizer) {
+        guard gesture.state == .ended, let input = gesture.input else { return }
         guard let scrollView else { return }
         guard !isTapZoneSuppressed(in: scrollView) else { return }
 
         let location = gesture.location(in: scrollView)
         guard !isInteractiveElement(at: location, in: scrollView) else { return }
-        let workItem = DispatchWorkItem { [weak self, weak scrollView] in
-          guard let self, let scrollView else { return }
-          self.dispatchTapZoneTap(at: location, in: scrollView)
-        }
-        singleClickWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: workItem)
-      }
-
-      @objc func handleDoubleClick(_ gesture: NSClickGestureRecognizer) {
-        singleClickWorkItem?.cancel()
-        singleClickWorkItem = nil
+        let bounds = scrollView.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let normalizedX = min(max(location.x / bounds.width, 0), 1)
+        let normalizedY = min(max(1 - (location.y / bounds.height), 0), 1)
+        parent.onTapZoneTap(input, normalizedX, normalizedY)
       }
 
       @objc func handleLongPress(_: NSPressGestureRecognizer) {}
@@ -910,20 +906,6 @@
         parent.viewModel.isZoomed
           || isAdjustingBounds
           || engine.isUserInteracting
-      }
-
-      private func dispatchTapZoneTap(
-        at location: CGPoint,
-        in scrollView: NSScrollView
-      ) {
-        singleClickWorkItem = nil
-        guard !isTapZoneSuppressed(in: scrollView) else { return }
-
-        let bounds = scrollView.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        let normalizedX = min(max(location.x / bounds.width, 0), 1)
-        let normalizedY = min(max(1 - (location.y / bounds.height), 0), 1)
-        parent.onTapZoneTap(normalizedX, normalizedY)
       }
 
       func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {

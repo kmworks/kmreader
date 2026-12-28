@@ -5,6 +5,7 @@ struct EpubPageLanding {
   let pageIndex: Int
   let layout: EpubPageLayout
   let navigationID: UUID
+  var origin: EpubPositionOrigin = .layout
   var anchorWasFound = true
   var resolvedAnchor: EpubContentAnchor? = nil
   /// False when `layout.pageCount` is a logical/virtual count rather than a

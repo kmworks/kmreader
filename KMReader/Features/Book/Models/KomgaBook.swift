@@ -196,6 +196,10 @@ nonisolated extension KomgaBook {
     )
   }
 
+  var readStatus: ReadStatus {
+    ReadStatus(completed: progressCompleted, page: progressPage)
+  }
+
   var hasStartedReading: Bool {
     readProgress != nil
   }

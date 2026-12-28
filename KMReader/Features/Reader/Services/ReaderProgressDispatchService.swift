@@ -34,11 +34,15 @@ actor ReaderProgressDispatchService {
   private init() {}
 
   /// Returns once the page is saved on the device; the upload follows on its own.
-  func submitPageProgress(instanceId: String, bookId: String, page: Int, completed: Bool) async {
+  func submitPageProgress(source: ReaderProgressSource, page: Int, completed: Bool) async {
+    let instanceId = source.instanceId
+    let bookId = source.bookId
     do {
       let database = try await DatabaseOperator.database()
-      try await database.saveLocalPageProgress(
-        instanceId: instanceId, bookId: bookId, page: page, completed: completed)
+      guard
+        try await database.saveLocalPageProgress(
+          source: source, page: page, completed: completed)
+      else { return }
       logger.debug("💾 [Progress/Page] Saved: book=\(bookId), page=\(page), completed=\(completed)")
       guard instanceId != LocalInstance.instanceId else { return }
       enqueueUpload(instanceId: instanceId, bookId: bookId, trigger: "page")
@@ -48,29 +52,29 @@ actor ReaderProgressDispatchService {
   }
 
   func submitEpubProgression(
-    instanceId: String, bookId: String, globalPageNumber: Int,
+    source: ReaderProgressSource, globalPageNumber: Int,
     progression: R2Progression, mode: ProgressPersistenceMode
   ) async {
     do {
       let database = try await DatabaseOperator.database()
       guard
         try await database.saveLocalEpubProgression(
-          instanceId: instanceId, bookId: bookId, progression: progression,
+          source: source, progression: progression,
           page: globalPageNumber, mode: mode
         )
       else { return }
       guard mode == .synced else { return }
-      enqueueUpload(instanceId: instanceId, bookId: bookId, trigger: "epub")
+      enqueueUpload(instanceId: source.instanceId, bookId: source.bookId, trigger: "epub")
     } catch {
       await MainActor.run { ErrorManager.shared.alert(error: error) }
     }
   }
 
-  func resumeEpubSynchronization(instanceId: String, bookId: String) async {
+  func resumeEpubSynchronization(source: ReaderProgressSource) async {
     do {
       let database = try await DatabaseOperator.database()
-      guard try await database.releaseLocalEpubProgression(instanceId: instanceId, bookId: bookId) else { return }
-      enqueueUpload(instanceId: instanceId, bookId: bookId, trigger: "resume")
+      guard try await database.releaseLocalEpubProgression(source: source) else { return }
+      enqueueUpload(instanceId: source.instanceId, bookId: source.bookId, trigger: "resume")
     } catch {
       await MainActor.run { ErrorManager.shared.alert(error: error) }
     }

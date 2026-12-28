@@ -27,6 +27,7 @@
       private var needsViewportResyncAfterInteraction = false
       private var pendingProgrammaticTargetOffset: CGPoint?
       private var pendingUserInteractionTargetItem: ReaderViewItem?
+      private var scrollAction: ReaderNavigationAction?
       private var pendingNavigationTarget: ReaderPositionAnchor?
       private var deferredViewModelCommitTask: Task<Void, Never>?
       private var visiblePreloadTask: Task<Void, Never>?
@@ -754,7 +755,7 @@
           let navigationAnchor = strictNavigationAnchor(for: navigationTarget),
           navigationAnchor.item == item
         {
-          return (navigationAnchor, navigationTarget)
+          return (navigationAnchor.withAction(navigationTarget.action), navigationTarget)
         }
 
         let capturedAnchor = parent.viewModel.captureCurrentPositionAnchor()
@@ -763,7 +764,7 @@
           ?? item.pageID
         return (
           ReaderPositionAnchor(
-            item: item,
+            action: scrollAction, item: item,
             focusedPageID: focusedPageID,
             preferredSplitPart: item.preferredSplitPart(preserving: capturedAnchor)
           ),
@@ -778,6 +779,7 @@
         guard parent.viewModel.navigationTarget == navigationTarget else { return }
         if parent.viewModel.captureCurrentPositionAnchor() != anchor {
           parent.viewModel.updateCurrentPosition(anchor: anchor)
+          if anchor.action == scrollAction { scrollAction = nil }
         }
         if let navigationTarget {
           clearNavigationTargetIfCurrent(navigationTarget)
@@ -946,13 +948,14 @@
         resolvedViewportSize(for: collectionView)
       }
 
-      @objc func handleSingleTap(_ gesture: UITapGestureRecognizer) {
+      @objc func handleSingleTap(_ gesture: ReaderTapGestureRecognizer) {
+        guard let input = gesture.tapInput else { return }
         guard gesture.state == .ended else { return }
         guard let collectionView else { return }
         guard !isTapZoneSuppressed(in: collectionView) else { return }
 
         let location = gesture.location(in: collectionView)
-        dispatchTapZoneTap(at: location, in: collectionView)
+        dispatchTapZoneTap(input, at: location, in: collectionView)
       }
 
       @objc func handleDoubleTap(_: UITapGestureRecognizer) {}
@@ -968,14 +971,16 @@
           || collectionView.isTracking
       }
 
-      private func dispatchTapZoneTap(at location: CGPoint, in collectionView: UICollectionView) {
+      private func dispatchTapZoneTap(
+        _ input: ReaderNavigationAction, at location: CGPoint, in collectionView: UICollectionView
+      ) {
         guard !isTapZoneSuppressed(in: collectionView) else { return }
 
         let visibleBounds = collectionView.bounds
         guard visibleBounds.width > 0, visibleBounds.height > 0 else { return }
         let normalizedX = min(max((location.x - visibleBounds.minX) / visibleBounds.width, 0), 1)
         let normalizedY = min(max((location.y - visibleBounds.minY) / visibleBounds.height, 0), 1)
-        parent.onTapZoneTap(normalizedX, normalizedY)
+        parent.onTapZoneTap(input, normalizedX, normalizedY)
       }
 
       func gestureRecognizer(
@@ -998,6 +1003,7 @@
       }
 
       func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        scrollAction = ReaderNavigationAction()
         scrollView.layer.removeAllAnimations()
         scrollView.transform = .identity
         pendingUserInteractionTargetItem = nil

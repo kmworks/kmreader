@@ -91,16 +91,10 @@ struct BatchSelectionBar: View {
   }
 
   private func markSelected(read: Bool) {
+    let operation: ReadStatusOperation = target.isSeries ? .series : .books(seriesId: seriesId)
+    let session = InstanceSession.current
     Task {
-      if target.isSeries {
-        await selection.markSeries(read: read)
-      } else {
-        await selection.markBooks(
-          read: read,
-          instanceId: current.instanceId,
-          seriesId: seriesId
-        )
-      }
+      await selection.mark(operation, completed: read, session: session)
     }
   }
 

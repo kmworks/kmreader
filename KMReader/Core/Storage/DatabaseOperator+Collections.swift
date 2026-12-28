@@ -489,8 +489,10 @@ extension DatabaseOperator {
     }
   }
 
-  func replaceReadListBookIds(readListId: String, instanceId: String, bookIds: [String]) {
-    try? write { db in
+  func replaceReadListBookIds(readListId: String, from snapshot: CatalogSnapshot, bookIds: [String]) throws {
+    try validate(snapshot)
+    let instanceId = snapshot.instanceId
+    try write { db in
       guard var readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
         return
       }

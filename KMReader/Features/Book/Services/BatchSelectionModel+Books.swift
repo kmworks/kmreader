@@ -6,20 +6,6 @@
 import Foundation
 
 extension BatchSelectionModel {
-  func markBooks(read: Bool, instanceId: String, seriesId: String? = nil) async {
-    let ids = selectedIdsInDisplayOrder
-    guard !ids.isEmpty, !controller.isRunning else { return }
-
-    let outcome = await BookBatchActions.mark(
-      ids: ids,
-      read: read,
-      instanceId: instanceId,
-      seriesId: seriesId,
-      using: controller
-    )
-    finish(Set(outcome.failed))
-  }
-
   func deleteBookFiles(instanceId: String) async {
     let ids = selectedIdsInDisplayOrder
     guard !ids.isEmpty, !controller.isRunning else { return }

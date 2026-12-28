@@ -110,35 +110,6 @@ extension DatabaseOperator {
     }
   }
 
-  /// Sets every book in a local series read or unread inside one transaction.
-  func setLocalSeriesReadStatus(
-    instanceId: String,
-    seriesId: String,
-    completed: Bool
-  ) async throws {
-    try write { db in
-      let books = try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
-      for var book in books {
-        guard completed else {
-          try clearReadingProgress(db: db, book: book)
-          continue
-        }
-        let oldStatus = readingStatus(
-          progressCompleted: book.progressCompleted, progressPage: book.progressPage)
-        guard oldStatus != 2 else { continue }
-        let page = max(1, book.mediaPagesCount)
-        book.updateReadProgress(
-          ReadProgress(
-            page: page, completed: true, readDate: Date(),
-            created: book.readProgress?.created ?? Date(), lastModified: Date()))
-        try save(book, db: db)
-        updateSeriesReadingCounts(
-          db: db, seriesId: seriesId, instanceId: instanceId,
-          oldStatus: oldStatus, newStatus: 2)
-      }
-    }
-  }
-
   /// Finds or creates a metadata-series mapping inside the current write
   /// transaction, so a failed book write never leaves an orphan mapping.
   /// Keys are `/series/<normalized title>` so they can never collide with a

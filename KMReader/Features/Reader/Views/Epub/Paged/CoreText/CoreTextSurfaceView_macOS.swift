@@ -12,9 +12,9 @@
     let selectionController = CoreTextTextSelectionController()
 
     /// Returns `true` when a plain click hit a link (handled immediately).
-    var onLinkClick: ((CGPoint) -> Bool)?
+    var onLinkClick: ((CGPoint, ReaderNavigationAction) -> Bool)?
     /// Tap-zone action for a plain click, in viewport-relative points captured at click time.
-    var onTapZone: ((CGPoint) -> Void)?
+    var onTapZone: ((CGPoint, ReaderNavigationAction) -> Void)?
     /// Called when this view finishes a live resize (window or split-view divider).
     var onDidEndLiveResize: (() -> Void)?
     /// Presents the system translation popover for the current selection (macOS 14.4+).
@@ -25,6 +25,7 @@
     var speechLanguage: String?
 
     private var searchHighlight: NSRange?
+    private var clickInput: ReaderNavigationAction?
     private var pendingTapWorkItem: DispatchWorkItem?
     private var speechSynthesizer: AVSpeechSynthesizer?
 
@@ -110,6 +111,7 @@
     }
 
     override func mouseDown(with event: NSEvent) {
+      clickInput = ReaderNavigationAction()
       cancelPendingTap()
       _ = selectionController.handleMouseDown(
         at: selectionPoint(for: event),
@@ -125,25 +127,27 @@
     }
 
     override func mouseUp(with event: NSEvent) {
+      defer { clickInput = nil }
       let point = convert(event.locationInWindow, from: nil)
       if selectionController.handleMouseUp(at: selectionPoint(for: event)) { return }
       if selectionController.hasSelection {
         selectionController.clearSelection()
         return
       }
-      if onLinkClick?(point) == true { return }
+      guard let input = clickInput else { return }
+      if onLinkClick?(point, input) == true { return }
       let viewportPoint = CGPoint(x: point.x - visibleRect.minX, y: point.y - visibleRect.minY)
       if selectionController.isText(at: selectionPoint(for: event)) {
         // Wait out a possible double/triple click on text before turning the page.
         cancelPendingTap()
         let work = DispatchWorkItem { [weak self] in
           self?.pendingTapWorkItem = nil
-          self?.onTapZone?(viewportPoint)
+          self?.onTapZone?(viewportPoint, input)
         }
         pendingTapWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval, execute: work)
       } else {
-        onTapZone?(viewportPoint)
+        onTapZone?(viewportPoint, input)
       }
     }
 

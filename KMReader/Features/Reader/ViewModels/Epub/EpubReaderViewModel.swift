@@ -15,8 +15,9 @@
 
   @MainActor
   @Observable
-  class EpubReaderViewModel {
-    var isLoading = true
+  class EpubReaderViewModel: ReaderProgressOwner {
+    private(set) var loading = EpubBookLoad()
+    var isLoading: Bool { loading.stage != .idle }
     var errorMessage: String?
     private(set) var showsControls = false
     private(set) var bookTitle = ""
@@ -25,11 +26,6 @@
     // Session-only engine choice that wins over the global setting, so a book
     // Core Text cannot render can be read in WebView without changing the default.
     private(set) var renderingEngineOverride: EpubRenderingEngine?
-    var loadingStage: LoadingStage = .fetchingMetadata
-    var downloadProgress: Double = 0.0
-    var downloadBytesReceived: Int64 = 0
-    var downloadBytesExpected: Int64?
-
     var tableOfContents: [WebPubLink] = []
     var currentChapterIndex: Int = 0
     var currentPageIndex: Int = 0
@@ -61,7 +57,7 @@
     private var resumeBaseline: R2Progression?
     private var resumeSyncState: EpubResumeSyncState = .ready
     var remoteProgressOffer: EpubRemoteProgressOffer? {
-      guard let progression = resumeSyncState.offeredProgression,
+      guard progressSource?.isOpen == true, let progression = resumeSyncState.offeredProgression,
         let chapterIndex = chapterIndexForHref(progression.locator.href)
       else { return nil }
       let deviceName = progression.device.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -77,7 +73,6 @@
         totalProgression: total.map { min(max($0, 0), 1) }
       )
     }
-    private var downloadInfo: DownloadInfo? = nil
     private var seriesReadingDirection: String? = nil
     private var readingOrder: [WebPubLink] = []
     private var chapterIndexByHref: [String: Int] = [:]
@@ -100,18 +95,11 @@
     private var textLengthTask: Task<Void, Never>?
     // Local positions are always saved; uploads wait while a remote choice is unresolved.
     private var progressionCheckTask: Task<Void, Never>?
-    private var progressionPersistenceTask: Task<Void, Never>?
-    /// Page-based read progress from the book DTO. Komga reports page-based
-    /// progress (written by KOReader/Kindle sync, paged readers, or the web UI)
-    /// as an empty locator on the progression endpoint, so the page number is
-    /// the only resume hint for EPUB books in that state.
-    private var fallbackPageNumber: Int?
-    private var fallbackPageModified: Date?
-    private var downloadResumeTask: Task<Void, Never>?
-    // Where the session started, kept as a chapter and page rather than a
-    // global page: global pages shift as chapters get measured.
-    private var sessionStartPosition: (chapterIndex: Int, pageIndex: Int)?
-    private var progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: false)
+    private var progressSession: ReaderProgressSession<EpubReadingPosition>?
+    private var progressSource: ReaderProgressSource? { progressSession?.source }
+    private var displayedPosition: EpubReadingPosition {
+      EpubReadingPosition(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex)
+    }
     /// The reader reached the end page and has not left the last page since.
     /// That page's own position falls short of the end, so progress saved
     /// meanwhile has to stay at the end to keep the book finished.
@@ -129,24 +117,6 @@
 
     init(incognito: Bool) {
       self.incognito = incognito
-    }
-
-    func updateDownloadProgress(notification: Notification) {
-      guard let progressKey = notification.userInfo?[DownloadProgressUserInfo.itemKey] as? String else { return }
-      guard progressKey == self.bookId else { return }
-
-      let expected = notification.userInfo?[DownloadProgressUserInfo.expectedKey] as? Int64
-      let received = notification.userInfo?[DownloadProgressUserInfo.receivedKey] as? Int64 ?? 0
-
-      if let expected, expected > 0 {
-        updateDownloadProgress(
-          Double(received) / Double(expected),
-          receivedBytes: received,
-          expectedBytes: expected
-        )
-      } else {
-        updateDownloadProgress(0.0, receivedBytes: received, expectedBytes: expected)
-      }
     }
 
     func applyPreferences(_ prefs: EpubThemePreferences, colorScheme: ColorScheme) {
@@ -190,55 +160,41 @@
       updateViewport(size: lastContainerSize)
     }
 
-    func beginLoading() {
-      isLoading = true
+    func beginLoading() -> EpubBookLoad {
+      closeProgress()
+      loading = EpubBookLoad()
+      readingOrder = []
+      tableOfContents = []
       errorMessage = nil
-      loadingStage = .fetchingMetadata
-      downloadProgress = 0.0
-      downloadBytesReceived = 0
-      downloadBytesExpected = nil
+      return loading
+    }
+
+    func finishLoading(_ opening: EpubBookLoad) {
+      guard loading === opening else { return }
+      guard opening.isActive else {
+        closeProgress()
+        return
+      }
+      opening.stage = .idle
     }
 
     func updateBookTitle(_ title: String) {
       bookTitle = title
     }
 
-    func load(book: Book, seriesReadingDirection: String? = nil) async {
+    func load(book: Book, opening: EpubBookLoad, seriesReadingDirection: String? = nil) async {
+      guard loading === opening, opening.isActive else { return }
       bookTitle = book.metadata.title
-      downloadInfo = book.downloadInfo
+      let downloadInfo = book.downloadInfo
       self.seriesReadingDirection = seriesReadingDirection
-      progressRecordingGate = ReaderProgressRecordingGate(wasInProgress: book.isInProgress)
-      let shouldResumeFromProgression = !book.isCompleted
-      fallbackPageNumber = shouldResumeFromProgression ? book.readProgress?.page : nil
-      fallbackPageModified = book.readProgress?.lastModified
-      await load(
-        bookId: book.id,
-        shouldResumeFromProgression: shouldResumeFromProgression
-      )
-    }
-
-    private func load(
-      bookId: String,
-      shouldResumeFromProgression: Bool
-    ) async {
-      downloadResumeTask?.cancel()
-      downloadResumeTask = nil
-
-      navigationID = UUID()
+      let bookId = book.id
+      let instanceId = opening.session.instanceId
       self.bookId = bookId
-      self.instanceId = AppConfig.current.instanceId
+      self.instanceId = instanceId
       resumeBaseline = nil
-      isLoading = true
-      errorMessage = nil
-      loadingStage = .fetchingMetadata
-      downloadProgress = 0.0
-      downloadBytesReceived = 0
-      downloadBytesExpected = nil
-      tableOfContents = []
       chapterIndexByHref = [:]
       currentChapterIndex = 0
       currentPageIndex = 0
-      navigationRequest = nil
       currentLocation = nil
       resourceRootURL = nil
       mediaTypesByRelativePath = [:]
@@ -256,48 +212,39 @@
       tocTitleByHref = [:]
       textLengthTask?.cancel()
       textLengthTask = nil
-      resumeSyncState = .ready
-      progressionCheckTask?.cancel()
-      progressionCheckTask = nil
       bookmarkReconcileTask?.cancel()
       bookmarkReconcileTask = nil
       bookmarkReloadID += 1
       positionBackStack = []
       bookmarks = []
       committedContentLocation = nil
-      footnoteProbeToken = nil
       footnote = nil
       #if os(iOS)
         viewingImage = nil
       #endif
       endPagePreviousBook = nil
       endPageNextBook = nil
-      sessionStartPosition = nil
       hasReachedEnd = false
 
       do {
         logger.debug("WebPub load started for bookId=\(bookId)")
 
-        let instanceId = AppConfig.current.instanceId
-        guard let downloadInfo = downloadInfo else {
-          throw AppErrorType.missingRequiredData(
-            message: "Missing book metadata for offline download."
-          )
-        }
-        try await ensureOfflineReady(downloadInfo: downloadInfo, instanceId: instanceId)
-        loadingStage = .preparingOfflineResources
+        try await opening.ensureOfflineReady(downloadInfo: downloadInfo)
+        guard opening.isActive else { return }
+        opening.stage = .preparingOfflineResources
         _ = try await BookContentStore.shared.prepareWebPubIfNeeded(
           instanceId: instanceId,
           info: downloadInfo
         )
-        loadingStage = .preparingReader
+        guard opening.isActive else { return }
 
         guard
           let database = await DatabaseOperator.databaseIfConfigured(),
-          let manifest = await database.fetchWebPubManifest(bookId: bookId)
+          let manifest = await database.fetchWebPubManifest(bookId: bookId, instanceId: instanceId)
         else {
           throw AppErrorType.unknown(message: offlineEpubRecoveryMessage())
         }
+        guard opening.isActive else { return }
         logger.debug("WebPub manifest loaded from offline storage")
         publicationLanguage = manifest.metadata?.language
         publicationReadingProgression =
@@ -313,8 +260,8 @@
           throw AppErrorType.unknown(message: offlineEpubRecoveryMessage())
         }
 
-        downloadProgress = 1.0
-        loadingStage = .preparingReader
+        guard opening.isActive else { return }
+        opening.stage = .preparingReader
         readingOrder = manifest.readingOrder
         chapterIndexByHref = [:]
         for (index, link) in readingOrder.enumerated() {
@@ -333,44 +280,47 @@
 
         if !incognito {
           await reloadBookmarks(database: database, instanceId: instanceId, bookId: bookId)
-          guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else {
-            return
-          }
+          guard opening.isActive else { return }
           // Local rows are already on screen; the server list reconciles in
           // the background, so a slow server never delays the first page.
           requestBookmarkReconcile(instanceId: instanceId, bookId: bookId)
         }
 
+        let position = try await database.openReadingPosition(instanceId: instanceId, bookId: bookId)
+        guard opening.isActive else { return }
+        progressSession = ReaderProgressSession(position)
         var savedProgression: R2Progression?
-        if shouldResumeFromProgression, !incognito {
+        if position.progress?.completed != true, !incognito {
+          let source = position.source
           let local = try await database.fetchLocalEpubProgression(instanceId: instanceId, bookId: bookId)
           let cached = await database.fetchBookEpubProgression(bookId: bookId, instanceId: instanceId)
+          guard opening.isActive else { return }
           savedProgression = local ?? cached
           if let candidate = savedProgression, !canRestore(candidate) { savedProgression = nil }
           resumeBaseline = savedProgression
           if AppConfig.isOffline {
             resumeSyncState = .ready
-            await ReaderProgressDispatchService.shared.resumeEpubSynchronization(instanceId: instanceId, bookId: bookId)
+            await ReaderProgressDispatchService.shared.resumeEpubSynchronization(source: source)
           } else if savedProgression != nil {
             resumeSyncState = .checking
-            checkRemoteProgression(bookId: bookId, instanceId: instanceId)
+            checkRemoteProgression(position)
           } else {
-            let result = await syncRemoteProgressionToLocal(bookId: bookId, instanceId: instanceId)
-            guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else { return }
+            let result = await remoteProgression(for: position)
+            guard opening.isActive else { return }
             switch result {
             case .available(let progression) where canRestore(progression):
               savedProgression = progression
               resumeBaseline = progression
-            case .available, .missing:
+            case .available, .missing, .superseded:
               break
             case .failed:
               notifyRemoteProgressionCheckFailed()
             }
           }
         }
-        guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else { return }
+        guard opening.isActive else { return }
 
-        if let savedProgression {
+        if let savedProgression, progressSource?.isOpen == true {
           logger.debug(
             "Fetched saved progression: href=\(savedProgression.locator.href), progression=\(savedProgression.locator.locations?.progression ?? 0)"
           )
@@ -402,33 +352,11 @@
 
         updateLocation(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex)
 
-        loadingStage = .idle
-        isLoading = false
         logger.debug("WebPub load ready")
-
-      } catch is CancellationError {
-        logger.debug("WebPub load cancelled")
-        let status = await OfflineManager.shared.getDownloadStatus(bookId: bookId)
-        if case .pending = status {
-          loadingStage = .downloading
-          isLoading = true
-          errorMessage = nil
-          downloadResumeTask = Task { [weak self] in
-            await self?.waitForDownloadAndReload(
-              bookId: bookId,
-              shouldResumeFromProgression: shouldResumeFromProgression
-            )
-          }
-          return
-        }
-
-        loadingStage = .idle
-        isLoading = false
       } catch {
+        guard opening.isActive else { return }
         let message = error.diagnosticDescription
         errorMessage = message
-        loadingStage = .idle
-        isLoading = false
         logger.error("WebPub load failed for book \(bookId): \(error.diagnosticDescription)")
       }
     }
@@ -460,142 +388,23 @@
       return map
     }
 
-    private func ensureOfflineReady(
-      downloadInfo: DownloadInfo,
-      instanceId: String
-    ) async throws {
-      let status = await OfflineManager.shared.getDownloadStatus(bookId: downloadInfo.bookId)
-      if case .downloaded = status {
-        return
-      }
-      if await BookContentStore.shared.isLocallyReadable(
-        instanceId: instanceId, bookId: downloadInfo.bookId)
-      {
-        return
-      }
-
-      if AppConfig.current.isLocal {
-        let mapping = await DatabaseOperator.databaseIfConfigured()?.fetchLocalBookFile(
-          instanceId: instanceId, bookId: downloadInfo.bookId)
-        if let libraryId = mapping?.libraryId,
-          libraryId != LocalInstance.defaultLibraryId
-        {
-          throw AppErrorType.operationFailed(
-            message: String(
-              localized: "Local book file is unavailable. Reconnect the linked folder and rescan the library."))
-        }
-        throw AppErrorType.fileNotFound(path: mapping?.relativePath ?? downloadInfo.bookId)
-      }
-      if AppConfig.isOffline {
-        throw AppErrorType.networkUnavailable
-      }
-      guard AppConfig.capabilities.canDownload(downloadInfo.kind) else {
-        throw AppErrorType.downloadPermissionRequired
-      }
-
-      loadingStage = .downloading
-      updateDownloadProgress(0.0, receivedBytes: 0, expectedBytes: nil)
-
-      let progressTask = Task { [weak self] in
-        let stream = DownloadProgressTracker.shared.progressStream(for: downloadInfo.bookId)
-        for await progress in stream {
-          guard !Task.isCancelled, let self else { return }
-          self.updateDownloadProgress(progress)
-          if progress >= 1 {
-            self.updateLoadingStage(.finalizingOfflineDownload)
-          }
-        }
-      }
-      defer { progressTask.cancel() }
-
-      try await OfflineManager.shared.ensureReadableForReading(
-        instanceId: instanceId, info: downloadInfo)
-      updateDownloadProgress(1.0)
-    }
-
-    private func waitForDownloadAndReload(
-      bookId: String,
-      shouldResumeFromProgression: Bool
-    ) async {
-      guard let downloadInfo, downloadInfo.bookId == bookId else {
-        errorMessage =
-          AppErrorType.missingRequiredData(
-            message: "Missing book metadata for offline download."
-          ).localizedDescription
-        loadingStage = .idle
-        isLoading = false
-        return
-      }
-      let instanceId = AppConfig.current.instanceId
-      do {
-        try await ensureOfflineReady(downloadInfo: downloadInfo, instanceId: instanceId)
-        await load(
-          bookId: bookId,
-          shouldResumeFromProgression: shouldResumeFromProgression
-        )
-      } catch is CancellationError {
-        return
-      } catch {
-        errorMessage = error.localizedDescription
-        loadingStage = .idle
-        isLoading = false
-      }
-    }
-
-    private func updateDownloadProgress(
-      _ progress: Double,
-      receivedBytes: Int64? = nil,
-      expectedBytes: Int64? = nil
-    ) {
-      let displayProgress = ReaderLoadingProgress.displayValue(for: progress)
-      let progressChanged = downloadProgress != displayProgress
-      if progressChanged {
-        downloadProgress = displayProgress
-      }
-      if receivedBytes != nil || expectedBytes != nil {
-        updateDownloadBytesIfNeeded(
-          received: receivedBytes ?? downloadBytesReceived,
-          expected: expectedBytes,
-          progressChanged: progressChanged
-        )
-      }
-    }
-
-    private func updateLoadingStage(_ stage: LoadingStage) {
-      guard loadingStage != stage else { return }
-      loadingStage = stage
-    }
-
-    private func updateDownloadBytesIfNeeded(
-      received: Int64,
-      expected: Int64?,
-      progressChanged: Bool
-    ) {
-      guard downloadBytesReceived != received || downloadBytesExpected != expected else { return }
-      guard
-        expected == nil || progressChanged || downloadBytesReceived == 0 || downloadBytesExpected != expected
-      else { return }
-      downloadBytesReceived = received
-      downloadBytesExpected = expected
-    }
-
-    func goToNextPage() {
+    func goToNextPage(_ input: ReaderNavigationAction) {
       guard !readingOrder.isEmpty else { return }
       let pageCount = chapterPageCount(at: currentChapterIndex) ?? 1
       if currentPageIndex + 1 < pageCount {
-        navigateToPage(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex + 1)
+        navigateToPage(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex + 1, input: input)
       } else if currentChapterIndex + 1 < chapterCount {
-        navigateToPage(chapterIndex: currentChapterIndex + 1, pageIndex: 0)
+        navigateToPage(chapterIndex: currentChapterIndex + 1, pageIndex: 0, input: input)
       }
     }
 
-    func goToPreviousPage() {
+    func goToPreviousPage(_ input: ReaderNavigationAction) {
       guard !readingOrder.isEmpty else { return }
       if currentPageIndex > 0 {
-        navigateToPage(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex - 1)
+        navigateToPage(chapterIndex: currentChapterIndex, pageIndex: currentPageIndex - 1, input: input)
       } else if currentChapterIndex > 0 {
         let previousChapterIndex = currentChapterIndex - 1
-        navigateToPage(chapterIndex: previousChapterIndex, pageIndex: -1)
+        navigateToPage(chapterIndex: previousChapterIndex, pageIndex: -1, input: input)
       }
     }
 
@@ -604,7 +413,7 @@
       if chapterIndex != currentChapterIndex || currentPageIndex != 0 {
         recordCurrentPositionForReturn()
       }
-      navigateToPage(chapterIndex: chapterIndex, pageIndex: 0)
+      navigateToPage(chapterIndex: chapterIndex, pageIndex: 0, input: ReaderNavigationAction())
     }
 
     // MARK: - End Page Adjacent Books
@@ -622,15 +431,18 @@
       endPageNextBook = books.next
     }
 
-    func navigateToURL(_ url: URL) {
+    func followLink(_ link: EpubLinkActivation) {
+      guard hasContent else { return }
+      let url = link.url
+      let origin = link.input.map(EpubPositionOrigin.navigation) ?? .layout
       guard let chapterIndex = chapterIndex(for: url) else { return }
       guard let fragment = url.fragment, !fragment.isEmpty else {
-        navigateToChapterLink(chapterIndex: chapterIndex, fragment: nil)
+        navigateToChapterLink(chapterIndex: chapterIndex, fragment: nil, origin: origin)
         return
       }
       // A fragment link may point at a footnote; whether it does can only be
       // read from the target document, so navigation waits for that probe.
-      beginFootnoteProbe(chapterIndex: chapterIndex, fragment: fragment)
+      beginFootnoteProbe(chapterIndex: chapterIndex, fragment: fragment, origin: origin)
     }
 
     private func chapterIndex(for url: URL) -> Int? {
@@ -653,18 +465,19 @@
       }
     }
 
-    private func navigateToChapterLink(chapterIndex: Int, fragment: String?) {
+    private func navigateToChapterLink(chapterIndex: Int, fragment: String?, origin: EpubPositionOrigin) {
       if chapterIndex == currentChapterIndex, fragment == nil || fragment?.isEmpty == true {
         if currentPageIndex != 0 {
           recordCurrentPositionForReturn()
         }
-        navigateToPage(chapterIndex: chapterIndex, pageIndex: 0)
+        requestNavigation(chapterIndex: chapterIndex, destination: .page(0), origin: origin)
         return
       }
       recordCurrentPositionForReturn()
       requestNavigation(
         chapterIndex: chapterIndex,
-        destination: fragment.flatMap { $0.isEmpty ? nil : .anchor(.fragment($0)) } ?? .page(0)
+        destination: fragment.flatMap { $0.isEmpty ? nil : .anchor(.fragment($0)) } ?? .page(0),
+        origin: origin
       )
     }
 
@@ -695,7 +508,7 @@
 
     func returnToPreviousPosition() {
       guard let entry = positionBackStack.popLast() else { return }
-      navigateToPage(chapterIndex: entry.chapterIndex, pageIndex: entry.pageIndex)
+      navigateToPage(chapterIndex: entry.chapterIndex, pageIndex: entry.pageIndex, input: ReaderNavigationAction())
     }
 
     func navigationRequiresFullExtent(for chapterIndex: Int) -> Bool {
@@ -715,7 +528,7 @@
       guard navigationRequest == nil, let committedSearchLocation else { return }
       requestNavigation(
         chapterIndex: committedSearchLocation.chapterIndex,
-        destination: .anchor(.text(committedSearchLocation.location)))
+        destination: .anchor(.text(committedSearchLocation.location)), origin: .layout)
     }
 
     var searchableChapters: [EpubSearchChapter] {
@@ -728,7 +541,7 @@
 
     func goToSearchResult(_ result: EpubSearchResult) {
       recordCurrentPositionForReturn()
-      requestNavigation(chapterIndex: result.chapterIndex, destination: .anchor(.text(result.location)))
+      requestNavigation(chapterIndex: result.chapterIndex, destination: .anchor(.text(result.location)), origin: .input)
     }
 
     // MARK: - Bookmarks
@@ -808,7 +621,7 @@
       {
         recordCurrentPositionForReturn()
       }
-      requestNavigation(chapterIndex: chapterIndex, destination: destination)
+      requestNavigation(chapterIndex: chapterIndex, destination: destination, origin: .input)
     }
 
     private func removeBookmark(
@@ -953,9 +766,9 @@
     }
 
     /// Follows a link inside a note, closing the preview first.
-    func followFootnoteLink(_ url: URL) {
+    func followFootnoteLink(_ link: EpubLinkActivation) {
       dismissFootnote()
-      navigateToURL(url)
+      followLink(link)
     }
 
     /// Jumps to the note itself, for previews that had to truncate their body.
@@ -965,12 +778,12 @@
         return
       }
       dismissFootnote()
-      navigateToChapterLink(chapterIndex: chapterIndex, fragment: footnote.fragment)
+      navigateToChapterLink(chapterIndex: chapterIndex, fragment: footnote.fragment, origin: .input)
     }
 
-    private func beginFootnoteProbe(chapterIndex: Int, fragment: String) {
+    private func beginFootnoteProbe(chapterIndex: Int, fragment: String, origin: EpubPositionOrigin) {
       guard let chapterURL = chapterURL(at: chapterIndex), let resourceRootURL else {
-        navigateToChapterLink(chapterIndex: chapterIndex, fragment: fragment)
+        navigateToChapterLink(chapterIndex: chapterIndex, fragment: fragment, origin: origin)
         return
       }
       let token = UUID()
@@ -997,7 +810,7 @@
         if let note, note.isRenderable {
           self.footnote = note
         } else {
-          self.navigateToChapterLink(chapterIndex: chapterIndex, fragment: fragment)
+          self.navigateToChapterLink(chapterIndex: chapterIndex, fragment: fragment, origin: origin)
         }
       }
     }
@@ -1018,14 +831,10 @@
       }.value
     }
 
-    func pageDidChange() {
+    private func recordPosition() {
       guard navigationRequest == nil else { return }
       let chapterIndex = currentChapterIndex
       let pageIndex = currentPageIndex
-      if !isLastPage(chapterIndex: chapterIndex, pageIndex: pageIndex) {
-        hasReachedEnd = false
-      }
-      updateLocation(chapterIndex: chapterIndex, pageIndex: pageIndex)
       guard currentLocation != nil else {
         logger.debug("⏭️ [Progress/Epub] Skip capture: current location unavailable")
         return
@@ -1046,17 +855,12 @@
         return
       }
 
-      if sessionStartPosition == nil {
-        sessionStartPosition = (chapterIndex, pageIndex)
-      }
-      guard isProgressRecordingEligible(chapterIndex: chapterIndex, pageIndex: pageIndex) else {
+      guard admitProgressRecording(chapterIndex: chapterIndex, pageIndex: pageIndex) else {
         logger.debug(
           "⏭️ [Progress/Epub] Skip capture: below recording threshold, book=\(bookId), chapterIndex=\(chapterIndex), pageIndex=\(pageIndex)"
         )
         return
       }
-
-      progressRecordingGate.markRecorded()
 
       logger.debug(
         "📝 [Progress/Epub] Captured from page change: book=\(bookId), chapterIndex=\(chapterIndex), pageIndex=\(pageIndex)"
@@ -1065,60 +869,48 @@
       updateProgression(chapterIndex: chapterIndex, pageIndex: pageIndex)
     }
 
+    func closeProgress() {
+      loading.stage = .idle
+      footnoteProbeToken = nil
+      navigationRequest = nil
+      navigationID = UUID()
+      progressSession?.close()
+      progressionCheckTask?.cancel()
+      progressionCheckTask = nil
+      progressSession = nil
+      resumeSyncState = .ready
+    }
+
     @discardableResult
     func flushProgress() -> Task<Void, Never>? {
-      guard navigationRequest == nil else { return progressionPersistenceTask }
-      let chapterIndex = currentChapterIndex
-      let pageIndex = currentPageIndex
-      updateLocation(chapterIndex: chapterIndex, pageIndex: pageIndex)
-      guard currentLocation != nil else {
-        logger.debug("⏭️ [Progress/Epub] Skip flush: current location unavailable")
-        return progressionPersistenceTask
-      }
-      guard !incognito else {
-        logger.debug("⏭️ [Progress/Epub] Skip flush: incognito mode enabled")
-        return progressionPersistenceTask
-      }
-      guard !bookId.isEmpty else {
-        logger.warning("⚠️ [Progress/Epub] Skip flush: missing book ID")
-        return progressionPersistenceTask
-      }
-      guard !failedChapterIndexes.contains(chapterIndex) else {
-        logger.debug(
-          "⏭️ [Progress/Epub] Skip flush: chapter failed to render, book=\(bookId), chapterIndex=\(chapterIndex)"
-        )
-        return progressionPersistenceTask
-      }
-      guard isProgressRecordingEligible(chapterIndex: chapterIndex, pageIndex: pageIndex) else {
-        logger.debug(
-          "⏭️ [Progress/Epub] Skip flush: below recording threshold, book=\(bookId), chapterIndex=\(chapterIndex), pageIndex=\(pageIndex)"
-        )
-        return progressionPersistenceTask
-      }
-      progressRecordingGate.markRecorded()
+      progressSession?.pendingSave
+    }
 
-      let snapshotBookId = bookId
-      logger.debug(
-        "🚿 [Progress/Epub] Flush requested from EPUB reader: book=\(snapshotBookId), chapterIndex=\(chapterIndex), pageIndex=\(pageIndex)"
-      )
-
-      updateProgression(chapterIndex: chapterIndex, pageIndex: pageIndex)
-      return progressionPersistenceTask
+    private func beginNavigation(_ action: ReaderNavigationAction, from departure: EpubReadingPosition) -> Bool {
+      guard let session = progressSession else { return false }
+      let previous = session.source
+      guard session.beginNavigation(action, from: departure) else { return false }
+      if previous !== session.source {
+        progressionCheckTask?.cancel()
+        resumeSyncState = .ready
+        hasReachedEnd = false
+      }
+      return true
     }
 
     var chapterCount: Int {
       readingOrder.count
     }
 
-    private func isProgressRecordingEligible(chapterIndex: Int, pageIndex: Int) -> Bool {
+    private func admitProgressRecording(chapterIndex: Int, pageIndex: Int) -> Bool {
       // Both ends of the distance use the current chapter page counts.
-      let start = sessionStartPosition ?? (chapterIndex, pageIndex)
+      guard let session = progressSession, let start = session.start else { return false }
       let distance = abs(
         (pageOffsetBeforeChapter(chapterIndex) + pageIndex)
           - (pageOffsetBeforeChapter(start.chapterIndex) + start.pageIndex)
       )
       let totalPages = totalPageCount()
-      return progressRecordingGate.allowsRecording(
+      return session.admit(
         distance: distance,
         completed: isLastPage(chapterIndex: chapterIndex, pageIndex: pageIndex),
         pageCount: totalPages > 0 ? totalPages : nil
@@ -1126,7 +918,7 @@
     }
 
     var hasContent: Bool {
-      !readingOrder.isEmpty
+      !isLoading && errorMessage == nil && progressSession != nil && !readingOrder.isEmpty
     }
 
     func lastPagePosition() -> (chapterIndex: Int, pageIndex: Int)? {
@@ -1149,7 +941,8 @@
       return !failedChapterIndexes.contains(lastPosition.chapterIndex)
     }
 
-    func syncEndProgression() {
+    func commitCompletion(_ input: ReaderNavigationAction) {
+      guard hasContent else { return }
       guard !incognito else {
         logger.debug("⏭️ [Progress/Epub] Skip end sync: incognito mode enabled")
         return
@@ -1171,7 +964,8 @@
         "🏁 [Progress/Epub] Trigger end sync: book=\(bookId), chapterIndex=\(lastPosition.chapterIndex), pageIndex=\(lastPosition.pageIndex)"
       )
       updateLocation(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
-      progressRecordingGate.markRecorded()
+      guard beginNavigation(input, from: displayedPosition), !hasReachedEnd else { return }
+      progressSession?.choose(displayedPosition)
       hasReachedEnd = true
       updateProgression(chapterIndex: lastPosition.chapterIndex, pageIndex: lastPosition.pageIndex)
     }
@@ -1409,25 +1203,32 @@
 
     // MARK: - Navigation
 
-    func commitInteractiveNavigation(chapterIndex: Int, pageIndex: Int, layout: EpubPageLayout) {
-      guard layout.pageCount != nil else { return }
+    func commitInteractiveNavigation(
+      _ action: ReaderNavigationAction, chapterIndex: Int, pageIndex: Int, layout: EpubPageLayout,
+      destination: EpubNavigationDestination
+    ) {
+      guard hasContent else { return }
+      if layout == .loading
+        || (layout.isContent && destination.pageIndex(pageCount: layout.pageCount ?? 1) != pageIndex)
+      {
+        requestNavigation(chapterIndex: chapterIndex, destination: destination, origin: .navigation(action))
+        return
+      }
       committedSearchLocation = nil
-      dismissFootnote()
-      #if os(iOS)
-        closeImageViewer()
-      #endif
       if navigationRequest != nil { navigationID = UUID() }
       navigationRequest = nil
-      commitPosition(
+      receiveLanding(
         EpubPageLanding(
-          chapterIndex: chapterIndex, pageIndex: pageIndex, layout: layout, navigationID: navigationID
+          chapterIndex: chapterIndex, pageIndex: pageIndex, layout: layout, navigationID: navigationID,
+          origin: .navigation(action)
         ))
     }
 
-    func commitPosition(_ landing: EpubPageLanding) {
-      guard landing.navigationID == navigationID,
+    func receiveLanding(_ landing: EpubPageLanding) {
+      guard hasContent, landing.navigationID == navigationID,
         readingOrder.indices.contains(landing.chapterIndex), let pageCount = landing.layout.pageCount
       else { return }
+      let departure = navigationRequest?.departure ?? displayedPosition
       if landing.layout.isContent {
         updateChapterPageCount(pageCount, for: landing.chapterIndex, persists: landing.persistsPageCount)
       } else {
@@ -1438,8 +1239,9 @@
       {
         committedSearchLocation = nil
       }
-      let acceptsRemote = navigationRequest?.restoresRemoteProgress == true
-      if let request = navigationRequest {
+      let request = navigationRequest
+      let origin = request?.origin ?? landing.origin
+      if let request {
         guard request.chapterIndex == landing.chapterIndex else { return }
         if landing.layout.isContent {
           switch request.destination {
@@ -1458,16 +1260,26 @@
           default:
             guard landing.pageIndex == request.destination.pageIndex(pageCount: pageCount) else { return }
           }
-          if request.restoresRemoteProgress {
-            resumeSyncState = .ready
-            sessionStartPosition = (landing.chapterIndex, landing.pageIndex)
-            progressRecordingGate.markRecorded()
-          }
         }
         navigationRequest = nil
       }
       let pageIndex = max(0, min(landing.pageIndex, pageCount - 1))
-      if landing.chapterIndex != currentChapterIndex || pageIndex != currentPageIndex {
+      updatePresentation(landing, pageIndex: pageIndex)
+      guard landing.layout.isContent, landing.anchorWasFound else { return }
+      switch origin {
+      case .layout:
+        progressSession?.establishStart(displayedPosition)
+      case .navigation(let action):
+        guard departure != displayedPosition, beginNavigation(action, from: departure) else { return }
+        recordPosition()
+      case .remoteChoice:
+        persistChosenPosition()
+      }
+    }
+
+    private func updatePresentation(_ landing: EpubPageLanding, pageIndex: Int) {
+      let moved = landing.chapterIndex != currentChapterIndex || pageIndex != currentPageIndex
+      if moved {
         dismissFootnote()
         #if os(iOS)
           closeImageViewer()
@@ -1480,29 +1292,36 @@
       committedContentLocation =
         landing.layout.isContent
         ? pageLocation(chapterIndex: landing.chapterIndex, pageIndex: pageIndex) : nil
-      pageDidChange()
-      if acceptsRemote, landing.layout.isContent { flushProgress() }
+      if !isLastPage(chapterIndex: currentChapterIndex, pageIndex: pageIndex) { hasReachedEnd = false }
+      updateLocation(chapterIndex: currentChapterIndex, pageIndex: pageIndex)
     }
 
-    func navigateToPage(chapterIndex: Int, pageIndex: Int) {
+    func restoreLastPage() {
+      guard let position = lastPagePosition() else { return }
+      requestNavigation(chapterIndex: position.chapterIndex, destination: .lastPage, origin: .layout)
+    }
+
+    func navigateToPage(chapterIndex: Int, pageIndex: Int, input: ReaderNavigationAction) {
       guard !readingOrder.isEmpty else { return }
       let chapter = max(0, min(chapterIndex, readingOrder.count - 1))
-      requestNavigation(chapterIndex: chapter, destination: pageIndex < 0 ? .lastPage : .page(max(0, pageIndex)))
+      requestNavigation(
+        chapterIndex: chapter, destination: pageIndex < 0 ? .lastPage : .page(max(0, pageIndex)),
+        origin: .navigation(input))
     }
 
     private func navigateToProgression(
-      chapterIndex: Int, progression: Double, restoresRemoteProgress: Bool = false
+      chapterIndex: Int, progression: Double, origin: EpubPositionOrigin
     ) {
       requestNavigation(
         chapterIndex: chapterIndex, destination: .fraction(min(max(progression, 0), 1)),
-        restoresRemoteProgress: restoresRemoteProgress
+        origin: origin
       )
     }
 
     private func requestNavigation(
-      chapterIndex: Int, destination: EpubNavigationDestination, restoresRemoteProgress: Bool = false
+      chapterIndex: Int, destination: EpubNavigationDestination, origin: EpubPositionOrigin
     ) {
-      guard readingOrder.indices.contains(chapterIndex) else { return }
+      guard hasContent, readingOrder.indices.contains(chapterIndex) else { return }
       dismissFootnote()
       #if os(iOS)
         closeImageViewer()
@@ -1511,7 +1330,7 @@
       navigationID = UUID()
       navigationRequest = EpubNavigationRequest(
         id: navigationID, chapterIndex: chapterIndex, destination: destination,
-        restoresRemoteProgress: restoresRemoteProgress
+        origin: origin, departure: displayedPosition
       )
     }
 
@@ -1790,9 +1609,11 @@
 
       recordCurrentPositionForReturn()
       if knownPageCount(at: resolved.chapterIndex) != nil {
-        navigateToPage(chapterIndex: resolved.chapterIndex, pageIndex: resolved.pageIndex)
+        navigateToPage(
+          chapterIndex: resolved.chapterIndex, pageIndex: resolved.pageIndex, input: ReaderNavigationAction())
       } else {
-        navigateToProgression(chapterIndex: resolved.chapterIndex, progression: resolved.chapterFraction)
+        navigateToProgression(
+          chapterIndex: resolved.chapterIndex, progression: resolved.chapterFraction, origin: .input)
       }
       return true
     }
@@ -1971,11 +1792,9 @@
         capturedInstanceId == LocalInstance.instanceId
         ? .localOnly
         : (resumeSyncState.allowsUpload ? .synced : .deferred)
-      let previous = progressionPersistenceTask
-      progressionPersistenceTask = Task {
-        await previous?.value
+      progressSession?.enqueue { source in
         await ReaderProgressDispatchService.shared.submitEpubProgression(
-          instanceId: capturedInstanceId, bookId: activeBookId,
+          source: source,
           globalPageNumber: globalPageNumber, progression: progression,
           mode: persistenceMode)
       }
@@ -2130,33 +1949,42 @@
       return chapterIndexByHref[normalized]
     }
 
-    private func syncRemoteProgressionToLocal(bookId: String, instanceId: String) async -> EpubProgressionSyncResult {
-      guard let database = await DatabaseOperator.databaseIfConfigured() else { return .failed }
-      guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else {
-        return .failed
+    private func remoteProgression(for opening: ReaderOpeningPosition) async -> EpubProgressionSyncResult {
+      let source = opening.source
+      let session = InstanceSession.current
+      func isCurrent() -> Bool {
+        !Task.isCancelled && session.instanceId == source.instanceId && session.isActive
+          && progressSource === source && source.isOpen
       }
-      await ProgressSyncService.shared.syncPendingProgress(instanceId: instanceId, showsNotifications: false)
-      guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else {
-        return .failed
+      guard isCurrent() else { return .superseded }
+      await ProgressSyncService.shared.syncPendingProgress(instanceId: source.instanceId, showsNotifications: false)
+      do {
+        let database = try await DatabaseOperator.database()
+        let snapshot = try await database.catalogSnapshot(session: session)
+        guard isCurrent() else { return .superseded }
+        let candidate = await fetchResumeCandidate(for: opening, session: session)
+        guard isCurrent() else { return .superseded }
+        let result = try await database.resolveEpubResume(candidate, for: source, from: snapshot)
+        return isCurrent() ? result : .superseded
+      } catch {
+        return isCurrent() ? .failed : .superseded
       }
-      let remoteState = await BookService.fetchRemoteWebPubProgression(bookId: bookId)
-      guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId else {
-        return .failed
-      }
+    }
 
-      switch remoteState {
-      case .available(let progression):
-        await database.updateBookEpubProgression(bookId: bookId, instanceId: instanceId, progression: progression)
-        return .available(progression)
+    private func fetchResumeCandidate(
+      for opening: ReaderOpeningPosition, session: InstanceSession
+    ) async -> EpubResumeCandidate {
+      let source = opening.source
+      switch await BookService.fetchRemoteWebPubProgression(bookId: source.bookId, session: session) {
+      case .available(let remote):
+        return .remote(remote)
       case .missing:
-        if let page = fallbackPageNumber, page > 1 {
-          guard
-            let mapped = await restoreProgressionFromServerPage(
-              bookId: bookId, instanceId: instanceId, page: page, database: database)
-          else { return .failed }
-          return .available(mapped)
-        }
-        return .missing
+        guard let progress = opening.progress, !progress.completed, progress.page > 1 else { return .missing }
+        guard source.isOpen, progressSource === source,
+          let mapped = try? await EpubPageProgressionMapper.shared.progression(
+            bookId: source.bookId, progress: progress, session: session), canRestore(mapped)
+        else { return .failed }
+        return .mapped(mapped, from: progress)
       case .retryableFailure, .invalidPayload:
         return .failed
       }
@@ -2180,15 +2008,17 @@
     /// One remote check per open. A newer remote position is offered; any
     /// other outcome, including failure, resumes uploads exactly like an
     /// offline open.
-    private func checkRemoteProgression(bookId: String, instanceId: String) {
+    private func checkRemoteProgression(_ opening: ReaderOpeningPosition) {
+      let source = opening.source
       progressionCheckTask?.cancel()
       progressionCheckTask = Task { [weak self] in
         guard let self else { return }
-        let result = await self.syncRemoteProgressionToLocal(bookId: bookId, instanceId: instanceId)
-        guard !Task.isCancelled, self.bookId == bookId, self.instanceId == instanceId,
-          AppConfig.current.instanceId == instanceId
+        let result = await self.remoteProgression(for: opening)
+        guard !Task.isCancelled, progressSource === source, source.isOpen,
+          AppConfig.current.instanceId == source.instanceId
         else { return }
         switch result {
+        case .superseded: return
         case .available(let progression)
         where canRestore(progression)
           && progression.modified > (resumeBaseline?.modified ?? .distantPast)
@@ -2201,10 +2031,9 @@
           break
         }
         resumeSyncState = .ready
-        let persistenceTask = progressionPersistenceTask
+        let persistenceTask = progressSession?.pendingSave
         await persistenceTask?.value
-        await ReaderProgressDispatchService.shared.resumeEpubSynchronization(
-          instanceId: instanceId, bookId: bookId)
+        await ReaderProgressDispatchService.shared.resumeEpubSynchronization(source: source)
       }
     }
 
@@ -2222,59 +2051,20 @@
     }
 
     func acceptRemoteProgression() {
-      guard let progression = resumeSyncState.offeredProgression,
+      guard progressSource?.isOpen == true, let progression = resumeSyncState.offeredProgression,
         let chapter = chapterIndexForHref(progression.locator.href), canRestore(progression)
       else { return }
       resumeBaseline = progression
       resumeSyncState = .ready
       navigateToProgression(
         chapterIndex: chapter,
-        progression: Double(progression.locator.locations?.progression ?? 0), restoresRemoteProgress: true)
+        progression: Double(progression.locator.locations?.progression ?? 0), origin: .remoteChoice)
     }
 
     private func persistChosenPosition() {
       guard navigationRequest == nil, committedContentLocation != nil else { return }
-      progressRecordingGate.markRecorded()
-      flushProgress()
-    }
-
-    /// Maps a page-based server read progress to a locator using the WebPub
-    /// positions endpoint. Returns nil when the page cannot be mapped, in which
-    /// case the caller must treat the position as unknown rather than falling
-    /// back to the first page.
-    private func restoreProgressionFromServerPage(
-      bookId: String,
-      instanceId: String,
-      page: Int,
-      database: DatabaseOperator
-    ) async -> R2Progression? {
-      guard
-        let progression = await EpubPageProgressionMapper.shared.progression(
-          bookId: bookId,
-          page: page
-        )
-      else {
-        return nil
-      }
-
-      guard chapterIndexForHref(progression.locator.href) != nil else {
-        logger.warning(
-          "⚠️ [Progress/Epub] Position locator does not match any chapter: book=\(bookId), href=\(progression.locator.href)"
-        )
-        return nil
-      }
-
-      guard !Task.isCancelled, self.bookId == bookId, AppConfig.current.instanceId == instanceId,
-        canRestore(progression)
-      else { return nil }
-      let mapped = R2Progression(
-        modified: fallbackPageModified ?? progression.modified,
-        device: progression.device, locator: progression.locator)
-      await database.updateBookEpubProgression(bookId: bookId, instanceId: instanceId, progression: mapped)
-      logger.info(
-        "📖 [Progress/Epub] Resumed from page-based server progress: book=\(bookId), page=\(page), href=\(progression.locator.href)"
-      )
-      return mapped
+      progressSession?.choose(displayedPosition)
+      recordPosition()
     }
 
     private func stripResourcePrefix(_ href: String) -> String {

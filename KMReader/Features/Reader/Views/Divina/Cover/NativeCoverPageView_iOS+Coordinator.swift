@@ -167,9 +167,13 @@
         }
       }
 
+      private var panAction: ReaderNavigationAction?
+
       @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
         guard let containerView else { return }
         switch recognizer.state {
+        case .began:
+          panAction = ReaderNavigationAction()
         case .changed:
           handlePanChanged(translation: recognizer.translation(in: containerView))
         case .ended:
@@ -217,7 +221,7 @@
         if let doubleTapRecognizer {
           doubleTapRecognizer.view?.removeGestureRecognizer(doubleTapRecognizer)
         }
-        let singleTapRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
+        let singleTapRecognizer = ReaderTapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
         singleTapRecognizer.numberOfTapsRequired = 1
         singleTapRecognizer.cancelsTouchesInView = false
         singleTapRecognizer.delegate = self
@@ -496,12 +500,16 @@
           cancelDragWithAnimation()
           return
         }
-        commitTransition(to: targetItem, animation: .gesture)
+        let anchor = ReaderPositionAnchor(
+          action: panAction, item: targetItem, focusedPageID: targetItem.pageID,
+          preferredSplitPart: targetItem.preferredSplitPart(preserving: parent.viewModel.captureCurrentPositionAnchor())
+        )
+        commitTransition(to: targetItem, positionAnchor: anchor, animation: .gesture)
       }
 
       private func commitTransition(
         to targetItem: ReaderViewItem,
-        positionAnchor: ReaderPositionAnchor? = nil,
+        positionAnchor: ReaderPositionAnchor,
         navigationTarget: ReaderPositionAnchor? = nil,
         animation: TransitionAnimationKind
       ) {
@@ -578,7 +586,7 @@
 
       private func completeTransition(
         to targetItem: ReaderViewItem,
-        positionAnchor: ReaderPositionAnchor?,
+        positionAnchor: ReaderPositionAnchor,
         navigationTarget: ReaderPositionAnchor?
       ) {
         let direction = transitionDirection ?? 1
@@ -593,11 +601,7 @@
         isAnimatingTransition = false
         syncSlotContent()
         updateSlotLayout()
-        if let positionAnchor {
-          applyCurrentPosition(positionAnchor)
-        } else {
-          applyCurrentItem(targetItem)
-        }
+        applyCurrentPosition(positionAnchor)
         if let navigationTarget {
           clearNavigationTargetIfMatching(navigationTarget)
         }
@@ -608,7 +612,7 @@
         // flag so the tap zones, controls, and pan recognizer re-enable.
         containerView?.slotViews.forEach { $0.forceResetZoom() }
         parent.viewModel.isZoomed = false
-        if navigationTarget != nil, let positionAnchor {
+        if navigationTarget != nil {
           alignCurrentWholeSpread(with: positionAnchor, animated: tapNavigationTransitionDuration > 0)
         }
       }
@@ -1077,13 +1081,14 @@
         return max(min(raw, start), 0)
       }
 
-      @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
+      @objc private func handleSingleTap(_ recognizer: ReaderTapGestureRecognizer) {
+        guard let input = recognizer.tapInput else { return }
         guard recognizer.state == .ended else { return }
         guard let containerView else { return }
         guard !isTapZoneSuppressed else { return }
 
         let location = recognizer.location(in: containerView)
-        dispatchTapZoneTap(at: location, in: containerView)
+        dispatchTapZoneTap(input, at: location, in: containerView)
       }
 
       @objc private func handleDoubleTap(_: UITapGestureRecognizer) {
@@ -1097,11 +1102,14 @@
           || isAnimatingTransition
       }
 
-      private func dispatchTapZoneTap(at location: CGPoint, in containerView: NativeCoverContainerView) {
+      private func dispatchTapZoneTap(
+        _ input: ReaderNavigationAction, at location: CGPoint, in containerView: NativeCoverContainerView
+      ) {
         guard !isTapZoneSuppressed else { return }
         let bounds = containerView.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
         parent.onTapZoneTap(
+          input,
           min(max(location.x / bounds.width, 0), 1),
           min(max(location.y / bounds.height, 0), 1)
         )
