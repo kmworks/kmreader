@@ -1,5 +1,6 @@
 #if os(iOS) || os(macOS)
   import CoreText
+  import CryptoKit
   import Foundation
   import SwiftSoup
   import YueduCoreText
@@ -12,6 +13,8 @@
   #endif
 
   nonisolated final class CoreTextEpubResourceLoader {
+    private static let logger = AppLogger(.reader)
+
     let rootURL: URL
     let chapterURL: URL
     let darkPalette: CoreTextDarkModeAdapter.Palette?
@@ -31,13 +34,41 @@
       }
     }
 
-    /// Lazy raw image lookup (header-only until drawn), used for validation and light themes.
-    var rawImageLoader: @Sendable (String) -> PlatformImage? {
-      let rootURL = rootURL
-      let chapterURL = chapterURL
-      return { source in
-        Self.loadImage(source: source, chapterURL: chapterURL, rootURL: rootURL)
+    /// SVG files among the sources the platform cannot decode, as requests for the
+    /// offscreen renderer. Every other undecodable source is left out of the page: the
+    /// engine draws nothing for it and keeps the text around it.
+    func vectorImages(among sources: Set<String>) throws -> [String: BrowserExternalRenderRequest] {
+      var requests: [String: BrowserExternalRenderRequest] = [:]
+      for source in sources {
+        try Task.checkCancellation()
+        let data = Self.imageData(source: source, chapterURL: chapterURL, rootURL: rootURL)
+        if let data, CoreTextPlatform.decodedImage(data: data) != nil { continue }
+        if let data, data.range(of: Data("<svg".utf8)) != nil {
+          requests[source] = Self.vectorImageRequest(data: data)
+        } else {
+          let name = source.hasPrefix("data:") ? "data URL" : source
+          Self.logger.warning("Skipping unreadable EPUB image \(name) in \(chapterURL.lastPathComponent)")
+        }
       }
+      return requests
+    }
+
+    /// Drawn through `<img>`, which isolates the file's styles and blocks its external
+    /// loads. The key is the content: relative sources repeat across books.
+    private static func vectorImageRequest(data: Data) -> BrowserExternalRenderRequest {
+      let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+      return BrowserExternalRenderRequest(
+        sourceKey: "svg-file:\(digest)",
+        kind: .vectorSVG,
+        markup: "<img src=\"data:image/svg+xml;base64,\(data.base64EncodedString())\">",
+        fontSize: 16,
+        textColor: .init(red: 0, green: 0, blue: 0, alpha: 1),
+        usesThemeTextColor: false,
+        isBlock: true,
+        altText: nil,
+        width: nil,
+        height: nil
+      )
     }
 
     static func makeImageLoader(
@@ -105,7 +136,7 @@
       for link in try document.select("link[rel~=stylesheet]") {
         let href = try link.attr("href").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !href.isEmpty else { continue }
-        stylesheets.append(contentsOf: try loadStylesheet(href: href, relativeTo: chapterURL, visited: &visited))
+        stylesheets.append(contentsOf: loadStylesheet(href: href, relativeTo: chapterURL, visited: &visited))
       }
       for style in try document.select("style") {
         let css = try style.html()
@@ -173,13 +204,14 @@
       )
     }
 
-    private func loadStylesheet(href: String, relativeTo baseURL: URL, visited: inout Set<URL>) throws -> [String] {
-      guard let fileURL = resourceURL(for: href, relativeTo: baseURL) else {
-        throw HTMLLayoutError.resourceFailure(href)
+    /// A stylesheet that cannot be loaded is skipped, as browsers do.
+    private func loadStylesheet(href: String, relativeTo baseURL: URL, visited: inout Set<URL>) -> [String] {
+      guard let fileURL = resourceURL(for: href, relativeTo: baseURL), let css = try? loadText(from: fileURL) else {
+        Self.logger.warning("Skipping unreadable EPUB stylesheet \(href) in \(baseURL.lastPathComponent)")
+        return []
       }
       guard visited.insert(fileURL).inserted else { return [] }
 
-      let css = try loadText(from: fileURL)
       var stylesheets: [String] = []
       for match in Self.importExpression.matches(in: css, range: NSRange(css.startIndex..., in: css)) {
         guard match.numberOfRanges > 1, let range = match.range(at: 1) as NSRange?,
@@ -189,7 +221,7 @@
         }
         let importedHref = String(css[importRange])
         stylesheets.append(
-          contentsOf: try loadStylesheet(href: importedHref, relativeTo: fileURL, visited: &visited)
+          contentsOf: loadStylesheet(href: importedHref, relativeTo: fileURL, visited: &visited)
         )
       }
       prepareFonts(in: css, relativeTo: fileURL)
@@ -214,16 +246,13 @@
     }
 
     private static func loadImage(source: String, chapterURL: URL, rootURL: URL) -> PlatformImage? {
-      if source.hasPrefix("data:") {
-        guard let data = decodeDataURL(source) else { return nil }
-        return CoreTextPlatform.decodedImage(data: data)
-      }
-      guard let fileURL = EpubResourceFileLocator.fileURL(forSource: source, chapterURL: chapterURL, rootURL: rootURL),
-        let data = try? Data(contentsOf: fileURL)
-      else {
-        return nil
-      }
-      return CoreTextPlatform.decodedImage(data: data)
+      imageData(source: source, chapterURL: chapterURL, rootURL: rootURL).flatMap(CoreTextPlatform.decodedImage)
+    }
+
+    private static func imageData(source: String, chapterURL: URL, rootURL: URL) -> Data? {
+      if source.hasPrefix("data:") { return decodeDataURL(source) }
+      return EpubResourceFileLocator.fileURL(forSource: source, chapterURL: chapterURL, rootURL: rootURL)
+        .flatMap { try? Data(contentsOf: $0) }
     }
 
     private static func decodeDataURL(_ source: String) -> Data? {

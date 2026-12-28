@@ -42,6 +42,7 @@
     private static let maximumEmbedsPerChapter = 512
     private static let maximumCacheEntries = 256
     private static let maximumSnapshotExtent: CGFloat = 2048
+    private static let maximumImageMagnification: CGFloat = 4
     private static let navigationTimeout: Duration = .seconds(5)
     private static let idleTeardownDelay: Duration = .seconds(60)
 
@@ -344,16 +345,39 @@
       // Wait for fonts (`evaluateJavaScript` does not await promises, and offscreen
       // web views may never fire requestAnimationFrame). Network fonts are blocked
       // by the content rules, so `document.fonts.ready` cannot stall on the network.
-      _ = try? await webView.callAsyncJavaScript(
-        "if (document.fonts && document.fonts.ready) { await document.fonts.ready; } return true;",
+      let ready = try? await webView.callAsyncJavaScript(
+        """
+        if (document.fonts && document.fonts.ready) { await document.fonts.ready; }
+        var image = document.querySelector('#stage > img');
+        if (image) { try { await image.decode(); } catch (e) { return false; } }
+        return true;
+        """,
         arguments: [:],
         in: nil,
         contentWorld: .page
       )
-      guard !Task.isCancelled, var metrics = await measure(in: webView, isInlineMath: isInlineMath) else {
+      guard !Task.isCancelled, ready as? Bool != false,
+        var metrics = await measure(in: webView, isInlineMath: isInlineMath)
+      else {
         return .failed
       }
       if metrics.width < 1 || metrics.height < 1 { return .empty }
+
+      // The page may show a small image file wider than its own size, up to the column.
+      // Draw it larger and declare the extra pixels as scale, so its size stays the same.
+      var magnification: CGFloat = 1
+      let headroom = min(
+        stageWidth / metrics.width, Self.maximumSnapshotExtent / metrics.height, Self.maximumImageMagnification)
+      if headroom > 1 {
+        let width = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), metrics.width * headroom)
+        let resized = try? await webView.evaluateJavaScript(
+          "var i = document.querySelector('#stage > img'); if (i) { i.style.width = '\(width)px'; } i !== null;")
+        if resized as? Bool == true {
+          guard let enlarged = await measure(in: webView, isInlineMath: false) else { return .failed }
+          magnification = enlarged.width / metrics.width
+          metrics = enlarged
+        }
+      }
 
       // Oversized formulas/figures are scaled down to fit instead of clipped or dropped.
       let overflow = max(metrics.width, metrics.height) / Self.maximumSnapshotExtent
@@ -406,7 +430,7 @@
       return .rendered(
         CoreTextRenderedEmbedImage(
           pngData: pngData,
-          scale: scale,
+          scale: scale * magnification,
           baselineOffsetFromBottom: baseline
         )
       )
@@ -417,7 +441,7 @@
         (function() {
           var stage = document.getElementById('stage');
           if (!stage) { return null; }
-          var el = stage.querySelector('math, svg') || stage;
+          var el = stage.querySelector('math, svg, img') || stage;
           var r = el.getBoundingClientRect();
           var probe = document.getElementById('probe');
           var descent = probe ? Math.max(0, r.bottom - probe.getBoundingClientRect().bottom) : 0;
