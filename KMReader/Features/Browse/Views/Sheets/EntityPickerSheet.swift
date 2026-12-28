@@ -20,6 +20,8 @@ struct EntityPickerSheet<CreateSheet: View>: View {
 
   @Environment(\.dismiss) private var dismiss
   @AppStorage("currentAccount") private var current: Current = .init()
+  // Refresh list permissions when the same account goes offline or reconnects.
+  @AppStorage("isOffline") private var isOffline: Bool = false
 
   @State private var selectedItemId: String?
   @State private var searchText: String = ""

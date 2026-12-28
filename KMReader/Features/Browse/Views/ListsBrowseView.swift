@@ -161,12 +161,12 @@ struct ListsBrowseView: View {
     private var createMenu: some View {
       Menu {
         Button {
-          showCreateCollection = true
+          deferMenuActionPresentation { showCreateCollection = true }
         } label: {
           Label("Create Collection", systemImage: ContentIcon.collection)
         }
         Button {
-          showCreateReadList = true
+          deferMenuActionPresentation { showCreateReadList = true }
         } label: {
           Label("Create Read List", systemImage: ContentIcon.readList)
         }
