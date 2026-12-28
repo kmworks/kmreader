@@ -474,57 +474,13 @@ extension SeriesDetailView {
     }
   }
 
-  private func markSeriesAsRead() {
+  private func setReadStatus(completed: Bool) {
+    let session = InstanceSession.current
     Task {
-      do {
-        if current.isLocal {
-          try await LocalBookOrganizer.markSeriesAsRead(seriesId: seriesId)
-          await refreshSeriesData()
-          return
-        }
-        try await SeriesService.markAsRead(seriesId: seriesId)
-        _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
-        try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
-        await ContentProjectionNotifier.postSeriesBooksDidChange(
-          seriesId: seriesId,
-          reason: .readingProgress
-        )
-        await DashboardSectionRefreshNotifier.postReadStatusChanged(
-          source: .manual,
-          reason: "Series read status changed"
-        )
-        ErrorManager.shared.notify(message: String(localized: "notification.series.markedRead"))
-        await refreshSeriesData()
-      } catch {
-        ErrorManager.shared.alert(error: error)
-      }
-    }
-  }
-
-  private func markSeriesAsUnread() {
-    Task {
-      do {
-        if current.isLocal {
-          try await LocalBookOrganizer.markSeriesAsUnread(seriesId: seriesId)
-          await refreshSeriesData()
-          return
-        }
-        try await SeriesService.markAsUnread(seriesId: seriesId)
-        _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
-        try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
-        await ContentProjectionNotifier.postSeriesBooksDidChange(
-          seriesId: seriesId,
-          reason: .readingProgress
-        )
-        await DashboardSectionRefreshNotifier.postReadStatusChanged(
-          source: .manual,
-          reason: "Series read status changed"
-        )
-        ErrorManager.shared.notify(message: String(localized: "notification.series.markedUnread"))
-        await refreshSeriesData()
-      } catch {
-        ErrorManager.shared.alert(error: error)
-      }
+      let outcome = await ReadStatusOperation.series.run(
+        ids: [seriesId], completed: completed, session: session)
+      guard session.isActive, !outcome.succeeded.isEmpty else { return }
+      await refreshSeriesData()
     }
   }
 
@@ -671,7 +627,7 @@ extension SeriesDetailView {
       if series != nil {
         if canMarkSeriesAsRead {
           Button {
-            markSeriesAsRead()
+            setReadStatus(completed: true)
           } label: {
             Label("Mark as Read", systemImage: AppIcon.markRead)
           }
@@ -679,7 +635,7 @@ extension SeriesDetailView {
 
         if canMarkSeriesAsUnread {
           Button {
-            markSeriesAsUnread()
+            setReadStatus(completed: false)
           } label: {
             Label("Mark as Unread", systemImage: AppIcon.markUnread)
           }

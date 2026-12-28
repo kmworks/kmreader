@@ -17,16 +17,22 @@ extension DatabaseOperator {
   /// The device position and its upload intent become durable in one transaction.
   /// Remote refreshes only update the book's separate progression cache.
   func saveLocalEpubProgression(
-    instanceId: String, bookId: String, progression: R2Progression,
+    source: ReaderProgressSource, progression: R2Progression,
     page: Int, mode: ProgressPersistenceMode
   ) throws -> Bool {
+    try reconcileReadStatus(instanceId: source.instanceId)
+    guard source.isCurrent else { return false }
+    let instanceId = source.instanceId
+    let bookId = source.bookId
+    let id = CompositeID.generate(instanceId: instanceId, id: bookId)
     let data = try R2ProgressionCodec.makeEncoder().encode(progression)
-    return try write { db in
+    let result = try write { db -> (seriesId: String?, deferred: DeferredEpubProgress?)? in
+      let record = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)
       let modified = try Date.fetchOne(
         db,
         sql: "SELECT modified FROM epub_local_positions WHERE instance_id = ? AND book_id = ?",
         arguments: [instanceId, bookId])
-      if let modified, modified > progression.modified { return false }
+      if let modified, modified > progression.modified { return nil }
       try db.execute(
         sql: """
           INSERT INTO epub_local_positions (instance_id, book_id, progression, modified, page, needs_upload)
@@ -35,86 +41,94 @@ extension DatabaseOperator {
             progression = excluded.progression, modified = excluded.modified,
             page = excluded.page, needs_upload = excluded.needs_upload
           """, arguments: [instanceId, bookId, data, progression.modified, page, mode == .deferred])
-      if var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) {
-        let previous = readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage)
-        let fraction = min(max(Double(progression.locator.locations?.totalProgression ?? 0), 0), 1)
-        let completed = fraction >= 0.999_999
-        let count = max(1, book.mediaPagesCount)
-        let resolvedPage = Self.epubPage(
-          forTotalProgression: fraction, pageCount: count, completed: completed)
+      let previousProgress = record?.readProgress
+      var projection: ReadProgress?
+      if var book = record {
+        let previous = book.readStatus
         book.updateReadProgress(
           ReadProgress(
-            page: resolvedPage, completed: completed,
-            readDate: progression.modified, created: book.readProgress?.created ?? progression.modified,
-            lastModified: progression.modified))
+            progression: progression, pageCount: book.mediaPagesCount, fallbackPage: page,
+            created: previousProgress?.created))
         try save(book, db: db)
-        let current = readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage)
+        projection = book.readProgress
+        let current = book.readStatus
         if previous != current {
-          updateSeriesReadingCounts(
+          try updateSeriesReadingCounts(
             db: db, seriesId: book.seriesId, instanceId: instanceId,
             oldStatus: previous, newStatus: current)
         }
       }
-      // Only `.synced` queues an upload now. `.deferred` records its intent in
-      // `needs_upload` and `releaseLocalEpubProgression` queues it once the remote
-      // position is reconciled, so a background sync cannot upload it early.
       if mode == .synced {
         let pending = PendingProgress(
           instanceId: instanceId, bookId: bookId,
           page: page, completed: false, progressionData: data, createdAt: progression.modified)
         try save(pending, db: db)
+      } else if mode == .deferred {
+        // A held position replaces the previous upload intent.
+        try PendingProgress.deleteOne(db, key: id)
       }
-      return true
+      let deferred =
+        mode == .deferred
+        ? DeferredEpubProgress(
+          source: source, replacing: previousProgress, with: projection, pending: deferredEpubProgress[id])
+        : nil
+      return (record?.seriesId, deferred)
+    }
+    guard let result else { return false }
+    progressChanged(instanceId: instanceId, bookId: bookId, seriesId: result.seriesId, deferred: result.deferred)
+    return true
+  }
+
+  func heldEpubPositions(db: Database, instanceId: String, bookIds: [String] = []) throws -> [PendingProgress] {
+    var sql = """
+      SELECT book_id, progression, modified, page FROM epub_local_positions
+      WHERE instance_id = ? AND needs_upload = 1
+      """
+    var arguments: StatementArguments = [instanceId]
+    Self.appendSQLInFilter(column: "book_id", values: bookIds, sql: &sql, arguments: &arguments)
+    return try Row.fetchAll(db, sql: sql, arguments: arguments).map { row in
+      PendingProgress(
+        instanceId: instanceId, bookId: row["book_id"], page: row["page"], completed: false,
+        progressionData: row["progression"], createdAt: row["modified"])
     }
   }
 
-  /// The 1-based page containing a whole-book fraction; only a finished book is on
-  /// its last page. `totalProgression` is a `Float`, so allow half a Float ULP — its
-  /// maximum rounding error — before truncating (e.g. `Float(0.7)` times 100 pages
-  /// lands just below 70).
-  nonisolated static func epubPage(
-    forTotalProgression fraction: Double, pageCount: Int, completed: Bool
-  ) -> Int {
-    let count = max(1, pageCount)
-    guard !completed else { return count }
-    let tolerance = Double(Float(fraction).ulp) * 0.5 * Double(count)
-    return max(1, min(count - 1, Int(fraction * Double(count) + tolerance) + 1))
-  }
-
-  /// Releases the persisted held snapshot without changing its reading timestamp.
-  func releaseLocalEpubProgression(instanceId: String, bookId: String) throws -> Bool {
-    try write { db in
-      guard
-        let row = try Row.fetchOne(
-          db,
-          sql: """
-            SELECT progression, modified, page FROM epub_local_positions
-            WHERE instance_id = ? AND book_id = ? AND needs_upload = 1
-            """, arguments: [instanceId, bookId])
+  func releaseLocalEpubProgression(source: ReaderProgressSource) throws -> Bool {
+    try reconcileReadStatus(instanceId: source.instanceId)
+    guard source.isOpen, !Task.isCancelled else { return false }
+    let id = CompositeID.generate(instanceId: source.instanceId, id: source.bookId)
+    if let owner = deferredEpubProgress[id]?.source, owner !== source, owner.isOpen { return false }
+    let released = try write { db in
+      guard let held = try heldEpubPositions(db: db, instanceId: source.instanceId, bookIds: [source.bookId]).first
       else { return false }
-      let data: Data = row["progression"]
-      let modified: Date = row["modified"]
-      let page: Int = row["page"]
-      let pending = PendingProgress(
-        instanceId: instanceId, bookId: bookId, page: page,
-        completed: false, progressionData: data, createdAt: modified)
-      try save(pending, db: db)
-      try db.execute(
-        sql: """
-          UPDATE epub_local_positions SET needs_upload = 0 WHERE instance_id = ? AND book_id = ?
-          """, arguments: [instanceId, bookId])
+      try release(held, db: db)
       return true
     }
+    endDeferredEpubProgress(id: id)
+    return released
   }
 
-  /// A completed request must not delete a newer position queued during its await.
-  func deletePendingProgress(matching item: PendingProgressSummary) throws {
-    try write { db in
-      guard let pending = try PendingProgress.fetchOne(db, key: item.id),
-        pending.createdAt == item.createdAt, pending.page == item.page,
-        pending.completed == item.completed, pending.progressionData == item.progressionData
-      else { return }
-      try pending.delete(db)
+  /// A finished book has no resume prompt on the next open. Only replay it
+  /// once no reader can still offer a choice for that book.
+  @discardableResult
+  func recoverCompletedEpubProgress(instanceId: String) throws -> Bool {
+    try reconcileReadStatus(instanceId: instanceId)
+    let released = try write { db in
+      let completed = try heldEpubPositions(db: db, instanceId: instanceId).filter {
+        !ReaderProgressVisit.hasOpenVisit(instanceId: instanceId, bookId: $0.bookId)
+          && $0.readProgress(pageCount: nil).completed
+      }
+      for item in completed { try release(item, db: db) }
+      return completed.map(\.id)
     }
+    for id in released { endDeferredEpubProgress(id: id) }
+    return !released.isEmpty
+  }
+
+  private func release(_ held: PendingProgress, db: Database) throws {
+    try save(held, db: db)
+    try db.execute(
+      sql: "UPDATE epub_local_positions SET needs_upload = 0 WHERE instance_id = ? AND book_id = ?",
+      arguments: [held.instanceId, held.bookId])
   }
 }

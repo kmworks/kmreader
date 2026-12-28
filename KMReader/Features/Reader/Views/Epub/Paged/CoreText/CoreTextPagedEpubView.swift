@@ -8,7 +8,7 @@
     let preferences: EpubThemePreferences
     let colorScheme: ColorScheme
     let animatePageTransitions: Bool
-    let onEndReached: () -> Void
+    let onEndReached: (ReaderNavigationAction) -> Void
 
     @AppStorage("epubTapZoneMode") private var tapZoneMode: TapZoneMode = AppConfig.epubTapZoneMode
     @AppStorage("epubTapZoneInversionMode") private var tapZoneInversionMode: TapZoneInversionMode = AppConfig

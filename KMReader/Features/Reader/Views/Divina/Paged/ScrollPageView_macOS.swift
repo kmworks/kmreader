@@ -72,7 +72,7 @@
       scrollView.drawsBackground = true
       scrollView.contentView.postsBoundsChangedNotifications = true
 
-      let clickGesture = NSClickGestureRecognizer(
+      let clickGesture = ReaderClickGestureRecognizer(
         target: context.coordinator,
         action: #selector(Coordinator.handleClick(_:))
       )
@@ -80,10 +80,7 @@
       clickGesture.delegate = context.coordinator
       scrollView.addGestureRecognizer(clickGesture)
 
-      let doubleClickGesture = NSClickGestureRecognizer(
-        target: context.coordinator,
-        action: #selector(Coordinator.handleDoubleClick(_:))
-      )
+      let doubleClickGesture = NSClickGestureRecognizer()
       doubleClickGesture.numberOfClicksRequired = 2
       doubleClickGesture.delegate = context.coordinator
       scrollView.addGestureRecognizer(doubleClickGesture)

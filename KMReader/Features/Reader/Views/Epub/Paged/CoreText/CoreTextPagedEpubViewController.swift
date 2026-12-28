@@ -11,7 +11,7 @@
     private var preferences: EpubThemePreferences
     private var colorScheme: ColorScheme
     private var animatePageTransitions: Bool
-    private var onEndReached: () -> Void
+    private var onEndReached: (ReaderNavigationAction) -> Void
     private var tapZoneMode: TapZoneMode
     private var tapZoneInversionMode: TapZoneInversionMode
 
@@ -20,7 +20,7 @@
     private var tapRecognizer: UITapGestureRecognizer?
     private var longPressRecognizer: UILongPressGestureRecognizer?
     private var chapterBoundaryPanRecognizer: UIPanGestureRecognizer?
-    private var activeChapterBoundaryStep: Int?
+    private var activeChapterBoundaryStep: (step: Int, input: ReaderNavigationAction)?
     private let selectionController = CoreTextTextSelectionController()
 
     private var layoutTask: Task<Void, Never>?
@@ -54,7 +54,7 @@
       preferences: EpubThemePreferences,
       colorScheme: ColorScheme,
       animatePageTransitions: Bool,
-      onEndReached: @escaping () -> Void,
+      onEndReached: @escaping (ReaderNavigationAction) -> Void,
       tapZoneMode: TapZoneMode,
       tapZoneInversionMode: TapZoneInversionMode
     ) {
@@ -128,7 +128,7 @@
       preferences: EpubThemePreferences,
       colorScheme: ColorScheme,
       animatePageTransitions: Bool,
-      onEndReached: @escaping () -> Void,
+      onEndReached: @escaping (ReaderNavigationAction) -> Void,
       tapZoneMode: TapZoneMode,
       tapZoneInversionMode: TapZoneInversionMode
     ) {
@@ -224,7 +224,7 @@
     }
 
     private func setupGestures() {
-      let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+      let tapRecognizer = ReaderTapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
       tapRecognizer.delegate = self
       tapRecognizer.cancelsTouchesInView = false
       let longPressRecognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
@@ -311,7 +311,7 @@
         message: message, theme: theme,
         onUseWebView: { [weak viewModel] in viewModel?.useWebViewForSession() })
       pageViewController.setViewControllers([controller], direction: .forward, animated: false)
-      commitPage(at: 0, notify: true)
+      commitPage(at: 0)
       showContent()
     }
 
@@ -443,7 +443,7 @@
       }
       pageViewController.dataSource = self
       pageViewController.setViewControllers([controller], direction: .forward, animated: false)
-      commitPage(at: pageIndex, notify: true)
+      commitPage(at: pageIndex)
       showContent()
     }
 
@@ -456,7 +456,7 @@
       guard isContentReady else { return }
       if viewModel.targetChapterIndex == currentChapterIndex { navigationID = viewModel.navigationID }
       if chapterLoadFailed {
-        commitPage(at: 0, notify: true)
+        commitPage(at: 0)
         return
       }
       guard !displayLists.isEmpty, let targetPage = viewModel.targetPageIndex else { return }
@@ -465,13 +465,13 @@
         resolvePendingAnchor()
         ?? (targetPage < 0 ? displayLists.count - 1 : max(0, min(targetPage, displayLists.count - 1)))
       if pageIndex != currentPageIndex || anchor != nil {
-        showPage(at: pageIndex, animated: anchor == nil && animatePageTransitions)
+        showPage(at: pageIndex, animated: anchor == nil && animatePageTransitions, origin: .layout)
       } else {
-        commitPage(at: pageIndex, notify: true)
+        commitPage(at: pageIndex)
       }
     }
 
-    private func showPage(at pageIndex: Int, animated: Bool) {
+    private func showPage(at pageIndex: Int, animated: Bool, origin: EpubPositionOrigin) {
       guard let controller = makePageController(at: pageIndex) else { return }
       let direction: UIPageViewController.NavigationDirection
       if pageIndex > currentPageIndex {
@@ -491,11 +491,11 @@
           if pendingPageCommitIndex == pageIndex { pendingPageCommitIndex = nil }
           return
         }
-        commitPage(at: pageIndex, notify: true)
+        commitPage(at: pageIndex, origin: origin)
       }
     }
 
-    private func commitPage(at pageIndex: Int, notify: Bool) {
+    private func commitPage(at pageIndex: Int, origin: EpubPositionOrigin = .layout) {
       guard navigationID == viewModel.navigationID else { return }
       pendingPageCommitIndex = nil
       if pageIndex != currentPageIndex {
@@ -505,24 +505,22 @@
       updatePlaceOffset()
       refreshRunningLabels()
       bindSelectionToCurrentPage()
-      if notify {
-        let pendingAnchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor
-        let resolvedPage = pendingAnchor.flatMap { anchor -> Int? in
-          guard
-            let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets)
-          else { return nil }
-          return CoreTextEpubAnchorResolver.page(for: range, in: displayLists)
-        }
-        let resolvedAnchor = pageIndex == (resolvedPage ?? 0) ? pendingAnchor : nil
-        viewModel.commitPosition(
-          EpubPageLanding(
-            chapterIndex: currentChapterIndex, pageIndex: pageIndex,
-            layout: chapterLoadFailed ? .failed : .content(pageCount: max(1, displayLists.count)),
-            navigationID: navigationID,
-            anchorWasFound: resolvedPage != nil,
-            resolvedAnchor: resolvedAnchor
-          ))
+      let pendingAnchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor
+      let resolvedPage = pendingAnchor.flatMap { anchor -> Int? in
+        guard
+          let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets)
+        else { return nil }
+        return CoreTextEpubAnchorResolver.page(for: range, in: displayLists)
       }
+      let resolvedAnchor = pageIndex == (resolvedPage ?? 0) ? pendingAnchor : nil
+      viewModel.receiveLanding(
+        EpubPageLanding(
+          chapterIndex: currentChapterIndex, pageIndex: pageIndex,
+          layout: chapterLoadFailed ? .failed : .content(pageCount: max(1, displayLists.count)),
+          navigationID: navigationID,
+          origin: origin, anchorWasFound: pendingAnchor == nil || resolvedPage != nil,
+          resolvedAnchor: resolvedAnchor
+        ))
     }
 
     private func updatePlaceOffset() {
@@ -556,7 +554,8 @@
       )
     }
 
-    @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+    @objc private func handleTap(_ recognizer: ReaderTapGestureRecognizer) {
+      guard let input = recognizer.tapInput else { return }
       guard isContentReady else { return }
       let location = recognizer.location(in: view)
       let contentLocation = recognizer.location(in: pageViewController.view)
@@ -566,7 +565,7 @@
         let chapterURL = viewModel.chapterURL(at: currentChapterIndex),
         let url = URL(string: region.href, relativeTo: chapterURL)
       {
-        viewModel.navigateToURL(url)
+        viewModel.followLink(EpubLinkActivation(url: url, input: input))
         return
       }
 
@@ -580,7 +579,7 @@
         readingDirection: readingDirection
       )
       guard let step = viewModel.pageTurnStep(for: action) else { return }
-      navigateStep(offset: step)
+      navigateStep(offset: step, input: input)
     }
 
     @objc private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
@@ -609,23 +608,26 @@
       paginationLayout.reversesHorizontalGestureDirection ? .rtl : .ltr
     }
 
-    private func navigateStep(offset: Int) {
+    private func navigateStep(offset: Int, input: ReaderNavigationAction) {
       let target = currentPageIndex + offset
       if displayLists.indices.contains(target) {
-        showPage(at: target, animated: animatePageTransitions)
+        showPage(at: target, animated: animatePageTransitions, origin: .navigation(input))
         return
       }
       let targetChapter = currentChapterIndex + offset
       if viewModel.chapterCount > targetChapter, targetChapter >= 0 {
-        viewModel.navigateToPage(chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1)
+        viewModel.navigateToPage(chapterIndex: targetChapter, pageIndex: offset > 0 ? 0 : -1, input: input)
         reloadChapter()
       } else if offset > 0 {
-        onEndReached()
+        onEndReached(input)
       }
     }
 
+    private var panOrigin: EpubPositionOrigin = .layout
+
     @objc private func handlePageScrollPan(_ recognizer: UIPanGestureRecognizer) {
       guard recognizer.state == .began else { return }
+      panOrigin = .input
       selectionController.clearSelection()
       viewModel.setControlsVisible(false)
     }
@@ -645,14 +647,14 @@
       switch recognizer.state {
       case .began:
         let step = chapterBoundaryStep(for: recognizer)
-        activeChapterBoundaryStep = step
+        activeChapterBoundaryStep = step.map { ($0, ReaderNavigationAction()) }
         guard step != nil else { return }
         selectionController.clearSelection()
         viewModel.setControlsVisible(false)
       case .ended:
-        let step = activeChapterBoundaryStep
+        let movement = activeChapterBoundaryStep
         activeChapterBoundaryStep = nil
-        guard isContentReady, pendingPageCommitIndex == nil, let step else { return }
+        guard isContentReady, pendingPageCommitIndex == nil, let (step, input) = movement else { return }
         let translationX = recognizer.translation(in: view).x
         let velocityX = recognizer.velocity(in: view).x
         let logicalTranslation = paginationLayout.reversesHorizontalGestureDirection ? translationX : -translationX
@@ -660,7 +662,7 @@
         let distance = logicalTranslation * CGFloat(step)
         let velocity = logicalVelocity * CGFloat(step)
         guard distance >= 80 || velocity >= 450 else { return }
-        navigateStep(offset: step)
+        navigateStep(offset: step, input: input)
       case .cancelled, .failed:
         activeChapterBoundaryStep = nil
       default:
@@ -719,7 +721,7 @@
         return
       }
       guard pendingPageCommitIndex != pageController.pageIndex else { return }
-      commitPage(at: pageController.pageIndex, notify: true)
+      commitPage(at: pageController.pageIndex, origin: panOrigin)
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

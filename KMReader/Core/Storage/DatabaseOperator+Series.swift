@@ -104,40 +104,6 @@ extension DatabaseOperator {
       }) ?? []
   }
 
-  func upsertSeries(dto: Series, instanceId: String) {
-    do {
-      try write { db in
-        let compositeId = CompositeID.generate(instanceId: instanceId, id: dto.id)
-        if var existing = try KomgaSeries.fetchOne(db, key: compositeId) {
-          applySeries(dto: dto, to: &existing)
-          try save(existing, db: db)
-        } else {
-          let newSeries = KomgaSeries(
-            id: compositeId,
-            seriesId: dto.id,
-            libraryId: dto.libraryId,
-            instanceId: instanceId,
-            name: dto.name,
-            url: dto.url,
-            created: dto.created,
-            lastModified: dto.lastModified,
-            booksCount: dto.booksCount,
-            booksReadCount: dto.booksReadCount,
-            booksUnreadCount: dto.booksUnreadCount,
-            booksInProgressCount: dto.booksInProgressCount,
-            metadata: dto.metadata,
-            booksMetadata: dto.booksMetadata,
-            isUnavailable: dto.deleted,
-            oneshot: dto.oneshot
-          )
-          try save(newSeries, db: db)
-        }
-      }
-    } catch {
-      logger.error("Failed to upsert series: \(error)")
-    }
-  }
-
   func deleteSeries(id: String, instanceId: String) {
     do {
       _ = try write { db in
@@ -166,44 +132,10 @@ extension DatabaseOperator {
     }
   }
 
-  func upsertSeriesList(_ seriesList: [Series], instanceId: String) {
-    do {
-      try write { db in
-        let existingSeries = try fetchSeriesByIds(db: db, ids: seriesList.map(\.id), instanceId: instanceId)
-        let existingById = Dictionary(uniqueKeysWithValues: existingSeries.map { ($0.seriesId, $0) })
-
-        for series in seriesList {
-          var record =
-            existingById[series.id]
-            ?? KomgaSeries(
-              id: CompositeID.generate(instanceId: instanceId, id: series.id),
-              seriesId: series.id,
-              libraryId: series.libraryId,
-              instanceId: instanceId,
-              name: series.name,
-              url: series.url,
-              created: series.created,
-              lastModified: series.lastModified,
-              booksCount: series.booksCount,
-              booksReadCount: series.booksReadCount,
-              booksUnreadCount: series.booksUnreadCount,
-              booksInProgressCount: series.booksInProgressCount,
-              metadata: series.metadata,
-              booksMetadata: series.booksMetadata,
-              isUnavailable: series.deleted,
-              oneshot: series.oneshot
-            )
-          applySeries(dto: series, to: &record)
-          try save(record, db: db)
-        }
-      }
-    } catch {
-      logger.error("Failed to upsert series list: \(error)")
-    }
-  }
-
-  func deleteSeriesNotIn(_ seriesIds: Set<String>, instanceId: String) -> Int {
-    (try? write { db in
+  func deleteSeriesNotIn(_ seriesIds: Set<String>, from snapshot: CatalogSnapshot) throws -> Int {
+    try validate(snapshot)
+    let instanceId = snapshot.instanceId
+    return try write { db in
       var deletedCount = 0
       var lastScannedId: String?
 
@@ -229,7 +161,7 @@ extension DatabaseOperator {
       }
 
       return deletedCount
-    }) ?? 0
+    }
   }
 
   func fetchSeries(id: String) async -> Series? {
@@ -319,15 +251,6 @@ extension DatabaseOperator {
     if existing.url != dto.url { existing.url = dto.url }
     if existing.lastModified != dto.lastModified { existing.lastModified = dto.lastModified }
     if existing.booksCount != dto.booksCount { existing.booksCount = dto.booksCount }
-    if existing.booksReadCount != dto.booksReadCount {
-      existing.booksReadCount = dto.booksReadCount
-    }
-    if existing.booksUnreadCount != dto.booksUnreadCount {
-      existing.booksUnreadCount = dto.booksUnreadCount
-    }
-    if existing.booksInProgressCount != dto.booksInProgressCount {
-      existing.booksInProgressCount = dto.booksInProgressCount
-    }
     if metadataRaw == nil || existing.metadataRaw != metadataRaw {
       existing.updateMetadata(dto.metadata, raw: metadataRaw)
     }
@@ -336,31 +259,6 @@ extension DatabaseOperator {
     }
     if existing.isUnavailable != dto.deleted { existing.isUnavailable = dto.deleted }
     if existing.oneshot != dto.oneshot { existing.oneshot = dto.oneshot }
-  }
-
-  func syncSeriesReadingStatus(db: Database, seriesId: String, instanceId: String) {
-    guard var series = try? fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else { return }
-    let books = (try? fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)) ?? []
-    var read = 0
-    var inProgress = 0
-    var unread = 0
-    for book in books {
-      switch readingStatus(progressCompleted: book.progressCompleted, progressPage: book.progressPage) {
-      case 2: read += 1
-      case 1: inProgress += 1
-      default: unread += 1
-      }
-    }
-    series.booksReadCount = read
-    series.booksInProgressCount = inProgress
-    series.booksUnreadCount = unread
-    try? save(series, db: db)
-  }
-
-  func syncSeriesReadingStatus(seriesId: String, instanceId: String) {
-    try? write { db in
-      syncSeriesReadingStatus(db: db, seriesId: seriesId, instanceId: instanceId)
-    }
   }
 
   nonisolated static func makeSeriesDisplayItem(_ series: KomgaSeries) -> SeriesDisplayItem {

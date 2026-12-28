@@ -13,42 +13,49 @@ actor ProgressSyncService {
   private let logger = AppLogger(.sync)
   private var isSyncing = false
   private var idleWaiters: [CheckedContinuation<Void, Never>] = []
-  private var inFlightUpload: (instanceId: String, bookId: String)?
-  private var manualMutationCount = 0
+  private var uploadingInstance: String?
+  private var changingInstances: Set<String> = []
   private var stateWaiters: [CheckedContinuation<Void, Never>] = []
 
   private init() {}
 
-  /// Runs a manual read-status change without racing queued uploads for
-  /// `session`: new uploads wait until it finishes, and it waits for the one
-  /// upload already in flight so the server applies them in order.
-  func runExclusivelyWithReplay<T: Sendable>(
-    session: InstanceSession,
-    operation: () async throws -> T
-  ) async throws -> T {
-    try session.requireActive()
-    manualMutationCount += 1
+  func catalogSnapshot(session: InstanceSession) async throws -> CatalogSnapshot {
+    let database = try await DatabaseOperator.database()
+    while true {
+      while changingInstances.contains(session.instanceId) {
+        await withCheckedContinuation { stateWaiters.append($0) }
+      }
+      let snapshot = try await database.catalogSnapshot(session: session)
+      if !changingInstances.contains(session.instanceId) {
+        return snapshot
+      }
+    }
+  }
+
+  func setReadStatus(
+    _ target: ReadStatusTarget, completed: Bool, session: InstanceSession
+  ) async throws {
+    let instanceId = session.instanceId
+    let database = try await DatabaseOperator.database()
+    changingInstances.insert(instanceId)
     defer {
-      manualMutationCount -= 1
+      changingInstances.remove(instanceId)
       resumeStateWaiters()
     }
-    while let inFlightUpload, inFlightUpload.instanceId == session.instanceId {
+    while uploadingInstance == instanceId {
       await withCheckedContinuation { stateWaiters.append($0) }
     }
-    // The wait can outlast the session, and the change must not reach the next server.
+    try Task.checkCancellation()
     try session.requireActive()
-    return try await operation()
-  }
-
-  /// A read status set by hand replaces any position still waiting for upload.
-  func discardPendingProgress(bookId: String, instanceId: String) async {
-    await DatabaseOperator.databaseIfConfigured()?
-      .deletePendingProgress(bookId: bookId, instanceId: instanceId)
-  }
-
-  func discardPendingProgress(seriesId: String, instanceId: String) async {
-    await DatabaseOperator.databaseIfConfigured()?
-      .deletePendingProgress(seriesId: seriesId, instanceId: instanceId)
+    try await database.invalidateCatalog(instanceId: instanceId)
+    switch target {
+    case .book(let id):
+      try await BookService.sendReadStatus(bookId: id, completed: completed, session: session)
+    case .series(let id, _):
+      try await SeriesService.sendReadStatus(seriesId: id, completed: completed, session: session)
+    }
+    try await database.confirmReadStatus(
+      ConfirmedReadStatus(target: target, completed: completed), instanceId: instanceId)
   }
 
   /// Sends queued progress to the server. When a push is already in
@@ -97,6 +104,13 @@ actor ProgressSyncService {
       return
     }
 
+    do {
+      try await database.recoverCompletedEpubProgress(instanceId: instanceId)
+    } catch {
+      logger.error("Failed to prepare pending progress: \(error)")
+      await ErrorManager.shared.alert(error: error)
+      return
+    }
     let pending = await database.fetchPendingProgress(instanceId: instanceId)
 
     guard !pending.isEmpty else {
@@ -116,14 +130,26 @@ actor ProgressSyncService {
 
     for snapshot in pending {
       guard !Task.isCancelled, session.isActive else { return }
-      guard
-        let item = await livePendingItem(
-          bookId: snapshot.bookId, session: session, database: database)
-      else { continue }
-      inFlightUpload = (instanceId, item.bookId)
+      while changingInstances.contains(instanceId) {
+        await withCheckedContinuation { stateWaiters.append($0) }
+      }
+      guard !Task.isCancelled, session.isActive else { return }
+      // Reserve replay before the database hop. A reset cannot start and finish
+      // between reading the live row and sending it.
+      uploadingInstance = instanceId
       defer {
-        inFlightUpload = nil
+        uploadingInstance = nil
         resumeStateWaiters()
+      }
+      let item: PendingProgressSummary
+      do {
+        guard let live = try await database.fetchPendingProgress(bookId: snapshot.bookId, instanceId: instanceId)
+        else { continue }
+        item = live
+      } catch {
+        logger.error("Failed to read pending progress: \(error)")
+        failureCount += 1
+        continue
       }
       logger.debug(
         "🧾 Sync pending item id=\(item.id), book=\(item.bookId), page=\(item.page), completed=\(item.completed), hasProgressionData=\(item.progressionData != nil), createdAt=\(item.createdAt.ISO8601Format())"
@@ -133,14 +159,14 @@ actor ProgressSyncService {
 
         switch outcome {
         case .replayed:
-          try await database.deletePendingProgress(matching: item)
+          try await database.finishPendingProgress(item, result: .uploaded)
           successCount += 1
           logger.debug("🧹 Removed synced pending item id=\(item.id)")
           if item.completed {
             completedBookIds.insert(item.bookId)
           }
         case .skippedStale:
-          try await database.deletePendingProgress(matching: item)
+          try await database.finishPendingProgress(item, result: .rejected)
           skippedStaleCount += 1
           logger.debug("🧹 Removed stale pending item id=\(item.id) without replaying to server")
           staleSkippedBookIds.insert(item.bookId)
@@ -158,7 +184,7 @@ actor ProgressSyncService {
               "⏭️ Ignored progress conflict (409) for book \(item.bookId) (pending id=\(item.id))"
             )
             do {
-              try await database.deletePendingProgress(matching: item)
+              try await database.finishPendingProgress(item, result: .rejected)
             } catch {
               logger.error("Failed to remove rejected progress: \(error.localizedDescription)")
             }
@@ -179,7 +205,7 @@ actor ProgressSyncService {
               "⏭️ Ignored non-retryable progress error (\(statusCode)) for book \(item.bookId) (pending id=\(item.id))"
             )
             do {
-              try await database.deletePendingProgress(matching: item)
+              try await database.finishPendingProgress(item, result: .rejected)
             } catch {
               logger.error("Failed to remove rejected progress: \(error.localizedDescription)")
             }
@@ -207,28 +233,7 @@ actor ProgressSyncService {
       }
     }
 
-    // Batch sync books and series after individual progress items are processed.
-    // Stale-skipped books are also refreshed so the local cache catches up to the
-    // server's authoritative state (the local cache holds the value written on this
-    // device before the pending was discarded).
-    var seriesIdsToRefresh = Set<String>()
-    let booksToRefresh = completedBookIds.union(staleSkippedBookIds)
-    for bookId in booksToRefresh {
-      guard !Task.isCancelled, session.isActive else { return }
-      let isStaleSkip = staleSkippedBookIds.contains(bookId)
-      logger.debug(
-        "🔄 Refreshing book after progress sync: book=\(bookId), reason=\(isStaleSkip ? "stale-skip" : "completed")"
-      )
-      if let book = try? await SyncService.syncBook(bookId: bookId, session: session) {
-        seriesIdsToRefresh.insert(book.seriesId)
-      }
-    }
-
-    for seriesId in seriesIdsToRefresh {
-      guard !Task.isCancelled, session.isActive else { return }
-      logger.debug("🔄 Refreshing series after progress sync: series=\(seriesId)")
-      _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId, session: session)
-    }
+    await SyncService.refreshUploadedBooks(completedBookIds.union(staleSkippedBookIds), session: session)
 
     if successCount > 0 {
       logger.info("✅ Successfully synced \(successCount) progress items")
@@ -268,26 +273,6 @@ actor ProgressSyncService {
     }
   }
 
-  /// Waits until no manual read-status change is running, then returns the
-  /// book's current queued position. Returns nil when it was discarded or
-  /// already uploaded while earlier items ran.
-  private func livePendingItem(
-    bookId: String, session: InstanceSession, database: DatabaseOperator
-  ) async -> PendingProgressSummary? {
-    while true {
-      while manualMutationCount > 0 {
-        await withCheckedContinuation { stateWaiters.append($0) }
-        guard !Task.isCancelled, session.isActive else { return nil }
-      }
-      guard
-        let item = try? await database.fetchPendingProgress(
-          bookId: bookId, instanceId: session.instanceId)
-      else { return nil }
-      // A manual change may have started during the read; wait for it before uploading.
-      if manualMutationCount == 0 { return item }
-    }
-  }
-
   private enum ProgressItemSyncOutcome {
     case replayed
     case skippedStale
@@ -299,6 +284,8 @@ actor ProgressSyncService {
     _ item: PendingProgressSummary,
     session: InstanceSession
   ) async throws -> ProgressItemSyncOutcome {
+    let database = try await DatabaseOperator.database()
+    let snapshot = try await database.catalogSnapshot(session: session)
     // Defensive guard against replaying a pending entry that the server has already
     // moved past via some other path (markAsRead from this device, completion via the
     // Komga web UI, completion on another client, etc.). If the server's read-progress
@@ -334,13 +321,8 @@ actor ProgressSyncService {
           "⏭️ Skipping stale pending for book \(item.bookId): server.lastModified=\(serverProgress.lastModified.ISO8601Format()) is newer than pending.createdAt=\(item.createdAt.ISO8601Format()) (+ \(Int(ReadProgress.clockSkewTolerance))s tolerance)"
         )
 
-        // For EPUB pendings, also refresh the local `epubProgressionRaw` locator from
-        // the server. The caller's post-loop `SyncService.syncBook` only refreshes the
-        // Book DTO via `applyBook`, which does not touch `epubProgressionRaw` — that
-        // field is written only by `updateBookEpubProgression`. Without this extra
-        // fetch, the stale local locator would persist after a stale-skip and the
-        // next EPUB resume would use it (especially when the user reopens the book
-        // offline). Best-effort: failures here are logged but do not fail the skip.
+        // Book metadata lacks the EPUB locator. Fetch it separately so an
+        // offline resume can use the newer position after a stale upload.
         if item.progressionData != nil {
           do {
             try Task.checkCancellation()
@@ -348,11 +330,9 @@ actor ProgressSyncService {
             let serverProgression = try await BookService.getWebPubProgression(
               bookId: item.bookId, session: session
             )
-            if let database = try? await DatabaseOperator.database() {
-              await database.updateBookEpubProgression(
-                bookId: item.bookId, instanceId: item.instanceId,
-                progression: serverProgression
-              )
+            if try await database.applyEpubProgression(
+              .replay(item, serverProgression), from: snapshot)
+            {
               logger.debug(
                 "💾 Refreshed local EPUB progression from server after stale-skip: book=\(item.bookId)"
               )
@@ -375,25 +355,26 @@ actor ProgressSyncService {
       logger.debug(
         "📤 Sync EPUB pending progression for book \(item.bookId), payloadBytes=\(progressionData.count)"
       )
-      // EPUB progression - decode on MainActor
-      let progression = try await MainActor.run {
-        try R2ProgressionCodec.makeDecoder().decode(R2Progression.self, from: progressionData)
-      }
+      let progression = try R2ProgressionCodec.makeDecoder().decode(R2Progression.self, from: progressionData)
 
       try Task.checkCancellation()
       try session.requireActive()
       let uploadProgression = await EpubPageProgressionMapper.shared.snapForUpload(
-        progression, bookId: item.bookId)
+        progression, bookId: item.bookId, session: session)
+      try Task.checkCancellation()
+      try session.requireActive()
       try await BookService.updateWebPubProgression(
         bookId: item.bookId,
         progression: uploadProgression,
         session: session
       )
       try session.requireActive()
-      try await DatabaseOperator.database().updateBookEpubProgression(
-        bookId: item.bookId, instanceId: item.instanceId,
-        progression: uploadProgression
-      )
+      do {
+        try await database.applyEpubProgression(
+          .replay(item, uploadProgression), from: snapshot)
+      } catch {
+        logger.warning("Could not cache the uploaded EPUB position: \(error)")
+      }
       logger.debug("✅ Synced EPUB progression for book \(item.bookId)")
 
     } else {

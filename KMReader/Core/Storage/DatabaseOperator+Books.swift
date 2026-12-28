@@ -368,43 +368,6 @@ extension DatabaseOperator {
     }
   }
 
-  func upsertBook(dto: Book, instanceId: String) {
-    do {
-      try write { db in
-        let compositeId = CompositeID.generate(instanceId: instanceId, id: dto.id)
-        if var existing = try KomgaBook.fetchOne(db, key: compositeId) {
-          let queuedAt = try progressQueuedAt(db: db, instanceId: instanceId, bookId: dto.id)
-          applyBook(dto: dto, to: &existing, progressQueuedAt: queuedAt)
-          try save(existing, db: db)
-        } else {
-          let newBook = KomgaBook(
-            id: compositeId,
-            bookId: dto.id,
-            seriesId: dto.seriesId,
-            libraryId: dto.libraryId,
-            instanceId: instanceId,
-            name: dto.name,
-            url: dto.url,
-            number: dto.number,
-            created: dto.created,
-            lastModified: dto.lastModified,
-            sizeBytes: dto.sizeBytes,
-            size: dto.size,
-            media: dto.media,
-            metadata: dto.metadata,
-            readProgress: dto.readProgress,
-            isUnavailable: dto.deleted,
-            oneshot: dto.oneshot,
-            seriesTitle: dto.seriesTitle
-          )
-          try save(newBook, db: db)
-        }
-      }
-    } catch {
-      logger.error("Failed to upsert book: \(error)")
-    }
-  }
-
   func deleteBook(id: String, instanceId: String) {
     do {
       _ = try write { db in
@@ -470,128 +433,10 @@ extension DatabaseOperator {
       }) ?? []
   }
 
-  func upsertBooks(_ books: [Book], instanceId: String) {
-    do {
-      try write { db in
-        let existingBooks = try fetchBooksByIds(db: db, ids: books.map(\.id), instanceId: instanceId)
-        let existingById = Dictionary(uniqueKeysWithValues: existingBooks.map { ($0.bookId, $0) })
-        let queuedDates = try fetchProgressQueueDates(db: db, instanceId: instanceId)
-
-        for book in books {
-          var record =
-            existingById[book.id]
-            ?? KomgaBook(
-              id: CompositeID.generate(instanceId: instanceId, id: book.id),
-              bookId: book.id,
-              seriesId: book.seriesId,
-              libraryId: book.libraryId,
-              instanceId: instanceId,
-              name: book.name,
-              url: book.url,
-              number: book.number,
-              created: book.created,
-              lastModified: book.lastModified,
-              sizeBytes: book.sizeBytes,
-              size: book.size,
-              media: book.media,
-              metadata: book.metadata,
-              readProgress: book.readProgress,
-              isUnavailable: book.deleted,
-              oneshot: book.oneshot,
-              seriesTitle: book.seriesTitle
-            )
-          applyBook(dto: book, to: &record, progressQueuedAt: queuedDates[book.id])
-          try save(record, db: db)
-        }
-      }
-    } catch {
-      logger.error("Failed to upsert books: \(error)")
-    }
-  }
-
-  func upsertReadingProgressBooks(
-    _ books: [Book],
-    instanceId: String,
-    replaceExisting: Bool = true
-  ) {
-    do {
-      try write { db in
-        let queuedDates = try fetchProgressQueueDates(db: db, instanceId: instanceId)
-        for book in books {
-          let compositeId = CompositeID.generate(instanceId: instanceId, id: book.id)
-          if var existing = try KomgaBook.fetchOne(db, key: compositeId) {
-            let oldSeriesId = existing.seriesId
-            let oldStatus = readingStatus(
-              progressCompleted: existing.progressCompleted,
-              progressPage: existing.progressPage
-            )
-            if acceptsServerProgress(book.readProgress, queuedAt: queuedDates[book.id]) {
-              existing.updateReadProgress(book.readProgress)
-            }
-            if existing.seriesId != book.seriesId { existing.seriesId = book.seriesId }
-            if existing.libraryId != book.libraryId { existing.libraryId = book.libraryId }
-            if existing.seriesTitle != book.seriesTitle { existing.seriesTitle = book.seriesTitle }
-            try save(existing, db: db)
-            let newStatus = readingStatus(
-              progressCompleted: existing.progressCompleted,
-              progressPage: existing.progressPage
-            )
-            if oldSeriesId == existing.seriesId {
-              updateSeriesReadingCounts(
-                db: db,
-                seriesId: existing.seriesId,
-                instanceId: instanceId,
-                oldStatus: oldStatus,
-                newStatus: newStatus
-              )
-            } else {
-              updateSeriesReadingCounts(
-                db: db,
-                seriesId: oldSeriesId,
-                instanceId: instanceId,
-                oldStatus: oldStatus,
-                newStatus: -1
-              )
-              updateSeriesReadingCounts(
-                db: db,
-                seriesId: existing.seriesId,
-                instanceId: instanceId,
-                oldStatus: -1,
-                newStatus: newStatus
-              )
-            }
-          } else if replaceExisting {
-            let newBook = KomgaBook(
-              id: compositeId,
-              bookId: book.id,
-              seriesId: book.seriesId,
-              libraryId: book.libraryId,
-              instanceId: instanceId,
-              name: book.name,
-              url: book.url,
-              number: book.number,
-              created: book.created,
-              lastModified: book.lastModified,
-              sizeBytes: book.sizeBytes,
-              size: book.size,
-              media: book.media,
-              metadata: book.metadata,
-              readProgress: book.readProgress,
-              isUnavailable: book.deleted,
-              oneshot: book.oneshot,
-              seriesTitle: book.seriesTitle
-            )
-            try save(newBook, db: db)
-          }
-        }
-      }
-    } catch {
-      logger.error("Failed to upsert reading progress books: \(error)")
-    }
-  }
-
-  func deleteBooksNotIn(_ bookIds: Set<String>, instanceId: String) -> Int {
-    (try? write { db in
+  func deleteBooksNotIn(_ bookIds: Set<String>, from snapshot: CatalogSnapshot) throws -> Int {
+    try validate(snapshot)
+    let instanceId = snapshot.instanceId
+    return try write { db in
       var deletedCount = 0
       var lastScannedId: String?
 
@@ -617,7 +462,7 @@ extension DatabaseOperator {
       }
 
       return deletedCount
-    }) ?? 0
+    }
   }
 
   func fetchBook(id: String) async -> Book? {
@@ -754,55 +599,111 @@ extension DatabaseOperator {
     }
   }
 
-  func fetchBookEpubProgression(bookId: String) async -> R2Progression? {
-    await fetchBookEpubProgression(bookId: bookId, instanceId: AppConfig.current.instanceId)
+  func fetchBookEpubProgression(bookId: String) -> R2Progression? {
+    fetchBookEpubProgression(bookId: bookId, instanceId: AppConfig.current.instanceId)
   }
 
-  func fetchBookEpubProgression(bookId: String, instanceId: String) async -> R2Progression? {
+  func fetchBookEpubProgression(bookId: String, instanceId: String) -> R2Progression? {
     let raw = try? read { db in
       try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)?.epubProgressionRaw
     }
-    switch await decodeStoredEpubProgressionState(raw ?? nil) {
-    case .available(let progression):
-      return progression
-    case .missing, .unknown:
-      return nil
-    }
+    guard case .available(let progression) = EpubProgressionRecord(raw: raw) else { return nil }
+    return progression
   }
 
-  func updateBookEpubProgression(bookId: String, progression: R2Progression?) async {
-    await updateBookEpubProgression(
-      bookId: bookId, instanceId: AppConfig.current.instanceId, progression: progression)
-  }
-
-  /// Pass `expectedProgressModified` to write only while the stored read progress still
-  /// matches the snapshot that started the refresh, so a locator fetched before a
-  /// concurrent Mark as Unread cannot land afterwards. Returns whether a row was written.
-  @discardableResult
-  func updateBookEpubProgression(
-    bookId: String,
-    instanceId: String,
-    progression: R2Progression?,
-    expectedProgressModified: Date? = nil
-  ) async -> Bool {
-    let raw = await encodeEpubProgressionRecord(progression: progression)
-    guard !instanceId.isEmpty else { return false }
+  /// Prefer a concurrent locator commit while its underlying progress is still current.
+  /// A reader's own held turns can cover that progress without replacing the locator.
+  func resolveEpubResume(
+    _ candidate: EpubResumeCandidate, for source: ReaderProgressSource, from snapshot: CatalogSnapshot
+  ) throws -> EpubProgressionSyncResult {
+    let revision = try currentRevision(for: snapshot)
+    guard source.isOpen, source.instanceId == snapshot.instanceId else { return .superseded }
+    let id = source.bookId
+    let book: KomgaBook?
     do {
-      return try write { db in
-        guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else {
-          return false
-        }
-        if let expectedProgressModified, book.readProgress?.lastModified != expectedProgressModified {
-          return false
-        }
-        book.epubProgressionRaw = raw
-        try save(book, db: db)
-        return true
+      book = try read { db in
+        try fetchBookRecord(db: db, id: id, instanceId: source.instanceId)
       }
     } catch {
-      logger.error("Failed to update book: \(error)")
-      return false
+      guard case .remote(let remote) = candidate else { throw error }
+      logger.warning("Could not read EPUB cache for \(id): \(error)")
+      return .available(remote)
     }
+
+    let stored = book?.readProgress
+    let held = deferredEpubProgress[CompositeID.generate(instanceId: source.instanceId, id: id)]
+    let changed = revision.hasLocalChange(bookId: id, since: snapshot)
+    func matches(_ progress: ReadProgress?) -> Bool {
+      (!changed && stored == progress) || held?.continues(progress, for: source, stored: stored) == true
+    }
+    if let newer = revision.newerLocatorRead(bookId: id, than: snapshot) {
+      guard matches(newer.progress), case .available(let winner) = EpubProgressionRecord(raw: book?.epubProgressionRaw)
+      else { return .missing }
+      return .available(winner)
+    }
+
+    let locator: R2Progression
+    switch candidate {
+    case .remote(let remote):
+      guard revision.acceptsProgress(bookId: id, from: snapshot), book?.progressCompleted != true
+      else { return .available(remote) }
+      locator = remote
+    case .mapped(let mapped, let expected):
+      guard !expected.completed, matches(expected) else { return .missing }
+      guard !changed, stored == expected else { return .available(mapped) }
+      locator = mapped
+    case .missing: return .missing
+    case .failed: return .failed
+    }
+
+    if let book {
+      do {
+        try write { db in try cacheEpubProgression(locator, for: book, db: db) }
+        recordLocatorRead(for: book, from: snapshot)
+      } catch {
+        logger.warning("Could not cache EPUB position for \(id): \(error)")
+      }
+    }
+    return .available(locator)
+  }
+
+  @discardableResult
+  func applyEpubProgression(_ update: EpubProgressionWrite, from snapshot: CatalogSnapshot) throws -> Bool {
+    let bookId = update.bookId
+    let instanceId = snapshot.instanceId
+    let revision = try currentRevision(for: snapshot)
+    try revision.validateScan(snapshot)
+    guard !revision.hasLocalChange(bookId: bookId, since: snapshot),
+      revision.newerLocatorRead(bookId: bookId, than: snapshot) == nil
+    else { return false }
+    let applied = try write { db -> KomgaBook? in
+      guard let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return nil }
+      switch update {
+      case .position(_, let expected, _):
+        guard !expected.completed, book.readProgress == expected else { return nil }
+      case .fill(let entry, _):
+        guard case .unknown(let observed) = entry.cache, book.epubProgressionRaw == observed,
+          book.readProgress == entry.progress, !entry.progress.completed
+        else { return nil }
+      case .replay(let item, _):
+        guard revision.acceptsMetadata(bookId: bookId, from: snapshot), item.instanceId == instanceId,
+          let pending = try PendingProgress.fetchOne(db, key: item.id),
+          pending.createdAt == item.createdAt, pending.progressionData == item.progressionData
+        else { return nil }
+      }
+      try cacheEpubProgression(update.locator, for: book, db: db)
+      return book
+    }
+    // A negative lookup cannot supersede an in-flight page mapping.
+    if let applied, update.locator != nil { recordLocatorRead(for: applied, from: snapshot) }
+    return applied != nil
+  }
+
+  private func cacheEpubProgression(_ locator: R2Progression?, for book: KomgaBook, db: Database) throws {
+    let record = locator.map(EpubProgressionRecord.available) ?? .missing
+    var book = book
+    book.epubProgressionRaw = try R2ProgressionCodec.makeEncoder().encode(record)
+    try save(book, db: db)
   }
 
   func fetchTOC(id: String) -> [ReaderTOCEntry]? {
@@ -835,9 +736,11 @@ extension DatabaseOperator {
     }
   }
 
-  func updateBookWebPubManifest(bookId: String, manifest: WebPubPublication) async {
+  func updateBookWebPubManifest(
+    bookId: String, instanceId: String = AppConfig.current.instanceId, manifest: WebPubPublication
+  ) {
     let data = RawCodableStore.encode(manifest)
-    updateBookRecord(bookId: bookId) { book in
+    updateBookRecord(bookId: bookId, instanceId: instanceId) { book in
       book.webPubManifestRaw = data
     }
   }
@@ -921,11 +824,12 @@ extension DatabaseOperator {
     }
   }
 
-  func applyBook(dto: Book, to existing: inout KomgaBook, progressQueuedAt: Date?) {
+  func applyBook(dto: Book, to existing: inout KomgaBook) {
     let mediaRaw = RawCodableStore.encode(dto.media)
     let metadataRaw = RawCodableStore.encode(dto.metadata)
-    let readProgressRaw = RawCodableStore.encodeOptional(dto.readProgress)
 
+    existing.seriesId = dto.seriesId
+    existing.libraryId = dto.libraryId
     if existing.name != dto.name { existing.name = dto.name }
     if existing.url != dto.url { existing.url = dto.url }
     if existing.number != dto.number { existing.number = dto.number }
@@ -938,11 +842,6 @@ extension DatabaseOperator {
     if metadataRaw == nil || existing.metadataRaw != metadataRaw {
       existing.updateMetadata(dto.metadata, raw: metadataRaw)
     }
-    if existing.readProgressRaw != readProgressRaw,
-      acceptsServerProgress(dto.readProgress, queuedAt: progressQueuedAt)
-    {
-      existing.updateReadProgress(dto.readProgress, raw: readProgressRaw)
-    }
     if existing.isUnavailable != dto.deleted { existing.isUnavailable = dto.deleted }
     if existing.oneshot != dto.oneshot { existing.oneshot = dto.oneshot }
     if existing.seriesTitle != dto.seriesTitle { existing.seriesTitle = dto.seriesTitle }
@@ -950,41 +849,12 @@ extension DatabaseOperator {
 
   /// Progress waiting for upload is ahead of the server's copy, so it only gives way
   /// to a position another client recorded later.
-  private func acceptsServerProgress(_ progress: ReadProgress?, queuedAt: Date?) -> Bool {
+  func acceptsServerProgress(_ book: Book, from snapshot: CatalogSnapshot, queuedAt: Date?) -> Bool {
+    guard catalogRevisions[snapshot.instanceId]?.acceptsProgress(bookId: book.id, from: snapshot) != false else {
+      return false
+    }
     guard let queuedAt else { return true }
-    return progress?.supersedesPosition(queuedAt: queuedAt) ?? false
-  }
-
-  /// Latest local position not yet on the server: either queued for upload or held
-  /// (`needs_upload`) until the reader reconciles the remote position.
-  private func progressQueuedAt(db: Database, instanceId: String, bookId: String) throws -> Date? {
-    let pending = try PendingProgress.fetchOne(
-      db, key: CompositeID.generate(instanceId: instanceId, id: bookId))?.createdAt
-    let held = try Date.fetchOne(
-      db,
-      sql: """
-        SELECT modified FROM epub_local_positions
-        WHERE instance_id = ? AND book_id = ? AND needs_upload = 1
-        """, arguments: [instanceId, bookId])
-    return [pending, held].compactMap { $0 }.max()
-  }
-
-  private func fetchProgressQueueDates(db: Database, instanceId: String) throws -> [String: Date] {
-    let rows = try Row.fetchAll(
-      db,
-      sql: """
-        SELECT book_id, created_at AS queued_at FROM pending_progress WHERE instance_id = ?
-        UNION ALL
-        SELECT book_id, modified AS queued_at FROM epub_local_positions
-        WHERE instance_id = ? AND needs_upload = 1
-        """,
-      arguments: [instanceId, instanceId])
-    return Dictionary(
-      rows.map { row -> (String, Date) in
-        let bookId: String = row["book_id"]
-        let queuedAt: Date = row["queued_at"]
-        return (bookId, queuedAt)
-      }, uniquingKeysWith: max)
+    return book.readProgress?.supersedesPosition(queuedAt: queuedAt) ?? false
   }
 
   func fetchLatestSeriesBook(
@@ -1026,38 +896,16 @@ extension DatabaseOperator {
     db: Database,
     seriesId: String,
     instanceId: String,
-    oldStatus: Int,
-    newStatus: Int
-  ) {
-    guard var series = try? fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else { return }
+    oldStatus: ReadStatus,
+    newStatus: ReadStatus
+  ) throws {
+    guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else { return }
 
-    var unread = series.booksUnreadCount
-    var inProgress = series.booksInProgressCount
-    var read = series.booksReadCount
-
-    switch oldStatus {
-    case 0: unread -= 1
-    case 1: inProgress -= 1
-    case 2: read -= 1
-    default: break
-    }
-
-    switch newStatus {
-    case 0: unread += 1
-    case 1: inProgress += 1
-    case 2: read += 1
-    default: break
-    }
-
-    if unread < 0 || inProgress < 0 || read < 0 || (unread + inProgress + read) > series.booksCount {
-      syncSeriesReadingStatus(db: db, seriesId: seriesId, instanceId: instanceId)
-      return
-    }
-
-    series.booksUnreadCount = max(0, unread)
-    series.booksInProgressCount = max(0, inProgress)
-    series.booksReadCount = max(0, read)
-    try? save(series, db: db)
+    var counts = SeriesReadingCounts(series)
+    counts.add(oldStatus, count: -1)
+    counts.add(newStatus)
+    counts.apply(to: &series)
+    try save(series, db: db)
   }
 
   private func makeBookDisplayItem(
@@ -1390,65 +1238,6 @@ extension DatabaseOperator {
       default:
         return compare(lhs.name, rhs.name, idLhs: lhs.id, idRhs: rhs.id)
       }
-    }
-  }
-
-  private func encodeEpubProgressionRecord(progression: R2Progression?) async -> Data? {
-    await MainActor.run {
-      let encoder = R2ProgressionCodec.makeEncoder()
-      let record =
-        if let progression {
-          EpubProgressionRecord(state: .available, progression: progression)
-        } else {
-          EpubProgressionRecord(state: .missing, progression: nil)
-        }
-      return try? encoder.encode(record)
-    }
-  }
-
-  func decodeStoredEpubProgressionState(_ raw: Data?) async -> StoredEpubProgressionState {
-    guard let raw else {
-      return .unknown
-    }
-
-    if raw.isEmpty {
-      return .missing
-    }
-
-    return await MainActor.run {
-      let decoder = R2ProgressionCodec.makeDecoder()
-
-      if let record = try? decoder.decode(EpubProgressionRecord.self, from: raw) {
-        switch record.state {
-        case .available:
-          if let progression = record.progression {
-            return .available(progression)
-          }
-          return .unknown
-        case .missing:
-          return .missing
-        }
-      }
-
-      if let progression = try? decoder.decode(R2Progression.self, from: raw) {
-        let locator = progression.locator
-        let isEmptyLocator =
-          locator.href.isEmpty
-          && locator.type.isEmpty
-          && locator.title == nil
-          && locator.locations == nil
-          && locator.text == nil
-          && locator.koboSpan == nil
-        return isEmptyLocator ? .missing : .available(progression)
-      }
-
-      if let jsonObject = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
-        let locator = jsonObject["locator"] as? [String: Any], locator.isEmpty
-      {
-        return .missing
-      }
-
-      return .unknown
     }
   }
 }

@@ -64,10 +64,12 @@ nonisolated enum BookService {
     )
   }
 
-  static func getBookWebPubManifest(bookId: String) async throws -> WebPubPublication {
+  static func getBookWebPubManifest(bookId: String, session: InstanceSession = .current) async throws
+    -> WebPubPublication
+  {
     return try await apiClient.request(
       path: "/api/v1/books/\(bookId)/manifest",
-      headers: ["Accept": "application/webpub+json"]
+      headers: ["Accept": "application/webpub+json"], session: session
     )
   }
 
@@ -115,8 +117,13 @@ nonisolated enum BookService {
     }
   }
 
-  static func getWebPubPositions(bookId: String) async throws -> R2Positions {
-    return try await apiClient.request(path: "/api/v1/books/\(bookId)/positions")
+  static func getWebPubPositions(bookId: String, session: InstanceSession) async throws -> R2Positions? {
+    do {
+      return try await apiClient.request(path: "/api/v1/books/\(bookId)/positions", session: session)
+    } catch let error as APIError where !isRetryableProgressionError(error) {
+      logger.warning("No usable WebPub positions for book \(bookId): \(error)")
+      return nil
+    }
   }
 
   private static func decodeRemoteWebPubProgression(
@@ -174,8 +181,9 @@ nonisolated enum BookService {
   }
 
   private static func isRetryableProgressionError(_ error: APIError) -> Bool {
+    if let status = error.statusCode { return [401, 408, 429].contains(status) || (500...599).contains(status) }
     switch error {
-    case .networkError, .offline, .tooManyRequests, .serverError:
+    case .networkError, .offline, .noServer, .invalidResponse:
       return true
     default:
       return false
@@ -427,8 +435,8 @@ nonisolated enum BookService {
     )
   }
 
-  static func markAsRead(bookId: String, session: InstanceSession = .current) async throws {
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
+  static func sendReadStatus(bookId: String, completed: Bool, session: InstanceSession) async throws {
+    if completed {
       // Fetch the book to get the total page count
       let book = try await getBook(id: bookId, session: session)
       let lastPage = book.media.pagesCount
@@ -443,20 +451,12 @@ nonisolated enum BookService {
         body: jsonData,
         session: session
       )
-      await ProgressSyncService.shared.discardPendingProgress(
-        bookId: bookId, instanceId: session.instanceId)
-    }
-  }
-
-  static func markAsUnread(bookId: String, session: InstanceSession = .current) async throws {
-    try await ProgressSyncService.shared.runExclusivelyWithReplay(session: session) {
+    } else {
       let _: EmptyResponse = try await apiClient.request(
         path: "/api/v1/books/\(bookId)/read-progress",
         method: "DELETE",
         session: session
       )
-      await DatabaseOperator.databaseIfConfigured()?.clearReadingProgress(
-        bookId: bookId, instanceId: session.instanceId)
     }
   }
 

@@ -12,7 +12,6 @@ import Foundation
 actor EpubPageProgressionMapper {
   static let shared = EpubPageProgressionMapper()
 
-  private static let logger = AppLogger(.sync)
   private static let cacheLimit = 8
 
   private struct CacheKey: Hashable {
@@ -27,38 +26,26 @@ actor EpubPageProgressionMapper {
 
   private var cache: [CacheKey: CachedPositions] = [:]
   private var cacheOrder: [CacheKey] = []
-  private var inFlight: [CacheKey: Task<CachedPositions?, Never>] = [:]
+  private var inFlight: [CacheKey: Task<CachedPositions?, Error>] = [:]
 
   private init() {}
 
-  /// Maps a page-based server read progress to a Readium progression using the
-  /// WebPub positions endpoint. Used when the server stores page-based progress
-  /// (KOReader/Kindle sync, paged readers, web UI) and the progression endpoint
-  /// answers with an empty locator. Returns nil when the page cannot be mapped,
-  /// in which case callers must treat the position as unknown rather than
-  /// falling back to the first page.
-  func progression(bookId: String, page: Int) async -> R2Progression? {
-    guard !AppConfig.isOffline else { return nil }
-    guard let cached = await positions(for: bookId) else { return nil }
-
-    let candidates = cached.byPosition.compactMap { locator -> (position: Int, locator: R2Locator)? in
-      guard let position = locator.locations?.position else { return nil }
-      return (position, locator)
-    }
-    guard !candidates.isEmpty else { return nil }
-
-    let sorted = candidates.sorted { $0.position < $1.position }
-    guard let match = sorted.last(where: { $0.position <= page }) ?? sorted.first else {
-      return nil
-    }
-
+  /// A successful lookup without a usable position returns nil. Transport
+  /// failures propagate so a scan can retry without losing its cursor.
+  func progression(
+    bookId: String, progress: ReadProgress, session: InstanceSession
+  ) async throws -> R2Progression? {
+    guard progress.page > 0, !progress.completed,
+      let cached = try await positions(for: bookId, session: session)
+    else { return nil }
+    let match =
+      cached.byPosition.last { ($0.locations?.position ?? Int.max) <= progress.page }
+      ?? cached.byPosition.first
+    guard let match else { return nil }
     return R2Progression(
-      modified: Date(),
-      device: R2Device(
-        id: AppConfig.deviceIdentifier,
-        name: AppConfig.userAgent
-      ),
-      locator: match.locator
+      modified: progress.lastModified,
+      device: R2Device(id: AppConfig.deviceIdentifier, name: AppConfig.userAgent),
+      locator: match
     )
   }
 
@@ -66,11 +53,11 @@ actor EpubPageProgressionMapper {
   /// so every page of every chapter (including short single-position chapters and
   /// chapter ends) matches a locator Komga accepts. Falls back to clamping fractions
   /// when positions are unavailable.
-  func snapForUpload(_ progression: R2Progression, bookId: String) async -> R2Progression {
+  func snapForUpload(_ progression: R2Progression, bookId: String, session: InstanceSession) async -> R2Progression {
     let clamped = Self.clampingFractions(progression)
     guard !AppConfig.isOffline,
       let chapterProgress = clamped.locator.locations?.progression,
-      let cached = await positions(for: bookId)
+      let cached = try? await positions(for: bookId, session: session)
     else { return clamped }
 
     let key = Self.normalizedHref(clamped.locator.href)
@@ -103,53 +90,41 @@ actor EpubPageProgressionMapper {
     return R2Progression(modified: clamped.modified, device: clamped.device, locator: locator)
   }
 
-  private func positions(for bookId: String) async -> CachedPositions? {
-    guard !bookId.isEmpty else { return nil }
-    let instanceId = AppConfig.current.instanceId
-    guard !instanceId.isEmpty, instanceId != LocalInstance.instanceId else { return nil }
-    let key = CacheKey(instanceId: instanceId, bookId: bookId)
-
+  private func positions(for bookId: String, session: InstanceSession) async throws -> CachedPositions? {
+    try Task.checkCancellation()
+    try session.requireActive()
+    guard !bookId.isEmpty, !session.isLocal else { return nil }
+    guard !AppConfig.isOffline else { throw APIError.offline }
+    let key = CacheKey(instanceId: session.instanceId, bookId: bookId)
     if let cached = cache[key] {
       touchCacheKey(key)
       return cached
     }
 
-    let task: Task<CachedPositions?, Never>
+    let task: Task<CachedPositions?, Error>
     if let existing = inFlight[key] {
       task = existing
     } else {
-      let newTask = Task<CachedPositions?, Never> {
-        do {
-          let positions = try await BookService.getWebPubPositions(bookId: bookId)
-          var byHref: [String: [R2Locator]] = [:]
-          for locator in positions.positions {
-            guard locator.locations?.progression != nil else { continue }
-            byHref[Self.normalizedHref(locator.href), default: []].append(locator)
-          }
-          for href in byHref.keys {
-            byHref[href]?.sort { ($0.locations?.progression ?? 0) < ($1.locations?.progression ?? 0) }
-          }
-          return CachedPositions(byPosition: positions.positions, byHref: byHref)
-        } catch {
-          Self.logger.warning(
-            "⚠️ [Progress/Epub] Failed to fetch WebPub positions: book=\(bookId), error=\(error.localizedDescription)"
-          )
-          return nil
+      task = Task {
+        guard let positions = try await BookService.getWebPubPositions(bookId: bookId, session: session)
+        else { return nil }
+        let ordered = positions.positions.filter { $0.locations?.position != nil }
+          .sorted { ($0.locations?.position ?? 0) < ($1.locations?.position ?? 0) }
+        var byHref = Dictionary(grouping: positions.positions.filter { $0.locations?.progression != nil }) {
+          Self.normalizedHref($0.href)
         }
+        for href in byHref.keys {
+          byHref[href]?.sort { ($0.locations?.progression ?? 0) < ($1.locations?.progression ?? 0) }
+        }
+        return CachedPositions(byPosition: ordered, byHref: byHref)
       }
-      inFlight[key] = newTask
-      task = newTask
+      inFlight[key] = task
     }
-
-    let result = await task.value
-    if inFlight[key] == task {
-      inFlight.removeValue(forKey: key)
-    }
-    guard let result else { return nil }
-    if !result.byPosition.isEmpty, AppConfig.current.instanceId == instanceId {
-      store(result, for: key)
-    }
-    guard !Task.isCancelled, AppConfig.current.instanceId == instanceId else { return nil }
+    defer { if inFlight[key] == task { inFlight.removeValue(forKey: key) } }
+    let result = try await task.value
+    try session.requireActive()
+    try Task.checkCancellation()
+    if let result, !result.byPosition.isEmpty { store(result, for: key) }
     return result
   }
 

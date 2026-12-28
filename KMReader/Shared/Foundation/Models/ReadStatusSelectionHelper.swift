@@ -10,6 +10,16 @@ enum ReadStatus: String, Codable, CaseIterable, Sendable {
   case inProgress = "IN_PROGRESS"
   case read = "READ"
 
+  nonisolated init(completed: Bool?, page: Int?) {
+    if completed == true {
+      self = .read
+    } else if (page ?? 0) > 0 {
+      self = .inProgress
+    } else {
+      self = .unread
+    }
+  }
+
   nonisolated static func fromSeriesCounts(
     booksCount: Int,
     booksReadCount: Int,

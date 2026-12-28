@@ -13,11 +13,9 @@ import Observation
 @MainActor
 @Observable
 final class ReaderPresentationManager {
-  typealias FlushHandler = @MainActor () -> Task<Void, Never>?
-
   private(set) var currentSession: ReaderSession?
   private let logger = AppLogger(.reader)
-  private var flushHandlers: [UUID: FlushHandler] = [:]
+  @ObservationIgnored private var progressOwner: (any ReaderProgressOwner)?
 
   #if os(iOS)
     private var backgroundFlushTaskID: UIBackgroundTaskIdentifier = .invalid
@@ -104,9 +102,13 @@ final class ReaderPresentationManager {
     #endif
   }
 
-  func registerFlushHandler(for sessionID: UUID, handler: @escaping FlushHandler) {
-    guard currentSession?.id == sessionID else { return }
-    flushHandlers[sessionID] = handler
+  func registerProgressOwner(_ owner: any ReaderProgressOwner, for sessionID: UUID) -> Bool {
+    guard currentSession?.id == sessionID else { return false }
+    if progressOwner !== owner {
+      progressOwner?.closeProgress()
+      progressOwner = owner
+    }
+    return true
   }
 
   #if os(iOS)
@@ -117,7 +119,7 @@ final class ReaderPresentationManager {
     func flushForBackgrounding() {
       guard let session = currentSession else { return }
       guard !session.incognito else { return }
-      guard let flushHandler = flushHandlers[session.id] else { return }
+      guard let progressOwner else { return }
 
       // Drain any previous in-flight background flush before starting a fresh one.
       // Without this, a rapid background → foreground → switch-book → background
@@ -140,7 +142,7 @@ final class ReaderPresentationManager {
       // Submit the flush regardless of whether iOS granted background time. In the
       // worst case (no time granted) the PATCH still has whatever foreground time
       // remains; that's strictly better than not flushing at all.
-      let persistenceTask = flushHandler()
+      let persistenceTask = progressOwner.flushProgress()
 
       // If no background time was granted, there is nothing more we can do — the
       // PATCH is best-effort under the remaining foreground window.
@@ -367,8 +369,9 @@ final class ReaderPresentationManager {
     // Replacing credentials on the same server keeps its instance id, so flushing or
     // syncing visited items here would write the previous account's progress as the
     // new one.
-    let persistenceTask = boundSession != nil ? flushHandlers[session.id]?() : nil
-    flushHandlers.removeValue(forKey: session.id)
+    let persistenceTask = progressOwner?.flushProgress()
+    progressOwner?.closeProgress()
+    progressOwner = nil
 
     guard syncVisited, let boundSession else {
       finishReaderActivityIfNeeded(endsReaderActivity, sessionID: session.id)

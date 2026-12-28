@@ -86,7 +86,7 @@ struct SeriesContextMenu: View {
       if current.capabilities.canModifyCatalog {
         if canMarkAsRead {
           Button {
-            markSeriesAsRead()
+            setReadStatus(completed: true)
           } label: {
             Label("Mark as Read", systemImage: AppIcon.markRead)
           }
@@ -94,7 +94,7 @@ struct SeriesContextMenu: View {
 
         if canMarkAsUnread {
           Button {
-            markSeriesAsUnread()
+            setReadStatus(completed: false)
           } label: {
             Label("Mark as Unread", systemImage: AppIcon.markUnread)
           }
@@ -260,57 +260,13 @@ struct SeriesContextMenu: View {
     }
   }
 
-  private func markSeriesAsRead() {
+  private func setReadStatus(completed: Bool) {
+    let session = InstanceSession.current
     Task {
-      do {
-        if current.isLocal {
-          try await LocalBookOrganizer.markSeriesAsRead(seriesId: seriesId)
-          onMutationCompleted?()
-          return
-        }
-        try await SeriesService.markAsRead(seriesId: seriesId)
-        _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
-        try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
-        await ContentProjectionNotifier.postSeriesBooksDidChange(
-          seriesId: seriesId,
-          reason: .readingProgress
-        )
-        await DashboardSectionRefreshNotifier.postReadStatusChanged(
-          source: .manual,
-          reason: "Series read status changed"
-        )
-        ErrorManager.shared.notify(message: String(localized: "notification.series.markedRead"))
-        onMutationCompleted?()
-      } catch {
-        ErrorManager.shared.alert(error: error)
-      }
-    }
-  }
-
-  private func markSeriesAsUnread() {
-    Task {
-      do {
-        if current.isLocal {
-          try await LocalBookOrganizer.markSeriesAsUnread(seriesId: seriesId)
-          onMutationCompleted?()
-          return
-        }
-        try await SeriesService.markAsUnread(seriesId: seriesId)
-        _ = try? await SyncService.syncSeriesDetail(seriesId: seriesId)
-        try? await SyncService.syncAllSeriesBooks(seriesId: seriesId)
-        await ContentProjectionNotifier.postSeriesBooksDidChange(
-          seriesId: seriesId,
-          reason: .readingProgress
-        )
-        await DashboardSectionRefreshNotifier.postReadStatusChanged(
-          source: .manual,
-          reason: "Series read status changed"
-        )
-        ErrorManager.shared.notify(message: String(localized: "notification.series.markedUnread"))
-        onMutationCompleted?()
-      } catch {
-        ErrorManager.shared.alert(error: error)
-      }
+      let outcome = await ReadStatusOperation.series.run(
+        ids: [seriesId], completed: completed, session: session)
+      guard session.isActive, !outcome.succeeded.isEmpty else { return }
+      onMutationCompleted?()
     }
   }
 

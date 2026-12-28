@@ -278,7 +278,7 @@
       completion(page)
     }
 
-    func handleLinkTap(at point: CGPoint, in hostView: UIView) -> Bool {
+    func handleLinkTap(at point: CGPoint, in hostView: UIView, input: ReaderNavigationAction) -> Bool {
       guard let host,
         displayLists.indices.contains(host.currentSubPageIndex),
         linkRegions.indices.contains(host.currentSubPageIndex),
@@ -292,7 +292,7 @@
       else {
         return false
       }
-      host.onLinkTap?(url)
+      host.onLinkTap?(EpubLinkActivation(url: url, input: input))
       return true
     }
 
