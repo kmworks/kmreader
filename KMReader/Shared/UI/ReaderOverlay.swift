@@ -24,7 +24,7 @@ import SwiftUI
         .frame(width: 0, height: 0)
         .fullScreenCover(
           isPresented: isReaderPresented,
-          onDismiss: { readerPresentation.handleReaderCoverDismissed() }
+          onDismiss: { readerPresentation.finishDismissal() }
         ) {
           ReaderContentView(readerPresentation: readerPresentation)
             // The cover sits above the root view's mask, so it needs its own.
@@ -46,7 +46,7 @@ import SwiftUI
 
     var body: some View {
       Group {
-        if let session = readerPresentation.displayedSession ?? readerPresentation.currentSession {
+        if let session = readerPresentation.displayedSession {
           BookReaderView(
             sessionID: session.id,
             book: session.book,

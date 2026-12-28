@@ -13,7 +13,15 @@
     private(set) var downloadBytesExpected: Int64?
     private var downloadingBookId: String?
 
-    var isActive: Bool { stage != .idle && session.isActive && !Task.isCancelled }
+    @ObservationIgnored private var isCancelled = false
+
+    var isActive: Bool { !isCancelled && stage != .idle && session.isActive && !Task.isCancelled }
+
+    // Keep the last loading frame visible if the reader closes during preparation.
+    func cancel() {
+      isCancelled = true
+      downloadingBookId = nil
+    }
 
     func updateDownloadProgress(notification: Notification) {
       guard let progressKey = notification.userInfo?[DownloadProgressUserInfo.itemKey] as? String else { return }

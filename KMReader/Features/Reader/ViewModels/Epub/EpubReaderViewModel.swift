@@ -432,7 +432,7 @@
     }
 
     func followLink(_ link: EpubLinkActivation) {
-      guard hasContent else { return }
+      guard canNavigate else { return }
       let url = link.url
       let origin = link.input.map(EpubPositionOrigin.navigation) ?? .layout
       guard let chapterIndex = chapterIndex(for: url) else { return }
@@ -870,7 +870,7 @@
     }
 
     func closeProgress() {
-      loading.stage = .idle
+      loading.cancel()
       footnoteProbeToken = nil
       navigationRequest = nil
       navigationID = UUID()
@@ -918,7 +918,12 @@
     }
 
     var hasContent: Bool {
-      !isLoading && errorMessage == nil && progressSession != nil && !readingOrder.isEmpty
+      !isLoading && errorMessage == nil && !readingOrder.isEmpty
+    }
+
+    // Dismissal revokes input immediately while the loaded page stays on screen.
+    var canNavigate: Bool {
+      hasContent && progressSession != nil
     }
 
     func lastPagePosition() -> (chapterIndex: Int, pageIndex: Int)? {
@@ -942,7 +947,7 @@
     }
 
     func commitCompletion(_ input: ReaderNavigationAction) {
-      guard hasContent else { return }
+      guard canNavigate else { return }
       guard !incognito else {
         logger.debug("⏭️ [Progress/Epub] Skip end sync: incognito mode enabled")
         return
@@ -1207,7 +1212,7 @@
       _ action: ReaderNavigationAction, chapterIndex: Int, pageIndex: Int, layout: EpubPageLayout,
       destination: EpubNavigationDestination
     ) {
-      guard hasContent else { return }
+      guard canNavigate else { return }
       if layout == .loading
         || (layout.isContent && destination.pageIndex(pageCount: layout.pageCount ?? 1) != pageIndex)
       {
@@ -1225,7 +1230,7 @@
     }
 
     func receiveLanding(_ landing: EpubPageLanding) {
-      guard hasContent, landing.navigationID == navigationID,
+      guard canNavigate, landing.navigationID == navigationID,
         readingOrder.indices.contains(landing.chapterIndex), let pageCount = landing.layout.pageCount
       else { return }
       let departure = navigationRequest?.departure ?? displayedPosition
@@ -1321,7 +1326,7 @@
     private func requestNavigation(
       chapterIndex: Int, destination: EpubNavigationDestination, origin: EpubPositionOrigin
     ) {
-      guard hasContent, readingOrder.indices.contains(chapterIndex) else { return }
+      guard canNavigate, readingOrder.indices.contains(chapterIndex) else { return }
       dismissFootnote()
       #if os(iOS)
         closeImageViewer()

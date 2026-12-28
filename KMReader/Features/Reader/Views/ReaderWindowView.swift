@@ -17,7 +17,7 @@
 
     var body: some View {
       Group {
-        if let session = readerPresentation.displayedSession ?? readerPresentation.currentSession {
+        if let session = readerPresentation.displayedSession {
           BookReaderView(
             sessionID: session.id,
             book: session.book,
@@ -65,6 +65,7 @@
       .onChange(of: readerPresentation.currentSession) { _, newSession in
         guard newSession == nil else { return }
         DispatchQueue.main.async {
+          guard readerPresentation.currentSession == nil else { return }
           dismissWindow(id: "reader")
         }
       }

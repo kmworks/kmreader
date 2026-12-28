@@ -13,12 +13,10 @@ import Observation
 @MainActor
 @Observable
 final class ReaderPresentationManager {
-  private(set) var currentSession: ReaderSession?
-  /// The session the reader surface renders. Closing clears `currentSession`
-  /// (which drives presentation), but the displayed copy is retained until
-  /// the dismiss animation finishes so the book — not a placeholder — is
-  /// what animates away.
-  private(set) var displayedSession: ReaderSession?
+  private var presentation: ReaderPresentation = .closed
+  var currentSession: ReaderSession? { presentation.currentSession }
+  var displayedSession: ReaderSession? { presentation.displayedSession }
+
   private let logger = AppLogger(.reader)
   @ObservationIgnored private var progressOwner: (any ReaderProgressOwner)?
 
@@ -82,14 +80,12 @@ final class ReaderPresentationManager {
       incognito: incognito,
       readListContext: resolvedReadListContext
     )
-    currentSession = session
-    displayedSession = session
+    presentation = .active(session)
 
     #if os(macOS)
       guard let openWindowHandler else {
         logger.error("Reader window opener not configured")
-        currentSession = nil
-        displayedSession = nil
+        presentation = .closed
         return
       }
     #endif
@@ -196,24 +192,21 @@ final class ReaderPresentationManager {
     if let seriesId {
       session.visitedSeriesIds.insert(seriesId)
     }
-    currentSession = session
-    displayedSession = session
+    presentation = .active(session)
   }
 
   func updateHandoff(sessionID: UUID, title: String, url: URL?) {
     guard var session = currentSession, session.id == sessionID else { return }
     session.handoffTitle = title
     session.handoffURL = url
-    currentSession = session
-    displayedSession = session
+    presentation = .active(session)
   }
 
   func updatePresentedBook(sessionID: UUID, book: Book) {
     guard var session = currentSession, session.id == sessionID else { return }
     let movedToAnotherBook = session.book.id != book.id
     session.book = book
-    currentSession = session
-    displayedSession = session
+    presentation = .active(session)
     // Seamless cross-book continuation moves the presented book inside one
     // session; keep the read list's position on the book actually being read.
     if movedToAnotherBook {
@@ -257,15 +250,12 @@ final class ReaderPresentationManager {
       clearReaderCommands()
     #endif
 
-    self.currentSession = nil
+    presentation = .dismissing(currentSession)
   }
 
-  /// Called when the reader cover's dismiss animation has finished; only
-  /// then is the retained displayed session released. A session presented
-  /// during the animation keeps its displayed copy.
-  func handleReaderCoverDismissed() {
-    guard currentSession == nil else { return }
-    displayedSession = nil
+  func finishDismissal() {
+    guard case .dismissing = presentation else { return }
+    presentation = .closed
   }
 
   #if os(macOS)
@@ -279,23 +269,22 @@ final class ReaderPresentationManager {
 
     func handleReaderWindowDisappear() {
       isReaderWindowVisible = false
-      guard currentSession != nil else {
-        displayedSession = nil
-        return
-      }
+      // A native window close can skip the reader's close action.
       closeReader()
-      displayedSession = nil
+      finishDismissal()
     }
 
     func configureReaderCommands(
       state: ReaderCommandState,
       handlers: ReaderCommandHandlers
     ) {
+      guard currentSession != nil else { return }
       readerCommandState = state
       readerCommandHandlers = handlers
     }
 
     func updateReaderCommandState(_ state: ReaderCommandState) {
+      guard currentSession != nil else { return }
       readerCommandState = state
     }
 
