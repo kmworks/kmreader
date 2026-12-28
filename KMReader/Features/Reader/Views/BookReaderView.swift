@@ -244,6 +244,7 @@ struct BookReaderView: View {
           sessionID: sessionID,
           book: book,
           incognito: incognito,
+          readListContext: readListContext,
           boundSession: boundSession,
           readerPresentation: readerPresentation,
           onClose: closeReader
