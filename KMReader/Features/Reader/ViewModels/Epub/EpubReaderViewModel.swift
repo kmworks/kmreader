@@ -409,11 +409,8 @@
     }
 
     func goToChapter(link: WebPubLink) {
-      guard let href = link.href, let chapterIndex = chapterIndexForHref(href) else { return }
-      if chapterIndex != currentChapterIndex || currentPageIndex != 0 {
-        recordCurrentPositionForReturn()
-      }
-      navigateToPage(chapterIndex: chapterIndex, pageIndex: 0, input: ReaderNavigationAction())
+      guard canNavigate, let href = link.href, let chapterIndex = chapterIndexForHref(href) else { return }
+      navigateToChapterLink(chapterIndex: chapterIndex, fragment: Self.fragment(of: href), origin: .input)
     }
 
     // MARK: - End Page Adjacent Books
@@ -1387,12 +1384,19 @@
       return total
     }
 
+    /// Names each file after the entry for the whole file, or else after its first section.
     private func buildTOCTitleMap(from links: [WebPubLink]) -> [String: String] {
-      var map: [String: String] = [:]
+      var fileTitles: [String: String] = [:]
+      var sectionTitles: [String: String] = [:]
       func collect(_ links: [WebPubLink]) {
         for link in links {
           if let href = link.href, let title = link.title, !title.isEmpty {
-            map[Self.normalizedHref(href)] = title
+            let key = Self.normalizedHref(href)
+            if Self.fragment(of: href) == nil {
+              fileTitles[key] = fileTitles[key] ?? title
+            } else {
+              sectionTitles[key] = sectionTitles[key] ?? title
+            }
           }
           if let children = link.children {
             collect(children)
@@ -1400,7 +1404,7 @@
         }
       }
       collect(links)
-      return map
+      return fileTitles.merging(sectionTitles) { file, _ in file }
     }
 
     private func updateLocation(chapterIndex: Int, pageIndex: Int) {
@@ -2077,6 +2081,12 @@
         return String(href[range.upperBound...])
       }
       return href
+    }
+
+    nonisolated private static func fragment(of href: String) -> String? {
+      guard let separator = href.firstIndex(of: "#") else { return nil }
+      let fragment = String(href[href.index(after: separator)...])
+      return fragment.isEmpty ? nil : fragment
     }
 
     nonisolated private static func normalizedHref(_ href: String) -> String {
