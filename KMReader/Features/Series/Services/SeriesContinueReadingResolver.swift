@@ -32,8 +32,10 @@ enum SeriesContinueReadingResolver {
 
   private static func resolveOffline(seriesId: String, instanceId: String) async -> Book? {
     guard let database = try? await DatabaseOperator.database() else { return nil }
+    // Local Mode counts as offline too, but its books are never marked as downloaded.
     return await database.fetchContinueReadingBook(
-      seriesId: seriesId, instanceId: instanceId, downloadedOnly: true,
+      seriesId: seriesId, instanceId: instanceId,
+      downloadedOnly: instanceId != LocalInstance.instanceId,
       skipRead: ServerProfileService.skipsReadOnNext(instanceId: instanceId))
   }
 }
