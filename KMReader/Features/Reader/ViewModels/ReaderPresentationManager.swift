@@ -13,7 +13,10 @@ import Observation
 @MainActor
 @Observable
 final class ReaderPresentationManager {
-  private(set) var currentSession: ReaderSession?
+  private var presentation: ReaderPresentation = .closed
+  var currentSession: ReaderSession? { presentation.currentSession }
+  var displayedSession: ReaderSession? { presentation.displayedSession }
+
   private let logger = AppLogger(.reader)
   @ObservationIgnored private var progressOwner: (any ReaderProgressOwner)?
 
@@ -31,7 +34,7 @@ final class ReaderPresentationManager {
   }
 
   var sourceBookId: String? {
-    currentSession?.sourceBookId
+    displayedSession?.sourceBookId
   }
 
   private(set) var readerCommandState = ReaderCommandState()
@@ -77,12 +80,12 @@ final class ReaderPresentationManager {
       incognito: incognito,
       readListContext: resolvedReadListContext
     )
-    currentSession = session
+    presentation = .active(session)
 
     #if os(macOS)
       guard let openWindowHandler else {
         logger.error("Reader window opener not configured")
-        currentSession = nil
+        presentation = .closed
         return
       }
     #endif
@@ -189,21 +192,21 @@ final class ReaderPresentationManager {
     if let seriesId {
       session.visitedSeriesIds.insert(seriesId)
     }
-    currentSession = session
+    presentation = .active(session)
   }
 
   func updateHandoff(sessionID: UUID, title: String, url: URL?) {
     guard var session = currentSession, session.id == sessionID else { return }
     session.handoffTitle = title
     session.handoffURL = url
-    currentSession = session
+    presentation = .active(session)
   }
 
   func updatePresentedBook(sessionID: UUID, book: Book) {
     guard var session = currentSession, session.id == sessionID else { return }
     let movedToAnotherBook = session.book.id != book.id
     session.book = book
-    currentSession = session
+    presentation = .active(session)
     // Seamless cross-book continuation moves the presented book inside one
     // session; keep the read list's position on the book actually being read.
     if movedToAnotherBook {
@@ -247,7 +250,12 @@ final class ReaderPresentationManager {
       clearReaderCommands()
     #endif
 
-    self.currentSession = nil
+    presentation = .dismissing(currentSession)
+  }
+
+  func finishDismissal() {
+    guard case .dismissing = presentation else { return }
+    presentation = .closed
   }
 
   #if os(macOS)
@@ -261,19 +269,22 @@ final class ReaderPresentationManager {
 
     func handleReaderWindowDisappear() {
       isReaderWindowVisible = false
-      guard currentSession != nil else { return }
+      // A native window close can skip the reader's close action.
       closeReader()
+      finishDismissal()
     }
 
     func configureReaderCommands(
       state: ReaderCommandState,
       handlers: ReaderCommandHandlers
     ) {
+      guard currentSession != nil else { return }
       readerCommandState = state
       readerCommandHandlers = handlers
     }
 
     func updateReaderCommandState(_ state: ReaderCommandState) {
+      guard currentSession != nil else { return }
       readerCommandState = state
     }
 

@@ -194,7 +194,7 @@
     }
 
     private var isKeyboardCaptureEnabled: Bool {
-      !isPresentingModalSheet
+      readerPresentation.currentSession?.id == sessionID && !isPresentingModalSheet
     }
 
     #if os(iOS)
@@ -1251,13 +1251,13 @@
         case .toggleControls:
           toggleControls()
         case .nextPage:
-          guard viewModel.hasContent else { return false }
+          guard viewModel.canNavigate else { return false }
           goToReaderPosition(.next, input: ReaderNavigationAction())
         }
         return true
       }
 
-      if event.matches(.f, modifiers: [.command]), viewModel.hasContent {
+      if event.matches(.f, modifiers: [.command]), viewModel.canNavigate {
         showingSearchSheet = true
         return true
       }
@@ -1283,7 +1283,7 @@
         return true
       }
 
-      guard viewModel.hasContent else { return false }
+      guard viewModel.canNavigate else { return false }
 
       guard let step = ReaderNavigationStep(key: event.key, direction: dismissGestureReadingDirection) else {
         return false
