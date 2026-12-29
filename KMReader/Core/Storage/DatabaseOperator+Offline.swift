@@ -1111,15 +1111,17 @@ extension DatabaseOperator {
     guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
       return
     }
-    // Supersede staged cancellations before writing so an Undo expiring mid-write
-    // cannot cancel books this request is queueing.
-    let preRequested =
-      ((try? read { db in
-        Self.requestedOfflineBookIds(
-          books: try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId), mode: mode)
-      }) ?? [])
-    await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
     do {
+      // Supersede staged cancellations before writing so an Undo expiring mid-write
+      // cannot cancel books this request is queueing. Sorted like the write below so
+      // the unread limit picks the same books.
+      let preRequested = try read { db in
+        Self.requestedOfflineBookIds(
+          books: try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
+            .sorted(by: KomgaBook.seriesOfflinePolicySort),
+          mode: mode)
+      }
+      await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
       var shouldTriggerSync = false
       var affectedBookIds: [String] = []
       var requestedBookIds: [String] = []
@@ -1232,21 +1234,22 @@ extension DatabaseOperator {
   ) async throws -> Int {
     let capabilities = AppConfig.capabilities
     guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else { return 0 }
-    // Supersede staged cancellations before writing (see `updateSeriesBooksOffline`).
-    let preRequested: [String] =
-      ((try? read { db -> [String] in
+    let affectedBookIds: [String]
+    let requestedBookIds: [String]
+    do {
+      // Supersede staged cancellations before writing (see `updateSeriesBooksOffline`).
+      let preRequested: [String] = try read { db in
         guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
           return []
         }
         return try collection.seriesIds.flatMap { seriesId in
           Self.requestedOfflineBookIds(
-            books: try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId), mode: mode)
+            books: try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
+              .sorted(by: KomgaBook.seriesOfflinePolicySort),
+            mode: mode)
         }
-      }) ?? [])
-    await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
-    let affectedBookIds: [String]
-    let requestedBookIds: [String]
-    do {
+      }
+      await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
       (affectedBookIds, requestedBookIds) = try write { db in
         guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
           return ([], [])
@@ -1434,17 +1437,16 @@ extension DatabaseOperator {
     guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
       return
     }
-    // Supersede staged cancellations before writing (see `updateSeriesBooksOffline`).
-    let preRequested: [String] =
-      ((try? read { db -> [String] in
+    do {
+      // Supersede staged cancellations before writing (see `updateSeriesBooksOffline`).
+      let preRequested: [String] = try read { db in
         guard let readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
           return []
         }
         return Self.requestedOfflineBookIds(
           books: try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId), mode: mode)
-      }) ?? [])
-    await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
-    do {
+      }
+      await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
       var shouldTriggerSync = false
       var affectedBookIds: [String] = []
       var requestedBookIds: [String] = []

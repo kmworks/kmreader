@@ -29,7 +29,6 @@ enum DashboardOfflineQueueService {
       bookIds: ids,
       instanceId: instanceId
     )
-    await OfflineManager.shared.cancelPendingDeletions(forBookIds: ids, instanceId: instanceId)
     return DashboardOfflineQueueResult(queuedCount: queuedCount, foundBooks: true)
   }
 
@@ -59,9 +58,6 @@ enum DashboardOfflineQueueService {
         bookIds: ids,
         instanceId: instanceId
       )
-      // Supersede staged cancellations per page so a slow or failed later page
-      // cannot let a toast commit against books already queued.
-      await OfflineManager.shared.cancelPendingDeletions(forBookIds: ids, instanceId: instanceId)
 
       guard !page.last else { break }
       pageIndex += 1

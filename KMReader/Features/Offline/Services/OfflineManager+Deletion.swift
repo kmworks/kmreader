@@ -161,12 +161,15 @@ extension OfflineManager {
       return nil
     }
     #if os(iOS)
-      // Cancel every retired background attempt, including books whose catalog record
-      // vanished during Undo; file removal below stays limited to committed IDs.
-      if isActiveInstance {
-        for bookId in retiredBookIds {
+      // Cancel every retired background attempt (including books whose catalog record
+      // vanished during Undo) and any transfers restored from a previous launch, before
+      // removing files; file removal below stays limited to committed IDs.
+      for bookId in Set(retiredBookIds).union(bookIds) {
+        if isActiveInstance, retiredBookIds.contains(bookId) {
           await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
         }
+        await BackgroundDownloadManager.shared.cancelRestoredDownloads(
+          instanceId: instanceId, bookId: bookId)
       }
     #endif
     for bookId in committedIds {

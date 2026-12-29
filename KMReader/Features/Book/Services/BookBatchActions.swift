@@ -15,8 +15,6 @@ enum BookBatchActions {
       return BatchOperationOutcome(succeeded: [], failed: ids, firstError: nil)
     }
     let queuedCount = await database.queueBooksOffline(bookIds: ids, instanceId: instanceId)
-    // Explicit intent supersedes staged cancellations even for books already pending.
-    await OfflineManager.shared.cancelPendingDeletions(forBookIds: ids, instanceId: instanceId)
     if queuedCount > 0 {
       OfflineManager.shared.triggerSync(instanceId: instanceId)
       ErrorManager.shared.notify(

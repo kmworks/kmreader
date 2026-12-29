@@ -639,11 +639,24 @@ extension DatabaseOperator {
   }
 
   @discardableResult
-  func queueBooksOffline(bookIds: [String], instanceId: String) -> Int {
+  func queueBooksOffline(bookIds: [String], instanceId: String) async -> Int {
     let capabilities = AppConfig.capabilities
     guard !bookIds.isEmpty, instanceId != LocalInstance.instanceId,
       capabilities.canReadOnline
     else { return 0 }
+    // Supersede staged cancellations before writing so an Undo expiring mid-write
+    // cannot cancel books this request is queueing (including already-pending ones).
+    let requestedBookIds: [String] =
+      ((try? read { db -> [String] in
+        try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId).compactMap { book -> String? in
+          guard capabilities.canDownload(book.downloadContentKind),
+            !(AppConfig.offlineAutoDeleteRead && book.progressCompleted == true),
+            book.downloadStatusRaw != "downloaded"
+          else { return nil }
+          return book.bookId
+        }
+      }) ?? [])
+    await OfflineManager.shared.cancelPendingDeletions(forBookIds: requestedBookIds, instanceId: instanceId)
     var queuedCount = 0
     var affectedSeriesIds = Set<String>()
     var affectedBookIds: [String] = []
