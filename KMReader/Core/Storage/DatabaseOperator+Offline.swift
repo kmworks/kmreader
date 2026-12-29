@@ -272,6 +272,59 @@ extension DatabaseOperator {
     }
   }
 
+  /// Records a finished download's size only while the stored row is still the same
+  /// completed download (matched by status and completion time at GRDB's millisecond
+  /// precision), updating series and read-list rollups in the same transaction.
+  @discardableResult
+  func recordDownloadedSizeIfUnchanged(
+    bookId: String,
+    instanceId: String,
+    completedAt: Date,
+    size: Int64
+  ) throws -> Bool {
+    try write { db in
+      guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId),
+        book.downloadStatusRaw == "downloaded",
+        let storedAt = book.downloadAt,
+        abs(storedAt.timeIntervalSince(completedAt)) < 0.001
+      else { return false }
+      let oldSize = book.downloadedSize
+      book.downloadedSize = size
+      try save(book, db: db)
+
+      if var series = try fetchSeriesRecord(db: db, id: book.seriesId, instanceId: instanceId) {
+        try applySeriesDownloadDelta(
+          db: db,
+          series: &series,
+          oldStatusRaw: "downloaded",
+          newStatusRaw: "downloaded",
+          oldDownloadedSize: oldSize,
+          newDownloadedSize: size,
+          oldDownloadAt: storedAt,
+          newDownloadAt: storedAt
+        )
+        try save(series, db: db)
+      }
+
+      let readListIds = try fetchReadListIdsContainingBooks(db: db, instanceId: instanceId, bookIds: [book.bookId])
+      var readLists = try fetchReadListsByIds(db: db, ids: readListIds, instanceId: instanceId)
+      for index in readLists.indices {
+        try applyReadListDownloadDelta(
+          db: db,
+          readList: &readLists[index],
+          oldStatusRaw: "downloaded",
+          newStatusRaw: "downloaded",
+          oldDownloadedSize: oldSize,
+          newDownloadedSize: size,
+          oldDownloadAt: storedAt,
+          newDownloadAt: storedAt
+        )
+        try save(readLists[index], db: db)
+      }
+      return true
+    }
+  }
+
   func deleteLocalBookAfterNotFound(bookId: String, instanceId: String) throws {
     try write { db in
       guard let book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else { return }

@@ -14,16 +14,21 @@ import UniformTypeIdentifiers
 /// In-process book transfers (archives, PDF, EPUB, pages) and completion.
 extension OfflineManager {
   func startForegroundDownload(
-    instanceId: String, info: DownloadInfo, session: InstanceSession, bookDir: URL
-  ) async {
+    instanceId: String, info: DownloadInfo, session: InstanceSession, token: UUID, bookDir: URL
+  ) async -> DownloadStartOutcome {
     #if os(iOS)
       foregroundDownloadInfoByBookId[info.bookId] = (instanceId: instanceId, info: info)
       await startDownloadLiveActivity(
         instanceId: instanceId, seriesTitle: info.seriesTitle, bookInfo: info.bookInfo)
     #endif
 
-    // Preparation may have been cancelled or its server left before this task starts.
-    guard !Task.isCancelled, (try? session.requireLatestActive()) != nil else { return }
+    // Preparation may have been cancelled or its session ended while progress was shown.
+    guard !Task.isCancelled, preparationTokens[info.bookId] == token,
+      (try? session.requireLatestActive()) != nil
+    else {
+      releaseCancelledPreparation(instanceId: instanceId, bookId: info.bookId, token: token)
+      return .stop
+    }
 
     activeTasks[info.bookId] = Task { [weak self, logger] in
       guard let self else { return }
@@ -120,6 +125,7 @@ extension OfflineManager {
         await syncDownloadQueue(instanceId: instanceId)
       }
     }
+    return .started
   }
 
   @discardableResult
@@ -440,16 +446,16 @@ extension OfflineManager {
   ) {
     Task.detached {
       guard let size = try? BookStorageLayout.calculateDirectorySize(bookDir) else { return }
-      guard
-        (try? await DatabaseOperator.database().isCompletedDownload(
-          bookId: bookId, instanceId: instanceId, completedAt: completedAt)) == true
-      else { return }
-      await self.persistDownloadStatus(
-        bookId: bookId,
-        instanceId: instanceId,
-        status: .downloaded,
-        downloadedSize: size
-      )
+      do {
+        try await DatabaseOperator.database().recordDownloadedSizeIfUnchanged(
+          bookId: bookId, instanceId: instanceId, completedAt: completedAt, size: size)
+      } catch {
+        await self.logDeferredSizeFailure(bookId: bookId, error: error)
+      }
     }
+  }
+
+  private func logDeferredSizeFailure(bookId: String, error: Error) {
+    logger.error("❌ Failed to record downloaded size for book \(bookId): \(error)")
   }
 }

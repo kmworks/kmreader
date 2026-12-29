@@ -415,13 +415,23 @@ extension OfflineManager {
     return true
   }
 
-  /// Cancel all active downloads (used during cleanup).
-  func cancelAllDownloads() async {
-    let instanceId = AppConfig.current.instanceId
+  /// Cancel all live downloads of `instanceId` (used during cleanup). Live
+  /// preparations and transfers belong to the active instance; cleaning up another
+  /// instance must not disturb them.
+  func cancelAllDownloads(instanceId: String = AppConfig.current.instanceId) async {
+    guard instanceId == AppConfig.current.instanceId else {
+      await refreshQueueStatus(instanceId: instanceId)
+      return
+    }
+    var affectedBookIds: [String] = []
     for bookId in Array(preparingTasks.keys) {
+      affectedBookIds.append(bookId)
       cancelPreparation(bookId: bookId)
+      await persistDownloadStatus(bookId: bookId, instanceId: instanceId, status: .notDownloaded)
+      resumeReadingWaiters(instanceId: instanceId, bookId: bookId, status: .notDownloaded)
     }
     let bookIds = Array(activeTasks.keys)
+    affectedBookIds.append(contentsOf: bookIds.filter { !affectedBookIds.contains($0) })
     for (bookId, task) in activeTasks {
       task.cancel()
       await persistDownloadStatus(
@@ -429,9 +439,9 @@ extension OfflineManager {
       )
     }
     activeTasks.removeAll()
-    await postDownloadProjectionsDidChange(bookIds: bookIds, instanceId: instanceId)
+    await postDownloadProjectionsDidChange(bookIds: affectedBookIds, instanceId: instanceId)
     await MainActor.run {
-      for bookId in bookIds {
+      for bookId in affectedBookIds {
         DownloadProgressTracker.shared.clearProgress(bookId: bookId)
       }
       DownloadProgressTracker.shared.finishDownload()

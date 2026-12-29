@@ -34,6 +34,9 @@ actor OfflineManager {
   /// Owning token of each in-flight preparation, so a cancelled attempt's late
   /// cleanup never clears a replacement attempt's context or task.
   var preparationTokens: [String: UUID] = [:]
+  /// Session each in-flight preparation captured, so a caller never joins one whose
+  /// session has already ended.
+  var preparationSessions: [String: InstanceSession] = [:]
   /// An instance whose queue trigger arrived while another pass owned `isProcessingQueue`;
   /// the running pass starts it when it releases.
   var pendingQueueSyncInstanceId: String?

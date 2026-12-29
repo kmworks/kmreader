@@ -234,9 +234,15 @@ extension OfflineManager {
   ) async -> DownloadStartOutcome {
     guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return .stop }
     // Join an in-flight preparation (for example the reader's) and act on its real
-    // outcome, so a synchronous completion still advances the caller's queue.
+    // outcome, so a synchronous completion still advances the caller's queue. One
+    // bound to an ended session is replaced instead of consuming this trigger.
     if let existing = preparingTasks[info.bookId] {
-      return await existing.value
+      if let existingSession = preparationSessions[info.bookId],
+        (try? existingSession.requireLatestActive()) != nil
+      {
+        return await existing.value
+      }
+      cancelPreparation(bookId: info.bookId)
     }
     guard activeTasks[info.bookId] == nil else { return .started }
     // Claim the book before any suspension so an instance switch cancels preparation
@@ -248,12 +254,14 @@ extension OfflineManager {
     }
     preparingTasks[info.bookId] = task
     preparationTokens[info.bookId] = token
+    preparationSessions[info.bookId] = session
     let outcome = await task.value
     if preparingTasks[info.bookId] == task {
       preparingTasks[info.bookId] = nil
     }
     if preparationTokens[info.bookId] == token {
       preparationTokens[info.bookId] = nil
+      preparationSessions[info.bookId] = nil
     }
     return outcome
   }
@@ -303,8 +311,8 @@ extension OfflineManager {
         instanceId: instanceId, info: info, session: session, token: token, bookDir: bookDir)
     #else
       // Use in-process downloads on macOS/tvOS
-      await startForegroundDownload(instanceId: instanceId, info: info, session: session, bookDir: bookDir)
-      return .started
+      return await startForegroundDownload(
+        instanceId: instanceId, info: info, session: session, token: token, bookDir: bookDir)
     #endif
   }
 
@@ -316,6 +324,8 @@ extension OfflineManager {
     syncTask = nil
     pendingQueueSyncInstanceId = nil
     for bookId in Array(preparingTasks.keys) {
+      // Preparation-only books hold progress without an active task yet.
+      removeActiveTask(bookId)
       cancelPreparation(bookId: bookId)
     }
     let suspendedBookIds = Array(activeTasks.keys)
@@ -354,6 +364,7 @@ extension OfflineManager {
     preparingTasks[bookId]?.cancel()
     preparingTasks[bookId] = nil
     preparationTokens[bookId] = nil
+    preparationSessions[bookId] = nil
   }
 
   func removeActiveTask(_ bookId: String) {
