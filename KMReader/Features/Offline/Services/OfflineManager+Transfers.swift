@@ -402,7 +402,8 @@ extension OfflineManager {
   func finalizeDownload(
     instanceId: String,
     bookId: String,
-    bookDir: URL
+    bookDir: URL,
+    owningAttemptID: UUID? = nil
   ) async -> Bool {
     let completedAt = Date()
     let didPersist = await persistDownloadStatus(
@@ -414,6 +415,15 @@ extension OfflineManager {
     await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
     await refreshQueueStatus(instanceId: instanceId)
     await clearCachesAfterDownload(bookId: bookId, instanceId: instanceId)
+    #if os(iOS)
+      // A background finalizer may have been replaced while persisting; leave the
+      // replacement's active task alone.
+      if let owningAttemptID {
+        guard isCurrentBackgroundCallback(bookId: bookId, attemptID: owningAttemptID) else {
+          return false
+        }
+      }
+    #endif
     removeActiveTask(bookId)
     guard didPersist else {
       resumeReadingWaiters(

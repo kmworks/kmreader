@@ -594,7 +594,7 @@ import UniformTypeIdentifiers
     /// Callbacks from a suspended or replaced attempt are dropped before any recovery
     /// or mutation. A nil `attemptID` comes from a task persisted by an older build and
     /// is accepted only while no newer attempt owns the book.
-    private func isCurrentBackgroundCallback(bookId: String, attemptID: UUID?) -> Bool {
+    func isCurrentBackgroundCallback(bookId: String, attemptID: UUID?) -> Bool {
       if suspendedBackgroundBookIds.contains(bookId) { return false }
       if let current = backgroundDownloadAttemptIDs[bookId] { return current == attemptID }
       return true
@@ -801,35 +801,45 @@ import UniformTypeIdentifiers
         seriesTitle: info.seriesTitle,
         kind: info.kind
       )
-      await finalizeBackgroundBookDownload(bookId: bookId, info: info)
+      await finalizeBackgroundBookDownload(bookId: bookId, info: info, attemptID: attemptID)
     }
 
     func finalizeBackgroundBookDownload(
       bookId: String,
-      info: BackgroundDownloadInfo
+      info: BackgroundDownloadInfo,
+      attemptID: UUID?
     ) async {
+      // Validation below suspends; a replacement attempt for the same book ID may take
+      // over meanwhile, so every mutation and cleanup is gated on this attempt owning it.
       defer {
-        backgroundDownloadFinalizingBooks.remove(bookId)
+        if isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) {
+          backgroundDownloadFinalizingBooks.remove(bookId)
+        }
       }
       logger.info("✅ Background downloads finished for book: \(bookId)")
       let bookDir = bookDirectory(instanceId: info.instanceId, bookId: bookId)
 
+      func failFinalization(_ message: String, removeBookDir: Bool) async {
+        guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
+        logger.error("❌ \(message): \(bookId)")
+        if removeBookDir {
+          try? FileManager.default.removeItem(at: bookDir)
+        }
+        await persistDownloadStatus(
+          bookId: bookId, instanceId: info.instanceId, status: .failed(error: message))
+        await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
+        guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
+        clearBackgroundDownloadContext(bookId: bookId)
+        removeActiveTask(bookId)
+        if !removeBookDir {
+          removeBookDirectoryIfEmpty(instanceId: info.instanceId, bookId: bookId)
+        }
+        await refreshQueueStatus(instanceId: info.instanceId)
+        await syncDownloadQueue(instanceId: info.instanceId)
+      }
+
       let archiveFile = imageArchiveFileURL(for: info.kind, bookDir: bookDir)
       if let archiveFile, FileManager.default.fileExists(atPath: archiveFile.path) {
-        let recoveryMessage = "Offline archive download is incomplete. Please retry downloading this book."
-
-        func failArchiveValidation(_ message: String) async {
-          logger.error("❌ \(message): \(bookId)")
-          try? FileManager.default.removeItem(at: bookDir)
-          await persistDownloadStatus(
-            bookId: bookId, instanceId: info.instanceId, status: .failed(error: message))
-          await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
-          clearBackgroundDownloadContext(bookId: bookId)
-          removeActiveTask(bookId)
-          await refreshQueueStatus(instanceId: info.instanceId)
-          await syncDownloadQueue(instanceId: info.instanceId)
-        }
-
         do {
           try await finalizeExistingImageArchiveFile(
             info: DownloadInfo(
@@ -844,9 +854,12 @@ import UniformTypeIdentifiers
           logger.error(
             "❌ Background archive validation failed for book \(bookId), file=\(archiveFile.lastPathComponent), bookDir=\(bookDir.path), error=\(String(describing: error))"
           )
-          await failArchiveValidation(recoveryMessage)
+          await failFinalization(
+            "Offline archive download is incomplete. Please retry downloading this book.",
+            removeBookDir: true)
           return
         }
+        guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       }
 
       // Validate EPUB downloads the same way image archives are validated: a
@@ -859,21 +872,15 @@ import UniformTypeIdentifiers
           do {
             try await BookContentStore.shared.validateEpubArchiveFile(epubFile, bookId: bookId)
           } catch {
-            let recoveryMessage =
-              "Downloaded EPUB file is corrupt or unreadable. Please retry downloading this book."
             logger.error(
               "❌ Background EPUB validation failed for book \(bookId), bookDir=\(bookDir.path), error=\(error.diagnosticDescription)"
             )
-            try? FileManager.default.removeItem(at: bookDir)
-            await persistDownloadStatus(
-              bookId: bookId, instanceId: info.instanceId, status: .failed(error: recoveryMessage))
-            await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
-            clearBackgroundDownloadContext(bookId: bookId)
-            removeActiveTask(bookId)
-            await refreshQueueStatus(instanceId: info.instanceId)
-            await syncDownloadQueue(instanceId: info.instanceId)
+            await failFinalization(
+              "Downloaded EPUB file is corrupt or unreadable. Please retry downloading this book.",
+              removeBookDir: true)
             return
           }
+          guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
         default:
           break
         }
@@ -884,28 +891,21 @@ import UniformTypeIdentifiers
         !hasCompletedOfflineResources(kind: info.kind, bookDir: bookDir)
       {
         switch info.kind {
-        case .archiveImages, .epubWebPub, .epubDivina:
-          let recoveryMessage: String
-          switch info.kind {
-          case .archiveImages:
-            recoveryMessage = "Offline archive download is incomplete. Please retry downloading this book."
-          default:
-            recoveryMessage = "Offline EPUB download is incomplete. Please retry downloading this book."
-          }
+        case .archiveImages:
           logger.warning(
             "⚠️ Archive and extracted resources are both missing during background finalization for book \(bookId), bookDir=\(bookDir.path)"
           )
-          await persistDownloadStatus(
-            bookId: bookId,
-            instanceId: info.instanceId,
-            status: .failed(error: recoveryMessage)
+          await failFinalization(
+            "Offline archive download is incomplete. Please retry downloading this book.",
+            removeBookDir: false)
+          return
+        case .epubWebPub, .epubDivina:
+          logger.warning(
+            "⚠️ Archive and extracted resources are both missing during background finalization for book \(bookId), bookDir=\(bookDir.path)"
           )
-          await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
-          clearBackgroundDownloadContext(bookId: bookId)
-          removeActiveTask(bookId)
-          removeBookDirectoryIfEmpty(instanceId: info.instanceId, bookId: bookId)
-          await refreshQueueStatus(instanceId: info.instanceId)
-          await syncDownloadQueue(instanceId: info.instanceId)
+          await failFinalization(
+            "Offline EPUB download is incomplete. Please retry downloading this book.",
+            removeBookDir: false)
           return
         default:
           break
@@ -915,8 +915,10 @@ import UniformTypeIdentifiers
       let didFinalize = await finalizeDownload(
         instanceId: info.instanceId,
         bookId: bookId,
-        bookDir: bookDir
+        bookDir: bookDir,
+        owningAttemptID: attemptID
       )
+      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
       clearBackgroundDownloadContext(bookId: bookId)
       guard didFinalize else { return }
       logger.info("✅ All background downloads complete for book: \(bookId)")
