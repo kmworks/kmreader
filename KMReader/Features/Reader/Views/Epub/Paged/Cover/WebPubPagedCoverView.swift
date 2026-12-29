@@ -492,9 +492,7 @@
           parent.viewModel.navigationRequest?.chapterIndex == chapterIndex
           && parent.viewModel.navigationRequest?.destination.requiresFullExtent == true
         if chapterIndex == current.chapterIndex {
-          if !retainsSemanticDestination {
-            current.prepareInteractiveDestination(.page(subPageIndex))
-          }
+          // Same-chapter destination and preview hold wait until the snapshot exists.
           return TurnTarget(
             host: current,
             chapterIndex: chapterIndex,
@@ -580,6 +578,18 @@
 
       // MARK: - Slide sessions
 
+      /// Sets the same-chapter destination and holds the committed reading place once
+      /// the turn's snapshot exists, so a failed session leaves neither behind.
+      private func beginSameChapterPreview(on current: EpubPageViewController, target: TurnTarget) {
+        let retainsSemanticDestination =
+          parent.viewModel.navigationRequest?.chapterIndex == target.chapterIndex
+          && parent.viewModel.navigationRequest?.destination.requiresFullExtent == true
+        if !retainsSemanticDestination {
+          current.prepareInteractiveDestination(.page(target.subPageIndex))
+        }
+        current.beginInteractivePreview()
+      }
+
       private func beginSlideSession(
         direction: SlideDirection, target: TurnTarget, input: ReaderNavigationAction?
       ) -> Bool {
@@ -623,9 +633,9 @@
           } else if direction == .backward || isInteractive
             || parent.viewModel.navigationRequest?.destination.requiresFullExtent != true
           {
-            // Hold the committed place only once the snapshot exists, so a failed
-            // session never leaves an unbalanced hold.
-            current.beginInteractivePreview()
+            // Set the destination and hold the committed place only once the snapshot
+            // exists, so a failed session leaves neither pending.
+            beginSameChapterPreview(on: current, target: target)
             current.scrollToPageIndex(target.subPageIndex)
           }
           overlay.layer.zPosition = 2
@@ -670,7 +680,7 @@
             configureSlot(current.view, isFront: false)
           } else {
             if isInteractive || parent.viewModel.navigationRequest?.destination.requiresFullExtent != true {
-              current.beginInteractivePreview()
+              beginSameChapterPreview(on: current, target: target)
               current.scrollToPageIndex(target.subPageIndex)
             }
           }
@@ -685,7 +695,7 @@
             current.view.layer.zPosition = 0
             configureSlot(current.view, isFront: false)
           } else {
-            current.beginInteractivePreview()
+            beginSameChapterPreview(on: current, target: target)
             current.scrollToPageIndex(target.subPageIndex)
           }
           target.host.view.frame = container.view.bounds.offsetBy(dx: -backwardDragSign * width, dy: 0)

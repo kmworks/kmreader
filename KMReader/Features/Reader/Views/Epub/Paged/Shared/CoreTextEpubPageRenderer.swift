@@ -183,9 +183,12 @@
       self.linkRegions = linkRegions
       isContentLoaded = true
       bindSelection(pageIndex: host.currentSubPageIndex)
+      // While a turn previews another page, keep showing it: restoring the held
+      // origin here would revert the turn and strand the hold.
       host.rendererDidFinishPagination(
         pages.count,
-        placePageIndex: placeOffset.flatMap { CoreTextEpubAnchorResolver.page(drawing: $0, in: pages) })
+        placePageIndex: isReadingPlaceHeld
+          ? nil : placeOffset.flatMap { CoreTextEpubAnchorResolver.page(drawing: $0, in: pages) })
       host.rendererStopLoading()
       finishSettleCompletions()
     }

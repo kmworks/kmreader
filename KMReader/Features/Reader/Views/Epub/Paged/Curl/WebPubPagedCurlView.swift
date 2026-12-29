@@ -504,9 +504,7 @@
           parent.viewModel.navigationRequest?.chapterIndex == chapterIndex
           && parent.viewModel.navigationRequest?.destination.requiresFullExtent == true
         if chapterIndex == current.chapterIndex {
-          if !retainsSemanticDestination {
-            current.prepareInteractiveDestination(.page(subPageIndex))
-          }
+          // Same-chapter destination and preview hold wait until the snapshot exists.
           return TurnTarget(
             controller: current,
             chapterIndex: chapterIndex,
@@ -628,7 +626,7 @@
           targetShell.adopt(current)
           let session = makeSession(snapshot: snapshot, mirror: mirror)
           onReady(session)
-          current.beginInteractivePreview()
+          beginSameChapterPreview(on: current, target: target)
           if target.isForward {
             current.scrollToPageIndex(target.subPageIndex)
           } else {
@@ -649,7 +647,7 @@
           // A programmatic curl samples the live view from its first frame, so the
           // view must already show the target page; it keeps rendering under the
           // leaf snapshot, keeping the early scroll invisible.
-          current.beginInteractivePreview()
+          beginSameChapterPreview(on: current, target: target)
           current.scrollToPageIndexAndSettle(target.subPageIndex) {
             let targetMirror =
               !target.isForward
@@ -863,6 +861,18 @@
           action: session.action,
           navigationID: session.navigationID
         )
+      }
+
+      /// Sets the same-chapter destination and holds the committed reading place once
+      /// the turn's snapshot exists, so a failed session leaves neither behind.
+      private func beginSameChapterPreview(on current: EpubPageViewController, target: TurnTarget) {
+        let retainsSemanticDestination =
+          parent.viewModel.navigationRequest?.chapterIndex == target.chapterIndex
+          && parent.viewModel.navigationRequest?.destination.requiresFullExtent == true
+        if !retainsSemanticDestination {
+          current.prepareInteractiveDestination(.page(target.subPageIndex))
+        }
+        current.beginInteractivePreview()
       }
 
       private func cancelTurnSession(_ session: TurnSession) {

@@ -52,6 +52,8 @@
     /// commit (interactive or programmatic landing) or cancel.
     private var isHoldingReadingPlace = false
 
+    var isPreviewingInteractiveTurn: Bool { isHoldingReadingPlace }
+
     func beginInteractivePreview() {
       guard !isHoldingReadingPlace else { return }
       isHoldingReadingPlace = true

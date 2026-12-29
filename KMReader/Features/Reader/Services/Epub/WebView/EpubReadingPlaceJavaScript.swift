@@ -77,6 +77,17 @@
           }
           return null;
         };
+        var contentSize = function() {
+          var scrolling = document.scrollingElement || document.documentElement;
+          var body = document.body;
+          return Math.max(scrolling ? scrolling.scrollWidth : 0, body ? body.scrollWidth : 0)
+            + 'x'
+            + Math.max(scrolling ? scrolling.scrollHeight : 0, body ? body.scrollHeight : 0);
+        };
+        var viewportSize = function() {
+          var root = document.documentElement;
+          return root ? root.clientWidth + 'x' + root.clientHeight : '';
+        };
         return {
           rect: rect,
           isResized: isResized,
@@ -85,6 +96,17 @@
             place.settled = true;
             place.width = document.documentElement.clientWidth;
             place.height = document.documentElement.clientHeight;
+            place.viewport = viewportSize();
+            place.content = contentSize();
+          },
+          // True only when the viewport still matches the settled layout and the
+          // document's laid-out extent actually changed (real displacement).
+          hasContentGrowth: function() {
+            if (!place.settled || viewportSize() !== place.viewport) { return false; }
+            var current = contentSize();
+            if (current === place.content) { return false; }
+            place.content = current;
+            return true;
           },
           // The place stays put while it is still in view, so repeated relayouts do not creep.
           hold: function(isBefore, isInView) {

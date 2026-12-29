@@ -211,7 +211,7 @@
         requiresFullExtent: host?.awaitsFullExtent == true
           || host?.requiresFullExtentProvider?(configuration.chapterIndex) == true,
         targetProgression: host?.destination?.progression,
-        keepsPlace: host?.destination == nil
+        keepsPlace: host?.destination == nil && host?.isPreviewingInteractiveTurn != true
       )
       webView.evaluateJavaScript(js, completionHandler: nil)
     }

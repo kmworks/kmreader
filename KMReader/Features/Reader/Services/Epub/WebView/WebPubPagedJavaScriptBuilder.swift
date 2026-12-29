@@ -559,6 +559,7 @@
               endInput();
               if (window.__kmreaderPlace.settled && readingPlace.isResized()) {
                 restoreScrolledPlace();
+                // Refreshes the shared viewport and content baselines too.
                 readingPlace.settle();
               }
               window.__kmreaderPostMetrics('layout');
@@ -671,31 +672,17 @@
             holdScrolledPlace();
 
             // Late images or fonts can grow the document without a scroll or resize;
-            // recapture only when the viewport is unchanged and the body actually grew,
-            // never on the observer's initial notification or a viewport-driven change.
-            var viewportSize = function() {
-              var r = document.documentElement;
-              return r ? r.clientWidth + 'x' + r.clientHeight : '';
-            };
-            var bodySize = function() {
-              return document.body ? document.body.scrollWidth + 'x' + document.body.scrollHeight : '';
-            };
-            var settledViewport = viewportSize();
-            var settledBody = bodySize();
+            // recapture only on real layout displacement at an unchanged viewport.
             var rebaseTimer = null;
-            var scheduleRebase = function(fromImage) {
+            var scheduleRebase = function() {
               if (rebaseTimer) { clearTimeout(rebaseTimer); }
               rebaseTimer = setTimeout(function() {
-                if (!isCurrent() || viewportSize() !== settledViewport) { return; }
-                var currentBody = bodySize();
-                if (!fromImage && currentBody === settledBody) { return; }
-                settledBody = currentBody;
-                rebaseScrolledPlace();
+                if (isCurrent() && readingPlace.hasContentGrowth()) { rebaseScrolledPlace(); }
               }, 100);
             };
             document.addEventListener('load', function(event) {
               var target = event.target;
-              if (target && target.tagName === 'IMG') { scheduleRebase(true); }
+              if (target && target.tagName === 'IMG') { scheduleRebase(); }
             }, true);
             if (window.ResizeObserver && document.body) {
               var growthObserver = new ResizeObserver(function() {
@@ -703,7 +690,7 @@
                   growthObserver.disconnect();
                   return;
                 }
-                scheduleRebase(false);
+                scheduleRebase();
               });
               growthObserver.observe(document.body);
             }
