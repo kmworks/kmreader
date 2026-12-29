@@ -182,6 +182,13 @@
       return spreadRange(containing: index, in: view)
     }
 
+    static func centeredSpreadContains(_ page: PDFPage?, in view: PDFView) -> Bool {
+      guard let document = view.document, let page, page.document === document,
+        let spread = centeredSpread(in: view)
+      else { return false }
+      return spread.contains(document.index(for: page))
+    }
+
     /// Union frame of the spread holding page `index`, in the scroll view's coordinate space.
     private static func spreadFrame(
       containing index: Int,
@@ -287,15 +294,16 @@
         if anchor !== last { land(in: view, target: last, origin: origin) }
         return
       }
-      // While a confirmed anchor stays visible, an unchanged native page — or PDFKit
-      // catching up within the same centered spread (delayed settlement after an end
-      // landing) — is not a new navigation. Moving to another spread releases it.
-      let awaitingSettlement =
-        anchor != nil && anchor !== reportedNativePage
-        && anchorSpread != nil && PdfPagePositioning.centeredSpread(in: view) == anchorSpread
-      if case .navigation = origin, anchorVisible,
-        awaitingSettlement || view.currentPage === reportedNativePage
-      {
+      // While a confirmed anchor stays visible, PDFKit catching up within the same
+      // centered spread (delayed settlement after an end landing) is not a new
+      // navigation, nor is an unchanged native page unless the reader has moved to
+      // another spread that contains it.
+      let spreadChanged = anchorSpread != nil && PdfPagePositioning.centeredSpread(in: view) != anchorSpread
+      let awaitingSettlement = anchor != nil && anchor !== reportedNativePage && anchorSpread != nil && !spreadChanged
+      let unchangedNativePage =
+        view.currentPage === reportedNativePage
+        && !(spreadChanged && PdfPagePositioning.centeredSpreadContains(view.currentPage, in: view))
+      if case .navigation = origin, anchorVisible, awaitingSettlement || unchangedNativePage {
         reportedNativePage = view.currentPage
         return
       }
