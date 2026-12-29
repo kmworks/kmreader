@@ -44,6 +44,7 @@
       var positioning = PdfPagePositioning.displaying(anchor: nil)
       // PDFKit's own current page when the position was last reported.
       weak var reportedNativePage: PDFPage?
+      var anchorSpread: Range<Int>?
       var activeScroll: PdfPagePositioning.ActiveScroll?
       var pendingScroll: PdfPagePositioning.PendingScroll?
       var lastScrollExtent: PdfPagePositioning.ScrollExtent?

@@ -156,27 +156,40 @@
         vertical: vertical, offset: offset, travel: travel, reversed: (lastMid < firstMid) != inverted)
     }
 
-    /// Union frame of the spread holding page `index`, in the scroll view's coordinate
-    /// space. Two-up layouts pair pages after an optional solo cover (`displaysAsBook`).
+    /// Pages laid out together as one spread. Two-up layouts pair pages after an
+    /// optional solo cover (`displaysAsBook`).
+    private static func spreadRange(containing index: Int, in view: PDFView) -> Range<Int> {
+      let pageCount = view.document?.pageCount ?? 0
+      guard view.displayMode == .twoUpContinuous else { return index..<min(index + 1, pageCount) }
+      let lead = view.displaysAsBook ? 1 : 0
+      if index < lead { return 0..<min(lead, pageCount) }
+      let start = lead + ((index - lead) / 2) * 2
+      return start..<min(start + 2, pageCount)
+    }
+
+    /// The spread at the viewport's center in a continuous layout, used to tell PDFKit
+    /// settling within a spread from the reader scrolling to another one.
+    static func centeredSpread(in view: PDFView) -> Range<Int>? {
+      switch view.displayMode {
+      case .singlePageContinuous, .twoUpContinuous: break
+      default: return nil
+      }
+      guard let document = view.document, document.pageCount > 0, !view.bounds.isEmpty,
+        let page = view.page(for: CGPoint(x: view.bounds.midX, y: view.bounds.midY), nearest: true)
+      else { return nil }
+      let index = document.index(for: page)
+      guard (0..<document.pageCount).contains(index) else { return nil }
+      return spreadRange(containing: index, in: view)
+    }
+
+    /// Union frame of the spread holding page `index`, in the scroll view's coordinate space.
     private static func spreadFrame(
       containing index: Int,
       in view: PDFView,
       convertToScrollSpace: (CGRect) -> CGRect
     ) -> CGRect? {
       guard let document = view.document else { return nil }
-      let pageCount = document.pageCount
-      let range: Range<Int>
-      if view.displayMode == .twoUpContinuous {
-        let lead = view.displaysAsBook ? 1 : 0
-        if index < lead {
-          range = 0..<min(lead, pageCount)
-        } else {
-          let start = lead + ((index - lead) / 2) * 2
-          range = start..<min(start + 2, pageCount)
-        }
-      } else {
-        range = index..<min(index + 1, pageCount)
-      }
+      let range = spreadRange(containing: index, in: view)
       var union: CGRect?
       for pageIndex in range {
         guard let page = document.page(at: pageIndex),
@@ -245,6 +258,7 @@
         return
       }
       positioning = .displaying(anchor: target)
+      anchorSpread = PdfPagePositioning.centeredSpread(in: view)
       reportedNativePage = view.currentPage
       onPageChange(page, document.pageCount, origin)
     }
@@ -273,10 +287,12 @@
         if anchor !== last { land(in: view, target: last, origin: origin) }
         return
       }
-      // While a confirmed anchor stays visible, neither an unchanged native page nor
-      // PDFKit catching up from a different native page (delayed settlement after an
-      // end landing) is a new navigation; track PDFKit's page and keep the anchor.
-      let awaitingSettlement = anchor != nil && anchor !== reportedNativePage
+      // While a confirmed anchor stays visible, an unchanged native page — or PDFKit
+      // catching up within the same centered spread (delayed settlement after an end
+      // landing) — is not a new navigation. Moving to another spread releases it.
+      let awaitingSettlement =
+        anchor != nil && anchor !== reportedNativePage
+        && anchorSpread != nil && PdfPagePositioning.centeredSpread(in: view) == anchorSpread
       if case .navigation = origin, anchorVisible,
         awaitingSettlement || view.currentPage === reportedNativePage
       {
@@ -286,6 +302,7 @@
       if case .navigation = origin, anchor == nil, view.currentPage === reportedNativePage { return }
       guard let page = PdfPagePositioning.displayedPage(in: view), let document = view.document else { return }
       positioning = .displaying(anchor: nil)
+      anchorSpread = nil
       reportedNativePage = view.currentPage
       onPageChange(page, document.pageCount, origin)
     }
