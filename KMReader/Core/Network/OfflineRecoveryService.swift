@@ -50,6 +50,9 @@ final class OfflineRecoveryService {
   /// example a partially responsive server failing post-recovery traffic), keep
   /// backing off instead of restarting at the minimum interval.
   private var lastRecoveredAt: Date?
+  /// Instance that recorded `lastRecoveredAt`, so a newly selected server never
+  /// inherits another server's backoff.
+  private var lastRecoveredInstanceId: String?
   private static let flapWindowSeconds: TimeInterval = 60
   private let logger = AppLogger(.api)
 
@@ -59,8 +62,17 @@ final class OfflineRecoveryService {
   /// starts with the minimum backoff.
   func startIfNeeded() {
     guard task == nil else { return }
-    let isFlapping = lastRecoveredAt.map { Date().timeIntervalSince($0) < Self.flapWindowSeconds } ?? false
+    let isFlapping =
+      lastRecoveredInstanceId == AppConfig.current.instanceId
+      && (lastRecoveredAt.map { Date().timeIntervalSince($0) < Self.flapWindowSeconds } ?? false)
     startTask(resetBackoff: !isFlapping)
+  }
+
+  /// Records a successful recovery for `instanceId`. Call before publishing the
+  /// online transition, which stops the loop.
+  func noteRecovered(for instanceId: String) {
+    lastRecoveredAt = Date()
+    lastRecoveredInstanceId = instanceId
   }
 
   /// Wake the loop by cancelling the current sleep and probing immediately,
@@ -93,6 +105,7 @@ final class OfflineRecoveryService {
     if resetBackoff {
       nextBackoffSeconds = 5
       lastRecoveredAt = nil
+      lastRecoveredInstanceId = nil
     }
     let delayFirstProbe = !resetBackoff
     let id = UUID()
@@ -125,8 +138,8 @@ final class OfflineRecoveryService {
         guard taskID == id, !Task.isCancelled else { return }
         switch result {
         case .recovered:
+          // The probe already called `noteRecovered(for:)` before going online.
           logger.info("✅ [OfflineRecovery] Probe succeeded; exiting loop")
-          lastRecoveredAt = Date()
           return
         case .stop:
           logger.debug("🔁 [OfflineRecovery] Probe no longer eligible; exiting loop")

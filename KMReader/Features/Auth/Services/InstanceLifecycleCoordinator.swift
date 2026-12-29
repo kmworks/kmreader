@@ -290,10 +290,10 @@ final class InstanceLifecycleCoordinator {
     guard AppConfig.connectionState.allowsAutomaticRecovery else { return .stop }
     guard reachable else { return .retry }
 
+    // Record the recovery before publishing the transition (which stops the loop),
+    // so rapid re-entry backs off. `handleCameOnline` reconnects SSE and resumes work.
+    OfflineRecoveryService.shared.noteRecovered(for: AppConfig.current.instanceId)
     AppConfig.exitOfflineMode()
-    if AppConfig.enableSSE {
-      await SSEService.shared.connect()
-    }
     ErrorManager.shared.notify(
       message: String(localized: "settings.connection_restored")
     )

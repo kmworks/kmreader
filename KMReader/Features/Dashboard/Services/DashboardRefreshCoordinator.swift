@@ -134,8 +134,9 @@ final class DashboardRefreshCoordinator {
     // discards it instead of reloading the incoming Dashboard.
     let instanceId = AppConfig.current.instanceId
     if let pendingAutoInstanceId, pendingAutoInstanceId != instanceId {
-      pendingAutoSections = nil
-      self.pendingAutoInstanceId = nil
+      // Cancel the old task too: leaving it alive with nil sections would read
+      // as an all-sections refresh for the incoming instance.
+      cancelPendingAutoRefresh()
     }
     if let deferredAutoInstanceId, deferredAutoInstanceId != instanceId {
       hasDeferredAutoRefresh = false
