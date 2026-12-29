@@ -1425,11 +1425,14 @@ extension DatabaseOperator {
         try save(series, db: db)
       }
       if !affectedBookIds.isEmpty {
-        await ContentProjectionNotifier.postBooksAndSeriesDidChange(
-          bookIds: affectedBookIds,
-          instanceId: instanceId,
-          reason: .downloadStatus
-        )
+        // Notify after the caller's serialized cleanup, so observers never race it.
+        Task {
+          await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+            bookIds: affectedBookIds,
+            instanceId: instanceId,
+            reason: .downloadStatus
+          )
+        }
       }
       return bookIdsToRemove
     } catch {
@@ -1579,12 +1582,15 @@ extension DatabaseOperator {
         try save(readList, db: db)
       }
       if !affectedBookIds.isEmpty {
-        await ContentProjectionNotifier.postBooksAndSeriesDidChange(
-          bookIds: affectedBookIds,
-          instanceId: instanceId,
-          reason: .downloadStatus
-        )
-        await ContentProjectionNotifier.postReadListDidChange(readListId: readListId)
+        // Notify after the caller's serialized cleanup, so observers never race it.
+        Task {
+          await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+            bookIds: affectedBookIds,
+            instanceId: instanceId,
+            reason: .downloadStatus
+          )
+          await ContentProjectionNotifier.postReadListDidChange(readListId: readListId)
+        }
       }
       return bookIdsToRemove
     } catch {

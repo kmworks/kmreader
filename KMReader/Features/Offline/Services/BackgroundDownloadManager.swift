@@ -195,14 +195,18 @@ import OSLog
     /// Cancel all downloads for a specific book. Its callbacks stop once this returns, so the
     /// book can be started again.
     func cancelDownloads(forBookId bookId: String) async {
-      for task in await backgroundSession.allTasks
-      where activeTasks[task.taskIdentifier]?.bookId == bookId {
+      // Revoke publication rights synchronously before awaiting the session, so a late
+      // completion can never publish while (or after) cleanup removes files.
+      activeAttemptByBook.removeValue(forKey: bookId)
+      let revokedIDs = Set(activeTasks.compactMap { $0.value.bookId == bookId ? $0.key : nil })
+      for id in revokedIDs {
+        activeTasks.removeValue(forKey: id)
+        restoredTaskIdentifiers.remove(id)
+      }
+      saveTaskInfo()
+      for task in await backgroundSession.allTasks where revokedIDs.contains(task.taskIdentifier) {
         task.cancel()
       }
-      activeAttemptByBook.removeValue(forKey: bookId)
-      activeTasks = activeTasks.filter { $0.value.bookId != bookId }
-      restoredTaskIdentifiers = restoredTaskIdentifiers.filter { activeTasks[$0] != nil }
-      saveTaskInfo()
       logger.info("⛔ Cancelled all background downloads for book: \(bookId)")
     }
 

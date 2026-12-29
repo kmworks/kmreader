@@ -528,10 +528,21 @@ extension OfflineManager {
     }
   }
 
-  /// Caller must already be on the instance's serialized reset chain.
+  /// Caller must already be on the instance's serialized reset chain. Holds
+  /// `resettingBookIds` for active-instance targets so no replacement preparation can
+  /// register until cleanup finishes.
   private func cleanupCommittedRemovals(bookIds: [String], instanceId: String) async {
     guard !bookIds.isEmpty else { return }
-    let isActiveInstance = instanceId == AppConfig.current.instanceId
+    let isActiveInstance =
+      instanceId == AppConfig.current.instanceId && !suspendingInstanceIds.contains(instanceId)
+    if isActiveInstance {
+      resettingBookIds.formUnion(bookIds)
+    }
+    defer {
+      if isActiveInstance {
+        resettingBookIds.subtract(bookIds)
+      }
+    }
     if isActiveInstance {
       for bookId in bookIds {
         cancelPreparation(bookId: bookId)
