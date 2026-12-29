@@ -439,7 +439,6 @@ class AuthViewModel {
     if AppConfig.connectionState.allowsAutomaticRecovery {
       OfflineRecoveryService.shared.wakeNow()
     }
-    OfflineManager.shared.triggerSync(instanceId: outgoing.instanceId, restart: true)
   }
 
   private func switchToLocalInstance(
@@ -529,8 +528,9 @@ class AuthViewModel {
       finalProtected = protected
     }
 
-    // Publish the new server in one write, carrying only the session token
-    // its own login returned. Without a token every request would go out
+    // Publish the new server in one write, with the account's roles and only
+    // the session token its own login returned. Activation starts as soon as
+    // this lands and reads the roles. Without a token every request would go out
     // session-less, forcing full server-side re-authentication (one
     // authentication activity row per request for API key requests).
     var newCurrent = Current(
@@ -543,6 +543,7 @@ class AuthViewModel {
       sessionToken: sessionToken,
       protected: finalProtected
     )
+    newCurrent.updateMetadata(from: user)
     newCurrent.setRoute(to: endpoint)
     AppConfig.current = newCurrent
     APIClient.shared.endSession()
@@ -560,11 +561,6 @@ class AuthViewModel {
 
     // Load libraries
     await LibraryManager.shared.loadLibraries()
-
-    // Update user and credentials version
-    var current = AppConfig.current
-    current.updateMetadata(from: user)
-    AppConfig.current = current
 
     // Show success message
     if let successMessage {

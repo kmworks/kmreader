@@ -19,6 +19,12 @@ import UniformTypeIdentifiers
     ) async -> DownloadStartOutcome {
       logger.info("⬇️ Starting background download for book: \(info.bookInfo) (\(info.bookId))")
 
+      // iOS keeps transfers running while the app is gone, but nothing here
+      // tracks them after a relaunch.
+      if await BackgroundDownloadManager.shared.hasActiveDownloads(forBookId: info.bookId) {
+        await BackgroundDownloadManager.shared.cancelDownloads(forBookId: info.bookId)
+      }
+
       do {
         await startDownloadLiveActivity(
           instanceId: instanceId, seriesTitle: info.seriesTitle, bookInfo: info.bookInfo)
