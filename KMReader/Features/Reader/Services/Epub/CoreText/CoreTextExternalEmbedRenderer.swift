@@ -32,6 +32,13 @@
       let themeKey: String
     }
 
+    /// One queued embed; `makeRequest` runs only on a cache miss.
+    private struct RenderJob {
+      let sourceKey: String
+      let kind: BrowserExternalEmbedKind
+      let makeRequest: () -> BrowserExternalRenderRequest?
+    }
+
     private enum RenderOutcome {
       case rendered(CoreTextRenderedEmbedImage)
       /// Measured empty (e.g. `<math></math>` or a defs-only SVG): no picture, not a failure.
@@ -85,12 +92,12 @@
       theme: ReaderTheme,
       renderWidth: CGFloat
     ) async -> RenderResult {
-      var unique: [BrowserExternalRenderRequest] = []
+      var jobs: [RenderJob] = []
       var seen: Set<String> = []
       var failedKinds: Set<BrowserExternalEmbedKind> = []
       for request in requests where seen.insert(request.sourceKey).inserted {
-        if unique.count < Self.maximumEmbedsPerChapter {
-          unique.append(request)
+        if jobs.count < Self.maximumEmbedsPerChapter {
+          jobs.append(RenderJob(sourceKey: request.sourceKey, kind: request.kind, makeRequest: { request }))
         } else {
           failedKinds.insert(request.kind)
         }
@@ -99,7 +106,53 @@
         logger.warning(
           "CoreText embed limit (\(Self.maximumEmbedsPerChapter)) exceeded in \(chapterURL.lastPathComponent)")
       }
-      guard !unique.isEmpty else { return RenderResult(images: [:], failedKinds: failedKinds) }
+      return await renderJobs(
+        jobs,
+        failedKinds: failedKinds,
+        chapterURL: chapterURL,
+        rootURL: rootURL,
+        theme: theme,
+        renderWidth: renderWidth
+      )
+    }
+
+    /// Renders SVG image files prepared by `CoreTextEpubResourceLoader` (already deduplicated
+    /// and bounded per chapter). Markup for each view is built only on a cache miss, so one
+    /// encoded file serves all of its fragments without duplicating its payload.
+    func renderVectorImages(
+      _ images: [PreparedVectorImage],
+      payloads: [String: String],
+      chapterURL: URL,
+      rootURL: URL,
+      theme: ReaderTheme,
+      renderWidth: CGFloat
+    ) async -> RenderResult {
+      let jobs = images.map { image in
+        RenderJob(sourceKey: image.sourceKey, kind: .vectorSVG) {
+          guard let payload = payloads[image.digest] else { return nil }
+          return Self.vectorImageRequest(image: image, payload: payload)
+        }
+      }
+      return await renderJobs(
+        jobs,
+        failedKinds: [],
+        chapterURL: chapterURL,
+        rootURL: rootURL,
+        theme: theme,
+        renderWidth: renderWidth
+      )
+    }
+
+    private func renderJobs(
+      _ jobs: [RenderJob],
+      failedKinds initialFailedKinds: Set<BrowserExternalEmbedKind>,
+      chapterURL: URL,
+      rootURL: URL,
+      theme: ReaderTheme,
+      renderWidth: CGFloat
+    ) async -> RenderResult {
+      var failedKinds = initialFailedKinds
+      guard !jobs.isEmpty else { return RenderResult(images: [:], failedKinds: failedKinds) }
 
       let stageWidth = min(Self.maximumSnapshotExtent, max(1, renderWidth))
       let widthKey = Int(stageWidth.rounded())
@@ -110,13 +163,13 @@
         } ?? "light"
 
       var rendered: [String: CoreTextRenderedEmbedImage] = [:]
-      var pending: [BrowserExternalRenderRequest] = []
-      for request in unique {
-        let key = CacheKey(sourceKey: request.sourceKey, stageWidth: widthKey, themeKey: themeKey)
+      var pending: [RenderJob] = []
+      for job in jobs {
+        let key = CacheKey(sourceKey: job.sourceKey, stageWidth: widthKey, themeKey: themeKey)
         if let cached = cachedImage(for: key) {
-          rendered[request.sourceKey] = cached
+          rendered[job.sourceKey] = cached
         } else {
-          pending.append(request)
+          pending.append(job)
         }
       }
       guard !pending.isEmpty else { return RenderResult(images: rendered, failedKinds: failedKinds) }
@@ -133,7 +186,7 @@
       // Fail closed: never render untrusted markup without the network-blocking rules.
       guard await installContentRulesIfNeeded() else {
         logger.warning("CoreText embed content rules unavailable; skipping embed rendering")
-        for request in pending { failedKinds.insert(request.kind) }
+        for job in pending { failedKinds.insert(job.kind) }
         return RenderResult(images: rendered, failedKinds: failedKinds)
       }
       let webView = preparedWebView(rootURL: rootURL, stageWidth: stageWidth)
@@ -142,9 +195,13 @@
         webView.frame = CGRect(x: 0, y: 0, width: stageWidth, height: Self.maximumSnapshotExtent)
       }
 
-      for request in pending {
+      for job in pending {
         if Task.isCancelled { break }
-        let key = CacheKey(sourceKey: request.sourceKey, stageWidth: widthKey, themeKey: themeKey)
+        guard let request = job.makeRequest() else {
+          failedKinds.insert(job.kind)
+          continue
+        }
+        let key = CacheKey(sourceKey: job.sourceKey, stageWidth: widthKey, themeKey: themeKey)
         switch await renderOne(
           request,
           in: webView,
@@ -154,7 +211,7 @@
         ) {
         case .rendered(let image):
           store(image, for: key)
-          rendered[request.sourceKey] = image
+          rendered[job.sourceKey] = image
         case .empty:
           break
         case .failed:
@@ -166,6 +223,34 @@
         }
       }
       return RenderResult(images: Task.isCancelled ? [:] : rendered, failedKinds: failedKinds)
+    }
+
+    /// Drawn through `<img>`, which isolates the file's styles and blocks its external
+    /// loads. The fragment rides on the data URL so sprite views render distinctly.
+    private static func vectorImageRequest(
+      image: PreparedVectorImage, payload: String
+    ) -> BrowserExternalRenderRequest {
+      let fragmentSuffix = image.fragment.map { "#\(escapeAttribute($0))" } ?? ""
+      return BrowserExternalRenderRequest(
+        sourceKey: image.sourceKey,
+        kind: .vectorSVG,
+        markup: "<img src=\"data:image/svg+xml;base64,\(payload)\(fragmentSuffix)\">",
+        fontSize: 16,
+        textColor: .init(red: 0, green: 0, blue: 0, alpha: 1),
+        usesThemeTextColor: false,
+        isBlock: true,
+        altText: nil,
+        width: nil,
+        height: nil
+      )
+    }
+
+    private static func escapeAttribute(_ value: String) -> String {
+      value
+        .replacingOccurrences(of: "&", with: "&amp;")
+        .replacingOccurrences(of: "\"", with: "&quot;")
+        .replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
     }
 
     // MARK: - Job queue

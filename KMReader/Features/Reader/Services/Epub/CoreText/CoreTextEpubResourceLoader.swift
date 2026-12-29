@@ -34,14 +34,20 @@
       }
     }
 
-    /// SVG files among the chapter's image sources, as requests for the offscreen
-    /// renderer. SVGs take that path on every platform: `NSImage` accepts them on macOS,
-    /// which would bypass rasterization and dark-mode line-art adaptation. Every other
-    /// source the platform cannot decode is left out of the page: the engine draws
-    /// nothing for it and keeps the text around it.
-    func vectorImages(among sources: Set<String>) throws -> [String: BrowserExternalRenderRequest] {
-      var requests: [String: BrowserExternalRenderRequest] = [:]
-      var uniqueRequests: [String: BrowserExternalRenderRequest] = [:]
+    /// SVG files among the chapter's image sources, prepared for the offscreen renderer.
+    /// SVGs take that path on every platform: `NSImage` accepts them on macOS, which
+    /// would bypass rasterization, fragment views, and dark-mode line-art adaptation.
+    /// Every other source the platform cannot decode is left out of the page: the engine
+    /// draws nothing for it and keeps the text around it.
+    func vectorImages(among sources: Set<String>) throws -> (
+      bySource: [String: PreparedVectorImage],
+      renderable: [PreparedVectorImage],
+      payloads: [String: String]
+    ) {
+      var bySource: [String: PreparedVectorImage] = [:]
+      var renderable: [PreparedVectorImage] = []
+      var seen: Set<PreparedVectorImage> = []
+      var payloads: [String: String] = [:]
       // Sorted so the per-chapter budget always drops the same sources.
       for source in sources.sorted() {
         try Task.checkCancellation()
@@ -57,21 +63,21 @@
           continue
         }
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let contentKey = fragment.map { "\(digest)#\($0)" } ?? digest
-        // Deduplicate before encoding so repeated references share one payload.
-        if let existing = uniqueRequests[contentKey] {
-          requests[source] = existing
-          continue
-        }
-        guard uniqueRequests.count < CoreTextExternalEmbedRenderer.maximumEmbedsPerChapter else {
+        let image = PreparedVectorImage(digest: digest, fragment: fragment)
+        // Record every SVG source, even over budget, so none falls back to native decoding.
+        bySource[source] = image
+        guard seen.insert(image).inserted else { continue }
+        guard renderable.count < CoreTextExternalEmbedRenderer.maximumEmbedsPerChapter else {
           skipImage(source, detail: "embed limit reached")
           continue
         }
-        let request = Self.vectorImageRequest(data: data, contentKey: contentKey, fragment: fragment)
-        uniqueRequests[contentKey] = request
-        requests[source] = request
+        renderable.append(image)
+        // Encode each distinct file once, however many fragments reference it.
+        if payloads[digest] == nil {
+          payloads[digest] = data.base64EncodedString()
+        }
       }
-      return requests
+      return (bySource, renderable, payloads)
     }
 
     private func skipImage(_ source: String, detail: String? = nil) {
@@ -85,35 +91,6 @@
       guard let hash = source.firstIndex(of: "#") else { return (source, nil) }
       let fragment = String(source[source.index(after: hash)...])
       return (String(source[..<hash]), fragment.isEmpty ? nil : fragment)
-    }
-
-    /// Drawn through `<img>`, which isolates the file's styles and blocks its external
-    /// loads. Keyed by content and fragment: relative sources repeat across books, and
-    /// fragments select distinct views of the same file.
-    private static func vectorImageRequest(
-      data: Data, contentKey: String, fragment: String?
-    ) -> BrowserExternalRenderRequest {
-      let fragmentSuffix = fragment.map { "#\(escapeAttribute($0))" } ?? ""
-      return BrowserExternalRenderRequest(
-        sourceKey: "svg-file:\(contentKey)",
-        kind: .vectorSVG,
-        markup: "<img src=\"data:image/svg+xml;base64,\(data.base64EncodedString())\(fragmentSuffix)\">",
-        fontSize: 16,
-        textColor: .init(red: 0, green: 0, blue: 0, alpha: 1),
-        usesThemeTextColor: false,
-        isBlock: true,
-        altText: nil,
-        width: nil,
-        height: nil
-      )
-    }
-
-    private static func escapeAttribute(_ value: String) -> String {
-      value
-        .replacingOccurrences(of: "&", with: "&amp;")
-        .replacingOccurrences(of: "\"", with: "&quot;")
-        .replacingOccurrences(of: "<", with: "&lt;")
-        .replacingOccurrences(of: ">", with: "&gt;")
     }
 
     private static let xmlSniffByteLimit = 8192
@@ -131,14 +108,8 @@
           guard let end = rest.range(of: "-->") else { return false }
           rest = rest[end.upperBound...]
         } else if rest.hasPrefix("<!") {
-          // A DOCTYPE internal subset can hold `>` before its closing `]>`.
-          guard let end = rest.firstIndex(of: ">") else { return false }
-          if let bracket = rest.firstIndex(of: "["), bracket < end {
-            guard let subsetEnd = rest.range(of: "]>") else { return false }
-            rest = rest[subsetEnd.upperBound...]
-          } else {
-            rest = rest[rest.index(after: end)...]
-          }
+          guard let end = endOfDeclaration(in: rest) else { return false }
+          rest = rest[end...]
         } else {
           break
         }
@@ -147,6 +118,30 @@
         of: #"^<(?:[A-Za-z_][A-Za-z0-9_.-]*:)?svg(?=[\s/>])"#,
         options: [.regularExpression, .caseInsensitive]
       ) != nil
+    }
+
+    /// Index just past the `>` closing a `<!...>` declaration, skipping quoted literals
+    /// and an optional `[...]` internal subset (which may end `] >`).
+    private static func endOfDeclaration(in text: Substring) -> Substring.Index? {
+      var index = text.index(text.startIndex, offsetBy: 2)
+      var quote: Character?
+      var inSubset = false
+      while index < text.endIndex {
+        let character = text[index]
+        if let active = quote {
+          if character == active { quote = nil }
+        } else {
+          switch character {
+          case "\"", "'": quote = character
+          case "[": inSubset = true
+          case "]": inSubset = false
+          case ">": if !inSubset { return text.index(after: index) }
+          default: break
+          }
+        }
+        index = text.index(after: index)
+      }
+      return nil
     }
 
     /// Decodes leniently: the byte limit can cut a character in half, and only the ASCII

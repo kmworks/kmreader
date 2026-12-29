@@ -112,14 +112,30 @@
         }
         throw HTMLLayoutError.unsupported(features)
       }
-      let images = try await render(Array(preparedEmbeds.vectorImages.values), width: preparedEmbeds.renderWidth)
-      let rendered = result.images.merging(
-        preparedEmbeds.vectorImages.compactMapValues { images.images[$0.sourceKey] }
-      ) { embed, _ in embed }
-      guard !rendered.isEmpty else { return base }
+      let vectorImagesBySource = preparedEmbeds.vectorImagesBySource
+      var vectorImages: [String: CoreTextRenderedEmbedImage] = [:]
+      if !preparedEmbeds.renderableVectorImages.isEmpty {
+        let renderedVectors = await CoreTextExternalEmbedRenderer.shared.renderVectorImages(
+          preparedEmbeds.renderableVectorImages,
+          payloads: preparedEmbeds.vectorImagePayloads,
+          chapterURL: input.chapterURL,
+          rootURL: input.rootURL,
+          theme: input.theme,
+          renderWidth: preparedEmbeds.renderWidth
+        )
+        if isCancelled || Task.isCancelled { throw HTMLLayoutError.cancelled }
+        vectorImages = vectorImagesBySource.compactMapValues { renderedVectors.images[$0.sourceKey] }
+      }
+      let rendered = result.images.merging(vectorImages) { embed, _ in embed }
+      guard !rendered.isEmpty || !vectorImagesBySource.isEmpty else { return base }
       return { source in
         if let image = rendered[source]?.makeImage() {
           return image
+        }
+        // An SVG file that failed to render or exceeded the budget is left out rather
+        // than handed back to native decoding (`NSImage` would accept it on macOS).
+        if vectorImagesBySource[source] != nil {
+          return nil
         }
         return base(source)
       }
@@ -258,7 +274,7 @@
         throw HTMLLayoutError.unsupported(evaluation.capabilities.unsupportedFeatures)
       }
       let adaptedImages = CoreTextEpubResourceLoader.prepareDarkLineArt(
-        sources: imageSources,
+        sources: imageSources.subtracting(vectorImages.bySource.keys),
         excluding: Set(evaluation.backgroundImageSources),
         palette: darkPalette,
         rootURL: resourceRootURL,
@@ -273,7 +289,9 @@
         evaluation, imageLoader, spreadBuilder, writingMode,
         PreparedExternalEmbeds(
           requests: evaluation.externalRenderRequests,
-          vectorImages: vectorImages,
+          vectorImagesBySource: vectorImages.bySource,
+          renderableVectorImages: vectorImages.renderable,
+          vectorImagePayloads: vectorImages.payloads,
           renderWidth: configurationRenderWidth
         )
       )
