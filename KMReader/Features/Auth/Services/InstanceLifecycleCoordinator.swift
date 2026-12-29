@@ -183,6 +183,8 @@ final class InstanceLifecycleCoordinator {
     guard AppConfig.capabilities.canSync, !instanceId.isEmpty else { return }
     do {
       try await DatabaseOperator.database().reevaluateOfflinePolicies(instanceId: instanceId)
+      // Keep an already-open Tasks screen current even while downloads are paused.
+      await OfflineManager.shared.refreshQueueStatus(instanceId: instanceId)
     } catch {
       logger.error("Failed to re-evaluate offline policies for \(instanceId): \(error)")
     }
