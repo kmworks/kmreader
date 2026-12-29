@@ -142,24 +142,31 @@ extension DatabaseOperator {
     }
   }
 
-  func retryFailedBooks(instanceId: String) {
+  /// Re-queues the given books that are still failed and permitted for this account,
+  /// returning the IDs actually committed.
+  @discardableResult
+  func retryFailedBooks(bookIds: [String], instanceId: String) throws -> [String] {
     let capabilities = AppConfig.capabilities
-    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
-      return
+    guard !bookIds.isEmpty, instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
+      return []
     }
-    try? write { db in
-      var books =
-        try KomgaBook
-        .filter(KomgaBook.Columns.instanceId == instanceId && KomgaBook.Columns.downloadStatusRaw == "failed")
-        .fetchAll(db)
+    return try write { db in
+      var books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
+      var committed: [String] = []
       for index in books.indices {
-        guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
+        guard books[index].downloadStatusRaw == "failed",
+          capabilities.canDownload(books[index].downloadContentKind)
+        else { continue }
         books[index].downloadStatusRaw = "pending"
         books[index].downloadError = nil
         books[index].downloadAt = Date.now
         try save(books[index], db: db)
+        committed.append(books[index].bookId)
       }
-      try recountDownloadAggregates(db: db, books: books, instanceId: instanceId)
+      if !committed.isEmpty {
+        try recountDownloadAggregates(db: db, books: books, instanceId: instanceId)
+      }
+      return committed
     }
   }
 

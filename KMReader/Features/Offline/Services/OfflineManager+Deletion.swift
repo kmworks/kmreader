@@ -111,12 +111,16 @@ extension OfflineManager {
     eligibleStatuses: Set<String>? = nil,
     protectFromRedownload: Bool
   ) async -> [String]? {
+    defer { resettingBookIds.subtract(bookIds) }
     // Retire live preparation/transfer ownership and background context for every
     // target in one actor turn before the transaction, so no late completion or
     // failure callback can write a terminal status for a book being reset.
     let isActiveInstance = instanceId == AppConfig.current.instanceId
     var retiredBookIds: [String] = []
     if isActiveInstance {
+      // Block replacement attempts until this reset finishes cancelling transfers and
+      // removing files, so cleanup can never hit a newer download.
+      resettingBookIds.formUnion(bookIds)
       for bookId in bookIds {
         let hadLiveWork = preparingTasks[bookId] != nil || activeTasks[bookId] != nil
         cancelPreparation(bookId: bookId)
@@ -564,8 +568,16 @@ extension OfflineManager {
     }
     guard !retryableIds.isEmpty else { return }
     await cancelPendingDeletions(forBookIds: retryableIds, instanceId: instanceId)
-    try? await DatabaseOperator.database().retryFailedBooks(instanceId: instanceId)
-    await postDownloadProjectionsDidChange(bookIds: retryableIds, instanceId: instanceId)
+    let committedIds: [String]
+    do {
+      committedIds = try await DatabaseOperator.database().retryFailedBooks(
+        bookIds: retryableIds, instanceId: instanceId)
+    } catch {
+      logger.error("❌ Failed to retry failed downloads: \(error)")
+      return
+    }
+    guard !committedIds.isEmpty else { return }
+    await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: instanceId)
     await refreshQueueStatus(instanceId: instanceId)
     await syncDownloadQueue(instanceId: instanceId)
   }

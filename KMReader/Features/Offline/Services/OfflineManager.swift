@@ -32,6 +32,9 @@ actor OfflineManager {
   /// a foreground transfer token), cleared with the task so a late finalizer can tell
   /// it no longer owns the book.
   var activeTaskTokens: [String: UUID] = [:]
+  /// Active-instance books whose download reset (and file cleanup) is in flight; no
+  /// replacement attempt may start for them until cleanup finishes.
+  var resettingBookIds: Set<String> = []
   /// Books claimed for download preparation before any transfer is registered, so an
   /// instance switch cancels preparation and a second request cannot prepare twice.
   var preparingTasks: [String: Task<DownloadStartOutcome, Never>] = [:]
