@@ -612,10 +612,14 @@ extension DatabaseOperator {
   }
 
   /// Whether the book is still the exact download that finished at `completedAt`.
+  /// The database keeps dates to the millisecond, so an exact comparison never matches.
   func isCompletedDownload(bookId: String, instanceId: String, completedAt: Date) -> Bool {
     (try? read { db in
       let record = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)
-      return record?.downloadStatus == .downloaded && record?.downloadAt == completedAt
+      guard let record, record.downloadStatus == .downloaded, let downloadAt = record.downloadAt else {
+        return false
+      }
+      return abs(downloadAt.timeIntervalSince(completedAt)) < 0.002
     }) ?? false
   }
 
