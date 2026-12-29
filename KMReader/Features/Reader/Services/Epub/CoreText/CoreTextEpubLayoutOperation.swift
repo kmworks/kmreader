@@ -274,14 +274,16 @@
       guard evaluation.capabilities.supported else {
         throw HTMLLayoutError.unsupported(evaluation.capabilities.unsupportedFeatures)
       }
+      let backgroundSources = Set(evaluation.backgroundImageSources)
       let vectorImages = try CoreTextEpubResourceLoader.vectorImages(
-        among: imageSources.union(evaluation.backgroundImageSources),
+        among: imageSources.union(backgroundSources),
+        backgrounds: backgroundSources,
         rootURL: resourceRootURL,
         chapterURL: resourceChapterURL
       )
       let adaptedImages = CoreTextEpubResourceLoader.prepareDarkLineArt(
         sources: imageSources.subtracting(vectorImages.bySource.keys),
-        excluding: Set(evaluation.backgroundImageSources),
+        excluding: backgroundSources,
         palette: darkPalette,
         rootURL: resourceRootURL,
         chapterURL: resourceChapterURL

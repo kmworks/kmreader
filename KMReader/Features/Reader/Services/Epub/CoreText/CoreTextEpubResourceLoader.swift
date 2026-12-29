@@ -41,6 +41,7 @@
     /// draws nothing for it and keeps the text around it.
     static func vectorImages(
       among sources: Set<String>,
+      backgrounds: Set<String>,
       rootURL: URL,
       chapterURL: URL
     ) throws -> (
@@ -67,7 +68,9 @@
           continue
         }
         let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let image = PreparedVectorImage(digest: digest, fragment: fragment)
+        // Like raster line art, CSS backgrounds (textures, ornaments) stay as authored.
+        let image = PreparedVectorImage(
+          digest: digest, fragment: fragment, adaptsToDarkMode: !backgrounds.contains(source))
         // Record every SVG source, even over budget, so none falls back to native decoding.
         bySource[source] = image
         guard seen.insert(image).inserted else { continue }
@@ -97,31 +100,60 @@
       return (String(source[..<hash]), fragment.isEmpty ? nil : fragment)
     }
 
-    private static let xmlSniffByteLimit = 8192
+    private static let xmlSniffInitialByteLimit = 8192
 
-    /// Sniffs an SVG document from its leading bytes, honoring UTF-8/UTF-16 byte order,
+    private enum XMLPrologScan {
+      case svg
+      case other
+      case incomplete
+    }
+
+    /// Sniffs an SVG document from its XML prolog, honoring UTF-8/UTF-16 byte order,
     /// XML declarations, comments, DOCTYPE, and namespace-prefixed root elements.
+    /// Grows the decoded prefix only while it still looks like an unfinished prolog
+    /// (for example a long license comment), so binary files stop at the first chunk.
     private static func isSVGImage(_ data: Data) -> Bool {
-      var rest = Substring(decodeXMLHead(data))
-      while true {
-        rest = rest.drop(while: \.isWhitespace)
-        if rest.hasPrefix("<?") {
-          guard let end = rest.range(of: "?>") else { return false }
-          rest = rest[end.upperBound...]
-        } else if rest.hasPrefix("<!--") {
-          guard let end = rest.range(of: "-->") else { return false }
-          rest = rest[end.upperBound...]
-        } else if rest.hasPrefix("<!") {
-          guard let end = endOfDeclaration(in: rest) else { return false }
-          rest = rest[end...]
-        } else {
-          break
+      var limit = min(data.count, xmlSniffInitialByteLimit)
+      while limit > 0 {
+        let isComplete = limit >= data.count
+        switch scanXMLProlog(decodeXMLHead(data.prefix(limit)), isComplete: isComplete) {
+        case .svg: return true
+        case .other: return false
+        case .incomplete:
+          if isComplete { return false }
+          limit = min(data.count, limit * 8)
         }
       }
-      return rest.range(
-        of: #"^<(?:[A-Za-z_][A-Za-z0-9_.-]*:)?svg(?=[\s/>])"#,
-        options: [.regularExpression, .caseInsensitive]
-      ) != nil
+      return false
+    }
+
+    private static func scanXMLProlog(_ head: String, isComplete: Bool) -> XMLPrologScan {
+      var rest = Substring(head)
+      while true {
+        rest = rest.drop(while: \.isWhitespace)
+        if rest.isEmpty { return isComplete ? .other : .incomplete }
+        if rest.hasPrefix("<?") {
+          guard let end = rest.range(of: "?>") else { return isComplete ? .other : .incomplete }
+          rest = rest[end.upperBound...]
+        } else if rest.hasPrefix("<!--") {
+          guard let end = rest.range(of: "-->") else { return isComplete ? .other : .incomplete }
+          rest = rest[end.upperBound...]
+        } else if rest.hasPrefix("<!") {
+          guard let end = endOfDeclaration(in: rest) else { return isComplete ? .other : .incomplete }
+          rest = rest[end...]
+        } else if rest.hasPrefix("<") {
+          // The prefix may have cut the root tag itself.
+          if !isComplete, rest.count < 64 { return .incomplete }
+          let isSVG =
+            rest.range(
+              of: #"^<(?:[A-Za-z_][A-Za-z0-9_.-]*:)?svg(?=[\s/>])"#,
+              options: [.regularExpression, .caseInsensitive]
+            ) != nil
+          return isSVG ? .svg : .other
+        } else {
+          return .other
+        }
+      }
     }
 
     /// Index just past the `>` closing a `<!...>` declaration, skipping comments,
@@ -164,8 +196,8 @@
 
     /// Decodes leniently: the byte limit can cut a character in half, and only the ASCII
     /// markup before the root element matters.
-    private static func decodeXMLHead(_ data: Data) -> String {
-      let head = [UInt8](data.prefix(xmlSniffByteLimit))
+    private static func decodeXMLHead(_ prefix: Data) -> String {
+      let head = [UInt8](prefix)
       if head.starts(with: [0xEF, 0xBB, 0xBF]) {
         return String(decoding: head.dropFirst(3), as: UTF8.self)
       }

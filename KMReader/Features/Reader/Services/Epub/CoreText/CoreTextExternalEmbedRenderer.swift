@@ -36,6 +36,7 @@
     private struct RenderJob {
       let sourceKey: String
       let kind: BrowserExternalEmbedKind
+      let adaptsToDarkMode: Bool
       let makeRequest: () -> BrowserExternalRenderRequest?
     }
 
@@ -97,7 +98,10 @@
       var failedKinds: Set<BrowserExternalEmbedKind> = []
       for request in requests where seen.insert(request.sourceKey).inserted {
         if jobs.count < Self.maximumEmbedsPerChapter {
-          jobs.append(RenderJob(sourceKey: request.sourceKey, kind: request.kind, makeRequest: { request }))
+          jobs.append(
+            RenderJob(
+              sourceKey: request.sourceKey, kind: request.kind, adaptsToDarkMode: true, makeRequest: { request })
+          )
         } else {
           failedKinds.insert(request.kind)
         }
@@ -128,7 +132,7 @@
       renderWidth: CGFloat
     ) async -> RenderResult {
       let jobs = images.map { image in
-        RenderJob(sourceKey: image.sourceKey, kind: .vectorSVG) {
+        RenderJob(sourceKey: image.sourceKey, kind: .vectorSVG, adaptsToDarkMode: image.adaptsToDarkMode) {
           guard let payload = payloads[image.digest] else { return nil }
           return Self.vectorImageRequest(image: image, payload: payload)
         }
@@ -212,7 +216,7 @@
           in: webView,
           baseURL: baseURL,
           stageWidth: stageWidth,
-          darkPalette: darkPalette
+          darkPalette: job.adaptsToDarkMode ? darkPalette : nil
         ) {
         case .rendered(let image):
           store(image, for: key)
