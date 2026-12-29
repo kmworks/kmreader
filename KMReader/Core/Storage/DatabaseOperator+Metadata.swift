@@ -163,6 +163,18 @@ extension DatabaseOperator {
     }
   }
 
+  /// Failed books this account is permitted to re-download.
+  func fetchRetryableFailedBookIds(instanceId: String) throws -> [String] {
+    let capabilities = AppConfig.capabilities
+    return try read { db in
+      try KomgaBook
+        .filter(KomgaBook.Columns.instanceId == instanceId && KomgaBook.Columns.downloadStatusRaw == "failed")
+        .fetchAll(db)
+        .filter { capabilities.canDownload($0.downloadContentKind) }
+        .map(\.bookId)
+    }
+  }
+
   func cancelFailedBooks(instanceId: String) {
     try? write { db in
       var books =
@@ -644,10 +656,14 @@ extension DatabaseOperator {
     guard !bookIds.isEmpty, instanceId != LocalInstance.instanceId,
       capabilities.canReadOnline
     else { return 0 }
-    // Supersede staged cancellations before writing so an Undo expiring mid-write
-    // cannot cancel books this request is queueing (including already-pending ones).
-    let requestedBookIds: [String] =
-      ((try? read { db -> [String] in
+    var queuedCount = 0
+    var affectedSeriesIds = Set<String>()
+    var affectedBookIds: [String] = []
+    do {
+      // Supersede staged cancellations before writing so an Undo expiring mid-write
+      // cannot cancel books this request is queueing (including already-pending ones).
+      // Abort queueing if the pre-read fails rather than leaving cancellations armed.
+      let requestedBookIds: [String] = try read { db in
         try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId).compactMap { book -> String? in
           guard capabilities.canDownload(book.downloadContentKind),
             !(AppConfig.offlineAutoDeleteRead && book.progressCompleted == true),
@@ -655,12 +671,8 @@ extension DatabaseOperator {
           else { return nil }
           return book.bookId
         }
-      }) ?? [])
-    await OfflineManager.shared.cancelPendingDeletions(forBookIds: requestedBookIds, instanceId: instanceId)
-    var queuedCount = 0
-    var affectedSeriesIds = Set<String>()
-    var affectedBookIds: [String] = []
-    do {
+      }
+      await OfflineManager.shared.cancelPendingDeletions(forBookIds: requestedBookIds, instanceId: instanceId)
       try write { db in
         var books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
         let now = Date.now

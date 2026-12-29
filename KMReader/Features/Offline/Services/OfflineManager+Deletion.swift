@@ -448,17 +448,22 @@ extension OfflineManager {
     let overlapping = pendingDeletions.values.filter { entry in
       entry.instanceId == instanceId && entry.bookIds.contains(where: ids.contains)
     }
+    // Remove or shrink every matching entry synchronously first, so a toast whose
+    // expiry already claimed it asynchronously finds nothing left to commit.
+    var emptiedNotificationIds: [UUID] = []
     for entry in overlapping {
       let remaining = entry.bookIds.filter { !ids.contains($0) }
       if remaining.isEmpty {
+        pendingDeletions.removeValue(forKey: entry.id)
         if let notificationId = entry.notificationId {
-          await ErrorManager.shared.performAction(id: notificationId)
-        } else {
-          await cancelStagedDeletion(id: entry.id)
+          emptiedNotificationIds.append(notificationId)
         }
       } else {
         pendingDeletions[entry.id]?.bookIds = remaining
       }
+    }
+    for notificationId in emptiedNotificationIds {
+      await ErrorManager.shared.performAction(id: notificationId)
     }
   }
 
@@ -548,13 +553,19 @@ extension OfflineManager {
 
   func retryFailedDownloads(instanceId: String) async {
     guard canStartDownload(instanceId: instanceId) else { return }
-    let failedBookIds =
-      ((try? await DatabaseOperator.database().fetchOfflineTaskItems(instanceId: instanceId)) ?? [])
-      .filter { $0.isFailed }
-      .map(\.bookId)
-    await cancelPendingDeletions(forBookIds: failedBookIds, instanceId: instanceId)
+    // Only books this account may re-download: never undo cancellations for the rest.
+    let retryableIds: [String]
+    do {
+      retryableIds = try await DatabaseOperator.database().fetchRetryableFailedBookIds(
+        instanceId: instanceId)
+    } catch {
+      logger.error("❌ Failed to read failed downloads for retry: \(error)")
+      return
+    }
+    guard !retryableIds.isEmpty else { return }
+    await cancelPendingDeletions(forBookIds: retryableIds, instanceId: instanceId)
     try? await DatabaseOperator.database().retryFailedBooks(instanceId: instanceId)
-    await postDownloadProjectionsDidChange(bookIds: failedBookIds, instanceId: instanceId)
+    await postDownloadProjectionsDidChange(bookIds: retryableIds, instanceId: instanceId)
     await refreshQueueStatus(instanceId: instanceId)
     await syncDownloadQueue(instanceId: instanceId)
   }
