@@ -129,6 +129,10 @@ extension OfflineManager {
           status: .failed(error: error.diagnosticDescription)
         )
       else {
+        // Keep the slot and files so the queue stops, but never leave a reader waiting.
+        resumeReadingWaiters(
+          instanceId: instanceId, bookId: bookId,
+          status: .failed(error: error.diagnosticDescription))
         #if os(iOS)
           await finishForegroundLiveActivity(bookId: bookId, instanceId: instanceId)
         #endif

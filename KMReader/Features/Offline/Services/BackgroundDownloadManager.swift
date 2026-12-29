@@ -362,24 +362,38 @@ import OSLog
       }
     }
 
+    /// Unique staging sibling of `destinationURL`, so an untracked task's late file
+    /// never lands on (or deletes) content owned by a replacement attempt.
+    nonisolated private static func stagingURL(for destinationURL: URL) -> URL {
+      destinationURL.deletingLastPathComponent()
+        .appendingPathComponent(".\(destinationURL.lastPathComponent).\(UUID().uuidString).part")
+    }
+
     private func handleDownloadCompletion(
       taskIdentifier: Int,
+      stagedURL: URL,
       destinationURL: URL,
       moveError: Error?
     ) {
       guard let taskInfo = activeTasks[taskIdentifier] else {
         logger.warning("⚠️ Completed download for unknown task: \(taskIdentifier)")
-        // The task is no longer tracked (cancelled or reset), so nothing will
-        // consume the file: drop it and the shell that moveDownloadedFile created.
-        try? FileManager.default.removeItem(at: destinationURL)
-        Self.pruneEmptyAncestorDirectories(of: destinationURL)
+        // The task is no longer tracked (cancelled or reset): drop only its own
+        // staged file, never the shared destination.
+        try? FileManager.default.removeItem(at: stagedURL)
+        Self.pruneEmptyAncestorDirectories(of: stagedURL)
         return
       }
 
-      if let moveError {
+      // Publish to the destination only now that the task is known to still be tracked.
+      let publishError =
+        moveError
+        ?? (stagedURL == destinationURL ? nil : moveDownloadedFile(from: stagedURL, to: destinationURL))
+
+      if let publishError {
         logger.error(
-          "❌ Failed to move downloaded file: \(moveError.localizedDescription)")
-        onDownloadFailed?(taskInfo.bookId, taskInfo.pageNumber, moveError, taskInfo.attemptID)
+          "❌ Failed to move downloaded file: \(publishError.localizedDescription)")
+        try? FileManager.default.removeItem(at: stagedURL)
+        onDownloadFailed?(taskInfo.bookId, taskInfo.pageNumber, publishError, taskInfo.attemptID)
       } else {
         if let pageNumber = taskInfo.pageNumber {
           logger.debug("✅ Background page download complete: \(taskInfo.bookId) page \(pageNumber)")
@@ -458,6 +472,7 @@ import OSLog
         Task { @MainActor in
           self.handleDownloadCompletion(
             taskIdentifier: downloadTask.taskIdentifier,
+            stagedURL: location,
             destinationURL: location,
             moveError: error
           )
@@ -466,11 +481,13 @@ import OSLog
       }
 
       let destinationURL = URL(fileURLWithPath: destinationPath)
-      let moveError = moveDownloadedFile(from: location, to: destinationURL)
+      let stagedURL = Self.stagingURL(for: destinationURL)
+      let moveError = moveDownloadedFile(from: location, to: stagedURL)
 
       Task { @MainActor in
         self.handleDownloadCompletion(
           taskIdentifier: downloadTask.taskIdentifier,
+          stagedURL: stagedURL,
           destinationURL: destinationURL,
           moveError: moveError
         )
