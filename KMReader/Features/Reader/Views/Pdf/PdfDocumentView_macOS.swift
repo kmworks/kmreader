@@ -23,6 +23,10 @@
       private weak var activeScrollView: NSScrollView?
       private var scrollOrigin = PdfPagePositioning.Origin.presentation
       var positioning = PdfPagePositioning.displaying(anchor: nil)
+      // PDFKit's own current page when the position was last reported.
+      weak var reportedNativePage: PDFPage?
+      var userScroll: PdfPagePositioning.UserScroll?
+      private weak var scrolledClipView: NSClipView?
       private weak var singleClickRecognizer: NSClickGestureRecognizer?
       private weak var doubleClickRecognizer: NSClickGestureRecognizer?
       private weak var longPressRecognizer: NSPressGestureRecognizer?
@@ -39,6 +43,8 @@
           self, selector: #selector(scrollBegan(_:)), name: NSScrollView.willStartLiveScrollNotification, object: nil)
         NotificationCenter.default.addObserver(
           self, selector: #selector(scrollEnded(_:)), name: NSScrollView.didEndLiveScrollNotification, object: nil)
+        NotificationCenter.default.addObserver(
+          self, selector: #selector(boundsChanged(_:)), name: NSView.boundsDidChangeNotification, object: nil)
       }
 
       deinit {
@@ -125,11 +131,25 @@
         scrollOrigin = .presentation
       }
 
+      private func currentScrollOrigin(in view: ReaderPDFView) -> PdfPagePositioning.Origin {
+        view.currentEventAction.map(PdfPagePositioning.Origin.navigation) ?? scrollOrigin
+      }
+
+      @objc private func boundsChanged(_ notification: Notification) {
+        guard let observedPDFView, let clip = notification.object as? NSClipView,
+          clip.isDescendant(of: observedPDFView)
+        else { return }
+        scrolledClipView = clip
+        handleScroll(
+          in: observedPDFView, viewport: clip.bounds, origin: currentScrollOrigin(in: observedPDFView))
+      }
+
       @objc
       private func handlePageChanged() {
         guard let observedPDFView else { return }
-        let origin = observedPDFView.currentEventAction.map(PdfPagePositioning.Origin.navigation) ?? scrollOrigin
-        notifyPositionedPage(from: observedPDFView, origin: origin)
+        handleNativePageChange(
+          in: observedPDFView, viewport: scrolledClipView?.bounds,
+          origin: currentScrollOrigin(in: observedPDFView))
       }
 
       @objc

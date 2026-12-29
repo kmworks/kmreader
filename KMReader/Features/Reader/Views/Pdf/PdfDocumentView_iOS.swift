@@ -34,8 +34,12 @@
       var lastResolvedSoloCoverPage: Bool?
       private weak var observedPDFView: ReaderPDFView?
       private weak var activeScrollView: UIScrollView?
+      private var scrollObservation: NSKeyValueObservation?
       private var scrollOrigin = PdfPagePositioning.Origin.presentation
       var positioning = PdfPagePositioning.displaying(anchor: nil)
+      // PDFKit's own current page when the position was last reported.
+      weak var reportedNativePage: PDFPage?
+      var userScroll: PdfPagePositioning.UserScroll?
       private weak var singleTapRecognizer: UITapGestureRecognizer?
       private weak var doubleTapRecognizer: UITapGestureRecognizer?
       private weak var longPressRecognizer: UILongPressGestureRecognizer?
@@ -135,13 +139,26 @@
         guard gesture.state == .began else { return }
         activeScrollView = gesture.view as? UIScrollView
         scrollOrigin = observedPDFView?.beginDrag() ?? .presentation
+        scrollObservation = activeScrollView?.observe(\.contentOffset) { [weak self] _, _ in
+          MainActor.assumeIsolated { self?.scrollMoved() }
+        }
+      }
+
+      private var currentScrollOrigin: PdfPagePositioning.Origin {
+        let scrolling = activeScrollView.map { $0.isDragging || $0.isDecelerating } ?? false
+        return scrolling ? scrollOrigin : .presentation
+      }
+
+      private func scrollMoved() {
+        guard let observedPDFView, let activeScrollView else { return }
+        handleScroll(in: observedPDFView, viewport: activeScrollView.bounds, origin: currentScrollOrigin)
       }
 
       @objc
       private func handlePageChanged() {
         guard let observedPDFView else { return }
-        let scrolling = activeScrollView.map { $0.isDragging || $0.isDecelerating } ?? false
-        notifyPositionedPage(from: observedPDFView, origin: scrolling ? scrollOrigin : .presentation)
+        handleNativePageChange(
+          in: observedPDFView, viewport: activeScrollView?.bounds, origin: currentScrollOrigin)
       }
 
       @objc
