@@ -212,6 +212,12 @@ actor SyncWorker {
             bookIds: syncedBookIds,
             reason: .readingProgress
           )
+          // The projection updates cards in place; which books the rows hold
+          // and their order come from the server.
+          await DashboardSectionRefreshNotifier.postReadStatusChanged(
+            source: .auto,
+            reason: "Remote read progress pulled"
+          )
         }
 
         logger.debug(

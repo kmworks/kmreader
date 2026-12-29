@@ -144,6 +144,8 @@ final class InstanceLifecycleCoordinator {
     // Stop any recovery loop before the first await so a network blip during
     // the sync below can start a fresh loop without being killed here.
     OfflineRecoveryService.shared.stop()
+    // The rows still show what was stored on the device.
+    await DashboardSectionRefreshNotifier.postAll(source: .auto, reason: "Came online")
     // Re-establish SSE after recovery; without this the connection stays down
     // until the next foreground transition.
     if AppConfig.enableSSE {
