@@ -103,18 +103,18 @@ extension OfflineManager {
   /// Resets `bookIds` to `.notDownloaded` with their series/read-list rollups in one
   /// transaction, then cleans up live transfers, files, and notifications for the
   /// books that actually committed.
-  /// Returns `nil` when the transaction failed and `[]` when nothing was eligible.
-  /// Resets for the same instance are serialized so overlapping cleanups never share
-  /// ownership of `resettingBookIds`.
+  /// `committedIds` is `nil` when the transaction failed and `[]` when nothing was
+  /// eligible. Resets for the same instance are serialized so overlapping cleanups
+  /// never share ownership of `resettingBookIds`.
   @discardableResult
   private func resetBookDownloads(
     bookIds: [String],
     instanceId: String,
     eligibleStatuses: Set<String>? = nil,
     protectFromRedownload: Bool
-  ) async -> [String]? {
+  ) async -> BookDownloadResetResult {
     let previous = resetTasks[instanceId]
-    var result: [String]?
+    var result = BookDownloadResetResult(committedIds: nil, retiredWaiterIDs: [:])
     let task = Task { [self] in
       await previous?.value
       result = await performBookDownloadReset(
@@ -132,18 +132,31 @@ extension OfflineManager {
     return result
   }
 
+  /// Outcome of a reset, including the readers waiting when live work was retired so
+  /// callers resume only those waiters and never a reader that registered later.
+  private struct BookDownloadResetResult {
+    let committedIds: [String]?
+    let retiredWaiterIDs: [String: Set<UUID>]
+  }
+
   private func performBookDownloadReset(
     bookIds: [String],
     instanceId: String,
     eligibleStatuses: Set<String>?,
     protectFromRedownload: Bool
-  ) async -> [String]? {
-    defer { resettingBookIds.subtract(bookIds) }
+  ) async -> BookDownloadResetResult {
+    let isActiveInstance = instanceId == AppConfig.current.instanceId
+    defer {
+      // Release only ownership this reset acquired; other instances never touch the set.
+      if isActiveInstance {
+        resettingBookIds.subtract(bookIds)
+      }
+    }
     // Retire live preparation/transfer ownership and background context for every
     // target in one actor turn before the transaction, so no late completion or
     // failure callback can write a terminal status for a book being reset.
-    let isActiveInstance = instanceId == AppConfig.current.instanceId
     var retiredBookIds: [String] = []
+    var retiredWaiterIDs: [String: Set<UUID>] = [:]
     if isActiveInstance {
       // Block replacement attempts until this reset finishes cancelling transfers and
       // removing files, so cleanup can never hit a newer download.
@@ -157,6 +170,7 @@ extension OfflineManager {
         #endif
         if hadLiveWork {
           retiredBookIds.append(bookId)
+          retiredWaiterIDs[bookId] = readingWaiterIDs(instanceId: instanceId, bookId: bookId)
         }
       }
     }
@@ -171,7 +185,9 @@ extension OfflineManager {
       )
     } catch {
       logger.error("❌ Failed to reset downloads for \(bookIds.count) book(s): \(error)")
-      guard !retiredBookIds.isEmpty else { return nil }
+      guard !retiredBookIds.isEmpty else {
+        return BookDownloadResetResult(committedIds: nil, retiredWaiterIDs: [:])
+      }
       // Cancel the revoked attempts' background transfers (keeping their files) before
       // anything restarts, so they cannot publish alongside replacement transfers.
       #if os(iOS)
@@ -184,12 +200,13 @@ extension OfflineManager {
       for bookId in retiredBookIds {
         resumeReadingWaiters(
           instanceId: instanceId, bookId: bookId,
+          waiterIDs: retiredWaiterIDs[bookId] ?? [],
           status: .failed(error: String(localized: "Failed to save download status. Please try again.")))
       }
       // Only reschedule when live work was retired: an automatic cleanup with a
       // persistent write failure must not loop.
       triggerSync(instanceId: instanceId, restart: true)
-      return nil
+      return BookDownloadResetResult(committedIds: nil, retiredWaiterIDs: retiredWaiterIDs)
     }
     #if os(iOS)
       // Cancel every retired background attempt (including books whose catalog record
@@ -214,7 +231,7 @@ extension OfflineManager {
     if isActiveInstance, committedIds.isEmpty, !retiredBookIds.isEmpty {
       triggerSync(instanceId: instanceId, restart: true)
     }
-    return committedIds
+    return BookDownloadResetResult(committedIds: committedIds, retiredWaiterIDs: retiredWaiterIDs)
   }
 
   /// Delete the staged books, flipping their active protection sources to manual first
@@ -226,7 +243,7 @@ extension OfflineManager {
       bookIds: entry.bookIds,
       instanceId: entry.instanceId,
       protectFromRedownload: protectFromRedownload
-    )
+    ).committedIds
     if let committedIds, !committedIds.isEmpty {
       await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: entry.instanceId)
     }
@@ -248,7 +265,7 @@ extension OfflineManager {
       bookIds: readBooks.map(\.id),
       instanceId: instanceId,
       protectFromRedownload: false
-    )
+    ).committedIds
     if let committedIds, !committedIds.isEmpty {
       await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: instanceId)
     }
@@ -390,7 +407,11 @@ extension OfflineManager {
   /// Commits exactly the books captured at staging time: anything downloaded during
   /// the undo window was never staged and must survive.
   func commitPendingDeletion(id: UUID) async {
-    guard let entry = pendingDeletions.removeValue(forKey: id) else { return }
+    guard let entry = pendingDeletions[id] else { return }
+    // Wait behind earlier resets before claiming the entry, so an explicit requeue
+    // can still supersede this cancellation while it waits.
+    await resetTasks[entry.instanceId]?.value
+    guard pendingDeletions.removeValue(forKey: id) != nil else { return }
     switch entry.kind {
     case .manualBooks, .allDownloaded:
       await deleteStagedBooks(entry, protectFromRedownload: true)
@@ -399,20 +420,22 @@ extension OfflineManager {
     case .cancelDownload:
       // Revalidate at commit: a book that finished downloading during the Undo window
       // is kept, not cancelled.
-      if let committedIds = await resetBookDownloads(
+      let result = await resetBookDownloads(
         bookIds: entry.bookIds,
         instanceId: entry.instanceId,
         eligibleStatuses: ["pending", "downloading", "failed"],
         protectFromRedownload: true
-      ) {
-        if !committedIds.isEmpty {
-          // The transaction established `.notDownloaded`; resume waiters directly.
-          for bookId in committedIds {
-            resumeReadingWaiters(instanceId: entry.instanceId, bookId: bookId, status: .notDownloaded)
-          }
-          await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: entry.instanceId)
-          triggerSync(instanceId: entry.instanceId)
+      )
+      if let committedIds = result.committedIds, !committedIds.isEmpty {
+        // The transaction established `.notDownloaded`; resume only the readers that
+        // were waiting when their transfers were retired.
+        for bookId in committedIds {
+          resumeReadingWaiters(
+            instanceId: entry.instanceId, bookId: bookId,
+            waiterIDs: result.retiredWaiterIDs[bookId] ?? [], status: .notDownloaded)
         }
+        await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: entry.instanceId)
+        triggerSync(instanceId: entry.instanceId)
       }
       await refreshQueueStatus(instanceId: entry.instanceId)
     case .singleBook:

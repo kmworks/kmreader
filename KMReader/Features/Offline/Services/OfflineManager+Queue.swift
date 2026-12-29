@@ -233,10 +233,20 @@ extension OfflineManager {
     instanceId: String, info: DownloadInfo
   ) async -> DownloadStartOutcome {
     guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return .stop }
-    // A reset is cleaning up this book's transfers and files; wait for it to finish
-    // so this request proceeds against the settled state instead of being dropped.
+    // A reset is cleaning up this book's transfers and files; wait for it to finish,
+    // then revalidate against the settled state (a fetched `.pending` may have just
+    // been cancelled) instead of starting stale work or dropping the request.
     if resettingBookIds.contains(info.bookId), let pendingReset = resetTasks[instanceId] {
       await pendingReset.value
+      guard !Task.isCancelled else { return .stop }
+      switch await readDownloadStatus(bookId: info.bookId, instanceId: instanceId) {
+      case .pending:
+        break
+      case .downloaded, .notDownloaded, .failed:
+        return .skipped
+      case nil:
+        return .stop
+      }
     }
     // Join an in-flight preparation (for example the reader's) and act on its real
     // outcome, so a synchronous completion still advances the caller's queue. One
