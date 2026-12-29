@@ -275,7 +275,8 @@ import UniformTypeIdentifiers
           logger.warning(
             "⚠️ Existing image archive failed validation, removing and redownloading: \(info.bookId): \(error.diagnosticDescription)"
           )
-          try? FileManager.default.removeItem(at: destinationURL)
+          // Propagate a removal failure so the corrupt file is never finalized below.
+          try FileManager.default.removeItem(at: destinationURL)
         }
       }
       if FileManager.default.fileExists(atPath: destinationURL.path) {
@@ -329,7 +330,8 @@ import UniformTypeIdentifiers
           logger.warning(
             "⚠️ Existing EPUB failed validation, removing and redownloading: \(info.bookId): \(error.diagnosticDescription)"
           )
-          try? FileManager.default.removeItem(at: destinationURL)
+          // Propagate a removal failure so the corrupt file is never finalized below.
+          try FileManager.default.removeItem(at: destinationURL)
         }
       }
       if FileManager.default.fileExists(atPath: destinationURL.path) {
