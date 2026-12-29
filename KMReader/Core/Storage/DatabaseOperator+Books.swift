@@ -371,7 +371,13 @@ extension DatabaseOperator {
   func deleteBook(id: String, instanceId: String) {
     do {
       _ = try write { db in
+        // Capture the book before deleting so its series and read lists are recounted
+        // in the same transaction even if a staged download deletion can no longer find it.
+        let book = try fetchBookRecord(db: db, id: id, instanceId: instanceId)
         try KomgaBook.deleteOne(db, key: CompositeID.generate(instanceId: instanceId, id: id))
+        if let book {
+          try recountDownloadAggregates(db: db, books: [book], instanceId: instanceId)
+        }
       }
     } catch {
       logger.error("Failed to delete book: \(error)")

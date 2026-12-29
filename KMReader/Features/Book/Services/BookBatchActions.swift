@@ -16,6 +16,9 @@ enum BookBatchActions {
     }
     let queuedCount = await database.queueBooksOffline(bookIds: ids, instanceId: instanceId)
     if queuedCount > 0 {
+      await OfflineManager.shared.cancelPendingDeletions(forBookIds: ids)
+    }
+    if queuedCount > 0 {
       OfflineManager.shared.triggerSync(instanceId: instanceId)
       ErrorManager.shared.notify(
         message: String(

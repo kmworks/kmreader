@@ -47,7 +47,7 @@ extension BatchSelectionModel {
     let ids = selectedIdsInDisplayOrder
     guard !ids.isEmpty, !controller.isRunning else { return }
     guard let database = try? await DatabaseOperator.database() else { return }
-    let taskIds = (try? await database.filterBookIds(ids, matching: .notDownloaded, instanceId: instanceId)) ?? []
+    let taskIds = (try? await database.filterDownloadTaskBookIds(ids, instanceId: instanceId)) ?? []
     guard !taskIds.isEmpty else {
       ErrorManager.shared.notify(message: String(localized: "No matching downloads found."))
       return

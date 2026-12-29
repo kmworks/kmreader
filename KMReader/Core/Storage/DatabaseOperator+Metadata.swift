@@ -181,7 +181,7 @@ extension DatabaseOperator {
 
   /// Bulk status writes bypass the per-book delta path, so the series/read-list
   /// rollups are recounted explicitly.
-  private func recountDownloadAggregates(db: Database, books: [KomgaBook], instanceId: String) throws {
+  func recountDownloadAggregates(db: Database, books: [KomgaBook], instanceId: String) throws {
     for seriesId in Set(books.map(\.seriesId)) {
       try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
     }
