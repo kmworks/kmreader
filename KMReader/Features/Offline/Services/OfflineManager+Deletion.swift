@@ -160,12 +160,16 @@ extension OfflineManager {
       triggerSync(instanceId: instanceId, restart: true)
       return nil
     }
-    for bookId in committedIds {
-      #if os(iOS)
-        if isActiveInstance {
+    #if os(iOS)
+      // Cancel every retired background attempt, including books whose catalog record
+      // vanished during Undo; file removal below stays limited to committed IDs.
+      if isActiveInstance {
+        for bookId in retiredBookIds {
           await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
         }
-      #endif
+      }
+    #endif
+    for bookId in committedIds {
       removeBookDirectory(instanceId: instanceId, bookId: bookId)
       #if os(iOS) || os(macOS)
         SpotlightIndexService.removeBook(bookId: bookId, instanceId: instanceId)

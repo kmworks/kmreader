@@ -415,12 +415,12 @@ extension DatabaseOperator {
     }
   }
 
-  func downloadSeriesOffline(seriesId: String, instanceId: String) {
-    updateSeriesBooksOffline(seriesId: seriesId, instanceId: instanceId, mode: .all)
+  func downloadSeriesOffline(seriesId: String, instanceId: String) async {
+    await updateSeriesBooksOffline(seriesId: seriesId, instanceId: instanceId, mode: .all)
   }
 
-  func downloadSeriesUnreadOffline(seriesId: String, instanceId: String, limit: Int) {
-    updateSeriesBooksOffline(seriesId: seriesId, instanceId: instanceId, mode: .unread(limit: limit))
+  func downloadSeriesUnreadOffline(seriesId: String, instanceId: String, limit: Int) async {
+    await updateSeriesBooksOffline(seriesId: seriesId, instanceId: instanceId, mode: .unread(limit: limit))
   }
 
   func removeSeriesOffline(seriesId: String, instanceId: String, onlyBookIds: Set<String>? = nil) {
@@ -435,7 +435,7 @@ extension DatabaseOperator {
       seriesId: seriesId, instanceId: instanceId, readOnly: true, onlyBookIds: onlyBookIds)
   }
 
-  func toggleSeriesDownload(seriesId: String, instanceId: String) {
+  func toggleSeriesDownload(seriesId: String, instanceId: String) async {
     guard let series = try? read({ db in try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) }) else {
       return
     }
@@ -443,7 +443,7 @@ extension DatabaseOperator {
     case .downloaded, .partiallyDownloaded, .pending:
       removeSeriesOffline(seriesId: seriesId, instanceId: instanceId)
     case .notDownloaded, .failed:
-      downloadSeriesOffline(seriesId: seriesId, instanceId: instanceId)
+      await downloadSeriesOffline(seriesId: seriesId, instanceId: instanceId)
     }
   }
 
@@ -549,12 +549,12 @@ extension DatabaseOperator {
     }
   }
 
-  func downloadReadListOffline(readListId: String, instanceId: String) {
-    updateReadListBooksOffline(readListId: readListId, instanceId: instanceId, mode: .all)
+  func downloadReadListOffline(readListId: String, instanceId: String) async {
+    await updateReadListBooksOffline(readListId: readListId, instanceId: instanceId, mode: .all)
   }
 
-  func downloadReadListUnreadOffline(readListId: String, instanceId: String, limit: Int) {
-    updateReadListBooksOffline(readListId: readListId, instanceId: instanceId, mode: .unread(limit: limit))
+  func downloadReadListUnreadOffline(readListId: String, instanceId: String, limit: Int) async {
+    await updateReadListBooksOffline(readListId: readListId, instanceId: instanceId, mode: .unread(limit: limit))
   }
 
   func removeReadListOffline(readListId: String, instanceId: String, onlyBookIds: Set<String>? = nil) {
@@ -770,7 +770,13 @@ extension DatabaseOperator {
     try syncReadListsContainingBooksInTransaction(db: db, bookIds: queuedBookIds, instanceId: series.instanceId)
 
     if needsSyncQueue {
-      OfflineManager.shared.triggerSync(instanceId: series.instanceId)
+      // Only after the enclosing transaction commits, so a later rollback never
+      // schedules downloads for writes that did not land.
+      let instanceId = series.instanceId
+      db.afterNextTransaction {
+        _ in
+        OfflineManager.shared.triggerSync(instanceId: instanceId)
+      }
     }
     return needsSyncQueue
   }
@@ -847,7 +853,12 @@ extension DatabaseOperator {
     )
 
     if needsSyncQueue {
-      OfflineManager.shared.triggerSync(instanceId: readList.instanceId)
+      // Only after the enclosing transaction commits (see the series policy above).
+      let instanceId = readList.instanceId
+      db.afterNextTransaction {
+        _ in
+        OfflineManager.shared.triggerSync(instanceId: instanceId)
+      }
     }
 
     return needsSyncQueue
@@ -1075,11 +1086,39 @@ extension DatabaseOperator {
     }
   }
 
-  func updateSeriesBooksOffline(seriesId: String, instanceId: String, mode: OfflineQueueMode) {
+  /// Books an explicit offline request targets: mode-eligible, permitted for this
+  /// account, not excluded by auto-delete-read, and not already downloaded.
+  private static func requestedOfflineBookIds(books: [KomgaBook], mode: OfflineQueueMode) -> [String] {
+    let capabilities = AppConfig.capabilities
+    var eligible = books
+    if case .unread(let limit) = mode {
+      let unreadBooks = eligible.filter { $0.progressCompleted != true }
+      let limitValue = max(0, limit)
+      let targetIds = Set((limitValue > 0 ? Array(unreadBooks.prefix(limitValue)) : unreadBooks).map(\.bookId))
+      eligible = eligible.filter { targetIds.contains($0.bookId) }
+    }
+    return eligible.compactMap { book in
+      guard capabilities.canDownload(book.downloadContentKind),
+        !(AppConfig.offlineAutoDeleteRead && book.progressCompleted == true),
+        book.downloadStatusRaw != "downloaded"
+      else { return nil }
+      return book.bookId
+    }
+  }
+
+  func updateSeriesBooksOffline(seriesId: String, instanceId: String, mode: OfflineQueueMode) async {
     let capabilities = AppConfig.capabilities
     guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
       return
     }
+    // Supersede staged cancellations before writing so an Undo expiring mid-write
+    // cannot cancel books this request is queueing.
+    let preRequested =
+      ((try? read { db in
+        Self.requestedOfflineBookIds(
+          books: try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId), mode: mode)
+      }) ?? [])
+    await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
     do {
       var shouldTriggerSync = false
       var affectedBookIds: [String] = []
@@ -1119,10 +1158,8 @@ extension DatabaseOperator {
         try save(series, db: db)
       }
       if !requestedBookIds.isEmpty {
-        Task {
-          await OfflineManager.shared.cancelPendingDeletions(
-            forBookIds: requestedBookIds, instanceId: instanceId)
-        }
+        await OfflineManager.shared.cancelPendingDeletions(
+          forBookIds: requestedBookIds, instanceId: instanceId)
       }
       if shouldTriggerSync {
         OfflineManager.shared.triggerSync(instanceId: instanceId)
@@ -1192,9 +1229,21 @@ extension DatabaseOperator {
   /// stored series is queued too: the download queue backfills its row.
   func downloadCollectionOffline(
     collectionId: String, instanceId: String, mode: OfflineQueueMode
-  ) throws -> Int {
+  ) async throws -> Int {
     let capabilities = AppConfig.capabilities
     guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else { return 0 }
+    // Supersede staged cancellations before writing (see `updateSeriesBooksOffline`).
+    let preRequested: [String] =
+      ((try? read { db -> [String] in
+        guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
+          return []
+        }
+        return try collection.seriesIds.flatMap { seriesId in
+          Self.requestedOfflineBookIds(
+            books: try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId), mode: mode)
+        }
+      }) ?? [])
+    await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
     let affectedBookIds: [String]
     let requestedBookIds: [String]
     do {
@@ -1251,10 +1300,8 @@ extension DatabaseOperator {
       OfflineManager.shared.triggerSync(instanceId: instanceId)
     }
     if !requestedBookIds.isEmpty {
-      Task {
-        await OfflineManager.shared.cancelPendingDeletions(
-          forBookIds: requestedBookIds, instanceId: instanceId)
-      }
+      await OfflineManager.shared.cancelPendingDeletions(
+        forBookIds: requestedBookIds, instanceId: instanceId)
     }
     return affectedBookIds.count
   }
@@ -1382,11 +1429,21 @@ extension DatabaseOperator {
     }
   }
 
-  func updateReadListBooksOffline(readListId: String, instanceId: String, mode: OfflineQueueMode) {
+  func updateReadListBooksOffline(readListId: String, instanceId: String, mode: OfflineQueueMode) async {
     let capabilities = AppConfig.capabilities
     guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
       return
     }
+    // Supersede staged cancellations before writing (see `updateSeriesBooksOffline`).
+    let preRequested: [String] =
+      ((try? read { db -> [String] in
+        guard let readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
+          return []
+        }
+        return Self.requestedOfflineBookIds(
+          books: try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId), mode: mode)
+      }) ?? [])
+    await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
     do {
       var shouldTriggerSync = false
       var affectedBookIds: [String] = []
@@ -1434,10 +1491,8 @@ extension DatabaseOperator {
         try save(readList, db: db)
       }
       if !requestedBookIds.isEmpty {
-        Task {
-          await OfflineManager.shared.cancelPendingDeletions(
-            forBookIds: requestedBookIds, instanceId: instanceId)
-        }
+        await OfflineManager.shared.cancelPendingDeletions(
+          forBookIds: requestedBookIds, instanceId: instanceId)
       }
       if shouldTriggerSync {
         OfflineManager.shared.triggerSync(instanceId: instanceId)
