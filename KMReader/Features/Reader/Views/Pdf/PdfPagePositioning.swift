@@ -31,19 +31,36 @@
         travel > 1 && remainingToEnd <= 1
       }
 
-      func movedTowardEnd(from start: ScrollExtent?) -> Bool {
-        guard let start, start.vertical == vertical, start.reversed == reversed,
-          abs(start.travel - travel) < 1
-        else { return false }
-        return remainingToEnd < start.remainingToEnd - 1
+      func sharesGeometry(with other: ScrollExtent?) -> Bool {
+        guard let other else { return false }
+        return other.vertical == vertical && other.reversed == reversed && abs(other.travel - travel) < 1
       }
     }
 
     /// One user scroll gesture (a drag with its deceleration, a phased scroll with its
-    /// momentum, or a single discrete wheel tick), owning its starting extent.
+    /// momentum, or a single discrete wheel tick), tracking the furthest distance from
+    /// the document's trailing end it has reached so returning to the end still counts.
     struct ActiveScroll {
       let origin: Origin
-      let start: ScrollExtent?
+      var reference: ScrollExtent?
+      var furthestRemaining: CGFloat?
+
+      mutating func observe(_ extent: ScrollExtent?) {
+        guard let extent else { return }
+        guard extent.sharesGeometry(with: reference) else {
+          reference = extent
+          furthestRemaining = extent.remainingToEnd
+          return
+        }
+        furthestRemaining = max(furthestRemaining ?? extent.remainingToEnd, extent.remainingToEnd)
+      }
+
+      func movedTowardEnd(at extent: ScrollExtent?) -> Bool {
+        guard let extent, extent.travel > 1, extent.sharesGeometry(with: reference), let furthestRemaining else {
+          return false
+        }
+        return extent.remainingToEnd < furthestRemaining - 1
+      }
     }
 
     /// A user scroll whose landing PDFKit has not announced yet. Discarded by any
@@ -320,7 +337,9 @@
 
     func beginUserScroll(origin: PdfPagePositioning.Origin, start: PdfPagePositioning.ScrollExtent?) {
       guard case .navigation = origin, case .displaying = positioning else { return }
-      activeScroll = PdfPagePositioning.ActiveScroll(origin: origin, start: start ?? lastScrollExtent)
+      let reference = start ?? lastScrollExtent
+      activeScroll = PdfPagePositioning.ActiveScroll(
+        origin: origin, reference: reference, furthestRemaining: reference?.remainingToEnd)
     }
 
     func endUserScroll() {
@@ -345,14 +364,25 @@
       guard case .displaying = positioning else { return }
       guard case .navigation = origin else {
         pendingScroll = nil
+        // A presentation-driven viewport change (resize, layout) moves the baseline a
+        // visible anchor is measured against, even when PDFKit posts no page change.
+        if case .displaying(let anchor) = positioning, anchor != nil,
+          PdfPagePositioning.visiblePageNumber(anchor, in: view) != nil
+        {
+          reportedNativePage = view.currentPage
+          anchorSpread = PdfPagePositioning.centeredSpread(in: view)
+        }
         return
       }
       // Each input action (discrete tick, phased gesture, drag) gets its own baseline;
       // a gesture keeps its baseline through deceleration and momentum.
       if activeScroll?.origin != origin {
-        activeScroll = PdfPagePositioning.ActiveScroll(origin: origin, start: lastScrollExtent)
+        activeScroll = PdfPagePositioning.ActiveScroll(
+          origin: origin, reference: lastScrollExtent ?? extent,
+          furthestRemaining: (lastScrollExtent ?? extent)?.remainingToEnd)
       }
-      let movedTowardEnd = extent?.movedTowardEnd(from: activeScroll?.start) ?? false
+      activeScroll?.observe(extent)
+      let movedTowardEnd = activeScroll?.movedTowardEnd(at: extent) ?? false
       pendingScroll = PdfPagePositioning.PendingScroll(
         origin: origin, viewport: viewport, nativePage: view.currentPage, movedTowardEnd: movedTowardEnd)
       notifyPositionedPage(from: view, origin: origin, extent: extent, movedTowardEnd: movedTowardEnd)
@@ -372,7 +402,7 @@
           from: view, origin: pending.origin, extent: extent, movedTowardEnd: pending.movedTowardEnd)
         return
       }
-      let movedTowardEnd = extent?.movedTowardEnd(from: activeScroll?.start) ?? false
+      let movedTowardEnd = activeScroll?.movedTowardEnd(at: extent) ?? false
       notifyPositionedPage(from: view, origin: origin, extent: extent, movedTowardEnd: movedTowardEnd)
     }
   }
