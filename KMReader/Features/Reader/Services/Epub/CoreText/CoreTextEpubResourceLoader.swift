@@ -121,8 +121,7 @@
     /// Sniffs an SVG document from its leading bytes, honoring UTF-8/UTF-16 byte order,
     /// XML declarations, comments, DOCTYPE, and namespace-prefixed root elements.
     private static func isSVGImage(_ data: Data) -> Bool {
-      guard let head = decodeXMLHead(data) else { return false }
-      var rest = Substring(head)
+      var rest = Substring(decodeXMLHead(data))
       while true {
         rest = rest.drop(while: \.isWhitespace)
         if rest.hasPrefix("<?") {
@@ -150,33 +149,35 @@
       ) != nil
     }
 
-    private static func decodeXMLHead(_ data: Data) -> String? {
-      let head = data.prefix(xmlSniffByteLimit)
-      let encoding: String.Encoding
-      var offset = 0
-      let first = head.first
-      let second = head.dropFirst().first
+    /// Decodes leniently: the byte limit can cut a character in half, and only the ASCII
+    /// markup before the root element matters.
+    private static func decodeXMLHead(_ data: Data) -> String {
+      let head = [UInt8](data.prefix(xmlSniffByteLimit))
       if head.starts(with: [0xEF, 0xBB, 0xBF]) {
-        encoding = .utf8
-        offset = 3
-      } else if head.starts(with: [0xFF, 0xFE]) {
-        encoding = .utf16LittleEndian
-        offset = 2
-      } else if head.starts(with: [0xFE, 0xFF]) {
-        encoding = .utf16BigEndian
-        offset = 2
-      } else if first == 0x3C, second == 0x00 {
-        encoding = .utf16LittleEndian
-      } else if first == 0x00, second == 0x3C {
-        encoding = .utf16BigEndian
-      } else {
-        encoding = .utf8
+        return String(decoding: head.dropFirst(3), as: UTF8.self)
       }
-      var bytes = Data(head.dropFirst(offset))
-      if encoding == .utf16LittleEndian || encoding == .utf16BigEndian, bytes.count % 2 == 1 {
-        bytes = bytes.dropLast()
+      if head.starts(with: [0xFF, 0xFE]) {
+        return decodeUTF16(head.dropFirst(2), bigEndian: false)
       }
-      return String(data: bytes, encoding: encoding)
+      if head.starts(with: [0xFE, 0xFF]) {
+        return decodeUTF16(head.dropFirst(2), bigEndian: true)
+      }
+      if head.starts(with: [0x3C, 0x00]) {
+        return decodeUTF16(head[...], bigEndian: false)
+      }
+      if head.starts(with: [0x00, 0x3C]) {
+        return decodeUTF16(head[...], bigEndian: true)
+      }
+      return String(decoding: head, as: UTF8.self)
+    }
+
+    private static func decodeUTF16(_ bytes: ArraySlice<UInt8>, bigEndian: Bool) -> String {
+      let units = stride(from: bytes.startIndex, to: bytes.endIndex - 1, by: 2).map { index in
+        let first = UInt16(bytes[index])
+        let second = UInt16(bytes[index + 1])
+        return bigEndian ? first << 8 | second : second << 8 | first
+      }
+      return String(decoding: units, as: UTF16.self)
     }
 
     static func makeImageLoader(
