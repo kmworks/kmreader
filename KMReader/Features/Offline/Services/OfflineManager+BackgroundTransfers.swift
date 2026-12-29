@@ -266,9 +266,21 @@ import UniformTypeIdentifiers
     ) async throws -> DownloadStartOutcome {
       let destinationURL = bookDir.appendingPathComponent(format.fileName)
       if FileManager.default.fileExists(atPath: destinationURL.path) {
-        logger.info("✅ Background image archive already exists for book: \(info.bookId)")
-        try await finalizeExistingImageArchiveFile(info: info, bookDir: bookDir)
+        do {
+          try await finalizeExistingImageArchiveFile(info: info, bookDir: bookDir)
+        } catch {
+          // Like a corrupt cached EPUB, discard an invalid archive so retries fetch a
+          // fresh copy instead of failing validation on the same file forever.
+          try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
+          logger.warning(
+            "⚠️ Existing image archive failed validation, removing and redownloading: \(info.bookId): \(error.diagnosticDescription)"
+          )
+          try? FileManager.default.removeItem(at: destinationURL)
+        }
+      }
+      if FileManager.default.fileExists(atPath: destinationURL.path) {
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
+        logger.info("✅ Background image archive already exists for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         return await finalizeDownload(
@@ -709,7 +721,8 @@ import UniformTypeIdentifiers
         return
       }
 
-      // Mark book as failed; keep the queue slot if the write fails so the queue stops.
+      // Mark book as failed; on a failed write, stop without advancing the queue but
+      // retire the attempt so waiting readers and later retries are not blocked.
       logger.error("❌ Background download failed for \(bookId): \(error)")
       guard
         await persistDownloadStatus(
@@ -718,11 +731,12 @@ import UniformTypeIdentifiers
           status: .failed(error: error.diagnosticDescription)
         )
       else {
-        // The slot stays held, so fail any reader waiting on this book instead of
-        // leaving it suspended until the queue is rebuilt.
         resumeReadingWaiters(
           instanceId: info.instanceId, bookId: bookId,
           status: .failed(error: error.diagnosticDescription))
+        if activeTasks[bookId] == attempt {
+          removeActiveTask(bookId)
+        }
         return
       }
       await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
