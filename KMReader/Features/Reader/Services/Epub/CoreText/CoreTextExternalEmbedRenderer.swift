@@ -32,6 +32,14 @@
       let themeKey: String
     }
 
+    /// One queued embed; `makeRequest` runs only on a cache miss.
+    private struct RenderJob {
+      let sourceKey: String
+      let kind: BrowserExternalEmbedKind
+      let adaptsToDarkMode: Bool
+      let makeRequest: () -> BrowserExternalRenderRequest?
+    }
+
     private enum RenderOutcome {
       case rendered(CoreTextRenderedEmbedImage)
       /// Measured empty (e.g. `<math></math>` or a defs-only SVG): no picture, not a failure.
@@ -39,9 +47,10 @@
       case failed
     }
 
-    private static let maximumEmbedsPerChapter = 512
+    nonisolated static let maximumEmbedsPerChapter = 512
     private static let maximumCacheEntries = 256
     private static let maximumSnapshotExtent: CGFloat = 2048
+    private static let maximumImageMagnification: CGFloat = 4
     private static let navigationTimeout: Duration = .seconds(5)
     private static let idleTeardownDelay: Duration = .seconds(60)
 
@@ -84,12 +93,15 @@
       theme: ReaderTheme,
       renderWidth: CGFloat
     ) async -> RenderResult {
-      var unique: [BrowserExternalRenderRequest] = []
+      var jobs: [RenderJob] = []
       var seen: Set<String> = []
       var failedKinds: Set<BrowserExternalEmbedKind> = []
       for request in requests where seen.insert(request.sourceKey).inserted {
-        if unique.count < Self.maximumEmbedsPerChapter {
-          unique.append(request)
+        if jobs.count < Self.maximumEmbedsPerChapter {
+          jobs.append(
+            RenderJob(
+              sourceKey: request.sourceKey, kind: request.kind, adaptsToDarkMode: true, makeRequest: { request })
+          )
         } else {
           failedKinds.insert(request.kind)
         }
@@ -98,7 +110,53 @@
         logger.warning(
           "CoreText embed limit (\(Self.maximumEmbedsPerChapter)) exceeded in \(chapterURL.lastPathComponent)")
       }
-      guard !unique.isEmpty else { return RenderResult(images: [:], failedKinds: failedKinds) }
+      return await renderJobs(
+        jobs,
+        failedKinds: failedKinds,
+        chapterURL: chapterURL,
+        rootURL: rootURL,
+        theme: theme,
+        renderWidth: renderWidth
+      )
+    }
+
+    /// Renders SVG image files prepared by `CoreTextEpubResourceLoader` (already deduplicated
+    /// and bounded per chapter). Markup for each view is built only on a cache miss, so one
+    /// encoded file serves all of its fragments without duplicating its payload.
+    func renderVectorImages(
+      _ images: [PreparedVectorImage],
+      payloads: [String: String],
+      chapterURL: URL,
+      rootURL: URL,
+      theme: ReaderTheme,
+      renderWidth: CGFloat
+    ) async -> RenderResult {
+      let jobs = images.map { image in
+        RenderJob(sourceKey: image.sourceKey, kind: .vectorSVG, adaptsToDarkMode: image.adaptsToDarkMode) {
+          guard let payload = payloads[image.digest] else { return nil }
+          return Self.vectorImageRequest(image: image, payload: payload)
+        }
+      }
+      return await renderJobs(
+        jobs,
+        failedKinds: [],
+        chapterURL: chapterURL,
+        rootURL: rootURL,
+        theme: theme,
+        renderWidth: renderWidth
+      )
+    }
+
+    private func renderJobs(
+      _ jobs: [RenderJob],
+      failedKinds initialFailedKinds: Set<BrowserExternalEmbedKind>,
+      chapterURL: URL,
+      rootURL: URL,
+      theme: ReaderTheme,
+      renderWidth: CGFloat
+    ) async -> RenderResult {
+      var failedKinds = initialFailedKinds
+      guard !jobs.isEmpty else { return RenderResult(images: [:], failedKinds: failedKinds) }
 
       let stageWidth = min(Self.maximumSnapshotExtent, max(1, renderWidth))
       let widthKey = Int(stageWidth.rounded())
@@ -109,13 +167,13 @@
         } ?? "light"
 
       var rendered: [String: CoreTextRenderedEmbedImage] = [:]
-      var pending: [BrowserExternalRenderRequest] = []
-      for request in unique {
-        let key = CacheKey(sourceKey: request.sourceKey, stageWidth: widthKey, themeKey: themeKey)
+      var pending: [RenderJob] = []
+      for job in jobs {
+        let key = CacheKey(sourceKey: job.sourceKey, stageWidth: widthKey, themeKey: themeKey)
         if let cached = cachedImage(for: key) {
-          rendered[request.sourceKey] = cached
+          rendered[job.sourceKey] = cached
         } else {
-          pending.append(request)
+          pending.append(job)
         }
       }
       guard !pending.isEmpty else { return RenderResult(images: rendered, failedKinds: failedKinds) }
@@ -132,7 +190,7 @@
       // Fail closed: never render untrusted markup without the network-blocking rules.
       guard await installContentRulesIfNeeded() else {
         logger.warning("CoreText embed content rules unavailable; skipping embed rendering")
-        for request in pending { failedKinds.insert(request.kind) }
+        for job in pending { failedKinds.insert(job.kind) }
         return RenderResult(images: rendered, failedKinds: failedKinds)
       }
       let webView = preparedWebView(rootURL: rootURL, stageWidth: stageWidth)
@@ -141,19 +199,28 @@
         webView.frame = CGRect(x: 0, y: 0, width: stageWidth, height: Self.maximumSnapshotExtent)
       }
 
-      for request in pending {
+      for job in pending {
         if Task.isCancelled { break }
-        let key = CacheKey(sourceKey: request.sourceKey, stageWidth: widthKey, themeKey: themeKey)
+        let key = CacheKey(sourceKey: job.sourceKey, stageWidth: widthKey, themeKey: themeKey)
+        // An earlier job may have rendered the same embed while this one waited.
+        if let cached = cachedImage(for: key) {
+          rendered[job.sourceKey] = cached
+          continue
+        }
+        guard let request = job.makeRequest() else {
+          failedKinds.insert(job.kind)
+          continue
+        }
         switch await renderOne(
           request,
           in: webView,
           baseURL: baseURL,
           stageWidth: stageWidth,
-          darkPalette: darkPalette
+          darkPalette: job.adaptsToDarkMode ? darkPalette : nil
         ) {
         case .rendered(let image):
           store(image, for: key)
-          rendered[request.sourceKey] = image
+          rendered[job.sourceKey] = image
         case .empty:
           break
         case .failed:
@@ -165,6 +232,34 @@
         }
       }
       return RenderResult(images: Task.isCancelled ? [:] : rendered, failedKinds: failedKinds)
+    }
+
+    /// Drawn through `<img>`, which isolates the file's styles and blocks its external
+    /// loads. The fragment rides on the data URL so sprite views render distinctly.
+    private static func vectorImageRequest(
+      image: PreparedVectorImage, payload: String
+    ) -> BrowserExternalRenderRequest {
+      let fragmentSuffix = image.fragment.map { "#\(escapeAttribute($0))" } ?? ""
+      return BrowserExternalRenderRequest(
+        sourceKey: image.sourceKey,
+        kind: .vectorSVG,
+        markup: "<img src=\"data:image/svg+xml;base64,\(payload)\(fragmentSuffix)\">",
+        fontSize: 16,
+        textColor: .init(red: 0, green: 0, blue: 0, alpha: 1),
+        usesThemeTextColor: false,
+        isBlock: true,
+        altText: nil,
+        width: nil,
+        height: nil
+      )
+    }
+
+    private static func escapeAttribute(_ value: String) -> String {
+      value
+        .replacingOccurrences(of: "&", with: "&amp;")
+        .replacingOccurrences(of: "\"", with: "&quot;")
+        .replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
     }
 
     // MARK: - Job queue
@@ -344,16 +439,52 @@
       // Wait for fonts (`evaluateJavaScript` does not await promises, and offscreen
       // web views may never fire requestAnimationFrame). Network fonts are blocked
       // by the content rules, so `document.fonts.ready` cannot stall on the network.
-      _ = try? await webView.callAsyncJavaScript(
-        "if (document.fonts && document.fonts.ready) { await document.fonts.ready; } return true;",
+      let ready = try? await webView.callAsyncJavaScript(
+        """
+        if (document.fonts && document.fonts.ready) { await document.fonts.ready; }
+        var image = document.querySelector('#stage > img');
+        if (image) { try { await image.decode(); } catch (e) { return false; } }
+        return true;
+        """,
         arguments: [:],
         in: nil,
         contentWorld: .page
       )
-      guard !Task.isCancelled, var metrics = await measure(in: webView, isInlineMath: isInlineMath) else {
+      guard !Task.isCancelled, ready as? Bool != false,
+        var metrics = await measure(in: webView, isInlineMath: isInlineMath)
+      else {
         return .failed
       }
       if metrics.width < 1 || metrics.height < 1 { return .empty }
+
+      // The page may show a small image file wider than its own size, up to the column.
+      // Scale the stage uniformly from the document origin so the image keeps its
+      // aspect ratio, and declare the extra pixels as scale so its size stays the same.
+      var magnification: CGFloat = 1
+      if Self.isImageFileRequest(request) {
+        let headroom = min(
+          stageWidth / metrics.width, Self.maximumSnapshotExtent / metrics.height, Self.maximumImageMagnification)
+        if headroom > 1 {
+          let factor = String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), headroom)
+          let scaled = try? await webView.evaluateJavaScript(
+            """
+            var s = document.getElementById('stage');
+            s.style.transformOrigin = '0 0';
+            s.style.transform = 'scale(\(factor))';
+            true;
+            """)
+          if scaled as? Bool == true {
+            magnification = headroom
+            metrics = Metrics(
+              x: metrics.x * headroom,
+              y: metrics.y * headroom,
+              width: metrics.width * headroom,
+              height: metrics.height * headroom,
+              descentBelowBaseline: nil
+            )
+          }
+        }
+      }
 
       // Oversized formulas/figures are scaled down to fit instead of clipped or dropped.
       let overflow = max(metrics.width, metrics.height) / Self.maximumSnapshotExtent
@@ -406,10 +537,16 @@
       return .rendered(
         CoreTextRenderedEmbedImage(
           pngData: pngData,
-          scale: scale,
+          scale: scale * magnification,
           baselineOffsetFromBottom: baseline
         )
       )
+    }
+
+    /// Image files arrive as an isolated `<img>` built by `CoreTextEpubResourceLoader`,
+    /// unlike inline `<svg>`/`<math>` markup from the chapter.
+    private static func isImageFileRequest(_ request: BrowserExternalRenderRequest) -> Bool {
+      request.kind == .vectorSVG && request.markup.hasPrefix("<img ")
     }
 
     private func measure(in webView: WKWebView, isInlineMath: Bool) async -> Metrics? {
@@ -417,7 +554,7 @@
         (function() {
           var stage = document.getElementById('stage');
           if (!stage) { return null; }
-          var el = stage.querySelector('math, svg') || stage;
+          var el = stage.querySelector('math, svg, img') || stage;
           var r = el.getBoundingClientRect();
           var probe = document.getElementById('probe');
           var descent = probe ? Math.max(0, r.bottom - probe.getBoundingClientRect().bottom) : 0;
