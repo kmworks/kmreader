@@ -232,7 +232,9 @@ extension OfflineManager {
   func startDownload(
     instanceId: String, info: DownloadInfo
   ) async -> DownloadStartOutcome {
-    guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return .stop }
+    guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal,
+      !suspendingInstanceIds.contains(instanceId)
+    else { return .stop }
     // Join an in-flight preparation (for example the reader's) and act on its real
     // outcome, so a synchronous completion still advances the caller's queue. One
     // bound to an ended session is replaced instead of consuming this trigger.
@@ -285,6 +287,8 @@ extension OfflineManager {
     case .downloaded, .notDownloaded, .failed:
       return .skipped
     case nil:
+      // The reader's priority request was already consumed; never leave it waiting.
+      releaseCancelledPreparation(instanceId: instanceId, bookId: info.bookId, token: token)
       return .stop
     }
     // A preparation cancelled by a switch or reset may only resume afterwards; never
@@ -358,13 +362,10 @@ extension OfflineManager {
   }
 
   private func performInstanceSwitchSuspension(from instanceId: String) async {
-    // Block new resets for the outgoing instance from acquiring live ownership, then
-    // drain the reset chain so no delayed cleanup can hit the incoming instance.
+    // Block new preparations and resets for the outgoing instance from acquiring live
+    // ownership, revoke existing ownership first, then drain the reset chain.
     suspendingInstanceIds.insert(instanceId)
     defer { suspendingInstanceIds.remove(instanceId) }
-    while let pendingReset = resetTasks[instanceId] {
-      await pendingReset.value
-    }
     syncTask?.cancel()
     syncTask = nil
     pendingQueueSyncInstanceId = nil
@@ -377,6 +378,17 @@ extension OfflineManager {
     }
     for bookId in suspendedBookIds {
       removeActiveTask(bookId)
+      #if os(iOS)
+        clearBackgroundDownloadContext(bookId: bookId)
+      #endif
+    }
+    // Drain resets admitted before teardown. Clear each awaited tail here so the loop
+    // never spins on a completed task whose caller still needs the actor to clear it.
+    while let pendingReset = resetTasks[instanceId] {
+      await pendingReset.value
+      if resetTasks[instanceId] == pendingReset {
+        resetTasks[instanceId] = nil
+      }
     }
     readingDownloadRequests = readingDownloadRequests.filter { $0.value.instanceId != instanceId }
     readingDownloadRequestOrder.removeAll { readingDownloadRequests[$0] == nil }

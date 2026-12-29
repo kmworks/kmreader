@@ -82,7 +82,7 @@ extension OfflineManager {
   func deleteBook(
     instanceId: String, bookId: String, commit: Bool = true, syncSeriesStatus: Bool = true
   ) async {
-    dropPendingDeletions(forBookIds: [bookId])
+    await dropPendingDeletions(forBookIds: [bookId], instanceId: instanceId)
     // cancelDownload writes the status and removes the files only once that
     // write landed; a book the database still lists keeps its files.
     guard
@@ -546,18 +546,11 @@ extension OfflineManager {
     }
   }
 
-  /// A delete that already ran makes any staged record for the same books redundant:
-  /// drop the record and dismiss its toast, whose commit and Undo would both no-op.
-  func dropPendingDeletions(forBookIds bookIds: [String]) {
-    let stale = pendingDeletions.values.filter { entry in
-      entry.bookIds.contains(where: bookIds.contains)
-    }
-    for entry in stale {
-      pendingDeletions.removeValue(forKey: entry.id)
-      if let notificationId = entry.notificationId {
-        Task { await ErrorManager.shared.performAction(id: notificationId) }
-      }
-    }
+  /// A delete that already ran makes staged records for those books on the same
+  /// instance redundant: shrink them synchronously and dismiss emptied toasts, whose
+  /// commit and Undo would both no-op. Other instances and books stay staged.
+  func dropPendingDeletions(forBookIds bookIds: [String], instanceId: String) async {
+    await cancelPendingDeletions(forBookIds: bookIds, instanceId: instanceId)
   }
 
   @discardableResult
