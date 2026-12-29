@@ -272,20 +272,20 @@ extension OfflineManager {
     session: InstanceSession,
     token: UUID
   ) async -> DownloadStartOutcome {
-    // A reset is cleaning up this book's transfers and files: wait inside the claimed
-    // preparation, then re-read the settled status (a fetched `.pending` may have just
-    // been cancelled). The ownership guard below re-checks after this suspension.
-    if resettingBookIds.contains(info.bookId), let pendingReset = resetTasks[instanceId] {
+    // Wait behind any reset for this instance, then always re-read the persisted
+    // status: a queued `.pending` may have been cancelled before this preparation ran.
+    // The ownership guard below re-checks after these suspensions.
+    if let pendingReset = resetTasks[instanceId] {
       await pendingReset.value
-      guard !Task.isCancelled, preparationTokens[info.bookId] == token else { return .stop }
-      switch await readDownloadStatus(bookId: info.bookId, instanceId: instanceId) {
-      case .pending:
-        break
-      case .downloaded, .notDownloaded, .failed:
-        return .skipped
-      case nil:
-        return .stop
-      }
+    }
+    guard !Task.isCancelled, preparationTokens[info.bookId] == token else { return .stop }
+    switch await readDownloadStatus(bookId: info.bookId, instanceId: instanceId) {
+    case .pending:
+      break
+    case .downloaded, .notDownloaded, .failed:
+      return .skipped
+    case nil:
+      return .stop
     }
     // A preparation cancelled by a switch or reset may only resume afterwards; never
     // judge the outgoing or reset book against the current state.
@@ -358,9 +358,13 @@ extension OfflineManager {
   }
 
   private func performInstanceSwitchSuspension(from instanceId: String) async {
-    // Let any in-flight reset for the outgoing instance finish its cleanup first, so
-    // its delayed background cancellations cannot hit the incoming instance's transfers.
-    await resetTasks[instanceId]?.value
+    // Block new resets for the outgoing instance from acquiring live ownership, then
+    // drain the reset chain so no delayed cleanup can hit the incoming instance.
+    suspendingInstanceIds.insert(instanceId)
+    defer { suspendingInstanceIds.remove(instanceId) }
+    while let pendingReset = resetTasks[instanceId] {
+      await pendingReset.value
+    }
     syncTask?.cancel()
     syncTask = nil
     pendingQueueSyncInstanceId = nil
