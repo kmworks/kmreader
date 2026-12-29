@@ -271,6 +271,7 @@
         let resolved = CoreTextEpubAnchorResolver.resolve(
           anchor, sourceText: sourceText, anchors: anchorOffsets, in: displayLists)
       else {
+        displayView.searchRange = nil
         completion(nil)
         return
       }

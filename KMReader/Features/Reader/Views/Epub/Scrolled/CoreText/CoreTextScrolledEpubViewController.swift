@@ -760,7 +760,7 @@
         for: anchor, sourceText: document.sourceText, anchors: document.anchorOffsets)
       let sourceOffset = target?.sourceOffset
       if let owner = viewportOwner, let snapshot = viewportSnapshot {
-        let estimatedY = sourceOffset.map { snapshot.documentY(for: $0) } ?? 0
+        let estimatedY = sourceOffset.map { Self.documentY(for: $0, snapshot: snapshot, document: document) } ?? 0
         if !isMaterialized(offsetY: estimatedY, in: snapshot) {
           materializeForNavigation(owner: owner, snapshot: snapshot, around: estimatedY, anchorOffset: sourceOffset) {
             [weak self] in
@@ -779,23 +779,41 @@
       let anchorRect = highlight.flatMap { document?.displayList.selectionRects(for: $0).first }
       let offset: CGFloat
       if isHorizontalScrollAxis {
-        // Right-align the column that holds the anchor.
+        // Right-align the column that holds the anchor, resolving fragments in collapsed
+        // whitespace, on pictures, or at chapter end to the next or last content.
         let columnRight =
-          anchorRect?.maxX ?? sourceOffset.flatMap { document?.documentPoint(forCharOffset: $0)?.x }
+          anchorRect?.maxX
+          ?? sourceOffset.flatMap { offset in
+            document.flatMap {
+              CoreTextEpubAnchorResolver.contentRect(forFragmentOffset: offset, in: $0.displayList)?.maxX
+            }
+          }
         offset = (columnRight ?? contentExtent) - viewportWidth
       } else if let anchorRect {
         offset = anchorRect.minY
-      } else if let sourceOffset {
-        // A fragment can sit in collapsed whitespace, on a picture, or at the chapter's
-        // end; the layout maps it to the next rendered content.
-        offset =
-          viewportSnapshot?.documentY(for: sourceOffset) ?? document?.documentY(forCharOffset: sourceOffset) ?? 0
+      } else if let sourceOffset, let document {
+        offset = Self.documentY(for: sourceOffset, snapshot: viewportSnapshot, document: document)
       } else {
         offset = 0
       }
       setScrollOffset(offset, animated: false)
       updateDocumentVisibleRect(forceRedraw: true)
       updatePageFromScroll(resolvedAnchor: anchor, anchorWasFound: target != nil)
+    }
+
+    /// Document y showing a source offset: exact materialized text or picture geometry
+    /// when available (a block picture's offset can otherwise map to the preceding
+    /// paragraph), else the layout's offset mapping.
+    private static func documentY(
+      for sourceOffset: Int,
+      snapshot: BrowserViewportSnapshot?,
+      document: BrowserScrollDocument
+    ) -> CGFloat {
+      let displayList = snapshot?.document.displayList ?? document.displayList
+      if let rect = CoreTextEpubAnchorResolver.exactContentRect(at: sourceOffset, in: displayList) {
+        return rect.minY
+      }
+      return snapshot?.documentY(for: sourceOffset) ?? document.documentY(forCharOffset: sourceOffset)
     }
 
     private func navigateToTargetPage(_ targetPage: Int) {

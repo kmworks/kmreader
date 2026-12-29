@@ -72,6 +72,32 @@
       return lastContentPage
     }
 
+    /// Exact geometry of the rendered text or foreground picture containing `offset`.
+    static func exactContentRect(at offset: Int, in displayList: DisplayList) -> CGRect? {
+      for item in displayList.items {
+        guard let (range, rect) = contentGeometry(of: item), NSLocationInRange(offset, range) else { continue }
+        return rect
+      }
+      return nil
+    }
+
+    /// Geometry of the rendered content at `offset`, else the next rendered text or
+    /// picture, else the last one. Mirrors `page(forFragmentOffset:in:)` for scroll documents.
+    static func contentRect(forFragmentOffset offset: Int, in displayList: DisplayList) -> CGRect? {
+      if let exact = exactContentRect(at: offset, in: displayList) { return exact }
+      var next: (location: Int, rect: CGRect)?
+      var last: (end: Int, rect: CGRect)?
+      for item in displayList.items {
+        guard let (range, rect) = contentGeometry(of: item) else { continue }
+        if range.location >= offset {
+          if next == nil || range.location < next!.location { next = (range.location, rect) }
+        } else if last == nil || NSMaxRange(range) > last!.end {
+          last = (NSMaxRange(range), rect)
+        }
+      }
+      return next?.rect ?? last?.rect
+    }
+
     /// Source character that holds the reader's place on a page: the one already
     /// held while the page still draws it, else the first one on the page.
     static func placeOffset(keeping offset: Int?, on page: DisplayList) -> Int? {
@@ -87,12 +113,17 @@
     }
 
     private static func sourceRanges(on page: DisplayList) -> [NSRange] {
-      page.items.compactMap { item in
-        switch item {
-        case .text(let text) where text.sourceRange.length > 0: text.sourceRange
-        case .image(let image) where !image.isBackgroundPaint: image.sourceRange
-        default: nil
-        }
+      page.items.compactMap { contentGeometry(of: $0)?.0 }
+    }
+
+    private static func contentGeometry(of item: DisplayItem) -> (NSRange, CGRect)? {
+      switch item {
+      case .text(let text) where text.sourceRange.length > 0:
+        return (text.sourceRange, text.rect.rawValue)
+      case .image(let image) where !image.isBackgroundPaint && image.sourceRange.length > 0:
+        return (image.sourceRange, image.rect.rawValue)
+      default:
+        return nil
       }
     }
   }
