@@ -35,6 +35,9 @@ actor OfflineManager {
   /// Active-instance books whose download reset (and file cleanup) is in flight; no
   /// replacement attempt may start for them until cleanup finishes.
   var resettingBookIds: Set<String> = []
+  /// Tail of the reset chain per instance. Overlapping resets run one after another,
+  /// and download starts for a resetting book wait for cleanup instead of failing.
+  var resetTasks: [String: Task<Void, Never>] = [:]
   /// Books claimed for download preparation before any transfer is registered, so an
   /// instance switch cancels preparation and a second request cannot prepare twice.
   var preparingTasks: [String: Task<DownloadStartOutcome, Never>] = [:]

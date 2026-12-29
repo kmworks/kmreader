@@ -233,8 +233,11 @@ extension OfflineManager {
     instanceId: String, info: DownloadInfo
   ) async -> DownloadStartOutcome {
     guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return .stop }
-    // A reset is cleaning up this book's transfers and files; the reset reschedules.
-    guard !resettingBookIds.contains(info.bookId) else { return .stop }
+    // A reset is cleaning up this book's transfers and files; wait for it to finish
+    // so this request proceeds against the settled state instead of being dropped.
+    if resettingBookIds.contains(info.bookId), let pendingReset = resetTasks[instanceId] {
+      await pendingReset.value
+    }
     // Join an in-flight preparation (for example the reader's) and act on its real
     // outcome, so a synchronous completion still advances the caller's queue. One
     // bound to an ended session is replaced instead of consuming this trigger.

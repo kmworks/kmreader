@@ -104,11 +104,38 @@ extension OfflineManager {
   /// transaction, then cleans up live transfers, files, and notifications for the
   /// books that actually committed.
   /// Returns `nil` when the transaction failed and `[]` when nothing was eligible.
+  /// Resets for the same instance are serialized so overlapping cleanups never share
+  /// ownership of `resettingBookIds`.
   @discardableResult
   private func resetBookDownloads(
     bookIds: [String],
     instanceId: String,
     eligibleStatuses: Set<String>? = nil,
+    protectFromRedownload: Bool
+  ) async -> [String]? {
+    let previous = resetTasks[instanceId]
+    var result: [String]?
+    let task = Task { [self] in
+      await previous?.value
+      result = await performBookDownloadReset(
+        bookIds: bookIds,
+        instanceId: instanceId,
+        eligibleStatuses: eligibleStatuses,
+        protectFromRedownload: protectFromRedownload
+      )
+    }
+    resetTasks[instanceId] = task
+    await task.value
+    if resetTasks[instanceId] == task {
+      resetTasks[instanceId] = nil
+    }
+    return result
+  }
+
+  private func performBookDownloadReset(
+    bookIds: [String],
+    instanceId: String,
+    eligibleStatuses: Set<String>?,
     protectFromRedownload: Bool
   ) async -> [String]? {
     defer { resettingBookIds.subtract(bookIds) }
@@ -468,6 +495,11 @@ extension OfflineManager {
     }
     for notificationId in emptiedNotificationIds {
       await ErrorManager.shared.performAction(id: notificationId)
+    }
+    // Staging changed even if the queue did not (e.g. requeueing already-pending
+    // books): let mounted Offline views show the rows again.
+    if !overlapping.isEmpty {
+      await refreshQueueStatus(instanceId: instanceId)
     }
   }
 
