@@ -148,6 +148,15 @@ nonisolated extension KomgaBook {
     set { readProgressRaw = RawCodableStore.encodeOptional(newValue) }
   }
 
+  /// Back to not downloaded, without the content details stored with a download.
+  mutating func clearDownload() {
+    downloadStatus = .notDownloaded
+    downloadedSize = 0
+    pagesRaw = nil
+    tocRaw = nil
+    webPubManifestRaw = nil
+  }
+
   /// Computed property for download status.
   var downloadStatus: DownloadStatus {
     get {

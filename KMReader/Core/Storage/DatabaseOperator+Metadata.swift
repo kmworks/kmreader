@@ -200,11 +200,16 @@ extension DatabaseOperator {
 
   /// Bulk status writes bypass the per-book delta path, so the series/read-list
   /// rollups are recounted explicitly.
-  func recountDownloadAggregates(db: Database, books: [KomgaBook], instanceId: String) throws {
+  func recountDownloadAggregates(
+    db: Database, books: [KomgaBook], instanceId: String,
+    policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws {
     for seriesId in Set(books.map(\.seriesId)) {
-      try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
+      try syncSeriesDownloadStatus(
+        db: db, seriesId: seriesId, instanceId: instanceId, policyEvaluation: policyEvaluation)
     }
-    try syncReadListsContainingBooksInTransaction(db: db, bookIds: books.map(\.bookId), instanceId: instanceId)
+    try syncReadListsContainingBooksInTransaction(
+      db: db, bookIds: books.map(\.bookId), instanceId: instanceId, policyEvaluation: policyEvaluation)
   }
 }
 
@@ -765,6 +770,18 @@ extension DatabaseOperator {
     }) ?? []
   }
 
+  func fetchInstanceIdsWithDownloadedBooks() throws -> [String] {
+    try read { db in
+      try String.fetchAll(
+        db,
+        KomgaBook
+          .filter(KomgaBook.Columns.downloadStatusRaw == "downloaded")
+          .select(KomgaBook.Columns.instanceId)
+          .distinct()
+      )
+    }
+  }
+
   /// Raw download status by book ID for books in any active download state. Books
   /// absent from the map have no download intent, so their on-disk data is orphaned.
   /// Read failures must propagate because callers use absence to authorize deletion.
@@ -1157,7 +1174,8 @@ extension DatabaseOperator {
     db: Database,
     bookIds: [String],
     instanceId: String,
-    excludingReadListId: String? = nil
+    excludingReadListId: String? = nil,
+    policyEvaluation: OfflinePolicyEvaluation? = .current
   ) throws {
     guard !bookIds.isEmpty else { return }
     let containingReadListIds = try fetchReadListIdsContainingBooks(db: db, instanceId: instanceId, bookIds: bookIds)
@@ -1170,7 +1188,7 @@ extension DatabaseOperator {
     guard !readListIds.isEmpty else { return }
     var readLists = try fetchReadListsByIds(db: db, ids: readListIds, instanceId: instanceId)
     for index in readLists.indices {
-      try syncReadListDownloadStatus(db: db, readList: &readLists[index])
+      try syncReadListDownloadStatus(db: db, readList: &readLists[index], policyEvaluation: policyEvaluation)
       try save(readLists[index], db: db)
     }
   }

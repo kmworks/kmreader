@@ -195,6 +195,67 @@ extension DatabaseOperator {
     }
   }
 
+  /// Resets books that still count as downloaded although their files are gone,
+  /// then recounts their series and read lists, whose policies may queue them again.
+  /// Resets books that still count as downloaded although their files are gone, then
+  /// recounts their series and read lists. Policies are evaluated only for the active
+  /// instance, whose roles `AppConfig.capabilities` reflects; an inactive instance's
+  /// policies are re-evaluated when it activates. Returns affected read-list IDs.
+  @discardableResult
+  func resetLostDownloads(bookIds: [String], instanceId: String) throws -> [String] {
+    // Capture identity and roles from one snapshot so a switch mid-transaction can
+    // never apply another account's permissions; inactive instances only recount.
+    let current = AppConfig.current
+    let policyEvaluation: OfflinePolicyEvaluation? =
+      current.instanceId == instanceId ? OfflinePolicyEvaluation(current: current) : nil
+    return try write { db in
+      var books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
+        .filter { $0.downloadStatusRaw == "downloaded" }
+      for index in books.indices {
+        books[index].clearDownload()
+        try save(books[index], db: db)
+      }
+      try recountDownloadAggregates(
+        db: db, books: books, instanceId: instanceId, policyEvaluation: policyEvaluation)
+      return try fetchReadListIdsContainingBooks(
+        db: db, instanceId: instanceId, bookIds: books.map(\.bookId))
+    }
+  }
+
+  /// Re-evaluates every non-manual series and read-list offline policy for an
+  /// instance once it is active with its own roles.
+  func reevaluateOfflinePolicies(instanceId: String) throws {
+    let current = AppConfig.current
+    guard instanceId != LocalInstance.instanceId, current.instanceId == instanceId else { return }
+    let evaluation = OfflinePolicyEvaluation(current: current)
+    try write { db in
+      var seriesList =
+        try KomgaSeries
+        .filter(
+          KomgaSeries.Columns.instanceId == instanceId
+            && Column("offline_policy_raw") != OfflinePolicy.manual.storageValue
+            && Column("download_status_raw") != "downloaded"
+        )
+        .fetchAll(db)
+      for index in seriesList.indices {
+        try syncSeriesDownloadStatus(db: db, series: &seriesList[index], policyEvaluation: evaluation)
+        try save(seriesList[index], db: db)
+      }
+      var readLists =
+        try KomgaReadList
+        .filter(
+          KomgaReadList.Columns.instanceId == instanceId
+            && Column("offline_policy_raw") != OfflinePolicy.manual.storageValue
+            && Column("download_status_raw") != "downloaded"
+        )
+        .fetchAll(db)
+      for index in readLists.indices {
+        try syncReadListDownloadStatus(db: db, readList: &readLists[index], policyEvaluation: evaluation)
+        try save(readLists[index], db: db)
+      }
+    }
+  }
+
   func updateBookDownloadStatus(
     bookId: String,
     instanceId: String,
@@ -208,20 +269,16 @@ extension DatabaseOperator {
       let oldStatusRaw = book.downloadStatusRaw
       let oldDownloadedSize = book.downloadedSize
       let oldDownloadAt = book.downloadAt
-      book.downloadStatus = status
+      if case .notDownloaded = status {
+        book.clearDownload()
+      } else {
+        book.downloadStatus = status
+      }
       if let downloadAt {
         book.downloadAt = downloadAt
       }
       if let downloadedSize {
         book.downloadedSize = downloadedSize
-      } else if case .notDownloaded = status {
-        book.downloadedSize = 0
-      }
-
-      if case .notDownloaded = status {
-        book.pagesRaw = nil
-        book.tocRaw = nil
-        book.webPubManifestRaw = nil
       }
 
       try save(book, db: db)
@@ -676,21 +733,27 @@ extension DatabaseOperator {
     case unread(limit: Int)
   }
 
-  func syncSeriesDownloadStatus(db: Database, seriesId: String, instanceId: String) throws {
+  func syncSeriesDownloadStatus(
+    db: Database, seriesId: String, instanceId: String,
+    policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws {
     guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else { return }
-    try syncSeriesDownloadStatus(db: db, series: &series)
+    try syncSeriesDownloadStatus(db: db, series: &series, policyEvaluation: policyEvaluation)
     try save(series, db: db)
   }
 
   /// Rollups are written back by the caller, so a failed member read must abort
   /// the transaction rather than count as an empty series.
-  func syncSeriesDownloadStatus(db: Database, series: inout KomgaSeries) throws {
+  func syncSeriesDownloadStatus(
+    db: Database, series: inout KomgaSeries, policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws {
     let books = try fetchBooks(db: db, instanceId: series.instanceId, seriesId: series.seriesId)
     applySeriesDownloadSummary(series: &series, books: books)
 
     // Policy-driven queueing changes member statuses; recount so the saved summary
     // reflects them, mirroring `syncReadListDownloadStatus`.
-    guard try handlePolicyActions(db: db, series: series, books: books) else { return }
+    guard try handlePolicyActions(db: db, series: series, books: books, policyEvaluation: policyEvaluation)
+    else { return }
     let updatedBooks = try fetchBooks(db: db, instanceId: series.instanceId, seriesId: series.seriesId)
     applySeriesDownloadSummary(series: &series, books: updatedBooks)
   }
@@ -717,9 +780,13 @@ extension DatabaseOperator {
   }
 
   @discardableResult
-  func handlePolicyActions(db: Database, series: KomgaSeries, books: [KomgaBook]) throws -> Bool {
+  func handlePolicyActions(
+    db: Database, series: KomgaSeries, books: [KomgaBook],
+    policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws -> Bool {
+    guard let policyEvaluation, policyEvaluation.instanceId == series.instanceId else { return false }
     let policy = series.offlinePolicy
-    let capabilities = AppConfig.capabilities
+    let capabilities = policyEvaluation.capabilities
     guard policy != .manual, capabilities.canReadOnline else { return false }
 
     var books = books
@@ -777,7 +844,9 @@ extension DatabaseOperator {
         }
       }
     }
-    try syncReadListsContainingBooksInTransaction(db: db, bookIds: queuedBookIds, instanceId: series.instanceId)
+    // Recount only: a series queue must not recursively evaluate shared read-list policies.
+    try syncReadListsContainingBooksInTransaction(
+      db: db, bookIds: queuedBookIds, instanceId: series.instanceId, policyEvaluation: nil)
 
     if needsSyncQueue {
       // Only after the enclosing transaction commits, so a later rollback never
@@ -792,9 +861,13 @@ extension DatabaseOperator {
   }
 
   @discardableResult
-  func handlePolicyActions(db: Database, readList: KomgaReadList, books: [KomgaBook]) throws -> Bool {
+  func handlePolicyActions(
+    db: Database, readList: KomgaReadList, books: [KomgaBook],
+    policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws -> Bool {
+    guard let policyEvaluation, policyEvaluation.instanceId == readList.instanceId else { return false }
     let policy = readList.offlinePolicy
-    let capabilities = AppConfig.capabilities
+    let capabilities = policyEvaluation.capabilities
     guard policy != .manual, capabilities.canReadOnline else { return false }
 
     var books = books
@@ -852,14 +925,17 @@ extension DatabaseOperator {
       }
     }
 
+    // Recount only: a read-list queue must not recursively evaluate other policies.
     for seriesId in seriesIdsToSync {
-      try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: readList.instanceId)
+      try syncSeriesDownloadStatus(
+        db: db, seriesId: seriesId, instanceId: readList.instanceId, policyEvaluation: nil)
     }
     try syncReadListsContainingBooksInTransaction(
       db: db,
       bookIds: queuedBookIds,
       instanceId: readList.instanceId,
-      excludingReadListId: readList.readListId
+      excludingReadListId: readList.readListId,
+      policyEvaluation: nil
     )
 
     if needsSyncQueue {
@@ -946,7 +1022,9 @@ extension DatabaseOperator {
     }
   }
 
-  func syncReadListDownloadStatus(db: Database, readList: inout KomgaReadList) throws {
+  func syncReadListDownloadStatus(
+    db: Database, readList: inout KomgaReadList, policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws {
     let bookIds = readList.bookIds
     guard !bookIds.isEmpty else {
       readList.downloadedBooks = 0
@@ -960,7 +1038,8 @@ extension DatabaseOperator {
     let books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: readList.instanceId)
     applyReadListDownloadSummary(readList: &readList, books: books, totalCount: bookIds.count)
 
-    guard try handlePolicyActions(db: db, readList: readList, books: books) else {
+    guard try handlePolicyActions(db: db, readList: readList, books: books, policyEvaluation: policyEvaluation)
+    else {
       return
     }
 
