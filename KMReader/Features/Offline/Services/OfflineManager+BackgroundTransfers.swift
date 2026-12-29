@@ -134,7 +134,8 @@ import UniformTypeIdentifiers
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         // Completed synchronously: the caller's queue loop advances after the
         // durable status write instead of recursing into a busy queue.
-        return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
+        return await finalizeDownload(
+          instanceId: instanceId, bookId: info.bookId, bookDir: bookDir, owner: .preparation(token))
           ? .skipped : .stop
       }
 
@@ -164,7 +165,8 @@ import UniformTypeIdentifiers
         logger.info("✅ All pages already downloaded for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
-        return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
+        return await finalizeDownload(
+          instanceId: instanceId, bookId: info.bookId, bookDir: bookDir, owner: .preparation(token))
           ? .skipped : .stop
       }
 
@@ -224,7 +226,8 @@ import UniformTypeIdentifiers
         logger.info("✅ Background PDF already exists for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
-        return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
+        return await finalizeDownload(
+          instanceId: instanceId, bookId: info.bookId, bookDir: bookDir, owner: .preparation(token))
           ? .skipped : .stop
       }
 
@@ -268,7 +271,8 @@ import UniformTypeIdentifiers
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
-        return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
+        return await finalizeDownload(
+          instanceId: instanceId, bookId: info.bookId, bookDir: bookDir, owner: .preparation(token))
           ? .skipped : .stop
       }
 
@@ -321,7 +325,8 @@ import UniformTypeIdentifiers
         logger.info("✅ Background EPUB already exists for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
-        return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
+        return await finalizeDownload(
+          instanceId: instanceId, bookId: info.bookId, bookDir: bookDir, owner: .preparation(token))
           ? .skipped : .stop
       }
 
@@ -381,6 +386,7 @@ import UniformTypeIdentifiers
         kind: kind
       )
       backgroundDownloadAttemptIDs[bookId] = attemptID
+      activeTaskTokens[bookId] = attemptID
       suspendedBackgroundBookIds.remove(bookId)
       backgroundDownloadTotalTasks[bookId] = totalTasks
       backgroundDownloadCompletedTasks[bookId] = min(max(completedTasks, 0), totalTasks)
@@ -801,6 +807,7 @@ import UniformTypeIdentifiers
         seriesTitle: info.seriesTitle,
         kind: info.kind
       )
+      guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
       await finalizeBackgroundBookDownload(bookId: bookId, info: info, attemptID: attemptID)
     }
 
@@ -812,7 +819,7 @@ import UniformTypeIdentifiers
       // Validation below suspends; a replacement attempt for the same book ID may take
       // over meanwhile, so every mutation and cleanup is gated on this attempt owning it.
       defer {
-        if isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) {
+        if ownsActiveTask(bookId: bookId, token: attemptID) {
           backgroundDownloadFinalizingBooks.remove(bookId)
         }
       }
@@ -820,7 +827,7 @@ import UniformTypeIdentifiers
       let bookDir = bookDirectory(instanceId: info.instanceId, bookId: bookId)
 
       func failFinalization(_ message: String, removeBookDir: Bool) async {
-        guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
+        guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
         logger.error("❌ \(message): \(bookId)")
         if removeBookDir {
           try? FileManager.default.removeItem(at: bookDir)
@@ -828,7 +835,7 @@ import UniformTypeIdentifiers
         await persistDownloadStatus(
           bookId: bookId, instanceId: info.instanceId, status: .failed(error: message))
         await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
-        guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
+        guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
         clearBackgroundDownloadContext(bookId: bookId)
         removeActiveTask(bookId)
         if !removeBookDir {
@@ -859,7 +866,7 @@ import UniformTypeIdentifiers
             removeBookDir: true)
           return
         }
-        guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
+        guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
       }
 
       // Validate EPUB downloads the same way image archives are validated: a
@@ -880,7 +887,7 @@ import UniformTypeIdentifiers
               removeBookDir: true)
             return
           }
-          guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
+          guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
         default:
           break
         }
@@ -916,9 +923,9 @@ import UniformTypeIdentifiers
         instanceId: info.instanceId,
         bookId: bookId,
         bookDir: bookDir,
-        owningAttemptID: attemptID
+        owner: attemptID.map(CompletionOwner.transfer) ?? .none
       )
-      guard isCurrentBackgroundCallback(bookId: bookId, attemptID: attemptID) else { return }
+      guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
       clearBackgroundDownloadContext(bookId: bookId)
       guard didFinalize else { return }
       logger.info("✅ All background downloads complete for book: \(bookId)")

@@ -28,6 +28,10 @@ actor OfflineManager {
   // Stored state stays on the main actor declaration; behavior is split across
   // +Queue, +ReadingPriority, +Transfers, +BackgroundTransfers, +Deletion, and +Cleanup.
   var activeTasks: [String: Task<Void, Never>] = [:]
+  /// Strict owner token of each live `activeTasks` entry (the background attempt ID or
+  /// a foreground transfer token), cleared with the task so a late finalizer can tell
+  /// it no longer owns the book.
+  var activeTaskTokens: [String: UUID] = [:]
   /// Books claimed for download preparation before any transfer is registered, so an
   /// instance switch cancels preparation and a second request cannot prepare twice.
   var preparingTasks: [String: Task<DownloadStartOutcome, Never>] = [:]

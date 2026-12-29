@@ -394,9 +394,16 @@ extension OfflineManager {
     preparationSessions[bookId] = nil
   }
 
+  /// Whether `token` is still the live owner of `bookId`'s active transfer.
+  func ownsActiveTask(bookId: String, token: UUID?) -> Bool {
+    guard let token else { return false }
+    return activeTaskTokens[bookId] == token
+  }
+
   func removeActiveTask(_ bookId: String) {
     activeTasks[bookId]?.cancel()
     activeTasks[bookId] = nil
+    activeTaskTokens[bookId] = nil
     let isQueueEmpty = activeTasks.isEmpty
     logger.info("🧹 Cleared active task for book: \(bookId)")
     Task { @MainActor in

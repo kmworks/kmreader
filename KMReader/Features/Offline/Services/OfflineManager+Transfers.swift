@@ -30,6 +30,8 @@ extension OfflineManager {
       return .stop
     }
 
+    let transferToken = UUID()
+    activeTaskTokens[info.bookId] = transferToken
     activeTasks[info.bookId] = Task { [weak self, logger] in
       guard let self else { return }
       do {
@@ -61,7 +63,8 @@ extension OfflineManager {
         let didFinalize = await finalizeDownload(
           instanceId: instanceId,
           bookId: info.bookId,
-          bookDir: bookDir
+          bookDir: bookDir,
+          owner: .transfer(transferToken)
         )
         #if os(iOS)
           await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
@@ -399,11 +402,28 @@ extension OfflineManager {
     await ImageCache.clearDiskCache(forBookId: bookId, instanceId: instanceId)
   }
 
+  /// Who owns a completion, checked after persistence before clearing the book's task.
+  enum CompletionOwner {
+    /// A live transfer registered in `activeTasks` / `activeTaskTokens`.
+    case transfer(UUID)
+    /// A synchronous cached completion still owned by its preparation.
+    case preparation(UUID)
+    case none
+  }
+
+  private func stillOwnsCompletion(bookId: String, owner: CompletionOwner) -> Bool {
+    switch owner {
+    case .transfer(let token): return ownsActiveTask(bookId: bookId, token: token)
+    case .preparation(let token): return preparationTokens[bookId] == token
+    case .none: return true
+    }
+  }
+
   func finalizeDownload(
     instanceId: String,
     bookId: String,
     bookDir: URL,
-    owningAttemptID: UUID? = nil
+    owner: CompletionOwner = .none
   ) async -> Bool {
     let completedAt = Date()
     let didPersist = await persistDownloadStatus(
@@ -415,27 +435,28 @@ extension OfflineManager {
     await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
     await refreshQueueStatus(instanceId: instanceId)
     await clearCachesAfterDownload(bookId: bookId, instanceId: instanceId)
-    #if os(iOS)
-      // A background finalizer may have been replaced while persisting; leave the
-      // replacement's active task alone.
-      if let owningAttemptID {
-        guard isCurrentBackgroundCallback(bookId: bookId, attemptID: owningAttemptID) else {
-          return false
-        }
-      }
-    #endif
-    removeActiveTask(bookId)
+    // The completion may have been cancelled or replaced while persisting; never
+    // clear a replacement's task.
+    let stillOwned = stillOwnsCompletion(bookId: bookId, owner: owner)
+    if stillOwned {
+      removeActiveTask(bookId)
+    }
     guard didPersist else {
-      resumeReadingWaiters(
-        instanceId: instanceId,
-        bookId: bookId,
-        status: .failed(
-          error: String(localized: "Failed to save download status. Please try again."))
-      )
+      if stillOwned {
+        resumeReadingWaiters(
+          instanceId: instanceId,
+          bookId: bookId,
+          status: .failed(
+            error: String(localized: "Failed to save download status. Please try again."))
+        )
+      }
       return false
     }
+    // Scheduled as soon as the completion is durable; the update itself is guarded
+    // transactionally against later cancellations.
     scheduleDownloadedSizeUpdate(
       instanceId: instanceId, bookId: bookId, bookDir: bookDir, completedAt: completedAt)
+    guard stillOwned else { return false }
 
     #if os(iOS) || os(macOS)
       let compositeId = CompositeID.generate(instanceId: instanceId, id: bookId)
