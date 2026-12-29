@@ -34,33 +34,40 @@ import UniformTypeIdentifiers
 
         switch info.kind {
         case .epubWebPub:
-          try await savePageMetadataFromServer(bookId: info.bookId, bookDir: bookDir)
-          let webPubManifest = try await BookService.getBookWebPubManifest(bookId: info.bookId)
+          try await savePageMetadataFromServer(
+            instanceId: instanceId, bookId: info.bookId, session: session, bookDir: bookDir)
+          let webPubManifest = try await BookService.getBookWebPubManifest(
+            bookId: info.bookId, session: session)
           try? await DatabaseOperator.database().updateBookWebPubManifest(
             bookId: info.bookId,
+            instanceId: instanceId,
             manifest: webPubManifest
           )
           try BookStorageLayout.writeWebPubManifestSidecar(webPubManifest, to: bookDir)
           return try await scheduleBackgroundEpubDownload(
             instanceId: instanceId, info: info, session: session, token: token, bookDir: bookDir)
         case .epubDivina:
-          let manifest = try await BookService.getBookManifest(id: info.bookId)
-          await saveDivinaManifestTOC(bookId: info.bookId, manifest: manifest)
-          try await savePageMetadataFromServer(bookId: info.bookId, bookDir: bookDir)
+          let manifest = try await BookService.getBookManifest(id: info.bookId, session: session)
+          await saveDivinaManifestTOC(instanceId: instanceId, bookId: info.bookId, manifest: manifest)
+          try await savePageMetadataFromServer(
+            instanceId: instanceId, bookId: info.bookId, session: session, bookDir: bookDir)
           return try await scheduleBackgroundEpubDownload(
             instanceId: instanceId, info: info, session: session, token: token, bookDir: bookDir)
         case .pdf:
-          try await savePageMetadataFromServer(bookId: info.bookId)
+          try await savePageMetadataFromServer(instanceId: instanceId, bookId: info.bookId, session: session)
           return try await scheduleBackgroundPdfDownload(
             instanceId: instanceId, info: info, session: session, token: token, bookDir: bookDir)
         case .archiveImages(let format):
-          try await savePageMetadataFromServer(bookId: info.bookId, bookDir: bookDir)
+          try await savePageMetadataFromServer(
+            instanceId: instanceId, bookId: info.bookId, session: session, bookDir: bookDir)
           return try await scheduleBackgroundImageArchiveDownload(
             instanceId: instanceId, info: info, format: format, session: session, token: token,
             bookDir: bookDir)
         case .pages:
-          let pages = try await savePageMetadataFromServer(bookId: info.bookId, bookDir: bookDir)
-          await saveDivinaManifestTOCFromServerIfAvailable(bookId: info.bookId)
+          let pages = try await savePageMetadataFromServer(
+            instanceId: instanceId, bookId: info.bookId, session: session, bookDir: bookDir)
+          await saveDivinaManifestTOCFromServerIfAvailable(
+            instanceId: instanceId, bookId: info.bookId, session: session)
           return try await scheduleBackgroundPageDownloads(
             instanceId: instanceId, info: info, session: session, token: token, bookDir: bookDir,
             pages: pages)
@@ -69,16 +76,23 @@ import UniformTypeIdentifiers
         // Only the attempt that still owns the book may clear its state; a cancelled
         // preparation that lost ownership to a replacement leaves everything alone.
         guard preparationTokens[info.bookId] == token else { return .stop }
-        // An instance or endpoint change cancelled this preparation; the book stays pending.
+        // An instance, endpoint, or credential change ended this preparation. The book
+        // stays pending for the next activation; release its progress and reader waiters.
         if error is CancellationError || (try? session.requireLatestActive()) == nil {
           clearBackgroundDownloadContext(bookId: info.bookId)
           removeActiveTask(info.bookId)
+          resumeReadingWaiters(
+            instanceId: instanceId, bookId: info.bookId,
+            status: .failed(error: AppErrorType.networkUnavailable.localizedDescription))
           return .stop
         }
         await BackgroundDownloadManager.shared.cancelDownloads(forBookId: info.bookId)
+        guard preparationTokens[info.bookId] == token else { return .stop }
         clearBackgroundDownloadContext(bookId: info.bookId)
 
         let outcome = await failureOutcome(after: error, instanceId: instanceId, bookId: info.bookId)
+        // The server probe suspended; a switch or cancellation meanwhile owns the book now.
+        guard preparationTokens[info.bookId] == token else { return .stop }
         if outcome == .keepPending {
           await keepPending(bookId: info.bookId, instanceId: instanceId, after: error)
           return .stop
@@ -154,8 +168,7 @@ import UniformTypeIdentifiers
           ? .skipped : .stop
       }
 
-      let active = try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
-      let serverURL = active.route.serverURL
+      try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
       let attemptID = await BackgroundDownloadManager.shared.beginAttempt(forBookId: info.bookId)
       _ = try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
       registerBackgroundDownloadContext(
@@ -183,13 +196,6 @@ import UniformTypeIdentifiers
       for page in pagesToDownload {
         // Pausing or an early failed file ended this attempt; whoever ended it owns the queue.
         guard backgroundDownloadAttemptIDs[info.bookId] == attemptID else { return .stop }
-        guard
-          let downloadURL = URL(
-            string: serverURL + "/api/v1/books/\(info.bookId)/pages/\(page.number)")
-        else {
-          throw AppErrorType.invalidFileURL(url: "/api/v1/books/\(info.bookId)/pages/\(page.number)")
-        }
-
         let ext = page.detectedUTType?.preferredFilenameExtension ?? "jpg"
         let destinationPath = bookDir.appendingPathComponent("page-\(page.number).\(ext)").path
 
@@ -198,7 +204,7 @@ import UniformTypeIdentifiers
           session: session,
           attemptID: attemptID,
           pageNumber: page.number,
-          url: downloadURL,
+          path: "/api/v1/books/\(info.bookId)/pages/\(page.number)",
           destinationPath: destinationPath
         )
       }
@@ -221,11 +227,7 @@ import UniformTypeIdentifiers
           ? .skipped : .stop
       }
 
-      let active = try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
-      guard let downloadURL = URL(string: active.route.serverURL + "/api/v1/books/\(info.bookId)/file") else {
-        throw AppErrorType.invalidFileURL(url: "/api/v1/books/\(info.bookId)/file")
-      }
-
+      try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
       let attemptID = await BackgroundDownloadManager.shared.beginAttempt(forBookId: info.bookId)
       _ = try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
       registerBackgroundDownloadContext(
@@ -243,7 +245,7 @@ import UniformTypeIdentifiers
         bookId: info.bookId,
         session: session,
         attemptID: attemptID,
-        url: downloadURL,
+        path: "/api/v1/books/\(info.bookId)/file",
         destinationPath: destinationURL.path,
         reportByteProgress: true
       )
@@ -260,19 +262,15 @@ import UniformTypeIdentifiers
     ) async throws -> DownloadStartOutcome {
       let destinationURL = bookDir.appendingPathComponent(format.fileName)
       if FileManager.default.fileExists(atPath: destinationURL.path) {
-        try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         logger.info("✅ Background image archive already exists for book: \(info.bookId)")
         try await finalizeExistingImageArchiveFile(info: info, bookDir: bookDir)
+        try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
           ? .skipped : .stop
       }
 
-      let active = try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
-      guard let downloadURL = URL(string: active.route.serverURL + "/api/v1/books/\(info.bookId)/file") else {
-        throw AppErrorType.invalidFileURL(url: "/api/v1/books/\(info.bookId)/file")
-      }
-
+      try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
       let attemptID = await BackgroundDownloadManager.shared.beginAttempt(forBookId: info.bookId)
       _ = try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
       registerBackgroundDownloadContext(
@@ -290,7 +288,7 @@ import UniformTypeIdentifiers
         bookId: info.bookId,
         session: session,
         attemptID: attemptID,
-        url: downloadURL,
+        path: "/api/v1/books/\(info.bookId)/file",
         destinationPath: destinationURL.path,
         reportByteProgress: true
       )
@@ -309,6 +307,7 @@ import UniformTypeIdentifiers
         do {
           try await BookContentStore.shared.validateEpubArchiveFile(destinationURL, bookId: info.bookId)
         } catch {
+          try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
           logger.warning(
             "⚠️ Existing EPUB failed validation, removing and redownloading: \(info.bookId): \(error.diagnosticDescription)"
           )
@@ -323,11 +322,7 @@ import UniformTypeIdentifiers
           ? .skipped : .stop
       }
 
-      let active = try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
-      guard let downloadURL = URL(string: active.route.serverURL + "/api/v1/books/\(info.bookId)/file") else {
-        throw AppErrorType.invalidFileURL(url: "/api/v1/books/\(info.bookId)/file")
-      }
-
+      try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
       let attemptID = await BackgroundDownloadManager.shared.beginAttempt(forBookId: info.bookId)
       _ = try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
       registerBackgroundDownloadContext(
@@ -345,7 +340,7 @@ import UniformTypeIdentifiers
         bookId: info.bookId,
         session: session,
         attemptID: attemptID,
-        url: downloadURL,
+        path: "/api/v1/books/\(info.bookId)/file",
         destinationPath: destinationURL.path
       )
       return backgroundDownloadAttemptIDs[info.bookId] == attemptID ? .started : .stop

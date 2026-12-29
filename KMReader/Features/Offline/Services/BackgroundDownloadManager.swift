@@ -83,25 +83,25 @@ import OSLog
       bookId: String,
       session: InstanceSession,
       attemptID: UUID,
-      url: URL,
+      path: String,
       destinationPath: String
     ) {
       downloadFile(
         bookId: bookId,
         session: session,
         attemptID: attemptID,
-        url: url,
+        path: path,
         destinationPath: destinationPath,
         reportByteProgress: true
       )
     }
 
-    /// Start a background download for any single file resource
+    /// Start a background download for any single file resource, by server-relative path.
     func downloadFile(
       bookId: String,
       session: InstanceSession,
       attemptID: UUID,
-      url: URL,
+      path: String,
       destinationPath: String,
       reportByteProgress: Bool
     ) {
@@ -110,20 +110,20 @@ import OSLog
         session: session,
         attemptID: attemptID,
         pageNumber: nil,
-        url: url,
+        path: path,
         destinationPath: destinationPath,
         reportByteProgress: reportByteProgress,
         logAsInfo: reportByteProgress
       )
     }
 
-    /// Start a background download for a page image
+    /// Start a background download for a page image, by server-relative path.
     func downloadPage(
       bookId: String,
       session: InstanceSession,
       attemptID: UUID,
       pageNumber: Int,
-      url: URL,
+      path: String,
       destinationPath: String
     ) {
       startDownload(
@@ -131,7 +131,7 @@ import OSLog
         session: session,
         attemptID: attemptID,
         pageNumber: pageNumber,
-        url: url,
+        path: path,
         destinationPath: destinationPath,
         reportByteProgress: false,
         logAsInfo: false
@@ -143,20 +143,25 @@ import OSLog
       session: InstanceSession,
       attemptID: UUID,
       pageNumber: Int?,
-      url: URL,
+      path: String,
       destinationPath: String,
       reportByteProgress: Bool,
       logAsInfo: Bool
     ) {
       guard activeAttemptByBook[bookId] == attemptID else { return }
-      // URL, custom headers, and credentials all come from the same validated session,
-      // so an endpoint or server switch never mixes one server's URL with another's secrets.
+      // URL, custom headers, and credentials are all built here from one resolved
+      // session, so an endpoint or server switch never mixes one server's URL with
+      // another's secrets.
       guard let active = try? session.requireLatestActive(), !active.isLocal else {
         onDownloadFailed?(bookId, pageNumber, CancellationError(), attemptID)
         return
       }
       guard AppConfig.capabilities.canReadOnline else {
         onDownloadFailed?(bookId, pageNumber, AppErrorType.downloadPermissionRequired, attemptID)
+        return
+      }
+      guard let url = URL(string: active.route.serverURL + path) else {
+        onDownloadFailed?(bookId, pageNumber, AppErrorType.invalidFileURL(url: path), attemptID)
         return
       }
       var request = URLRequest(url: url)

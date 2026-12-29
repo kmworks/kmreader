@@ -386,6 +386,7 @@ extension OfflineManager {
   func cancelDownload(
     bookId: String, instanceId: String? = nil, commit: Bool = true, syncSeriesStatus: Bool = true
   ) async -> Bool {
+    cancelPreparation(bookId: bookId)
     removeActiveTask(bookId)
     let resolvedInstanceId = instanceId ?? AppConfig.current.instanceId
     #if os(iOS)
@@ -413,6 +414,9 @@ extension OfflineManager {
   /// Cancel all active downloads (used during cleanup).
   func cancelAllDownloads() async {
     let instanceId = AppConfig.current.instanceId
+    for bookId in Array(preparingTasks.keys) {
+      cancelPreparation(bookId: bookId)
+    }
     let bookIds = Array(activeTasks.keys)
     for (bookId, task) in activeTasks {
       task.cancel()

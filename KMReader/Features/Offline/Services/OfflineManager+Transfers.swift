@@ -32,11 +32,13 @@ extension OfflineManager {
 
         switch info.kind {
         case .epubWebPub, .epubDivina:
-          try await downloadEpub(bookId: info.bookId, kind: info.kind, session: session, to: bookDir)
+          try await downloadEpub(
+            instanceId: instanceId, bookId: info.bookId, kind: info.kind, session: session, to: bookDir)
         case .pdf:
           try await downloadPdfFile(bookId: info.bookId, session: session, to: bookDir)
         case .archiveImages(let format):
-          try await downloadImageArchive(bookId: info.bookId, format: format, session: session, to: bookDir)
+          try await downloadImageArchive(
+            instanceId: instanceId, bookId: info.bookId, format: format, session: session, to: bookDir)
         case .pages:
           try await downloadPages(instanceId: instanceId, bookId: info.bookId, session: session, to: bookDir)
         }
@@ -121,11 +123,12 @@ extension OfflineManager {
   }
 
   @discardableResult
-  func savePageMetadataFromServer(bookId: String, bookDir: URL? = nil) async throws
-    -> [BookPage]
-  {
-    let pages = try await BookService.getBookPages(id: bookId)
-    try? await DatabaseOperator.database().updateBookPages(bookId: bookId, pages: pages)
+  func savePageMetadataFromServer(
+    instanceId: String, bookId: String, session: InstanceSession, bookDir: URL? = nil
+  ) async throws -> [BookPage] {
+    let pages = try await BookService.getBookPages(id: bookId, session: session)
+    try? await DatabaseOperator.database().updateBookPages(
+      bookId: bookId, instanceId: instanceId, pages: pages)
     if let bookDir {
       try BookStorageLayout.writeArchivePagesSidecar(pages, to: bookDir)
     }
@@ -133,28 +136,32 @@ extension OfflineManager {
     return pages
   }
 
-  func saveDivinaManifestTOCFromServerIfAvailable(bookId: String) async {
-    if let manifest = try? await BookService.getBookManifest(id: bookId) {
-      let toc = await ReaderManifestService(bookId: bookId).parseTOC(manifest: manifest)
-      try? await DatabaseOperator.database().updateBookTOC(bookId: bookId, toc: toc)
+  func saveDivinaManifestTOCFromServerIfAvailable(
+    instanceId: String, bookId: String, session: InstanceSession
+  ) async {
+    if let manifest = try? await BookService.getBookManifest(id: bookId, session: session) {
+      await saveDivinaManifestTOC(instanceId: instanceId, bookId: bookId, manifest: manifest)
     }
   }
 
   func saveDivinaManifestTOC(
+    instanceId: String,
     bookId: String,
     manifest: DivinaManifest
   ) async {
     let toc = await ReaderManifestService(bookId: bookId).parseTOC(manifest: manifest)
-    try? await DatabaseOperator.database().updateBookTOC(bookId: bookId, toc: toc)
+    try? await DatabaseOperator.database().updateBookTOC(bookId: bookId, instanceId: instanceId, toc: toc)
   }
 
   func downloadImageArchive(
+    instanceId: String,
     bookId: String,
     format: DownloadedImageArchiveFormat,
     session: InstanceSession,
     to bookDir: URL
   ) async throws {
-    let pages = try await savePageMetadataFromServer(bookId: bookId, bookDir: bookDir)
+    let pages = try await savePageMetadataFromServer(
+      instanceId: instanceId, bookId: bookId, session: session, bookDir: bookDir)
 
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 0.0)
 
@@ -181,6 +188,7 @@ extension OfflineManager {
   }
 
   func downloadEpub(
+    instanceId: String,
     bookId: String,
     kind: DownloadContentKind,
     session: InstanceSession,
@@ -188,17 +196,20 @@ extension OfflineManager {
   ) async throws {
     switch kind {
     case .epubWebPub:
-      try await savePageMetadataFromServer(bookId: bookId, bookDir: bookDir)
-      let webPubManifest = try await BookService.getBookWebPubManifest(bookId: bookId)
+      try await savePageMetadataFromServer(
+        instanceId: instanceId, bookId: bookId, session: session, bookDir: bookDir)
+      let webPubManifest = try await BookService.getBookWebPubManifest(bookId: bookId, session: session)
       try? await DatabaseOperator.database().updateBookWebPubManifest(
         bookId: bookId,
+        instanceId: instanceId,
         manifest: webPubManifest
       )
       try BookStorageLayout.writeWebPubManifestSidecar(webPubManifest, to: bookDir)
     case .epubDivina:
-      let manifest = try await BookService.getBookManifest(id: bookId)
-      await saveDivinaManifestTOC(bookId: bookId, manifest: manifest)
-      _ = try await savePageMetadataFromServer(bookId: bookId, bookDir: bookDir)
+      let manifest = try await BookService.getBookManifest(id: bookId, session: session)
+      await saveDivinaManifestTOC(instanceId: instanceId, bookId: bookId, manifest: manifest)
+      _ = try await savePageMetadataFromServer(
+        instanceId: instanceId, bookId: bookId, session: session, bookDir: bookDir)
     default:
       return
     }
@@ -269,8 +280,9 @@ extension OfflineManager {
   func downloadPages(
     instanceId: String, bookId: String, session: InstanceSession, to bookDir: URL
   ) async throws {
-    let pages = try await savePageMetadataFromServer(bookId: bookId, bookDir: bookDir)
-    await saveDivinaManifestTOCFromServerIfAvailable(bookId: bookId)
+    let pages = try await savePageMetadataFromServer(
+      instanceId: instanceId, bookId: bookId, session: session, bookDir: bookDir)
+    await saveDivinaManifestTOCFromServerIfAvailable(instanceId: instanceId, bookId: bookId, session: session)
 
     var pagesToDownload: [BookPage] = []
 

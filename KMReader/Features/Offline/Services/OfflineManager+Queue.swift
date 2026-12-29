@@ -149,6 +149,8 @@ extension OfflineManager {
         logger.error("❌ Download queue made no progress on book \(nextBook.id); stopping")
         return
       }
+      // Pausing during the previous book's preparation stops ordinary queue submissions.
+      guard !AppConfig.offlinePaused else { return }
       // Proceed to download even if it's read, as it was likely manually requested or reader is opening it.
       switch await startDownload(instanceId: instanceId, info: nextBook.downloadInfo) {
       case .started:
@@ -309,9 +311,9 @@ extension OfflineManager {
     syncTask?.cancel()
     syncTask = nil
     pendingQueueSyncInstanceId = nil
-    for task in preparingTasks.values { task.cancel() }
-    preparingTasks.removeAll()
-    preparationTokens.removeAll()
+    for bookId in Array(preparingTasks.keys) {
+      cancelPreparation(bookId: bookId)
+    }
     let suspendedBookIds = Array(activeTasks.keys)
     for bookId in suspendedBookIds {
       removeActiveTask(bookId)
@@ -330,6 +332,14 @@ extension OfflineManager {
       // Late callbacks from the outgoing instance no longer update or end the activity.
       await LiveActivityManager.shared.endActivity()
     #endif
+  }
+
+  /// Cancels an in-flight preparation and revokes its ownership, so its late
+  /// continuations cannot submit transfers, finalize, or overwrite a newer status.
+  func cancelPreparation(bookId: String) {
+    preparingTasks[bookId]?.cancel()
+    preparingTasks[bookId] = nil
+    preparationTokens[bookId] = nil
   }
 
   func removeActiveTask(_ bookId: String) {
