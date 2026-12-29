@@ -75,6 +75,11 @@ final class InstanceLifecycleCoordinator {
 
     guard AppConfig.isLoggedIn else { return }
 
+    // Launching and switching servers never pass through the foreground
+    // transition that otherwise resumes the queue.
+    if AppConfig.capabilities.canSync, !AppConfig.offlinePaused {
+      OfflineManager.shared.triggerSync(instanceId: instanceId, restart: true)
+    }
     if AppConfig.enableSSE, AppConfig.capabilities.canSync {
       await SSEService.shared.connect()
     }

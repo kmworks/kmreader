@@ -631,6 +631,9 @@ struct ServerEditView: View {
             updated.sessionToken = ""
             AppConfig.current = updated
             APIClient.shared.moveSession()
+            // Replacing credentials ends the session without changing the instance, so
+            // no activation runs to restart downloads cancelled by the old session.
+            OfflineManager.shared.triggerSync(instanceId: updatedInstance.instanceId, restart: true)
           }
         }
 

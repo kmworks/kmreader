@@ -209,11 +209,14 @@ nonisolated enum BookService {
     logger.debug("✅ [Progress/Epub] Request completed: book=\(bookId)")
   }
 
-  static func downloadBookFile(bookId: String, to destinationURL: URL) async throws -> BookFileDownloadResult {
+  static func downloadBookFile(
+    bookId: String, to destinationURL: URL, session: InstanceSession? = nil
+  ) async throws -> BookFileDownloadResult {
     let result = try await apiClient.requestFileWithProgress(
       path: "/api/v1/books/\(bookId)/file",
       progressKey: bookId,
-      destinationURL: destinationURL
+      destinationURL: destinationURL,
+      session: session
     )
     return BookFileDownloadResult(
       contentType: result.contentType,
@@ -323,8 +326,10 @@ nonisolated enum BookService {
     return URL(string: baseURL + "/api/v1/books/\(bookId)/pages/\(page)")
   }
 
-  static func getBookPage(bookId: String, page: Int) async throws -> (data: Data, contentType: String?) {
-    let result = try await apiClient.requestData(path: "/api/v1/books/\(bookId)/pages/\(page)")
+  static func getBookPage(
+    bookId: String, page: Int, session: InstanceSession? = nil
+  ) async throws -> (data: Data, contentType: String?) {
+    let result = try await apiClient.requestData(path: "/api/v1/books/\(bookId)/pages/\(page)", session: session)
     return (data: result.data, contentType: result.contentType)
   }
 
