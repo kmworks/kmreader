@@ -380,11 +380,12 @@ class AuthViewModel {
         APIClient.shared.endSession()
 
         AppConfig.isLoggedIn = true
+        // Enter offline mode before any suspension so activation never observes an
+        // unreachable target as online with empty roles.
+        AppConfig.enterAutoOfflineMode()
 
         await DashboardLibrarySelectionStore.loadSelection(for: instance.instanceId)
 
-        // Switch to offline mode
-        AppConfig.enterAutoOfflineMode()
         await SSEService.shared.disconnect(resettingCursor: true)
 
         // We cannot load the user object offline, but isLoggedIn=true allows entry

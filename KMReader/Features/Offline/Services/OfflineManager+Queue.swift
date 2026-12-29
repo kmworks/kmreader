@@ -96,13 +96,27 @@ extension OfflineManager {
       return
     }
 
+    // Claim the pass before the first suspension; a trigger that arrives meanwhile
+    // (for example activation of a newly switched-to instance) runs once this releases.
+    guard !isProcessingQueue else {
+      pendingQueueSyncInstanceId = instanceId
+      return
+    }
+    isProcessingQueue = true
+    defer {
+      isProcessingQueue = false
+      if let next = pendingQueueSyncInstanceId {
+        pendingQueueSyncInstanceId = nil
+        triggerSync(instanceId: next, restart: true)
+      }
+    }
+
     if await startNextReadingDownload(instanceId: instanceId) {
       return
     }
 
     // Check if paused
     guard !AppConfig.offlinePaused else { return }
-    guard !isProcessingQueue else { return }
 
     // Only allow one download at a time
     guard activeTasks.isEmpty else { return }
@@ -113,9 +127,6 @@ extension OfflineManager {
         await endBackgroundTask(backgroundTaskId)
       }
     }
-
-    isProcessingQueue = true
-    defer { isProcessingQueue = false }
 
     // Auto-delete read books if enabled
     if AppConfig.offlineAutoDeleteRead {
@@ -163,6 +174,12 @@ extension OfflineManager {
         return
       }
     }
+
+    #if os(iOS)
+      // Books that finished synchronously (already on disk) started an activity without
+      // a background callback to conclude it.
+      _ = await concludeDownloadLiveActivityIfDrained(instanceId: instanceId)
+    #endif
   }
 
   func syncMissingOfflineEpubProgressions(instanceId: String) async {
@@ -214,7 +231,23 @@ extension OfflineManager {
     instanceId: String, info: DownloadInfo
   ) async -> DownloadStartOutcome {
     guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return .stop }
-    guard activeTasks[info.bookId] == nil else { return .started }
+    guard activeTasks[info.bookId] == nil, preparingTasks[info.bookId] == nil else { return .started }
+    // Claim the book before any suspension so an instance switch cancels preparation
+    // and a concurrent reader request does not prepare the same book twice.
+    let task = Task<DownloadStartOutcome, Never> { [self] in
+      await prepareAndStartDownload(instanceId: instanceId, info: info)
+    }
+    preparingTasks[info.bookId] = task
+    let outcome = await task.value
+    if preparingTasks[info.bookId] == task {
+      preparingTasks[info.bookId] = nil
+    }
+    return outcome
+  }
+
+  private func prepareAndStartDownload(
+    instanceId: String, info: DownloadInfo
+  ) async -> DownloadStartOutcome {
     guard canStartDownload(instanceId: instanceId, kind: info.kind) else {
       logger.warning("⛔️ Download blocked by account permissions: \(info.bookId)")
       guard
@@ -256,6 +289,9 @@ extension OfflineManager {
     guard instanceId != LocalInstance.instanceId else { return }
     syncTask?.cancel()
     syncTask = nil
+    pendingQueueSyncInstanceId = nil
+    for task in preparingTasks.values { task.cancel() }
+    preparingTasks.removeAll()
     let suspendedBookIds = Array(activeTasks.keys)
     for bookId in suspendedBookIds {
       removeActiveTask(bookId)

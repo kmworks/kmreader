@@ -32,6 +32,10 @@ import OSLog
     /// Track active download tasks by task identifier
     private var activeTasks: [Int: BackgroundDownloadTaskInfo] = [:]
 
+    /// Tasks restored from a previous launch. Nothing in this process owns their
+    /// transfers, so a fresh attempt for the same instance and book cancels them.
+    private var restoredTaskIdentifiers: Set<Int> = []
+
     /// Current submission attempt per book. Cancelling clears it so a page loop
     /// that is still submitting stops instead of starting transfers nobody owns.
     private var activeAttemptByBook: [String: UUID] = [:]
@@ -145,6 +149,11 @@ import OSLog
       logAsInfo: Bool
     ) {
       guard activeAttemptByBook[bookId] == attemptID else { return }
+      // Never pair a URL captured for one server with another server's credentials.
+      guard AppConfig.current.instanceId == instanceId else {
+        onDownloadFailed?(bookId, pageNumber, CancellationError(), attemptID)
+        return
+      }
       guard !AppConfig.current.isLocal else {
         onDownloadFailed?(bookId, pageNumber, APIError.noServer, attemptID)
         return
@@ -190,6 +199,7 @@ import OSLog
       }
       activeAttemptByBook.removeValue(forKey: bookId)
       activeTasks = activeTasks.filter { $0.value.bookId != bookId }
+      restoredTaskIdentifiers = restoredTaskIdentifiers.filter { activeTasks[$0] != nil }
       saveTaskInfo()
       logger.info("⛔ Cancelled all background downloads for book: \(bookId)")
     }
@@ -201,8 +211,28 @@ import OSLog
       }
       activeAttemptByBook.removeAll()
       activeTasks.removeAll()
+      restoredTaskIdentifiers.removeAll()
       saveTaskInfo()
       logger.info("⛔ Cancelled all background downloads")
+    }
+
+    /// Cancels transfers restored from a previous launch for this instance and book.
+    /// Transfers started in this launch belong to a live attempt and are left alone.
+    func cancelRestoredDownloads(instanceId: String, bookId: String) async {
+      let restored = await backgroundSession.allTasks.filter { task in
+        guard restoredTaskIdentifiers.contains(task.taskIdentifier),
+          let info = activeTasks[task.taskIdentifier]
+        else { return false }
+        return info.instanceId == instanceId && info.bookId == bookId
+      }
+      guard !restored.isEmpty else { return }
+      for task in restored {
+        task.cancel()
+        activeTasks.removeValue(forKey: task.taskIdentifier)
+        restoredTaskIdentifiers.remove(task.taskIdentifier)
+      }
+      saveTaskInfo()
+      logger.info("⛔ Cancelled \(restored.count) restored background download(s) for book: \(bookId)")
     }
 
     /// Check if there are active downloads for a book
@@ -269,6 +299,7 @@ import OSLog
         return
       }
       activeTasks = tasks
+      restoredTaskIdentifiers = Set(tasks.keys)
       logger.info("📂 Loaded \(tasks.count) pending background download tasks")
     }
 
@@ -351,6 +382,7 @@ import OSLog
 
       // Remove from active tasks
       activeTasks.removeValue(forKey: taskIdentifier)
+      restoredTaskIdentifiers.remove(taskIdentifier)
       saveTaskInfo()
 
       // Check if all downloads for this book are complete
@@ -370,6 +402,7 @@ import OSLog
       onDownloadFailed?(taskInfo.bookId, taskInfo.pageNumber, error, taskInfo.attemptID)
 
       activeTasks.removeValue(forKey: taskIdentifier)
+      restoredTaskIdentifiers.remove(taskIdentifier)
       saveTaskInfo()
     }
   }

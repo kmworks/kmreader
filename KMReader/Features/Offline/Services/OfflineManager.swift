@@ -28,6 +28,12 @@ actor OfflineManager {
   // Stored state stays on the main actor declaration; behavior is split across
   // +Queue, +ReadingPriority, +Transfers, +BackgroundTransfers, +Deletion, and +Cleanup.
   var activeTasks: [String: Task<Void, Never>] = [:]
+  /// Books claimed for download preparation before any transfer is registered, so an
+  /// instance switch cancels preparation and a second request cannot prepare twice.
+  var preparingTasks: [String: Task<DownloadStartOutcome, Never>] = [:]
+  /// An instance whose queue trigger arrived while another pass owned `isProcessingQueue`;
+  /// the running pass starts it when it releases.
+  var pendingQueueSyncInstanceId: String?
   var readingDownloadRequests: [String: (instanceId: String, info: DownloadInfo)] = [:]
   var readingDownloadRequestOrder: [String] = []
   var readingDownloadWaiters: [String: [UUID: CheckedContinuation<DownloadStatus, Never>]] = [:]
