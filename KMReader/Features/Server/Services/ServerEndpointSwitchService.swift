@@ -112,6 +112,10 @@ final class ServerEndpointSwitchService {
         AppConfig.exitOfflineMode()
       }
 
+      // Replacing the session cancels in-flight preparations; the instance ID did not
+      // change, so no activation runs to restart the queue.
+      OfflineManager.shared.triggerSync(instanceId: instance.instanceId, restart: true)
+
       if let database = await DatabaseOperator.databaseIfConfigured() {
         try? await database.updateInstanceActiveEndpoint(
           instanceId: instance.instanceId, serverURL: targetURL)

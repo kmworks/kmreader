@@ -406,13 +406,15 @@
 
     private func resolvePendingAnchor() -> Int? {
       guard let anchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor else { return nil }
-      guard let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets)
+      guard
+        let resolved = CoreTextEpubAnchorResolver.resolve(
+          anchor, sourceText: sourceText, anchors: anchorOffsets, in: displayLists)
       else {
         searchRange = nil
         return 0
       }
-      if case .text = anchor { searchRange = range } else { searchRange = nil }
-      return CoreTextEpubAnchorResolver.page(for: range, in: displayLists) ?? 0
+      searchRange = resolved.highlight
+      return resolved.page
     }
 
     private func installInitialPage() {
@@ -506,11 +508,10 @@
       refreshRunningLabels()
       bindSelectionToCurrentPage()
       let pendingAnchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor
-      let resolvedPage = pendingAnchor.flatMap { anchor -> Int? in
-        guard
-          let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets)
-        else { return nil }
-        return CoreTextEpubAnchorResolver.page(for: range, in: displayLists)
+      let resolvedPage = pendingAnchor.flatMap { anchor in
+        CoreTextEpubAnchorResolver.resolve(
+          anchor, sourceText: sourceText, anchors: anchorOffsets, in: displayLists
+        )?.page
       }
       let resolvedAnchor = pageIndex == (resolvedPage ?? 0) ? pendingAnchor : nil
       viewModel.receiveLanding(

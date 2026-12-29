@@ -285,6 +285,12 @@ nonisolated enum LocalDatabase {
       }
     }
 
+    migrator.registerMigration("00022_add_read_list_declared_numbers") { db in
+      try db.alter(table: "read_list_books") { table in
+        table.add(column: "declared_number", .integer)
+      }
+    }
+
     try migrator.migrate(writer)
   }
 

@@ -13,7 +13,8 @@ import UniformTypeIdentifiers
 
 /// Orphaned offline directory cleanup.
 extension OfflineManager {
-  /// Cleanup orphaned offline files that no longer have corresponding local database entries.
+  /// Cleanup orphaned offline files that no longer have corresponding local database entries,
+  /// and reset downloaded books whose files are gone.
   /// Returns the number of orphaned directories deleted and total bytes freed.
   func cleanupOrphanedFiles() async throws -> (deletedCount: Int, bytesFreed: Int64) {
     let fm = FileManager.default
@@ -22,18 +23,24 @@ extension OfflineManager {
       return (0, 0)
     }
 
+    // Downloads are excluded from backups while the database is not, so a restored
+    // device has downloaded books without any directory.
+    // `offlineDirectory` maps an empty instance id to "default".
+    let instanceDirNamesWithDownloads = try await DatabaseOperator.database()
+      .fetchInstanceIdsWithDownloadedBooks()
+      .map { $0.isEmpty ? "default" : $0 }
+
     let currentInstanceId = AppConfig.current.instanceId
     var totalDeletedCount = 0
     var totalBytesFreed: Int64 = 0
 
-    for instanceDirName in instanceDirNames {
+    for instanceDirName in Set(instanceDirNames).union(instanceDirNamesWithDownloads) {
       let instanceDir = baseDir.appendingPathComponent(instanceDirName)
       var isDir: ObjCBool = false
-      guard fm.fileExists(atPath: instanceDir.path, isDirectory: &isDir), isDir.boolValue else {
+      if fm.fileExists(atPath: instanceDir.path, isDirectory: &isDir), !isDir.boolValue {
         continue
       }
 
-      // `offlineDirectory` maps an empty instance id to "default".
       let instanceId = instanceDirName == "default" ? "" : instanceDirName
       // Local library directories hold rebuildable derivatives owned by local
       // book records, not server download intents.
@@ -65,7 +72,12 @@ extension OfflineManager {
     skipInFlight: Bool
   ) async throws -> (deletedCount: Int, bytesFreed: Int64) {
     let fm = FileManager.default
-    guard let contents = try? fm.contentsOfDirectory(atPath: instanceDir.path) else {
+    let contents: [String]
+    do {
+      contents = try fm.contentsOfDirectory(atPath: instanceDir.path)
+    } catch CocoaError.fileReadNoSuchFile {
+      contents = []
+    } catch {
       return (0, 0)
     }
 
@@ -83,7 +95,11 @@ extension OfflineManager {
 
     var deletedCount = 0
     var bytesFreed: Int64 = 0
-    var contentlessDownloadedBookIds: [String] = []
+    // Checked again on disk: a download may have finished after the listing.
+    var contentlessDownloadedBookIds = Set(statusesByBookId.filter { $0.value == "downloaded" }.keys)
+      .subtracting(contents)
+      .subtracting(inFlightBookIds)
+      .filter { !fm.fileExists(atPath: instanceDir.appendingPathComponent($0).path) }
     var uninspectableCount = 0
     var firstInspectionError: Error?
 
@@ -119,7 +135,7 @@ extension OfflineManager {
         // cache or interrupted finalize): drop the shell and reset its status below
         // so it no longer reads as downloaded.
         guard !hasFiles else { continue }
-        contentlessDownloadedBookIds.append(bookId)
+        contentlessDownloadedBookIds.insert(bookId)
       case .some:
         // Pending/failed downloads keep partial content for resume on retry.
         guard !hasFiles else { continue }
@@ -146,13 +162,16 @@ extension OfflineManager {
       )
     }
 
-    for bookId in contentlessDownloadedBookIds {
-      await persistDownloadStatus(
-        bookId: bookId, instanceId: instanceId, status: .notDownloaded)
-    }
     if !contentlessDownloadedBookIds.isEmpty {
-      await postDownloadProjectionsDidChange(
-        bookIds: contentlessDownloadedBookIds, instanceId: instanceId)
+      let bookIds = Array(contentlessDownloadedBookIds)
+      let readListIds = try await DatabaseOperator.database().resetLostDownloads(
+        bookIds: bookIds, instanceId: instanceId)
+      logger.info("♻️ Reset \(bookIds.count) downloaded books whose files are gone")
+      await postDownloadProjectionsDidChange(bookIds: bookIds, instanceId: instanceId)
+      await ContentProjectionNotifier.postReadListsDidChange(readListIds: readListIds)
+      if instanceId == AppConfig.current.instanceId {
+        await refreshQueueStatus(instanceId: instanceId)
+      }
     }
 
     return (deletedCount, bytesFreed)

@@ -365,14 +365,15 @@
 
     private func resolvePendingAnchor() -> (page: Int, anchor: EpubContentAnchor, found: Bool)? {
       guard let anchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor else { return nil }
-      guard let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets)
+      guard
+        let resolved = CoreTextEpubAnchorResolver.resolve(
+          anchor, sourceText: sourceText, anchors: anchorOffsets, in: displayLists)
       else {
         searchRange = nil
         return (0, anchor, false)
       }
-      if case .text = anchor { searchRange = range } else { searchRange = nil }
-      let page = CoreTextEpubAnchorResolver.page(for: range, in: displayLists)
-      return (page ?? 0, anchor, page != nil)
+      searchRange = resolved.highlight
+      return (resolved.page, anchor, true)
     }
 
     private func installInitialPage() {

@@ -481,7 +481,7 @@ struct DivinaReaderView: View {
   private func shouldUseDualPage(screenSize: CGSize) -> Bool {
     guard screenSize.width > screenSize.height else { return false }  // Only in landscape
     guard pageLayout != .single else { return false }
-    return readingDirection != .vertical
+    return readingDirection == .ltr || readingDirection == .rtl
   }
 
   private func updateHandoff() {

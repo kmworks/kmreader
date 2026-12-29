@@ -703,7 +703,7 @@
 			repositoryURL = "https://github.com/CHANG-JUI-LIN/YueduCoreText";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 0.50.0;
+				minimumVersion = 0.50.1;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

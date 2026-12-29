@@ -394,7 +394,7 @@ struct ServerListView: View {
       }
 
       await SyncService.clearInstanceData(instanceId: instanceId)
-      await OfflineManager.shared.cancelAllDownloads()
+      await OfflineManager.shared.cancelAllDownloads(instanceId: instanceId)
       BookStorageLayout.removeOfflineData(for: instanceId)
       CacheManager.clearCaches(instanceId: instanceId)
     }

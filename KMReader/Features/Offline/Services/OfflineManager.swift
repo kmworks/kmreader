@@ -28,6 +28,34 @@ actor OfflineManager {
   // Stored state stays on the main actor declaration; behavior is split across
   // +Queue, +ReadingPriority, +Transfers, +BackgroundTransfers, +Deletion, and +Cleanup.
   var activeTasks: [String: Task<Void, Never>] = [:]
+  /// Strict owner token of each live `activeTasks` entry (the background attempt ID or
+  /// a foreground transfer token), cleared with the task so a late finalizer can tell
+  /// it no longer owns the book.
+  var activeTaskTokens: [String: UUID] = [:]
+  /// Active-instance books whose download reset (and file cleanup) is in flight; no
+  /// replacement attempt may start for them until cleanup finishes.
+  var resettingBookIds: Set<String> = []
+  /// Tail of the reset chain per instance. Overlapping resets run one after another,
+  /// and download starts for a resetting book wait for cleanup instead of failing.
+  var resetTasks: [String: Task<Void, Never>] = [:]
+  /// Instances currently tearing down for a switch; new resets for them must not
+  /// acquire live transfer ownership while suspension cancels it.
+  var suspendingInstanceIds: Set<String> = []
+  /// Books claimed for download preparation before any transfer is registered, so an
+  /// instance switch cancels preparation and a second request cannot prepare twice.
+  var preparingTasks: [String: Task<DownloadStartOutcome, Never>] = [:]
+  /// Owning token of each in-flight preparation, so a cancelled attempt's late
+  /// cleanup never clears a replacement attempt's context or task.
+  var preparationTokens: [String: UUID] = [:]
+  /// Session each in-flight preparation captured, so a caller never joins one whose
+  /// session has already ended.
+  var preparationSessions: [String: InstanceSession] = [:]
+  /// The latest instance-switch teardown, so an overlapping switch or login awaits it
+  /// instead of racing its background cancellations.
+  var instanceSuspensionTask: Task<Void, Never>?
+  /// An instance whose queue trigger arrived while another pass owned `isProcessingQueue`;
+  /// the running pass starts it when it releases.
+  var pendingQueueSyncInstanceId: String?
   var readingDownloadRequests: [String: (instanceId: String, info: DownloadInfo)] = [:]
   var readingDownloadRequestOrder: [String] = []
   var readingDownloadWaiters: [String: [UUID: CheckedContinuation<DownloadStatus, Never>]] = [:]

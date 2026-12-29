@@ -123,6 +123,25 @@ extension OfflineManager {
     }
   }
 
+  /// IDs of the readers currently waiting on a book, for resuming only them later.
+  func readingWaiterIDs(instanceId: String, bookId: String) -> Set<UUID> {
+    let key = readingWaiterKey(instanceId: instanceId, bookId: bookId)
+    return readingDownloadWaiters[key].map { Set($0.keys) } ?? []
+  }
+
+  /// Resumes only the given waiters, leaving any reader that registered later waiting.
+  func resumeReadingWaiters(
+    instanceId: String, bookId: String, waiterIDs: Set<UUID>, status: DownloadStatus
+  ) {
+    guard !waiterIDs.isEmpty else { return }
+    let key = readingWaiterKey(instanceId: instanceId, bookId: bookId)
+    guard var waiters = readingDownloadWaiters[key] else { return }
+    for id in waiterIDs {
+      waiters.removeValue(forKey: id)?.resume(returning: status)
+    }
+    readingDownloadWaiters[key] = waiters.isEmpty ? nil : waiters
+  }
+
   func downloadForReading(instanceId: String, info: DownloadInfo) async {
     guard instanceId != LocalInstance.instanceId else {
       resumeReadingWaiters(

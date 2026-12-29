@@ -78,6 +78,16 @@ final class InstanceLifecycleCoordinator {
 
     guard AppConfig.isLoggedIn else { return }
 
+    if AppConfig.capabilities.canSync {
+      // Apply offline policies that cleanup deferred while this instance was inactive,
+      // even while paused, so their books are queued before the user resumes.
+      await reevaluateOfflinePolicies(instanceId: instanceId)
+      // Launching and switching servers never pass through the foreground
+      // transition that otherwise resumes the queue.
+      if !AppConfig.offlinePaused {
+        OfflineManager.shared.triggerSync(instanceId: instanceId, restart: true)
+      }
+    }
     if AppConfig.enableSSE, AppConfig.capabilities.canSync {
       await SSEService.shared.connect()
     }
@@ -171,9 +181,22 @@ final class InstanceLifecycleCoordinator {
     // not re-fetched by the push itself.
     await SyncViewModel.shared.syncReadingProgressOnly(
       force: true, showsCompletionNotice: false)
+    // Reconnecting after a launch-time reset applies policies before transfers resume.
+    await reevaluateOfflinePolicies(instanceId: AppConfig.current.instanceId)
     if !AppConfig.offlinePaused {
       OfflineManager.shared.triggerSync(
         instanceId: AppConfig.current.instanceId, restart: true)
+    }
+  }
+
+  private func reevaluateOfflinePolicies(instanceId: String) async {
+    guard AppConfig.capabilities.canSync, !instanceId.isEmpty else { return }
+    do {
+      try await DatabaseOperator.database().reevaluateOfflinePolicies(instanceId: instanceId)
+      // Keep an already-open Tasks screen current even while downloads are paused.
+      await OfflineManager.shared.refreshQueueStatus(instanceId: instanceId)
+    } catch {
+      logger.error("Failed to re-evaluate offline policies for \(instanceId): \(error)")
     }
   }
 

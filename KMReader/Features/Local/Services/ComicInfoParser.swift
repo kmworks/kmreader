@@ -31,21 +31,17 @@ nonisolated enum ComicInfoParser {
     }
 
     if let storyArc = nonEmpty(values["StoryArc"]) {
-      let arcs = storyArc.split(separator: ",").map {
+      // Keep empty fields on both sides so each number stays aligned with its arc ("10,,50").
+      let arcs = storyArc.split(separator: ",", omittingEmptySubsequences: false).map {
         $0.trimmingCharacters(in: .whitespacesAndNewlines)
       }
       let numbers =
-        values["StoryArcNumber"]?.split(separator: ",").map {
+        values["StoryArcNumber"]?.split(separator: ",", omittingEmptySubsequences: false).map {
           Int($0.trimmingCharacters(in: .whitespaces))
         } ?? []
-      if !numbers.isEmpty {
-        for (arc, number) in zip(arcs, numbers) where !arc.isEmpty && number != nil {
-          entries.append(LocalComicInfoReadListEntry(name: arc, number: number))
-        }
-      } else {
-        for arc in arcs where !arc.isEmpty {
-          entries.append(LocalComicInfoReadListEntry(name: arc, number: nil))
-        }
+      for (index, arc) in arcs.enumerated() where !arc.isEmpty {
+        let number = index < numbers.count ? numbers[index] : nil
+        entries.append(LocalComicInfoReadListEntry(name: arc, number: number))
       }
     }
 

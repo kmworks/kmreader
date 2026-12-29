@@ -154,6 +154,9 @@ class AuthViewModel {
     bootstrapState = .requiresValidation
 
     Task {
+      if !outgoing.isLocal, !outgoing.instanceId.isEmpty {
+        await OfflineManager.shared.suspendForInstanceSwitch(from: outgoing.instanceId)
+      }
       await DashboardLibrarySelectionStore.persistSelection(libraryIds, instanceId: outgoing.instanceId)
       await AuthService.sendLogout(for: outgoing)
     }
@@ -380,11 +383,12 @@ class AuthViewModel {
         APIClient.shared.endSession()
 
         AppConfig.isLoggedIn = true
+        // Enter offline mode before any suspension so activation never observes an
+        // unreachable target as online with empty roles.
+        AppConfig.enterAutoOfflineMode()
 
         await DashboardLibrarySelectionStore.loadSelection(for: instance.instanceId)
 
-        // Switch to offline mode
-        AppConfig.enterAutoOfflineMode()
         await SSEService.shared.disconnect(resettingCursor: true)
 
         // We cannot load the user object offline, but isLoggedIn=true allows entry
@@ -439,7 +443,6 @@ class AuthViewModel {
     if AppConfig.connectionState.allowsAutomaticRecovery {
       OfflineRecoveryService.shared.wakeNow()
     }
-    OfflineManager.shared.triggerSync(instanceId: outgoing.instanceId, restart: true)
   }
 
   private func switchToLocalInstance(
@@ -529,8 +532,17 @@ class AuthViewModel {
       finalProtected = protected
     }
 
-    // Publish the new server in one write, carrying only the session token
-    // its own login returned. Without a token every request would go out
+    // A direct login (Add Another Server, or signing in after logout) bypasses
+    // switchTo: finish suspending any leftover downloads before publishing, so they
+    // cannot block the incoming queue.
+    let outgoingInstanceId = AppConfig.current.instanceId
+    if outgoingInstanceId != finalInstanceId {
+      await OfflineManager.shared.suspendForInstanceSwitch(from: outgoingInstanceId)
+    }
+
+    // Publish the new server in one write, with the account's roles and only
+    // the session token its own login returned. Activation starts as soon as
+    // this lands and reads the roles. Without a token every request would go out
     // session-less, forcing full server-side re-authentication (one
     // authentication activity row per request for API key requests).
     var newCurrent = Current(
@@ -543,6 +555,7 @@ class AuthViewModel {
       sessionToken: sessionToken,
       protected: finalProtected
     )
+    newCurrent.updateMetadata(from: user)
     newCurrent.setRoute(to: endpoint)
     AppConfig.current = newCurrent
     APIClient.shared.endSession()
@@ -554,17 +567,18 @@ class AuthViewModel {
       AppConfig.exitOfflineMode()
     }
 
+    // Re-logging into the same account keeps its identity (so no activation runs) but
+    // ended the session its preparations were bound to; restart the queue explicitly.
+    if outgoingInstanceId == finalInstanceId {
+      OfflineManager.shared.triggerSync(instanceId: finalInstanceId, restart: true)
+    }
+
     await DashboardLibrarySelectionStore.loadSelection(for: finalInstanceId)
 
     await ServerProfileService.refresh(instanceId: finalInstanceId)
 
     // Load libraries
     await LibraryManager.shared.loadLibraries()
-
-    // Update user and credentials version
-    var current = AppConfig.current
-    current.updateMetadata(from: user)
-    AppConfig.current = current
 
     // Show success message
     if let successMessage {

@@ -195,6 +195,67 @@ extension DatabaseOperator {
     }
   }
 
+  /// Resets books that still count as downloaded although their files are gone,
+  /// then recounts their series and read lists, whose policies may queue them again.
+  /// Resets books that still count as downloaded although their files are gone, then
+  /// recounts their series and read lists. Policies are evaluated only for the active
+  /// instance, whose roles `AppConfig.capabilities` reflects; an inactive instance's
+  /// policies are re-evaluated when it activates. Returns affected read-list IDs.
+  @discardableResult
+  func resetLostDownloads(bookIds: [String], instanceId: String) throws -> [String] {
+    // Capture identity and roles from one snapshot so a switch mid-transaction can
+    // never apply another account's permissions; inactive instances only recount.
+    let current = AppConfig.current
+    let policyEvaluation: OfflinePolicyEvaluation? =
+      current.instanceId == instanceId ? OfflinePolicyEvaluation(current: current) : nil
+    return try write { db in
+      var books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
+        .filter { $0.downloadStatusRaw == "downloaded" }
+      for index in books.indices {
+        books[index].clearDownload()
+        try save(books[index], db: db)
+      }
+      try recountDownloadAggregates(
+        db: db, books: books, instanceId: instanceId, policyEvaluation: policyEvaluation)
+      return try fetchReadListIdsContainingBooks(
+        db: db, instanceId: instanceId, bookIds: books.map(\.bookId))
+    }
+  }
+
+  /// Re-evaluates every non-manual series and read-list offline policy for an
+  /// instance once it is active with its own roles.
+  func reevaluateOfflinePolicies(instanceId: String) throws {
+    let current = AppConfig.current
+    guard instanceId != LocalInstance.instanceId, current.instanceId == instanceId else { return }
+    let evaluation = OfflinePolicyEvaluation(current: current)
+    try write { db in
+      var seriesList =
+        try KomgaSeries
+        .filter(
+          KomgaSeries.Columns.instanceId == instanceId
+            && Column("offline_policy_raw") != OfflinePolicy.manual.storageValue
+            && Column("download_status_raw") != "downloaded"
+        )
+        .fetchAll(db)
+      for index in seriesList.indices {
+        try syncSeriesDownloadStatus(db: db, series: &seriesList[index], policyEvaluation: evaluation)
+        try save(seriesList[index], db: db)
+      }
+      var readLists =
+        try KomgaReadList
+        .filter(
+          KomgaReadList.Columns.instanceId == instanceId
+            && Column("offline_policy_raw") != OfflinePolicy.manual.storageValue
+            && Column("download_status_raw") != "downloaded"
+        )
+        .fetchAll(db)
+      for index in readLists.indices {
+        try syncReadListDownloadStatus(db: db, readList: &readLists[index], policyEvaluation: evaluation)
+        try save(readLists[index], db: db)
+      }
+    }
+  }
+
   func updateBookDownloadStatus(
     bookId: String,
     instanceId: String,
@@ -208,20 +269,16 @@ extension DatabaseOperator {
       let oldStatusRaw = book.downloadStatusRaw
       let oldDownloadedSize = book.downloadedSize
       let oldDownloadAt = book.downloadAt
-      book.downloadStatus = status
+      if case .notDownloaded = status {
+        book.clearDownload()
+      } else {
+        book.downloadStatus = status
+      }
       if let downloadAt {
         book.downloadAt = downloadAt
       }
       if let downloadedSize {
         book.downloadedSize = downloadedSize
-      } else if case .notDownloaded = status {
-        book.downloadedSize = 0
-      }
-
-      if case .notDownloaded = status {
-        book.pagesRaw = nil
-        book.tocRaw = nil
-        book.webPubManifestRaw = nil
       }
 
       try save(book, db: db)
@@ -269,6 +326,59 @@ extension DatabaseOperator {
         }
         try save(readLists[index], db: db)
       }
+    }
+  }
+
+  /// Records a finished download's size only while the stored row is still the same
+  /// completed download (matched by status and completion time at GRDB's millisecond
+  /// precision), updating series and read-list rollups in the same transaction.
+  @discardableResult
+  func recordDownloadedSizeIfUnchanged(
+    bookId: String,
+    instanceId: String,
+    completedAt: Date,
+    size: Int64
+  ) throws -> Bool {
+    try write { db in
+      guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId),
+        book.downloadStatusRaw == "downloaded",
+        let storedAt = book.downloadAt,
+        abs(storedAt.timeIntervalSince(completedAt)) < 0.001
+      else { return false }
+      let oldSize = book.downloadedSize
+      book.downloadedSize = size
+      try save(book, db: db)
+
+      if var series = try fetchSeriesRecord(db: db, id: book.seriesId, instanceId: instanceId) {
+        try applySeriesDownloadDelta(
+          db: db,
+          series: &series,
+          oldStatusRaw: "downloaded",
+          newStatusRaw: "downloaded",
+          oldDownloadedSize: oldSize,
+          newDownloadedSize: size,
+          oldDownloadAt: storedAt,
+          newDownloadAt: storedAt
+        )
+        try save(series, db: db)
+      }
+
+      let readListIds = try fetchReadListIdsContainingBooks(db: db, instanceId: instanceId, bookIds: [book.bookId])
+      var readLists = try fetchReadListsByIds(db: db, ids: readListIds, instanceId: instanceId)
+      for index in readLists.indices {
+        try applyReadListDownloadDelta(
+          db: db,
+          readList: &readLists[index],
+          oldStatusRaw: "downloaded",
+          newStatusRaw: "downloaded",
+          oldDownloadedSize: oldSize,
+          newDownloadedSize: size,
+          oldDownloadAt: storedAt,
+          newDownloadAt: storedAt
+        )
+        try save(readLists[index], db: db)
+      }
+      return true
     }
   }
 
@@ -362,35 +472,40 @@ extension DatabaseOperator {
     }
   }
 
-  func downloadSeriesOffline(seriesId: String, instanceId: String) {
-    updateSeriesBooksOffline(seriesId: seriesId, instanceId: instanceId, mode: .all)
+  func downloadSeriesOffline(seriesId: String, instanceId: String) async {
+    await updateSeriesBooksOffline(seriesId: seriesId, instanceId: instanceId, mode: .all)
   }
 
-  func downloadSeriesUnreadOffline(seriesId: String, instanceId: String, limit: Int) {
-    updateSeriesBooksOffline(seriesId: seriesId, instanceId: instanceId, mode: .unread(limit: limit))
+  func downloadSeriesUnreadOffline(seriesId: String, instanceId: String, limit: Int) async {
+    await updateSeriesBooksOffline(seriesId: seriesId, instanceId: instanceId, mode: .unread(limit: limit))
   }
 
-  func removeSeriesOffline(seriesId: String, instanceId: String, onlyBookIds: Set<String>? = nil) {
-    removeSeriesBooksOffline(
+  /// Commits the removal and returns the book IDs whose files the caller must clean up.
+  @discardableResult
+  func removeSeriesOffline(
+    seriesId: String, instanceId: String, onlyBookIds: Set<String>? = nil
+  ) async -> [String] {
+    await removeSeriesBooksOffline(
       seriesId: seriesId, instanceId: instanceId, readOnly: false, onlyBookIds: onlyBookIds)
   }
 
+  @discardableResult
   func removeSeriesReadOffline(
     seriesId: String, instanceId: String, onlyBookIds: Set<String>? = nil
-  ) {
-    removeSeriesBooksOffline(
+  ) async -> [String] {
+    await removeSeriesBooksOffline(
       seriesId: seriesId, instanceId: instanceId, readOnly: true, onlyBookIds: onlyBookIds)
   }
 
-  func toggleSeriesDownload(seriesId: String, instanceId: String) {
+  func toggleSeriesDownload(seriesId: String, instanceId: String) async {
     guard let series = try? read({ db in try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) }) else {
       return
     }
     switch series.downloadStatus {
     case .downloaded, .partiallyDownloaded, .pending:
-      removeSeriesOffline(seriesId: seriesId, instanceId: instanceId)
+      await OfflineManager.shared.removeSeriesDownloads(seriesId: seriesId, instanceId: instanceId)
     case .notDownloaded, .failed:
-      downloadSeriesOffline(seriesId: seriesId, instanceId: instanceId)
+      await downloadSeriesOffline(seriesId: seriesId, instanceId: instanceId)
     }
   }
 
@@ -448,6 +563,43 @@ extension DatabaseOperator {
     }
   }
 
+  /// Resets books to `.notDownloaded` and recounts every series and read list that
+  /// contains them in one transaction, optionally flipping their protection sources
+  /// to manual first. Returns the IDs actually reset so the caller removes files and
+  /// posts notifications only for committed work.
+  /// - Parameter eligibleStatuses: when set, books no longer in one of these states
+  ///   are left alone (a staged cancellation must not undo a finished download).
+  func resetBookDownloads(
+    bookIds: [String],
+    instanceId: String,
+    eligibleStatuses: Set<String>? = nil,
+    flipProtectionToManual: Bool
+  ) throws -> [String] {
+    guard !bookIds.isEmpty else { return [] }
+    return try write { db in
+      let books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
+      let targets = books.filter { book in
+        guard book.downloadStatusRaw != "notDownloaded" else { return false }
+        return eligibleStatuses?.contains(book.downloadStatusRaw) ?? true
+      }
+      guard !targets.isEmpty else { return [] }
+
+      if flipProtectionToManual {
+        try setOfflineProtectionSourcesToManual(db: db, targetBooks: targets, instanceId: instanceId)
+      }
+      for var book in targets {
+        book.downloadStatus = .notDownloaded
+        book.downloadedSize = 0
+        book.pagesRaw = nil
+        book.tocRaw = nil
+        book.webPubManifestRaw = nil
+        try save(book, db: db)
+      }
+      try recountDownloadAggregates(db: db, books: targets, instanceId: instanceId)
+      return targets.map(\.bookId)
+    }
+  }
+
   func syncReadListsContainingBooks(bookIds: [String], instanceId: String) {
     guard !bookIds.isEmpty else { return }
     do {
@@ -459,23 +611,28 @@ extension DatabaseOperator {
     }
   }
 
-  func downloadReadListOffline(readListId: String, instanceId: String) {
-    updateReadListBooksOffline(readListId: readListId, instanceId: instanceId, mode: .all)
+  func downloadReadListOffline(readListId: String, instanceId: String) async {
+    await updateReadListBooksOffline(readListId: readListId, instanceId: instanceId, mode: .all)
   }
 
-  func downloadReadListUnreadOffline(readListId: String, instanceId: String, limit: Int) {
-    updateReadListBooksOffline(readListId: readListId, instanceId: instanceId, mode: .unread(limit: limit))
+  func downloadReadListUnreadOffline(readListId: String, instanceId: String, limit: Int) async {
+    await updateReadListBooksOffline(readListId: readListId, instanceId: instanceId, mode: .unread(limit: limit))
   }
 
-  func removeReadListOffline(readListId: String, instanceId: String, onlyBookIds: Set<String>? = nil) {
-    removeReadListBooksOffline(
+  /// Commits the removal and returns the book IDs whose files the caller must clean up.
+  @discardableResult
+  func removeReadListOffline(
+    readListId: String, instanceId: String, onlyBookIds: Set<String>? = nil
+  ) async -> [String] {
+    await removeReadListBooksOffline(
       readListId: readListId, instanceId: instanceId, readOnly: false, onlyBookIds: onlyBookIds)
   }
 
+  @discardableResult
   func removeReadListReadOffline(
     readListId: String, instanceId: String, onlyBookIds: Set<String>? = nil
-  ) {
-    removeReadListBooksOffline(
+  ) async -> [String] {
+    await removeReadListBooksOffline(
       readListId: readListId, instanceId: instanceId, readOnly: true, onlyBookIds: onlyBookIds)
   }
 
@@ -512,54 +669,60 @@ extension DatabaseOperator {
     do {
       try write { db in
         let targetBooks = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
-        guard !targetBooks.isEmpty else { return }
-        let books = try fetchBooks(db: db, instanceId: instanceId)
-        let targetBookIds = targetBooks.map(\.bookId)
-        let readListSources = try fetchReadListsAndMembershipsContainingBooks(
-          db: db,
-          instanceId: instanceId,
-          bookIds: targetBookIds
-        )
-
-        let protectionIndex = OfflineProtectionIndex(
-          books: books,
-          series: try fetchSeriesByIds(
-            db: db,
-            ids: Array(Set(targetBooks.map(\.seriesId))),
-            instanceId: instanceId
-          ),
-          readLists: readListSources.readLists,
-          readListMemberships: readListSources.memberships
-        )
-        var protectedSeriesIds = Set<String>()
-        var sourceReadListIds = Set<String>()
-
-        for book in targetBooks {
-          for source in protectionIndex.sources(for: book) {
-            switch source.kind {
-            case .series:
-              protectedSeriesIds.insert(source.sourceId)
-            case .readList:
-              sourceReadListIds.insert(source.sourceId)
-            }
-          }
-        }
-
-        for seriesId in protectedSeriesIds {
-          guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else { continue }
-          series.offlinePolicy = .manual
-          try save(series, db: db)
-        }
-
-        var mutableReadLists = readListSources.readLists
-        for index in mutableReadLists.indices {
-          guard sourceReadListIds.contains(mutableReadLists[index].readListId) else { continue }
-          mutableReadLists[index].offlinePolicy = .manual
-          try save(mutableReadLists[index], db: db)
-        }
+        try setOfflineProtectionSourcesToManual(db: db, targetBooks: targetBooks, instanceId: instanceId)
       }
     } catch {
       logger.error("Failed to reset offline protection sources: \(error)")
+    }
+  }
+
+  private func setOfflineProtectionSourcesToManual(
+    db: Database, targetBooks: [KomgaBook], instanceId: String
+  ) throws {
+    guard !targetBooks.isEmpty else { return }
+    let books = try fetchBooks(db: db, instanceId: instanceId)
+    let targetBookIds = targetBooks.map(\.bookId)
+    let readListSources = try fetchReadListsAndMembershipsContainingBooks(
+      db: db,
+      instanceId: instanceId,
+      bookIds: targetBookIds
+    )
+
+    let protectionIndex = OfflineProtectionIndex(
+      books: books,
+      series: try fetchSeriesByIds(
+        db: db,
+        ids: Array(Set(targetBooks.map(\.seriesId))),
+        instanceId: instanceId
+      ),
+      readLists: readListSources.readLists,
+      readListMemberships: readListSources.memberships
+    )
+    var protectedSeriesIds = Set<String>()
+    var sourceReadListIds = Set<String>()
+
+    for book in targetBooks {
+      for source in protectionIndex.sources(for: book) {
+        switch source.kind {
+        case .series:
+          protectedSeriesIds.insert(source.sourceId)
+        case .readList:
+          sourceReadListIds.insert(source.sourceId)
+        }
+      }
+    }
+
+    for seriesId in protectedSeriesIds {
+      guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else { continue }
+      series.offlinePolicy = .manual
+      try save(series, db: db)
+    }
+
+    var mutableReadLists = readListSources.readLists
+    for index in mutableReadLists.indices {
+      guard sourceReadListIds.contains(mutableReadLists[index].readListId) else { continue }
+      mutableReadLists[index].offlinePolicy = .manual
+      try save(mutableReadLists[index], db: db)
     }
   }
 }
@@ -570,17 +733,32 @@ extension DatabaseOperator {
     case unread(limit: Int)
   }
 
-  func syncSeriesDownloadStatus(db: Database, seriesId: String, instanceId: String) throws {
+  func syncSeriesDownloadStatus(
+    db: Database, seriesId: String, instanceId: String,
+    policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws {
     guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else { return }
-    try syncSeriesDownloadStatus(db: db, series: &series)
+    try syncSeriesDownloadStatus(db: db, series: &series, policyEvaluation: policyEvaluation)
     try save(series, db: db)
   }
 
   /// Rollups are written back by the caller, so a failed member read must abort
   /// the transaction rather than count as an empty series.
-  func syncSeriesDownloadStatus(db: Database, series: inout KomgaSeries) throws {
+  func syncSeriesDownloadStatus(
+    db: Database, series: inout KomgaSeries, policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws {
     let books = try fetchBooks(db: db, instanceId: series.instanceId, seriesId: series.seriesId)
-    let totalCount = series.booksCount
+    applySeriesDownloadSummary(series: &series, books: books)
+
+    // Policy-driven queueing changes member statuses; recount so the saved summary
+    // reflects them, mirroring `syncReadListDownloadStatus`.
+    guard try handlePolicyActions(db: db, series: series, books: books, policyEvaluation: policyEvaluation)
+    else { return }
+    let updatedBooks = try fetchBooks(db: db, instanceId: series.instanceId, seriesId: series.seriesId)
+    applySeriesDownloadSummary(series: &series, books: updatedBooks)
+  }
+
+  private func applySeriesDownloadSummary(series: inout KomgaSeries, books: [KomgaBook]) {
     let downloadedCount = books.filter { $0.downloadStatusRaw == "downloaded" }.count
     let pendingCount = books.filter { $0.downloadStatusRaw == "pending" }.count
     let failedCount = books.filter { $0.downloadStatusRaw == "failed" }.count
@@ -590,7 +768,7 @@ extension DatabaseOperator {
     series.downloadedSize = books.reduce(0) { $0 + $1.downloadedSize }
     series.downloadAt = books.compactMap(\.downloadAt).max()
 
-    if downloadedCount == totalCount {
+    if downloadedCount == series.booksCount {
       series.downloadStatusRaw = "downloaded"
     } else if pendingCount > 0 {
       series.downloadStatusRaw = "pending"
@@ -599,14 +777,17 @@ extension DatabaseOperator {
     } else {
       series.downloadStatusRaw = "notDownloaded"
     }
-
-    try handlePolicyActions(db: db, series: series, books: books)
   }
 
-  func handlePolicyActions(db: Database, series: KomgaSeries, books: [KomgaBook]) throws {
+  @discardableResult
+  func handlePolicyActions(
+    db: Database, series: KomgaSeries, books: [KomgaBook],
+    policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws -> Bool {
+    guard let policyEvaluation, policyEvaluation.instanceId == series.instanceId else { return false }
     let policy = series.offlinePolicy
-    let capabilities = AppConfig.capabilities
-    guard policy != .manual, capabilities.canReadOnline else { return }
+    let capabilities = policyEvaluation.capabilities
+    guard policy != .manual, capabilities.canReadOnline else { return false }
 
     var books = books
     var needsSyncQueue = false
@@ -663,17 +844,30 @@ extension DatabaseOperator {
         }
       }
     }
-    try syncReadListsContainingBooksInTransaction(db: db, bookIds: queuedBookIds, instanceId: series.instanceId)
+    // Recount only: a series queue must not recursively evaluate shared read-list policies.
+    try syncReadListsContainingBooksInTransaction(
+      db: db, bookIds: queuedBookIds, instanceId: series.instanceId, policyEvaluation: nil)
 
     if needsSyncQueue {
-      OfflineManager.shared.triggerSync(instanceId: series.instanceId)
+      // Only after the enclosing transaction commits, so a later rollback never
+      // schedules downloads for writes that did not land.
+      let instanceId = series.instanceId
+      db.afterNextTransaction {
+        _ in
+        OfflineManager.shared.triggerSync(instanceId: instanceId)
+      }
     }
+    return needsSyncQueue
   }
 
   @discardableResult
-  func handlePolicyActions(db: Database, readList: KomgaReadList, books: [KomgaBook]) throws -> Bool {
+  func handlePolicyActions(
+    db: Database, readList: KomgaReadList, books: [KomgaBook],
+    policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws -> Bool {
+    guard let policyEvaluation, policyEvaluation.instanceId == readList.instanceId else { return false }
     let policy = readList.offlinePolicy
-    let capabilities = AppConfig.capabilities
+    let capabilities = policyEvaluation.capabilities
     guard policy != .manual, capabilities.canReadOnline else { return false }
 
     var books = books
@@ -731,18 +925,26 @@ extension DatabaseOperator {
       }
     }
 
+    // Recount only: a read-list queue must not recursively evaluate other policies.
     for seriesId in seriesIdsToSync {
-      try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: readList.instanceId)
+      try syncSeriesDownloadStatus(
+        db: db, seriesId: seriesId, instanceId: readList.instanceId, policyEvaluation: nil)
     }
     try syncReadListsContainingBooksInTransaction(
       db: db,
       bookIds: queuedBookIds,
       instanceId: readList.instanceId,
-      excludingReadListId: readList.readListId
+      excludingReadListId: readList.readListId,
+      policyEvaluation: nil
     )
 
     if needsSyncQueue {
-      OfflineManager.shared.triggerSync(instanceId: readList.instanceId)
+      // Only after the enclosing transaction commits (see the series policy above).
+      let instanceId = readList.instanceId
+      db.afterNextTransaction {
+        _ in
+        OfflineManager.shared.triggerSync(instanceId: instanceId)
+      }
     }
 
     return needsSyncQueue
@@ -820,7 +1022,9 @@ extension DatabaseOperator {
     }
   }
 
-  func syncReadListDownloadStatus(db: Database, readList: inout KomgaReadList) throws {
+  func syncReadListDownloadStatus(
+    db: Database, readList: inout KomgaReadList, policyEvaluation: OfflinePolicyEvaluation? = .current
+  ) throws {
     let bookIds = readList.bookIds
     guard !bookIds.isEmpty else {
       readList.downloadedBooks = 0
@@ -834,7 +1038,8 @@ extension DatabaseOperator {
     let books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: readList.instanceId)
     applyReadListDownloadSummary(readList: &readList, books: books, totalCount: bookIds.count)
 
-    guard try handlePolicyActions(db: db, readList: readList, books: books) else {
+    guard try handlePolicyActions(db: db, readList: readList, books: books, policyEvaluation: policyEvaluation)
+    else {
       return
     }
 
@@ -970,19 +1175,49 @@ extension DatabaseOperator {
     }
   }
 
-  func updateSeriesBooksOffline(seriesId: String, instanceId: String, mode: OfflineQueueMode) {
+  /// Books an explicit offline request targets: mode-eligible, permitted for this
+  /// account, not excluded by auto-delete-read, and not already downloaded.
+  private static func requestedOfflineBookIds(books: [KomgaBook], mode: OfflineQueueMode) -> [String] {
+    let capabilities = AppConfig.capabilities
+    var eligible = books
+    if case .unread(let limit) = mode {
+      let unreadBooks = eligible.filter { $0.progressCompleted != true }
+      let limitValue = max(0, limit)
+      let targetIds = Set((limitValue > 0 ? Array(unreadBooks.prefix(limitValue)) : unreadBooks).map(\.bookId))
+      eligible = eligible.filter { targetIds.contains($0.bookId) }
+    }
+    return eligible.compactMap { book in
+      guard capabilities.canDownload(book.downloadContentKind),
+        !(AppConfig.offlineAutoDeleteRead && book.progressCompleted == true),
+        book.downloadStatusRaw != "downloaded"
+      else { return nil }
+      return book.bookId
+    }
+  }
+
+  func updateSeriesBooksOffline(seriesId: String, instanceId: String, mode: OfflineQueueMode) async {
     let capabilities = AppConfig.capabilities
     guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
       return
     }
     do {
+      // Supersede staged cancellations before writing so an Undo expiring mid-write
+      // cannot cancel books this request is queueing. Sorted like the write below so
+      // the unread limit picks the same books.
+      let preRequested = try read { db in
+        Self.requestedOfflineBookIds(
+          books: try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
+            .sorted(by: KomgaBook.seriesOfflinePolicySort),
+          mode: mode)
+      }
+      await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
       var shouldTriggerSync = false
+      var affectedBookIds: [String] = []
       try write { db in
         guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else {
           return
         }
         series.offlinePolicy = .manual
-        var affectedBookIds: [String] = []
         var books = try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
           .sorted(by: KomgaBook.seriesOfflinePolicySort)
         if case .unread(let limit) = mode {
@@ -992,12 +1227,14 @@ extension DatabaseOperator {
           books = books.filter { targetIds.contains($0.bookId) }
         }
 
+        // Restrict to the IDs whose staged cancellations were superseded above, so a
+        // selection change across the await never queues an un-superseded book.
+        let allowedIds = Set(preRequested)
         let now = Date.now
-        for index in books.indices {
-          guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
-          if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true {
-            continue
-          }
+        for index in books.indices where allowedIds.contains(books[index].bookId) {
+          guard capabilities.canDownload(books[index].downloadContentKind),
+            !(AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true)
+          else { continue }
           if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
             books[index].downloadStatusRaw = "pending"
             books[index].downloadAt = now.addingTimeInterval(Double(index) * 0.001)
@@ -1078,17 +1315,32 @@ extension DatabaseOperator {
   /// stored series is queued too: the download queue backfills its row.
   func downloadCollectionOffline(
     collectionId: String, instanceId: String, mode: OfflineQueueMode
-  ) throws -> Int {
+  ) async throws -> Int {
     let capabilities = AppConfig.capabilities
     guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else { return 0 }
     let affectedBookIds: [String]
     do {
+      // Supersede staged cancellations before writing (see `updateSeriesBooksOffline`).
+      let preRequested: [String] = try read { db in
+        guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
+          return []
+        }
+        return try collection.seriesIds.flatMap { seriesId in
+          Self.requestedOfflineBookIds(
+            books: try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
+              .sorted(by: KomgaBook.seriesOfflinePolicySort),
+            mode: mode)
+        }
+      }
+      await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
       affectedBookIds = try write { db in
         guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
           return []
         }
         var queuedBookIds: [String] = []
         var affectedSeriesIds = Set<String>()
+        // Restrict to the IDs whose staged cancellations were superseded above.
+        let allowedIds = Set(preRequested)
         let now = Date.now
         var queueOrder = 0
         for seriesId in collection.seriesIds {
@@ -1101,9 +1353,10 @@ extension DatabaseOperator {
               (limitValue > 0 ? Array(unreadBooks.prefix(limitValue)) : unreadBooks).map(\.bookId))
             books = books.filter { targetIds.contains($0.bookId) }
           }
-          for index in books.indices {
-            guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
-            if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true { continue }
+          for index in books.indices where allowedIds.contains(books[index].bookId) {
+            guard capabilities.canDownload(books[index].downloadContentKind),
+              !(AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true)
+            else { continue }
             if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
               books[index].downloadStatusRaw = "pending"
               books[index].downloadError = nil
@@ -1187,9 +1440,9 @@ extension DatabaseOperator {
 
   /// `onlyBookIds` bounds the removal to a staged set (undoable deletions): books
   /// downloaded after staging are left alone.
-  func removeSeriesBooksOffline(
+  private func removeSeriesBooksOffline(
     seriesId: String, instanceId: String, readOnly: Bool, onlyBookIds: Set<String>? = nil
-  ) {
+  ) async -> [String] {
     do {
       var bookIdsToRemove: [String] = []
       var affectedBookIds: [String] = []
@@ -1239,38 +1492,35 @@ extension DatabaseOperator {
         try syncReadListsContainingBooksInTransaction(db: db, bookIds: affectedBookIds, instanceId: instanceId)
         try save(series, db: db)
       }
-      Task {
-        if !affectedBookIds.isEmpty {
-          await ContentProjectionNotifier.postBooksAndSeriesDidChange(
-            bookIds: affectedBookIds,
-            instanceId: instanceId,
-            reason: .downloadStatus
-          )
-        }
-        for bookId in bookIdsToRemove {
-          await OfflineManager.shared.deleteBook(
-            instanceId: instanceId, bookId: bookId, commit: false, syncSeriesStatus: false)
-        }
-        self.syncSeriesDownloadStatus(seriesId: seriesId, instanceId: instanceId)
-      }
+      return bookIdsToRemove
     } catch {
       logger.error("Failed to remove series offline books: \(error)")
+      return []
     }
   }
 
-  func updateReadListBooksOffline(readListId: String, instanceId: String, mode: OfflineQueueMode) {
+  func updateReadListBooksOffline(readListId: String, instanceId: String, mode: OfflineQueueMode) async {
     let capabilities = AppConfig.capabilities
     guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
       return
     }
     do {
+      // Supersede staged cancellations before writing (see `updateSeriesBooksOffline`).
+      let preRequested: [String] = try read { db in
+        guard let readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
+          return []
+        }
+        return Self.requestedOfflineBookIds(
+          books: try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId), mode: mode)
+      }
+      await OfflineManager.shared.cancelPendingDeletions(forBookIds: preRequested, instanceId: instanceId)
       var shouldTriggerSync = false
+      var affectedBookIds: [String] = []
       try write { db in
         guard var readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
           return
         }
         var seriesIdsToSync = Set<String>()
-        var affectedBookIds: [String] = []
         readList.offlinePolicy = .manual
         var books = try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId)
         if case .unread(let limit) = mode {
@@ -1279,12 +1529,13 @@ extension DatabaseOperator {
           let targetIds = Set((limitValue > 0 ? Array(unreadBooks.prefix(limitValue)) : unreadBooks).map(\.bookId))
           books = books.filter { targetIds.contains($0.bookId) }
         }
+        // Restrict to the IDs whose staged cancellations were superseded above.
+        let allowedIds = Set(preRequested)
         let now = Date.now
-        for index in books.indices {
-          guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
-          if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true {
-            continue
-          }
+        for index in books.indices where allowedIds.contains(books[index].bookId) {
+          guard capabilities.canDownload(books[index].downloadContentKind),
+            !(AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true)
+          else { continue }
           if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
             books[index].downloadStatusRaw = "pending"
             books[index].downloadAt = now.addingTimeInterval(Double(index) * 0.001)
@@ -1316,9 +1567,9 @@ extension DatabaseOperator {
 
   /// `onlyBookIds` bounds the removal to a staged set (undoable deletions): books
   /// downloaded after staging are left alone.
-  func removeReadListBooksOffline(
+  private func removeReadListBooksOffline(
     readListId: String, instanceId: String, readOnly: Bool, onlyBookIds: Set<String>? = nil
-  ) {
+  ) async -> [String] {
     do {
       var bookIdsToRemove: [String] = []
       var affectedBookIds: [String] = []
@@ -1382,23 +1633,10 @@ extension DatabaseOperator {
         try syncReadListDownloadStatus(db: db, readList: &readList)
         try save(readList, db: db)
       }
-      Task {
-        if !affectedBookIds.isEmpty {
-          await ContentProjectionNotifier.postBooksAndSeriesDidChange(
-            bookIds: affectedBookIds,
-            instanceId: instanceId,
-            reason: .downloadStatus
-          )
-          await ContentProjectionNotifier.postReadListDidChange(readListId: readListId)
-        }
-        for bookId in bookIdsToRemove {
-          await OfflineManager.shared.deleteBook(
-            instanceId: instanceId, bookId: bookId, commit: false, syncSeriesStatus: false)
-        }
-        self.syncReadListDownloadStatus(readListId: readListId, instanceId: instanceId)
-      }
+      return bookIdsToRemove
     } catch {
       logger.error("Failed to remove read-list offline books: \(error)")
+      return []
     }
   }
 }

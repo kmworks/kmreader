@@ -53,8 +53,9 @@ enum DashboardOfflineQueueService {
       size: pageSize
     ) {
       foundBooks = foundBooks || !page.content.isEmpty
+      let ids = page.content.map(\.id)
       queuedCount += await database.queueBooksOffline(
-        bookIds: page.content.map(\.id),
+        bookIds: ids,
         instanceId: instanceId
       )
 

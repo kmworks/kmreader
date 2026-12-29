@@ -60,6 +60,7 @@
       }
 
       coordinator.positioning = .applying
+      coordinator.clearScrollTracking()
       coordinator.lastNavigationToken = navigationToken
       if reconfigure {
         configure(pdfView, direction: direction)
