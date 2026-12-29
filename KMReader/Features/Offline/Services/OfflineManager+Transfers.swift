@@ -398,11 +398,12 @@ extension OfflineManager {
     bookId: String,
     bookDir: URL
   ) async -> Bool {
+    let completedAt = Date()
     let didPersist = await persistDownloadStatus(
       bookId: bookId,
       instanceId: instanceId,
       status: .downloaded,
-      downloadAt: .now
+      downloadAt: completedAt
     )
     await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
     await refreshQueueStatus(instanceId: instanceId)
@@ -417,7 +418,8 @@ extension OfflineManager {
       )
       return false
     }
-    scheduleDownloadedSizeUpdate(instanceId: instanceId, bookId: bookId, bookDir: bookDir)
+    scheduleDownloadedSizeUpdate(
+      instanceId: instanceId, bookId: bookId, bookDir: bookDir, completedAt: completedAt)
 
     #if os(iOS) || os(macOS)
       let compositeId = CompositeID.generate(instanceId: instanceId, id: bookId)
@@ -428,13 +430,20 @@ extension OfflineManager {
     return true
   }
 
+  /// Records the directory size only while the book still reflects the completion that
+  /// scheduled it, so a cancellation or re-download meanwhile is never overwritten.
   func scheduleDownloadedSizeUpdate(
     instanceId: String,
     bookId: String,
-    bookDir: URL
+    bookDir: URL,
+    completedAt: Date
   ) {
     Task.detached {
       guard let size = try? BookStorageLayout.calculateDirectorySize(bookDir) else { return }
+      guard
+        (try? await DatabaseOperator.database().isCompletedDownload(
+          bookId: bookId, instanceId: instanceId, completedAt: completedAt)) == true
+      else { return }
       await self.persistDownloadStatus(
         bookId: bookId,
         instanceId: instanceId,

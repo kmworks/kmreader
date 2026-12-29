@@ -386,13 +386,17 @@ extension OfflineManager {
   func cancelDownload(
     bookId: String, instanceId: String? = nil, commit: Bool = true, syncSeriesStatus: Bool = true
   ) async -> Bool {
-    cancelPreparation(bookId: bookId)
-    removeActiveTask(bookId)
     let resolvedInstanceId = instanceId ?? AppConfig.current.instanceId
-    #if os(iOS)
-      await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
-      clearBackgroundDownloadContext(bookId: bookId)
-    #endif
+    // Live preparations and transfers belong to the active instance; a delayed commit
+    // for another instance must not cancel its work on the same book ID.
+    if resolvedInstanceId == AppConfig.current.instanceId {
+      cancelPreparation(bookId: bookId)
+      removeActiveTask(bookId)
+      #if os(iOS)
+        await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
+        clearBackgroundDownloadContext(bookId: bookId)
+      #endif
+    }
     guard
       await persistDownloadStatus(
         bookId: bookId, instanceId: resolvedInstanceId, status: .notDownloaded,

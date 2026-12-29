@@ -281,6 +281,13 @@ extension OfflineManager {
 
     await ensureSeriesRow(instanceId: instanceId, bookId: info.bookId)
 
+    // Metadata lookups above suspended; an instance or credential change meanwhile ends
+    // this attempt before any progress is shown, leaving the book pending.
+    guard !Task.isCancelled, (try? session.requireLatestActive()) != nil else {
+      releaseCancelledPreparation(instanceId: instanceId, bookId: info.bookId, token: token)
+      return .stop
+    }
+
     logger.info("📥 Enqueue download: \(info.bookId)")
     // Initialize progress (status stays as pending during download)
     await MainActor.run {
@@ -289,9 +296,6 @@ extension OfflineManager {
     }
 
     let bookDir = bookDirectory(instanceId: instanceId, bookId: info.bookId)
-
-    // Metadata lookups above suspended; an instance switch meanwhile ends this attempt.
-    guard !Task.isCancelled, (try? session.requireLatestActive()) != nil else { return .stop }
 
     #if os(iOS)
       // Use background downloads on iOS for all content kinds.
@@ -332,6 +336,16 @@ extension OfflineManager {
       // Late callbacks from the outgoing instance no longer update or end the activity.
       await LiveActivityManager.shared.endActivity()
     #endif
+  }
+
+  /// Releases progress and reader waiters for a preparation that ended while its book
+  /// stays pending, if this attempt still owns the book.
+  func releaseCancelledPreparation(instanceId: String, bookId: String, token: UUID) {
+    guard preparationTokens[bookId] == token else { return }
+    removeActiveTask(bookId)
+    resumeReadingWaiters(
+      instanceId: instanceId, bookId: bookId,
+      status: .failed(error: AppErrorType.networkUnavailable.localizedDescription))
   }
 
   /// Cancels an in-flight preparation and revokes its ownership, so its late

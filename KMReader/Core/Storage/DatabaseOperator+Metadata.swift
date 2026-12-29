@@ -611,6 +611,14 @@ extension DatabaseOperator {
     } ?? .notDownloaded
   }
 
+  /// Whether the book is still the exact download that finished at `completedAt`.
+  func isCompletedDownload(bookId: String, instanceId: String, completedAt: Date) -> Bool {
+    (try? read { db in
+      let record = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)
+      return record?.downloadStatus == .downloaded && record?.downloadAt == completedAt
+    }) ?? false
+  }
+
   func isBookReadCompleted(bookId: String, instanceId: String) -> Bool {
     (try? read { db in
       try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)?.progressCompleted == true
