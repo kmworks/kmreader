@@ -140,6 +140,14 @@ extension OfflineManager {
       )
     } catch {
       logger.error("❌ Failed to reset downloads for \(bookIds.count) book(s): \(error)")
+      guard !retiredBookIds.isEmpty else { return nil }
+      // Cancel the revoked attempts' background transfers (keeping their files) before
+      // anything restarts, so they cannot publish alongside replacement transfers.
+      #if os(iOS)
+        for bookId in retiredBookIds {
+          await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
+        }
+      #endif
       // Rolled-back books still read as pending with their transfers revoked; fail any
       // reader waiting on them so it offers Retry instead of hanging behind a paused queue.
       for bookId in retiredBookIds {
@@ -147,9 +155,9 @@ extension OfflineManager {
           instanceId: instanceId, bookId: bookId,
           status: .failed(error: String(localized: "Failed to save download status. Please try again.")))
       }
-      if isActiveInstance {
-        triggerSync(instanceId: instanceId, restart: true)
-      }
+      // Only reschedule when live work was retired: an automatic cleanup with a
+      // persistent write failure must not loop.
+      triggerSync(instanceId: instanceId, restart: true)
       return nil
     }
     for bookId in committedIds {

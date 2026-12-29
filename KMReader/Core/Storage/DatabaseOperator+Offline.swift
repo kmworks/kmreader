@@ -1083,6 +1083,7 @@ extension DatabaseOperator {
     do {
       var shouldTriggerSync = false
       var affectedBookIds: [String] = []
+      var requestedBookIds: [String] = []
       try write { db in
         guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else {
           return
@@ -1103,7 +1104,9 @@ extension DatabaseOperator {
           if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true {
             continue
           }
-          if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
+          guard books[index].downloadStatusRaw != "downloaded" else { continue }
+          requestedBookIds.append(books[index].bookId)
+          if books[index].downloadStatusRaw != "pending" {
             books[index].downloadStatusRaw = "pending"
             books[index].downloadAt = now.addingTimeInterval(Double(index) * 0.001)
             try save(books[index], db: db)
@@ -1115,10 +1118,10 @@ extension DatabaseOperator {
         try syncReadListsContainingBooksInTransaction(db: db, bookIds: affectedBookIds, instanceId: instanceId)
         try save(series, db: db)
       }
-      if !affectedBookIds.isEmpty {
+      if !requestedBookIds.isEmpty {
         Task {
           await OfflineManager.shared.cancelPendingDeletions(
-            forBookIds: affectedBookIds, instanceId: instanceId)
+            forBookIds: requestedBookIds, instanceId: instanceId)
         }
       }
       if shouldTriggerSync {
@@ -1193,12 +1196,14 @@ extension DatabaseOperator {
     let capabilities = AppConfig.capabilities
     guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else { return 0 }
     let affectedBookIds: [String]
+    let requestedBookIds: [String]
     do {
-      affectedBookIds = try write { db in
+      (affectedBookIds, requestedBookIds) = try write { db in
         guard let collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
-          return []
+          return ([], [])
         }
         var queuedBookIds: [String] = []
+        var requestedBookIds: [String] = []
         var affectedSeriesIds = Set<String>()
         let now = Date.now
         var queueOrder = 0
@@ -1215,7 +1220,9 @@ extension DatabaseOperator {
           for index in books.indices {
             guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
             if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true { continue }
-            if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
+            guard books[index].downloadStatusRaw != "downloaded" else { continue }
+            requestedBookIds.append(books[index].bookId)
+            if books[index].downloadStatusRaw != "pending" {
               books[index].downloadStatusRaw = "pending"
               books[index].downloadError = nil
               books[index].downloadAt = now.addingTimeInterval(Double(queueOrder) * 0.001)
@@ -1230,7 +1237,7 @@ extension DatabaseOperator {
           try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
         }
         try syncReadListsContainingBooksInTransaction(db: db, bookIds: queuedBookIds, instanceId: instanceId)
-        return queuedBookIds
+        return (queuedBookIds, requestedBookIds)
       }
     } catch {
       logger.error("Failed to update collection offline queue: \(error)")
@@ -1241,13 +1248,13 @@ extension DatabaseOperator {
         await ContentProjectionNotifier.postBooksAndSeriesDidChange(
           bookIds: affectedBookIds, instanceId: instanceId, reason: .downloadStatus)
       }
-      if !affectedBookIds.isEmpty {
-        Task {
-          await OfflineManager.shared.cancelPendingDeletions(
-            forBookIds: affectedBookIds, instanceId: instanceId)
-        }
-      }
       OfflineManager.shared.triggerSync(instanceId: instanceId)
+    }
+    if !requestedBookIds.isEmpty {
+      Task {
+        await OfflineManager.shared.cancelPendingDeletions(
+          forBookIds: requestedBookIds, instanceId: instanceId)
+      }
     }
     return affectedBookIds.count
   }
@@ -1383,6 +1390,7 @@ extension DatabaseOperator {
     do {
       var shouldTriggerSync = false
       var affectedBookIds: [String] = []
+      var requestedBookIds: [String] = []
       try write { db in
         guard var readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
           return
@@ -1402,7 +1410,9 @@ extension DatabaseOperator {
           if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true {
             continue
           }
-          if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
+          guard books[index].downloadStatusRaw != "downloaded" else { continue }
+          requestedBookIds.append(books[index].bookId)
+          if books[index].downloadStatusRaw != "pending" {
             books[index].downloadStatusRaw = "pending"
             books[index].downloadAt = now.addingTimeInterval(Double(index) * 0.001)
             try save(books[index], db: db)
@@ -1423,10 +1433,10 @@ extension DatabaseOperator {
         try syncReadListDownloadStatus(db: db, readList: &readList)
         try save(readList, db: db)
       }
-      if !affectedBookIds.isEmpty {
+      if !requestedBookIds.isEmpty {
         Task {
           await OfflineManager.shared.cancelPendingDeletions(
-            forBookIds: affectedBookIds, instanceId: instanceId)
+            forBookIds: requestedBookIds, instanceId: instanceId)
         }
       }
       if shouldTriggerSync {
