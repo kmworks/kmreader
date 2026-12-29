@@ -262,6 +262,29 @@
         "if (window.__kmreaderPlace) { window.__kmreaderPlace.held = false; \(capture) }", completionHandler: nil)
     }
 
+    func restoreReadingPlace(completion: @escaping () -> Void) {
+      guard isContentLoaded, let host else {
+        completion()
+        return
+      }
+      let js = """
+        (function() {
+          if (typeof placePage !== 'function') { return null; }
+          var metrics = measurePagination();
+          var page = placePage(metrics.pageWidth);
+          if (page !== null) { scrollToLogicalOffset(metrics.pageWidth * page, false); }
+          return page;
+        })();
+        """
+      webView.evaluateJavaScript(js) { [weak host] result, _ in
+        if let page = result as? Int {
+          host?.currentSubPageIndex = page
+          host?.refreshRunningLabels()
+        }
+        completion()
+      }
+    }
+
     func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void) {
       guard isContentLoaded else {
         completion(nil)

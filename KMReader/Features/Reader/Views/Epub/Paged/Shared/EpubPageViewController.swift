@@ -66,6 +66,17 @@
       renderer?.releaseReadingPlace(capturing: committed)
     }
 
+    /// Ends a cancelled preview by returning to the preserved place in the current
+    /// layout, rather than a page index captured before any repagination.
+    func cancelInteractivePreview(completion: @escaping () -> Void) {
+      releaseInteractivePreview(committed: false)
+      guard let renderer else {
+        completion()
+        return
+      }
+      renderer.restoreReadingPlace(completion: completion)
+    }
+
     func finishInteractiveNavigation(_ action: ReaderNavigationAction, in viewModel: EpubReaderViewModel) {
       releaseInteractivePreview(committed: true)
       viewModel.commitInteractiveNavigation(

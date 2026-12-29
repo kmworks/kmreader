@@ -24,6 +24,9 @@
     /// and keeps the preserved place on cancel.
     func holdReadingPlace()
     func releaseReadingPlace(capturing: Bool)
+    /// Shows the page holding the preserved reading place in the current layout; while
+    /// pagination is pending, leaves it for the new layout to resolve.
+    func restoreReadingPlace(completion: @escaping () -> Void)
     func handleLinkTap(at point: CGPoint, in hostView: UIView, input: ReaderNavigationAction) -> Bool
     func requestImageTarget(at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void)
     var textSelectionHandlePans: [UIPanGestureRecognizer] { get }

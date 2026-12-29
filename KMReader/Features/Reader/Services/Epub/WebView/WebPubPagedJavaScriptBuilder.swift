@@ -671,18 +671,15 @@
             readingPlace.onScroll(holdScrolledPlace);
             holdScrolledPlace();
 
-            // Late images or fonts can grow the document without a scroll or resize;
-            // recapture only on real layout displacement at an unchanged viewport.
-            var rebaseTimer = null;
-            var scheduleRebase = function() {
-              if (rebaseTimer) { clearTimeout(rebaseTimer); }
-              rebaseTimer = setTimeout(function() {
-                if (isCurrent() && readingPlace.hasContentGrowth()) { rebaseScrolledPlace(); }
-              }, 100);
+            // Late images or fonts can grow the document without a scroll or resize.
+            // Recapture synchronously on real layout displacement so a resize right
+            // after never restores a stale anchor.
+            var rebaseIfGrown = function() {
+              if (isCurrent() && readingPlace.hasContentGrowth()) { rebaseScrolledPlace(); }
             };
             document.addEventListener('load', function(event) {
               var target = event.target;
-              if (target && target.tagName === 'IMG') { scheduleRebase(); }
+              if (target && target.tagName === 'IMG') { rebaseIfGrown(); }
             }, true);
             if (window.ResizeObserver && document.body) {
               var growthObserver = new ResizeObserver(function() {
@@ -690,7 +687,7 @@
                   growthObserver.disconnect();
                   return;
                 }
-                scheduleRebase();
+                rebaseIfGrown();
               });
               growthObserver.observe(document.body);
             }

@@ -889,8 +889,7 @@
           return
         }
         session.leafShell.adopt(current)
-        current.releaseInteractivePreview(committed: false)
-        current.scrollToPageIndex(session.originPage, completion: finish)
+        current.cancelInteractivePreview(completion: finish)
       }
 
       func commitLocation(
