@@ -877,6 +877,7 @@
           return
         }
         session.leafShell.adopt(current)
+        current.cancelInteractiveNavigation()
         current.scrollToPageIndex(session.originPage, completion: finish)
       }
 

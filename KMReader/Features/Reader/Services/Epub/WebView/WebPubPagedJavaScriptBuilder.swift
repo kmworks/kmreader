@@ -670,6 +670,30 @@
             readingPlace.onScroll(holdScrolledPlace);
             holdScrolledPlace();
 
+            // Late images or fonts can grow the document without a scroll or resize;
+            // recapture the place at the unchanged scroll position.
+            var rebaseTimer = null;
+            var scheduleRebase = function() {
+              if (rebaseTimer) { clearTimeout(rebaseTimer); }
+              rebaseTimer = setTimeout(function() {
+                if (isCurrent()) { rebaseScrolledPlace(); }
+              }, 100);
+            };
+            document.addEventListener('load', function(event) {
+              var target = event.target;
+              if (target && target.tagName === 'IMG') { scheduleRebase(); }
+            }, true);
+            if (window.ResizeObserver && document.body) {
+              var growthObserver = new ResizeObserver(function() {
+                if (!isCurrent()) {
+                  growthObserver.disconnect();
+                  return;
+                }
+                scheduleRebase();
+              });
+              growthObserver.observe(document.body);
+            }
+
             setTimeout(function() {
               if (isCurrent() && window.__kmreaderPostMetrics) {
                 window.__kmreaderPostMetrics('ready');

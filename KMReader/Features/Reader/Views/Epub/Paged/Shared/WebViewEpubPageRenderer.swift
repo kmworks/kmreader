@@ -249,6 +249,19 @@
     // Jumps to an in-chapter anchor (footnote, endnote, cross-reference) and
     // lands on the page containing it. The completion reports the resolved
     // page index, or nil when the anchor does not exist.
+    func holdReadingPlace() {
+      guard isContentLoaded else { return }
+      webView.evaluateJavaScript(
+        "if (window.__kmreaderPlace) { window.__kmreaderPlace.held = true; }", completionHandler: nil)
+    }
+
+    func releaseReadingPlace(capturing: Bool) {
+      guard isContentLoaded else { return }
+      let capture = capturing ? "if (window.__kmreaderCapturePlace) { window.__kmreaderCapturePlace(); }" : ""
+      webView.evaluateJavaScript(
+        "if (window.__kmreaderPlace) { window.__kmreaderPlace.held = false; \(capture) }", completionHandler: nil)
+    }
+
     func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void) {
       guard isContentLoaded else {
         completion(nil)

@@ -38,7 +38,14 @@
         };
         // First character or image that does not lie entirely before the view.
         var find = function(isBefore) {
-          var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+          var body = document.body;
+          // A standalone SVG spine document has no body; its root is the picture.
+          if (!body) {
+            var root = document.documentElement;
+            if (root && isMedia(root) && rectsOf(root, 0, 0).length) { return { node: root, offset: 0 }; }
+            return null;
+          }
+          var walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
             acceptNode: function(node) {
               if (node.nodeType === Node.TEXT_NODE || isMedia(node)) { return NodeFilter.FILTER_ACCEPT; }
               var box = node.getBoundingClientRect();
@@ -120,37 +127,77 @@
         return rect ? Math.max(0, pageOf(rect, pageWidth)) : null;
       };
       var holdPlace = function(page, pageWidth) {
-        if (!readingPlace.isSettled()) { return; }
+        var place = window.__kmreaderPlace;
+        // While an interactive turn previews another page, keep the committed place.
+        if (!readingPlace.isSettled() || (place && place.held)) { return; }
         readingPlace.hold(
           function(rect) { return Math.floor((logicalStart(rect, pageWidth) + rect.width - 1) / pageWidth) < page; },
           function(rect) { return pageOf(rect, pageWidth) === page; }
         );
       };
+      window.__kmreaderCapturePlace = function() {
+        var metrics = measurePagination();
+        holdPlace(Math.round(currentLogicalOffset() / metrics.pageWidth), metrics.pageWidth);
+      };
       """
 
-    /// Holds and restores the place in a continuously scrolled document.
+    /// Holds and restores the place in a continuously scrolled document, along y for
+    /// horizontal writing and along x from the right edge for vertical writing.
     static let scrolledScript = """
       \(runtimeScript)
+      var scrollAxis = function() {
+        var body = document.body || document.documentElement;
+        var writingMode = (body && window.getComputedStyle(body).writingMode) || '';
+        if (writingMode.indexOf('vertical') === 0) {
+          return {
+            pos: function() { return window.scrollX; },
+            scrollTo: function(value) { window.scrollTo(value, window.scrollY); },
+            // Vertical-rl reads from the right edge; content further right is already read.
+            isBefore: function(rect) { return rect.left >= window.innerWidth - 1; },
+            hidden: function(rect) { return rect.right > window.innerWidth ? (rect.right - window.innerWidth) / rect.width : 0; },
+            inset: function(rect) { return Math.max(0, window.innerWidth - rect.right); },
+            delta: function(rect, hidden, inset) { return rect.right + hidden * rect.width + inset - window.innerWidth; }
+          };
+        }
+        return {
+          pos: function() { return window.scrollY; },
+          scrollTo: function(value) { window.scrollTo(window.scrollX, value); },
+          isBefore: function(rect) { return rect.bottom <= 1; },
+          hidden: function(rect) { return rect.top < 0 ? -rect.top / rect.height : 0; },
+          inset: function(rect) { return Math.max(0, rect.top); },
+          delta: function(rect, hidden, inset) { return rect.top + hidden * rect.height - inset; }
+        };
+      };
       var holdScrolledPlace = function() {
         if (!readingPlace.isSettled()) { return; }
         var place = window.__kmreaderPlace;
-        // At its landing the place holds even where the document end kept it from the top.
-        if (place.node && Math.abs(window.scrollY - place.landing) <= 1) { return; }
+        var axis = scrollAxis();
+        // At its landing the place holds even where the document end kept it from the edge.
+        if (place.node && Math.abs(axis.pos() - place.landing) <= 1) { return; }
         place.node = null;
-        readingPlace.hold(function(rect) { return rect.bottom <= 1; }, function() { return true; });
+        readingPlace.hold(axis.isBefore, function() { return true; });
         var rect = readingPlace.rect();
         if (!rect) { return; }
-        // Part of the line or image above the top edge, else its distance from it.
-        place.hidden = rect.top < 0 ? -rect.top / rect.height : 0;
-        place.inset = Math.max(0, rect.top);
-        place.landing = window.scrollY;
+        // Part of the line or image past the reading edge, else its distance from it.
+        place.hidden = axis.hidden(rect);
+        place.inset = axis.inset(rect);
+        place.landing = axis.pos();
+      };
+      // Content growing without a viewport change (for example a late image) shifts
+      // what is on screen; recapture at the unchanged scroll position.
+      var rebaseScrolledPlace = function() {
+        var place = window.__kmreaderPlace;
+        if (!place || !readingPlace.isSettled() || readingPlace.isResized()) { return; }
+        place.landing = null;
+        holdScrolledPlace();
       };
       var restoreScrolledPlace = function() {
         var rect = readingPlace.rect();
         if (!rect) { return false; }
         var place = window.__kmreaderPlace;
-        window.scrollTo(0, window.scrollY + rect.top + place.hidden * rect.height - place.inset);
-        place.landing = window.scrollY;
+        var axis = scrollAxis();
+        axis.scrollTo(axis.pos() + axis.delta(rect, place.hidden || 0, place.inset || 0));
+        place.landing = axis.pos();
         return true;
       };
       """

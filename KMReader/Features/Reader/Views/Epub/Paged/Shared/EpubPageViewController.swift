@@ -45,9 +45,17 @@
 
     func prepareInteractiveDestination(_ destination: EpubNavigationDestination) {
       self.destination = destination
+      // Keep the committed place until the turn finishes; a cancelled preview must
+      // not move it to the previewed page.
+      renderer?.holdReadingPlace()
+    }
+
+    func cancelInteractiveNavigation() {
+      renderer?.releaseReadingPlace(capturing: false)
     }
 
     func finishInteractiveNavigation(_ action: ReaderNavigationAction, in viewModel: EpubReaderViewModel) {
+      renderer?.releaseReadingPlace(capturing: true)
       viewModel.commitInteractiveNavigation(
         action, chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout,
         destination: destination ?? .page(currentSubPageIndex))

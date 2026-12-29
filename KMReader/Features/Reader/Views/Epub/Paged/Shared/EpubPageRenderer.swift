@@ -19,6 +19,11 @@
     func scrollToPage(_ pageIndex: Int, completion: (() -> Void)?)
     func scrollToPageAndSettle(_ pageIndex: Int, completion: @escaping () -> Void)
     func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void)
+    /// Keeps the committed reading place untouched while an interactive turn previews
+    /// another page; `releaseReadingPlace(capturing:)` adopts the shown page on commit
+    /// and keeps the preserved place on cancel.
+    func holdReadingPlace()
+    func releaseReadingPlace(capturing: Bool)
     func handleLinkTap(at point: CGPoint, in hostView: UIView, input: ReaderNavigationAction) -> Bool
     func requestImageTarget(at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void)
     var textSelectionHandlePans: [UIPanGestureRecognizer] { get }

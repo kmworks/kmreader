@@ -19,6 +19,7 @@
     /// Source character that marks the reader's place in the chapter, kept
     /// across relayouts until another page is shown.
     private var placeOffset: Int?
+    private var isReadingPlaceHeld = false
     private var settleCompletions: [() -> Void] = []
     private var errorView: CoreTextChapterErrorView?
     private(set) var isContentLoaded = false
@@ -61,6 +62,7 @@
       if configuration.chapterIndex != self.configuration.chapterIndex {
         layoutSize = .zero
         placeOffset = nil
+        isReadingPlaceHeld = false
       }
       self.configuration = configuration
       selectionController.translationPresenter = configuration.translationPresenter
@@ -198,7 +200,9 @@
       guard displayLists.indices.contains(pageIndex) else { return }
       host.currentSubPageIndex = pageIndex
       displayView.displayList = displayLists[pageIndex]
-      placeOffset = CoreTextEpubAnchorResolver.placeOffset(keeping: placeOffset, on: displayLists[pageIndex])
+      if !isReadingPlaceHeld {
+        placeOffset = CoreTextEpubAnchorResolver.placeOffset(keeping: placeOffset, on: displayLists[pageIndex])
+      }
       bindSelection(pageIndex: pageIndex)
       displayView.layer.displayIfNeeded()
       displayView.alpha = 1
@@ -271,6 +275,17 @@
       }
       showPage(at: pageIndex)
       completion()
+    }
+
+    func holdReadingPlace() {
+      isReadingPlaceHeld = true
+    }
+
+    func releaseReadingPlace(capturing: Bool) {
+      isReadingPlaceHeld = false
+      guard capturing, let host, displayLists.indices.contains(host.currentSubPageIndex) else { return }
+      placeOffset = CoreTextEpubAnchorResolver.placeOffset(
+        keeping: placeOffset, on: displayLists[host.currentSubPageIndex])
     }
 
     func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void) {
