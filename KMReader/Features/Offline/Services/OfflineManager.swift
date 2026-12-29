@@ -37,6 +37,9 @@ actor OfflineManager {
   /// Session each in-flight preparation captured, so a caller never joins one whose
   /// session has already ended.
   var preparationSessions: [String: InstanceSession] = [:]
+  /// The latest instance-switch teardown, so an overlapping switch or login awaits it
+  /// instead of racing its background cancellations.
+  var instanceSuspensionTask: Task<Void, Never>?
   /// An instance whose queue trigger arrived while another pass owned `isProcessingQueue`;
   /// the running pass starts it when it releases.
   var pendingQueueSyncInstanceId: String?

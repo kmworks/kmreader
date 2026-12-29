@@ -221,11 +221,20 @@ import OSLog
     /// Cancels transfers restored from a previous launch for this instance and book.
     /// Transfers started in this launch belong to a live attempt and are left alone.
     func cancelRestoredDownloads(instanceId: String, bookId: String) async {
+      await cancelRestoredTasks { $0.instanceId == instanceId && $0.bookId == bookId }
+    }
+
+    /// Cancels every transfer restored from a previous launch for `instanceId`.
+    func cancelRestoredDownloads(forInstanceId instanceId: String) async {
+      await cancelRestoredTasks { $0.instanceId == instanceId }
+    }
+
+    private func cancelRestoredTasks(matching predicate: (BackgroundDownloadTaskInfo) -> Bool) async {
       let restored = await backgroundSession.allTasks.filter { task in
         guard restoredTaskIdentifiers.contains(task.taskIdentifier),
           let info = activeTasks[task.taskIdentifier]
         else { return false }
-        return info.instanceId == instanceId && info.bookId == bookId
+        return predicate(info)
       }
       guard !restored.isEmpty else { return }
       for task in restored {
@@ -234,7 +243,7 @@ import OSLog
         restoredTaskIdentifiers.remove(task.taskIdentifier)
       }
       saveTaskInfo()
-      logger.info("⛔ Cancelled \(restored.count) restored background download(s) for book: \(bookId)")
+      logger.info("⛔ Cancelled \(restored.count) restored background download(s)")
     }
 
     /// Check if there are active downloads for a book

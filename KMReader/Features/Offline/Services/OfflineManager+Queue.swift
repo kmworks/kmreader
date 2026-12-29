@@ -328,6 +328,21 @@ extension OfflineManager {
   /// persisted `.pending` statuses, so they resume when switching back.
   func suspendForInstanceSwitch(from instanceId: String) async {
     guard instanceId != LocalInstance.instanceId else { return }
+    // Serialize teardowns: a login right after logout must wait for the previous
+    // suspension's background cancellations rather than race them.
+    let previous = instanceSuspensionTask
+    let task = Task { [self] in
+      await previous?.value
+      await performInstanceSwitchSuspension(from: instanceId)
+    }
+    instanceSuspensionTask = task
+    await task.value
+    if instanceSuspensionTask == task {
+      instanceSuspensionTask = nil
+    }
+  }
+
+  private func performInstanceSwitchSuspension(from instanceId: String) async {
     syncTask?.cancel()
     syncTask = nil
     pendingQueueSyncInstanceId = nil
@@ -352,6 +367,9 @@ extension OfflineManager {
         clearBackgroundDownloadContext(bookId: bookId)
         await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
       }
+      // Also drop transfers restored from a previous launch for this instance (for
+      // example when logging out at launch before the queue ever activated).
+      await BackgroundDownloadManager.shared.cancelRestoredDownloads(forInstanceId: instanceId)
       // Late callbacks from the outgoing instance no longer update or end the activity.
       await LiveActivityManager.shared.endActivity()
     #endif
