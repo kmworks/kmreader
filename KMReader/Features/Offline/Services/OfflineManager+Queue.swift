@@ -22,6 +22,9 @@ extension OfflineManager {
   }
 
   func performDebouncedSync(instanceId: String, restart: Bool) async {
+    // A trigger for an instance that is no longer active must never cancel the
+    // active instance's scheduled pass.
+    guard instanceId == AppConfig.current.instanceId else { return }
     syncTask?.cancel()
 
     let currentID = UUID()

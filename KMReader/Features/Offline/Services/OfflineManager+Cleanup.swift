@@ -164,10 +164,14 @@ extension OfflineManager {
 
     if !contentlessDownloadedBookIds.isEmpty {
       let bookIds = Array(contentlessDownloadedBookIds)
-      try await DatabaseOperator.database().resetLostDownloads(
+      let readListIds = try await DatabaseOperator.database().resetLostDownloads(
         bookIds: bookIds, instanceId: instanceId)
       logger.info("♻️ Reset \(bookIds.count) downloaded books whose files are gone")
       await postDownloadProjectionsDidChange(bookIds: bookIds, instanceId: instanceId)
+      await ContentProjectionNotifier.postReadListsDidChange(readListIds: readListIds)
+      if instanceId == AppConfig.current.instanceId {
+        await refreshQueueStatus(instanceId: instanceId)
+      }
     }
 
     return (deletedCount, bytesFreed)

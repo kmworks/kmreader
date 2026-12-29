@@ -78,6 +78,12 @@ final class InstanceLifecycleCoordinator {
     // Launching and switching servers never pass through the foreground
     // transition that otherwise resumes the queue.
     if AppConfig.capabilities.canSync, !AppConfig.offlinePaused {
+      // Apply offline policies that cleanup deferred while this instance was inactive.
+      do {
+        try await DatabaseOperator.database().reevaluateOfflinePolicies(instanceId: instanceId)
+      } catch {
+        logger.error("Failed to re-evaluate offline policies for \(instanceId): \(error)")
+      }
       OfflineManager.shared.triggerSync(instanceId: instanceId, restart: true)
     }
     if AppConfig.enableSSE, AppConfig.capabilities.canSync {
