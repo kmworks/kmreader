@@ -79,28 +79,36 @@
       let generation = restorationGeneration
       releaseInteractivePreview(committed: false)
       destination = nil
+      // Establish the fallback synchronously: if a relayout lands before the restore
+      // replies, it prefers the preserved place and otherwise uses this index.
+      currentSubPageIndex = fallbackPage
+      refreshRunningLabels()
       guard let renderer else {
         completion()
         return
       }
+      let layoutGeneration = renderer.layoutGeneration
       renderer.restoreReadingPlace(fallbackPage: fallbackPage) { [weak self] outcome in
-        guard let self, self.restorationGeneration == generation else {
+        guard let self, self.restorationGeneration == generation,
+          self.renderer?.layoutGeneration == layoutGeneration
+        else {
           completion()
           return
         }
         switch outcome {
         case .restored(let page):
-          self.showPage(page)
-          self.reportRestoredLanding()
-          completion()
+          self.scrollToPageIndex(page) { [weak self] in
+            self?.reportRestoredLanding()
+            completion()
+          }
         case .pending:
-          // Leave `destination` nil so pagination prefers the preserved place; if it
-          // finds no anchor, it clamps and lands on this index instead of the preview.
-          self.currentSubPageIndex = fallbackPage
-          self.refreshRunningLabels()
           completion()
         case .unresolved:
-          self.scrollToPageIndex(fallbackPage, completion: completion)
+          let clamped = max(0, min(fallbackPage, max(1, self.totalPagesInChapter) - 1))
+          self.scrollToPageIndex(clamped) { [weak self] in
+            self?.reportRestoredLanding()
+            completion()
+          }
         }
       }
     }
