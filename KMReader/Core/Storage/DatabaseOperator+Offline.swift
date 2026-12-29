@@ -1148,12 +1148,11 @@ extension DatabaseOperator {
           books = books.filter { targetIds.contains($0.bookId) }
         }
 
+        // Restrict to the IDs whose staged cancellations were superseded above, so a
+        // selection change across the await never queues an un-superseded book.
+        let allowedIds = Set(preRequested)
         let now = Date.now
-        for index in books.indices {
-          guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
-          if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true {
-            continue
-          }
+        for index in books.indices where allowedIds.contains(books[index].bookId) {
           if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
             books[index].downloadStatusRaw = "pending"
             books[index].downloadAt = now.addingTimeInterval(Double(index) * 0.001)
@@ -1258,6 +1257,8 @@ extension DatabaseOperator {
         }
         var queuedBookIds: [String] = []
         var affectedSeriesIds = Set<String>()
+        // Restrict to the IDs whose staged cancellations were superseded above.
+        let allowedIds = Set(preRequested)
         let now = Date.now
         var queueOrder = 0
         for seriesId in collection.seriesIds {
@@ -1270,9 +1271,7 @@ extension DatabaseOperator {
               (limitValue > 0 ? Array(unreadBooks.prefix(limitValue)) : unreadBooks).map(\.bookId))
             books = books.filter { targetIds.contains($0.bookId) }
           }
-          for index in books.indices {
-            guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
-            if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true { continue }
+          for index in books.indices where allowedIds.contains(books[index].bookId) {
             if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
               books[index].downloadStatusRaw = "pending"
               books[index].downloadError = nil
@@ -1445,12 +1444,10 @@ extension DatabaseOperator {
           let targetIds = Set((limitValue > 0 ? Array(unreadBooks.prefix(limitValue)) : unreadBooks).map(\.bookId))
           books = books.filter { targetIds.contains($0.bookId) }
         }
+        // Restrict to the IDs whose staged cancellations were superseded above.
+        let allowedIds = Set(preRequested)
         let now = Date.now
-        for index in books.indices {
-          guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
-          if AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true {
-            continue
-          }
+        for index in books.indices where allowedIds.contains(books[index].bookId) {
           if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
             books[index].downloadStatusRaw = "pending"
             books[index].downloadAt = now.addingTimeInterval(Double(index) * 0.001)
