@@ -262,28 +262,28 @@
         "if (window.__kmreaderPlace) { window.__kmreaderPlace.held = false; \(capture) }", completionHandler: nil)
     }
 
-    func restoreReadingPlace(completion: @escaping (Bool) -> Void) {
+    func restoreReadingPlace(
+      fallbackPage: Int, completion: @escaping (ReadingPlaceRestoration) -> Void
+    ) {
       guard isContentLoaded, let host else {
-        completion(false)
+        completion(.unresolved)
         return
       }
       // A preview pagination still in flight targeted the previewed page; supersede it
-      // with a new generation that restores the preserved place (`destination == nil`).
+      // with a new generation that restores the preserved place (`destination == nil`),
+      // falling back to `fallbackPage` when there is no anchor.
       if !host.layout.isContent {
-        applyPagination(scrollToPage: host.currentSubPageIndex)
-        completion(true)
+        applyPagination(scrollToPage: fallbackPage)
+        completion(.pending)
         return
       }
       let js = WebPubPagedJavaScriptBuilder.makeRestoreReadingPlaceScript(paginationLayout: paginationLayout)
-      webView.evaluateJavaScript(js) { [weak host] result, _ in
-        guard let page = result as? Int else {
-          completion(false)
-          return
+      webView.evaluateJavaScript(js) { result, _ in
+        if let page = result as? Int {
+          completion(.restored(page))
+        } else {
+          completion(.unresolved)
         }
-        host?.currentSubPageIndex = page
-        host?.refreshRunningLabels()
-        host?.reportRestoredLanding()
-        completion(true)
       }
     }
 

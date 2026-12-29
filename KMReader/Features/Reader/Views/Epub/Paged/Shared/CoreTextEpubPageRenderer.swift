@@ -291,23 +291,22 @@
         keeping: placeOffset, on: displayLists[host.currentSubPageIndex])
     }
 
-    func restoreReadingPlace(completion: @escaping (Bool) -> Void) {
-      // Pending pagination resolves `placeOffset` itself in `installPages`.
+    func restoreReadingPlace(
+      fallbackPage: Int, completion: @escaping (ReadingPlaceRestoration) -> Void
+    ) {
+      // Pending pagination resolves `placeOffset` itself in `installPages`, falling
+      // back to the host's page index when there is no anchor.
       guard isContentLoaded else {
-        completion(true)
+        completion(.pending)
         return
       }
-      guard let host, let placeOffset,
+      guard let placeOffset,
         let page = CoreTextEpubAnchorResolver.page(drawing: placeOffset, in: displayLists)
       else {
-        completion(false)
+        completion(.unresolved)
         return
       }
-      host.currentSubPageIndex = page
-      showPage(at: page)
-      host.refreshRunningLabels()
-      host.reportRestoredLanding()
-      completion(true)
+      completion(.restored(page))
     }
 
     func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void) {

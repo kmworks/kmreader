@@ -26,6 +26,7 @@
 
     func prepareNavigation(id: UUID, destination: EpubNavigationDestination?) {
       guard navigationID != id else { return }
+      restorationGeneration += 1
       navigationID = id
       if let destination {
         self.destination = destination
@@ -55,6 +56,8 @@
     var isPreviewingInteractiveTurn: Bool { isHoldingReadingPlace }
 
     func beginInteractivePreview() {
+      // A newer turn supersedes any in-flight cancellation restore.
+      restorationGeneration += 1
       guard !isHoldingReadingPlace else { return }
       isHoldingReadingPlace = true
       renderer?.holdReadingPlace()
@@ -67,20 +70,37 @@
     }
 
     /// Ends a cancelled preview by returning to the preserved place in the current
-    /// layout, rather than a page index captured before any repagination. Falls back to
-    /// `fallbackPage` only when the place has no resolvable anchor in this layout.
+    /// layout. The restore owns `restorationGeneration`, so a late callback from a
+    /// superseded turn applies neither the restored page nor the fallback.
+    private var restorationGeneration = 0
+
     func cancelInteractivePreview(fallbackPage: Int, completion: @escaping () -> Void) {
+      restorationGeneration += 1
+      let generation = restorationGeneration
       releaseInteractivePreview(committed: false)
       destination = nil
       guard let renderer else {
         completion()
         return
       }
-      renderer.restoreReadingPlace { [weak self] restored in
-        if restored {
+      renderer.restoreReadingPlace(fallbackPage: fallbackPage) { [weak self] outcome in
+        guard let self, self.restorationGeneration == generation else {
           completion()
-        } else {
-          self?.scrollToPageIndex(fallbackPage, completion: completion)
+          return
+        }
+        switch outcome {
+        case .restored(let page):
+          self.showPage(page)
+          self.reportRestoredLanding()
+          completion()
+        case .pending:
+          // Leave `destination` nil so pagination prefers the preserved place; if it
+          // finds no anchor, it clamps and lands on this index instead of the preview.
+          self.currentSubPageIndex = fallbackPage
+          self.refreshRunningLabels()
+          completion()
+        case .unresolved:
+          self.scrollToPageIndex(fallbackPage, completion: completion)
         }
       }
     }
@@ -92,6 +112,7 @@
     }
 
     func finishInteractiveNavigation(_ action: ReaderNavigationAction, in viewModel: EpubReaderViewModel) {
+      restorationGeneration += 1
       releaseInteractivePreview(committed: true)
       viewModel.commitInteractiveNavigation(
         action, chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout,

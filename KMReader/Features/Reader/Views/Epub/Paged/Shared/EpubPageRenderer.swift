@@ -2,6 +2,15 @@
   import UIKit
 
   @MainActor
+  enum ReadingPlaceRestoration {
+    /// The preserved place resolved to this page in the current layout.
+    case restored(Int)
+    /// Pagination is in flight and will resolve the preserved place (or `fallbackPage`).
+    case pending
+    /// The preserved place has no anchor in this layout.
+    case unresolved
+  }
+
   protocol EpubPageRenderer: AnyObject {
     var contentView: UIView { get }
     var isContentLoaded: Bool { get }
@@ -24,10 +33,9 @@
     /// and keeps the preserved place on cancel.
     func holdReadingPlace()
     func releaseReadingPlace(capturing: Bool)
-    /// Shows the page holding the preserved reading place in the current layout and
-    /// reports whether one was shown. While pagination is pending, supersedes it so the
-    /// new layout resolves the preserved place.
-    func restoreReadingPlace(completion: @escaping (Bool) -> Void)
+    /// Resolves the preserved reading place against the current layout without touching
+    /// host state, superseding any in-flight pagination with `fallbackPage`.
+    func restoreReadingPlace(fallbackPage: Int, completion: @escaping (ReadingPlaceRestoration) -> Void)
     func handleLinkTap(at point: CGPoint, in hostView: UIView, input: ReaderNavigationAction) -> Bool
     func requestImageTarget(at point: CGPoint, in hostView: UIView, completion: @escaping (EpubImageTarget?) -> Void)
     var textSelectionHandlePans: [UIPanGestureRecognizer] { get }
