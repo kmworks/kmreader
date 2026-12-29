@@ -29,6 +29,7 @@ enum DashboardOfflineQueueService {
       bookIds: ids,
       instanceId: instanceId
     )
+    await OfflineManager.shared.cancelPendingDeletions(forBookIds: ids, instanceId: instanceId)
     return DashboardOfflineQueueResult(queuedCount: queuedCount, foundBooks: true)
   }
 
@@ -46,6 +47,7 @@ enum DashboardOfflineQueueService {
     var pageIndex = 0
     var queuedCount = 0
     var foundBooks = false
+    var queuedBookIds: [String] = []
 
     while let page = try await section.fetchBooks(
       libraryIds: libraryIds,
@@ -53,8 +55,10 @@ enum DashboardOfflineQueueService {
       size: pageSize
     ) {
       foundBooks = foundBooks || !page.content.isEmpty
+      let ids = page.content.map(\.id)
+      queuedBookIds.append(contentsOf: ids)
       queuedCount += await database.queueBooksOffline(
-        bookIds: page.content.map(\.id),
+        bookIds: ids,
         instanceId: instanceId
       )
 
@@ -62,6 +66,7 @@ enum DashboardOfflineQueueService {
       pageIndex += 1
     }
 
+    await OfflineManager.shared.cancelPendingDeletions(forBookIds: queuedBookIds, instanceId: instanceId)
     return DashboardOfflineQueueResult(queuedCount: queuedCount, foundBooks: foundBooks)
   }
 }

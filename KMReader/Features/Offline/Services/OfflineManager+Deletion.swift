@@ -103,13 +103,25 @@ extension OfflineManager {
   /// Resets `bookIds` to `.notDownloaded` with their series/read-list rollups in one
   /// transaction, then cleans up live transfers, files, and notifications for the
   /// books that actually committed.
+  /// Returns `nil` when the transaction failed and `[]` when nothing was eligible.
   @discardableResult
   private func resetBookDownloads(
     bookIds: [String],
     instanceId: String,
     eligibleStatuses: Set<String>? = nil,
     protectFromRedownload: Bool
-  ) async -> [String] {
+  ) async -> [String]? {
+    // Retire live preparation/transfer ownership for every target in one actor turn
+    // before the transaction, so no late completion can persist `.downloaded` for a
+    // book whose directory is about to be removed.
+    let isActiveInstance = instanceId == AppConfig.current.instanceId
+    if isActiveInstance {
+      for bookId in bookIds {
+        cancelPreparation(bookId: bookId)
+        removeActiveTask(bookId)
+      }
+    }
+
     let committedIds: [String]
     do {
       committedIds = try await DatabaseOperator.database().resetBookDownloads(
@@ -120,26 +132,25 @@ extension OfflineManager {
       )
     } catch {
       logger.error("❌ Failed to reset downloads for \(bookIds.count) book(s): \(error)")
-      return []
+      // Pending books whose transfers were just stopped still read as pending; resume them.
+      if isActiveInstance {
+        triggerSync(instanceId: instanceId, restart: true)
+      }
+      return nil
     }
     for bookId in committedIds {
-      await cancelLiveDownloadWork(bookId: bookId, instanceId: instanceId)
+      #if os(iOS)
+        if isActiveInstance {
+          await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
+          clearBackgroundDownloadContext(bookId: bookId)
+        }
+      #endif
       removeBookDirectory(instanceId: instanceId, bookId: bookId)
       #if os(iOS) || os(macOS)
         SpotlightIndexService.removeBook(bookId: bookId, instanceId: instanceId)
       #endif
     }
     return committedIds
-  }
-
-  /// Stops any live preparation or transfer for a book owned by the active instance.
-  private func cancelLiveDownloadWork(bookId: String, instanceId: String) async {
-    guard instanceId == AppConfig.current.instanceId else { return }
-    removeActiveTask(bookId)
-    #if os(iOS)
-      await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
-      clearBackgroundDownloadContext(bookId: bookId)
-    #endif
   }
 
   /// Delete the staged books, flipping their active protection sources to manual first
@@ -152,8 +163,10 @@ extension OfflineManager {
       instanceId: entry.instanceId,
       protectFromRedownload: protectFromRedownload
     )
-    guard !committedIds.isEmpty else { return }
-    await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: entry.instanceId)
+    if let committedIds, !committedIds.isEmpty {
+      await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: entry.instanceId)
+    }
+    // Refresh even when nothing reset so rows hidden by staging reappear.
     await refreshQueueStatus(instanceId: entry.instanceId)
   }
 
@@ -172,8 +185,9 @@ extension OfflineManager {
       instanceId: instanceId,
       protectFromRedownload: false
     )
-    guard !committedIds.isEmpty else { return }
-    await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: instanceId)
+    if let committedIds, !committedIds.isEmpty {
+      await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: instanceId)
+    }
     await refreshQueueStatus(instanceId: instanceId)
   }
 
@@ -321,16 +335,22 @@ extension OfflineManager {
     case .cancelDownload:
       // Revalidate at commit: a book that finished downloading during the Undo window
       // is kept, not cancelled.
-      let committedIds = await resetBookDownloads(
+      if let committedIds = await resetBookDownloads(
         bookIds: entry.bookIds,
         instanceId: entry.instanceId,
         eligibleStatuses: ["pending", "downloading", "failed"],
         protectFromRedownload: true
-      )
-      guard !committedIds.isEmpty else { return }
-      await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: entry.instanceId)
+      ) {
+        if !committedIds.isEmpty {
+          // The transaction established `.notDownloaded`; resume waiters directly.
+          for bookId in committedIds {
+            resumeReadingWaiters(instanceId: entry.instanceId, bookId: bookId, status: .notDownloaded)
+          }
+          await postDownloadProjectionsDidChange(bookIds: committedIds, instanceId: entry.instanceId)
+          triggerSync(instanceId: entry.instanceId)
+        }
+      }
       await refreshQueueStatus(instanceId: entry.instanceId)
-      triggerSync(instanceId: entry.instanceId)
     case .singleBook:
       for bookId in entry.bookIds {
         await deleteBook(instanceId: entry.instanceId, bookId: bookId)
@@ -349,14 +369,16 @@ extension OfflineManager {
         readListId: readListId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
     }
 
-    // Bulk removals update downloadStatusRaw directly in SQL; notify waiters of
-    // their resulting status (already-resumed waiters are a no-op).
+    // Reconcile any remaining waiters (already-resumed waiters are a no-op). A book
+    // whose record is gone or unreadable is failed rather than left suspended.
     for bookId in entry.bookIds {
       guard
         readingDownloadWaiters[readingWaiterKey(instanceId: entry.instanceId, bookId: bookId)]
-          != nil,
-        let status = await readDownloadStatus(bookId: bookId, instanceId: entry.instanceId)
+          != nil
       else { continue }
+      let status =
+        await readDownloadStatus(bookId: bookId, instanceId: entry.instanceId)
+        ?? .failed(error: AppErrorType.resourceNotFound(message: "Book not found.").localizedDescription)
       switch status {
       case .downloaded, .failed, .notDownloaded:
         resumeReadingWaiters(instanceId: entry.instanceId, bookId: bookId, status: status)
@@ -364,6 +386,7 @@ extension OfflineManager {
         break
       }
     }
+    await refreshQueueStatus(instanceId: entry.instanceId)
   }
 
   func isPendingDeletion(bookId: String) -> Bool {
@@ -382,18 +405,25 @@ extension OfflineManager {
     }
   }
 
-  /// An explicit bulk (re)download supersedes staged cancellations of the same books,
-  /// dismissing their toasts like tapping Undo.
-  func cancelPendingDeletions(forBookIds bookIds: [String]) async {
+  /// An explicit bulk (re)download supersedes staged cancellations of those books on
+  /// the same instance: matching IDs leave their staged entry, and an entry left empty
+  /// is dismissed like tapping Undo. Other staged books and instances stay untouched.
+  func cancelPendingDeletions(forBookIds bookIds: [String], instanceId: String) async {
     let ids = Set(bookIds)
+    guard !ids.isEmpty else { return }
     let overlapping = pendingDeletions.values.filter { entry in
-      entry.bookIds.contains(where: ids.contains)
+      entry.instanceId == instanceId && entry.bookIds.contains(where: ids.contains)
     }
     for entry in overlapping {
-      if let notificationId = entry.notificationId {
-        await ErrorManager.shared.performAction(id: notificationId)
+      let remaining = entry.bookIds.filter { !ids.contains($0) }
+      if remaining.isEmpty {
+        if let notificationId = entry.notificationId {
+          await ErrorManager.shared.performAction(id: notificationId)
+        } else {
+          await cancelStagedDeletion(id: entry.id)
+        }
       } else {
-        await cancelStagedDeletion(id: entry.id)
+        pendingDeletions[entry.id]?.bookIds = remaining
       }
     }
   }
@@ -488,6 +518,7 @@ extension OfflineManager {
       ((try? await DatabaseOperator.database().fetchOfflineTaskItems(instanceId: instanceId)) ?? [])
       .filter { $0.isFailed }
       .map(\.bookId)
+    await cancelPendingDeletions(forBookIds: failedBookIds, instanceId: instanceId)
     try? await DatabaseOperator.database().retryFailedBooks(instanceId: instanceId)
     await postDownloadProjectionsDidChange(bookIds: failedBookIds, instanceId: instanceId)
     await refreshQueueStatus(instanceId: instanceId)

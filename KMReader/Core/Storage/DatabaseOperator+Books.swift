@@ -444,6 +444,7 @@ extension DatabaseOperator {
     let instanceId = snapshot.instanceId
     return try write { db in
       var deletedCount = 0
+      var deletedBooks: [KomgaBook] = []
       var lastScannedId: String?
 
       while true {
@@ -463,10 +464,14 @@ extension DatabaseOperator {
 
         for book in batch where !bookIds.contains(book.bookId) {
           try KomgaBook.deleteOne(db, key: book.id)
+          deletedBooks.append(book)
           deletedCount += 1
         }
       }
 
+      if !deletedBooks.isEmpty {
+        try recountDownloadAggregates(db: db, books: deletedBooks, instanceId: instanceId)
+      }
       return deletedCount
     }
   }
