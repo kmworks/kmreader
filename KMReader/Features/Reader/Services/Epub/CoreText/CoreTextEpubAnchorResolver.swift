@@ -3,18 +3,73 @@
   import YueduCoreText
 
   enum CoreTextEpubAnchorResolver {
-    static func range(for anchor: EpubContentAnchor, sourceText: String, anchors: [String: Int]) -> NSRange? {
+    /// Where an anchor points in a chapter's source text.
+    enum Target: Equatable {
+      /// A search match: an exact rendered range to highlight.
+      case text(NSRange)
+      /// A fragment id: a source offset that may sit in collapsed whitespace, on a
+      /// picture, or past the chapter's last character.
+      case offset(Int)
+
+      var sourceOffset: Int {
+        switch self {
+        case .text(let range): return range.location
+        case .offset(let offset): return offset
+        }
+      }
+
+      var highlightRange: NSRange? {
+        if case .text(let range) = self { return range }
+        return nil
+      }
+    }
+
+    static func target(for anchor: EpubContentAnchor, sourceText: String, anchors: [String: Int]) -> Target? {
       switch anchor {
       case .text(let location):
-        return EpubSearchText.resolve(location, in: sourceText)
+        return EpubSearchText.resolve(location, in: sourceText).map(Target.text)
       case .fragment(let fragment):
         guard let offset = anchors[fragment.removingPercentEncoding ?? fragment] else { return nil }
-        return NSRange(location: offset, length: offset < (sourceText as NSString).length ? 1 : 0)
+        return .offset(offset)
       }
+    }
+
+    /// The page showing an anchor, plus the highlight range for search matches.
+    static func resolve(
+      _ anchor: EpubContentAnchor,
+      sourceText: String,
+      anchors: [String: Int],
+      in pages: [DisplayList]
+    ) -> (page: Int, highlight: NSRange?)? {
+      guard let target = target(for: anchor, sourceText: sourceText, anchors: anchors) else { return nil }
+      let resolvedPage: Int?
+      switch target {
+      case .text(let range):
+        resolvedPage = page(for: range, in: pages)
+      case .offset(let offset):
+        resolvedPage = page(forFragmentOffset: offset, in: pages)
+      }
+      guard let resolvedPage else { return nil }
+      return (resolvedPage, target.highlightRange)
     }
 
     static func page(for range: NSRange, in pages: [DisplayList]) -> Int? {
       pages.firstIndex { !$0.selectionRects(for: range).isEmpty }
+    }
+
+    /// The page drawing `offset`, else the page with the next rendered text or picture
+    /// (an anchor in collapsed whitespace), else the last page with content (an anchor
+    /// at the chapter's end).
+    static func page(forFragmentOffset offset: Int, in pages: [DisplayList]) -> Int? {
+      if let page = page(drawing: offset, in: pages) { return page }
+      var lastContentPage: Int?
+      for (index, page) in pages.enumerated() {
+        let ranges = sourceRanges(on: page)
+        guard !ranges.isEmpty else { continue }
+        lastContentPage = index
+        if ranges.contains(where: { $0.location >= offset }) { return index }
+      }
+      return lastContentPage
     }
 
     /// Source character that holds the reader's place on a page: the one already
