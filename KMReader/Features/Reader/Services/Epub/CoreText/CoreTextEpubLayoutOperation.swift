@@ -100,7 +100,8 @@
       base: @escaping @Sendable (String) -> PlatformImage?,
       preparedEmbeds: PreparedExternalEmbeds
     ) async throws -> @Sendable (String) -> PlatformImage? {
-      let images = try await render(Array(preparedEmbeds.vectorImages.values), width: preparedEmbeds.renderWidth)
+      // Mandatory embeds run first so an unsupported formula fails fast instead of
+      // waiting behind optional SVG image files.
       let result = try await render(preparedEmbeds.requests, width: preparedEmbeds.renderWidth)
       guard result.failedKinds.isEmpty else {
         let features = result.failedKinds.map { kind -> UnsupportedFeature in
@@ -111,6 +112,7 @@
         }
         throw HTMLLayoutError.unsupported(features)
       }
+      let images = try await render(Array(preparedEmbeds.vectorImages.values), width: preparedEmbeds.renderWidth)
       let rendered = result.images.merging(
         preparedEmbeds.vectorImages.compactMapValues { images.images[$0.sourceKey] }
       ) { embed, _ in embed }

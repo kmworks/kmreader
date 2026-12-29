@@ -34,33 +34,70 @@
       }
     }
 
-    /// SVG files among the sources the platform cannot decode, as requests for the
-    /// offscreen renderer. Every other undecodable source is left out of the page: the
-    /// engine draws nothing for it and keeps the text around it.
+    /// SVG files among the chapter's image sources, as requests for the offscreen
+    /// renderer. SVGs take that path on every platform: `NSImage` accepts them on macOS,
+    /// which would bypass rasterization and dark-mode line-art adaptation. Every other
+    /// source the platform cannot decode is left out of the page: the engine draws
+    /// nothing for it and keeps the text around it.
     func vectorImages(among sources: Set<String>) throws -> [String: BrowserExternalRenderRequest] {
       var requests: [String: BrowserExternalRenderRequest] = [:]
-      for source in sources {
+      var uniqueRequests: [String: BrowserExternalRenderRequest] = [:]
+      // Sorted so the per-chapter budget always drops the same sources.
+      for source in sources.sorted() {
         try Task.checkCancellation()
-        let data = Self.imageData(source: source, chapterURL: chapterURL, rootURL: rootURL)
-        if let data, CoreTextPlatform.decodedImage(data: data) != nil { continue }
-        if let data, data.range(of: Data("<svg".utf8)) != nil {
-          requests[source] = Self.vectorImageRequest(data: data)
-        } else {
-          let name = source.hasPrefix("data:") ? "data URL" : source
-          Self.logger.warning("Skipping unreadable EPUB image \(name) in \(chapterURL.lastPathComponent)")
+        let (path, fragment) = Self.splitFragment(source)
+        guard let data = Self.imageData(source: path, chapterURL: chapterURL, rootURL: rootURL) else {
+          skipImage(source)
+          continue
         }
+        guard Self.isSVGImage(data) else {
+          if CoreTextPlatform.decodedImage(data: data) == nil {
+            skipImage(source)
+          }
+          continue
+        }
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let contentKey = fragment.map { "\(digest)#\($0)" } ?? digest
+        // Deduplicate before encoding so repeated references share one payload.
+        if let existing = uniqueRequests[contentKey] {
+          requests[source] = existing
+          continue
+        }
+        guard uniqueRequests.count < CoreTextExternalEmbedRenderer.maximumEmbedsPerChapter else {
+          skipImage(source, detail: "embed limit reached")
+          continue
+        }
+        let request = Self.vectorImageRequest(data: data, contentKey: contentKey, fragment: fragment)
+        uniqueRequests[contentKey] = request
+        requests[source] = request
       }
       return requests
     }
 
+    private func skipImage(_ source: String, detail: String? = nil) {
+      let name = source.hasPrefix("data:") ? "data URL" : source
+      let suffix = detail.map { " (\($0))" } ?? ""
+      Self.logger.warning("Skipping unreadable EPUB image \(name) in \(chapterURL.lastPathComponent)\(suffix)")
+    }
+
+    /// Splits a URI reference into its path and fragment (`sprite.svg#left`).
+    private static func splitFragment(_ source: String) -> (path: String, fragment: String?) {
+      guard let hash = source.firstIndex(of: "#") else { return (source, nil) }
+      let fragment = String(source[source.index(after: hash)...])
+      return (String(source[..<hash]), fragment.isEmpty ? nil : fragment)
+    }
+
     /// Drawn through `<img>`, which isolates the file's styles and blocks its external
-    /// loads. The key is the content: relative sources repeat across books.
-    private static func vectorImageRequest(data: Data) -> BrowserExternalRenderRequest {
-      let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    /// loads. Keyed by content and fragment: relative sources repeat across books, and
+    /// fragments select distinct views of the same file.
+    private static func vectorImageRequest(
+      data: Data, contentKey: String, fragment: String?
+    ) -> BrowserExternalRenderRequest {
+      let fragmentSuffix = fragment.map { "#\(escapeAttribute($0))" } ?? ""
       return BrowserExternalRenderRequest(
-        sourceKey: "svg-file:\(digest)",
+        sourceKey: "svg-file:\(contentKey)",
         kind: .vectorSVG,
-        markup: "<img src=\"data:image/svg+xml;base64,\(data.base64EncodedString())\">",
+        markup: "<img src=\"data:image/svg+xml;base64,\(data.base64EncodedString())\(fragmentSuffix)\">",
         fontSize: 16,
         textColor: .init(red: 0, green: 0, blue: 0, alpha: 1),
         usesThemeTextColor: false,
@@ -69,6 +106,77 @@
         width: nil,
         height: nil
       )
+    }
+
+    private static func escapeAttribute(_ value: String) -> String {
+      value
+        .replacingOccurrences(of: "&", with: "&amp;")
+        .replacingOccurrences(of: "\"", with: "&quot;")
+        .replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    private static let xmlSniffByteLimit = 8192
+
+    /// Sniffs an SVG document from its leading bytes, honoring UTF-8/UTF-16 byte order,
+    /// XML declarations, comments, DOCTYPE, and namespace-prefixed root elements.
+    private static func isSVGImage(_ data: Data) -> Bool {
+      guard let head = decodeXMLHead(data) else { return false }
+      var rest = Substring(head)
+      while true {
+        rest = rest.drop(while: \.isWhitespace)
+        if rest.hasPrefix("<?") {
+          guard let end = rest.range(of: "?>") else { return false }
+          rest = rest[end.upperBound...]
+        } else if rest.hasPrefix("<!--") {
+          guard let end = rest.range(of: "-->") else { return false }
+          rest = rest[end.upperBound...]
+        } else if rest.hasPrefix("<!") {
+          // A DOCTYPE internal subset can hold `>` before its closing `]>`.
+          guard let end = rest.firstIndex(of: ">") else { return false }
+          if let bracket = rest.firstIndex(of: "["), bracket < end {
+            guard let subsetEnd = rest.range(of: "]>") else { return false }
+            rest = rest[subsetEnd.upperBound...]
+          } else {
+            rest = rest[rest.index(after: end)...]
+          }
+        } else {
+          break
+        }
+      }
+      return rest.range(
+        of: #"^<(?:[A-Za-z_][A-Za-z0-9_.-]*:)?svg(?=[\s/>])"#,
+        options: [.regularExpression, .caseInsensitive]
+      ) != nil
+    }
+
+    private static func decodeXMLHead(_ data: Data) -> String? {
+      let head = data.prefix(xmlSniffByteLimit)
+      let encoding: String.Encoding
+      var offset = 0
+      let first = head.first
+      let second = head.dropFirst().first
+      if head.starts(with: [0xEF, 0xBB, 0xBF]) {
+        encoding = .utf8
+        offset = 3
+      } else if head.starts(with: [0xFF, 0xFE]) {
+        encoding = .utf16LittleEndian
+        offset = 2
+      } else if head.starts(with: [0xFE, 0xFF]) {
+        encoding = .utf16BigEndian
+        offset = 2
+      } else if first == 0x3C, second == 0x00 {
+        encoding = .utf16LittleEndian
+      } else if first == 0x00, second == 0x3C {
+        encoding = .utf16BigEndian
+      } else {
+        encoding = .utf8
+      }
+      var bytes = Data(head.dropFirst(offset))
+      if encoding == .utf16LittleEndian || encoding == .utf16BigEndian, bytes.count % 2 == 1 {
+        bytes = bytes.dropLast()
+      }
+      return String(data: bytes, encoding: encoding)
     }
 
     static func makeImageLoader(
@@ -206,11 +314,15 @@
 
     /// A stylesheet that cannot be loaded is skipped, as browsers do.
     private func loadStylesheet(href: String, relativeTo baseURL: URL, visited: inout Set<URL>) -> [String] {
-      guard let fileURL = resourceURL(for: href, relativeTo: baseURL), let css = try? loadText(from: fileURL) else {
+      guard let fileURL = resourceURL(for: href, relativeTo: baseURL) else {
         Self.logger.warning("Skipping unreadable EPUB stylesheet \(href) in \(baseURL.lastPathComponent)")
         return []
       }
       guard visited.insert(fileURL).inserted else { return [] }
+      guard let css = try? loadText(from: fileURL) else {
+        Self.logger.warning("Skipping unreadable EPUB stylesheet \(href) in \(baseURL.lastPathComponent)")
+        return []
+      }
 
       var stylesheets: [String] = []
       for match in Self.importExpression.matches(in: css, range: NSRange(css.startIndex..., in: css)) {

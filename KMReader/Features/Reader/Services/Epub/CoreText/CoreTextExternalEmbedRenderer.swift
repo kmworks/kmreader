@@ -39,7 +39,7 @@
       case failed
     }
 
-    private static let maximumEmbedsPerChapter = 512
+    nonisolated static let maximumEmbedsPerChapter = 512
     private static let maximumCacheEntries = 256
     private static let maximumSnapshotExtent: CGFloat = 2048
     private static let maximumImageMagnification: CGFloat = 4
@@ -364,18 +364,31 @@
       if metrics.width < 1 || metrics.height < 1 { return .empty }
 
       // The page may show a small image file wider than its own size, up to the column.
-      // Draw it larger and declare the extra pixels as scale, so its size stays the same.
+      // Scale the stage uniformly from the document origin so the image keeps its
+      // aspect ratio, and declare the extra pixels as scale so its size stays the same.
       var magnification: CGFloat = 1
-      let headroom = min(
-        stageWidth / metrics.width, Self.maximumSnapshotExtent / metrics.height, Self.maximumImageMagnification)
-      if headroom > 1 {
-        let width = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), metrics.width * headroom)
-        let resized = try? await webView.evaluateJavaScript(
-          "var i = document.querySelector('#stage > img'); if (i) { i.style.width = '\(width)px'; } i !== null;")
-        if resized as? Bool == true {
-          guard let enlarged = await measure(in: webView, isInlineMath: false) else { return .failed }
-          magnification = enlarged.width / metrics.width
-          metrics = enlarged
+      if Self.isImageFileRequest(request) {
+        let headroom = min(
+          stageWidth / metrics.width, Self.maximumSnapshotExtent / metrics.height, Self.maximumImageMagnification)
+        if headroom > 1 {
+          let factor = String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), headroom)
+          let scaled = try? await webView.evaluateJavaScript(
+            """
+            var s = document.getElementById('stage');
+            s.style.transformOrigin = '0 0';
+            s.style.transform = 'scale(\(factor))';
+            true;
+            """)
+          if scaled as? Bool == true {
+            magnification = headroom
+            metrics = Metrics(
+              x: metrics.x * headroom,
+              y: metrics.y * headroom,
+              width: metrics.width * headroom,
+              height: metrics.height * headroom,
+              descentBelowBaseline: nil
+            )
+          }
         }
       }
 
@@ -434,6 +447,12 @@
           baselineOffsetFromBottom: baseline
         )
       )
+    }
+
+    /// Image files arrive as an isolated `<img>` built by `CoreTextEpubResourceLoader`,
+    /// unlike inline `<svg>`/`<math>` markup from the chapter.
+    private static func isImageFileRequest(_ request: BrowserExternalRenderRequest) -> Bool {
+      request.kind == .vectorSVG && request.markup.hasPrefix("<img ")
     }
 
     private func measure(in webView: WKWebView, isInlineMath: Bool) async -> Metrics? {
