@@ -280,6 +280,8 @@ final class InstanceLifecycleCoordinator {
 
     let reachable = await authViewModel.loadCurrentUser()
 
+    // A cancelled loop's late probe must never publish online state into a newer cycle.
+    guard !Task.isCancelled else { return .stop }
     // Re-check before mutating state: `loadCurrentUser` returns `true` on
     // `.unauthorized` after logging out, and another recovery path may have
     // already exited offline while this probe was in flight.

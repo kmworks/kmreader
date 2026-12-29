@@ -43,6 +43,8 @@ final class OfflineRecoveryService {
 
   private var task: Task<Void, Never>?
   private var taskID: UUID?
+  /// Instance the running loop probes; switching servers replaces it.
+  private var taskInstanceId: String?
   private var sleepTask: Task<Bool, Never>?
   private var sleepID: UUID?
   private var nextBackoffSeconds: UInt64 = 5
@@ -61,11 +63,12 @@ final class OfflineRecoveryService {
   /// Begin the recovery probe loop if it is not already running. A new loop
   /// starts with the minimum backoff.
   func startIfNeeded() {
-    guard task == nil else { return }
+    let instanceId = AppConfig.current.instanceId
+    if task != nil, taskInstanceId == instanceId { return }
     let isFlapping =
-      lastRecoveredInstanceId == AppConfig.current.instanceId
+      lastRecoveredInstanceId == instanceId
       && (lastRecoveredAt.map { Date().timeIntervalSince($0) < Self.flapWindowSeconds } ?? false)
-    startTask(resetBackoff: !isFlapping)
+    startTask(resetBackoff: !isFlapping, instanceId: instanceId)
   }
 
   /// Records a successful recovery for `instanceId`. Call before publishing the
@@ -79,7 +82,7 @@ final class OfflineRecoveryService {
   /// while preserving the current backoff interval. If a probe is already in
   /// flight, this is a no-op so we do not duplicate server requests.
   func wakeNow() {
-    guard task != nil else {
+    guard task != nil, taskInstanceId == AppConfig.current.instanceId else {
       startIfNeeded()
       return
     }
@@ -96,11 +99,12 @@ final class OfflineRecoveryService {
     sleepTask?.cancel()
     task = nil
     taskID = nil
+    taskInstanceId = nil
     sleepTask = nil
     sleepID = nil
   }
 
-  private func startTask(resetBackoff: Bool) {
+  private func startTask(resetBackoff: Bool, instanceId: String) {
     task?.cancel()
     if resetBackoff {
       nextBackoffSeconds = 5
@@ -110,6 +114,7 @@ final class OfflineRecoveryService {
     let delayFirstProbe = !resetBackoff
     let id = UUID()
     taskID = id
+    taskInstanceId = instanceId
     task = Task { [weak self] in
       await self?.runLoop(taskID: id, delayFirstProbe: delayFirstProbe)
     }
@@ -122,6 +127,7 @@ final class OfflineRecoveryService {
       if taskID == id {
         task = nil
         taskID = nil
+        taskInstanceId = nil
         sleepTask = nil
         sleepID = nil
       }
