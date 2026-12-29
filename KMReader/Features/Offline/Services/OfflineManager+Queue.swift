@@ -233,21 +233,6 @@ extension OfflineManager {
     instanceId: String, info: DownloadInfo
   ) async -> DownloadStartOutcome {
     guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return .stop }
-    // A reset is cleaning up this book's transfers and files; wait for it to finish,
-    // then revalidate against the settled state (a fetched `.pending` may have just
-    // been cancelled) instead of starting stale work or dropping the request.
-    if resettingBookIds.contains(info.bookId), let pendingReset = resetTasks[instanceId] {
-      await pendingReset.value
-      guard !Task.isCancelled else { return .stop }
-      switch await readDownloadStatus(bookId: info.bookId, instanceId: instanceId) {
-      case .pending:
-        break
-      case .downloaded, .notDownloaded, .failed:
-        return .skipped
-      case nil:
-        return .stop
-      }
-    }
     // Join an in-flight preparation (for example the reader's) and act on its real
     // outcome, so a synchronous completion still advances the caller's queue. One
     // bound to an ended session is replaced instead of consuming this trigger.
@@ -287,8 +272,23 @@ extension OfflineManager {
     session: InstanceSession,
     token: UUID
   ) async -> DownloadStartOutcome {
-    // A preparation cancelled by a switch may only start running afterwards; never
-    // judge the outgoing book against the new active account.
+    // A reset is cleaning up this book's transfers and files: wait inside the claimed
+    // preparation, then re-read the settled status (a fetched `.pending` may have just
+    // been cancelled). The ownership guard below re-checks after this suspension.
+    if resettingBookIds.contains(info.bookId), let pendingReset = resetTasks[instanceId] {
+      await pendingReset.value
+      guard !Task.isCancelled, preparationTokens[info.bookId] == token else { return .stop }
+      switch await readDownloadStatus(bookId: info.bookId, instanceId: instanceId) {
+      case .pending:
+        break
+      case .downloaded, .notDownloaded, .failed:
+        return .skipped
+      case nil:
+        return .stop
+      }
+    }
+    // A preparation cancelled by a switch or reset may only resume afterwards; never
+    // judge the outgoing or reset book against the current state.
     guard !Task.isCancelled, preparationTokens[info.bookId] == token,
       session.instanceId == instanceId, !session.isLocal,
       instanceId == AppConfig.current.instanceId, (try? session.requireLatestActive()) != nil
@@ -358,6 +358,9 @@ extension OfflineManager {
   }
 
   private func performInstanceSwitchSuspension(from instanceId: String) async {
+    // Let any in-flight reset for the outgoing instance finish its cleanup first, so
+    // its delayed background cancellations cannot hit the incoming instance's transfers.
+    await resetTasks[instanceId]?.value
     syncTask?.cancel()
     syncTask = nil
     pendingQueueSyncInstanceId = nil

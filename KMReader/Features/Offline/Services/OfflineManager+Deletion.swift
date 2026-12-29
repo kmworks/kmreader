@@ -156,7 +156,12 @@ extension OfflineManager {
     // target in one actor turn before the transaction, so no late completion or
     // failure callback can write a terminal status for a book being reset.
     var retiredBookIds: [String] = []
+    // Snapshot existing waiters for every target so later reconciliation never resumes
+    // a reader that registered during cleanup for a replacement attempt.
     var retiredWaiterIDs: [String: Set<UUID>] = [:]
+    for bookId in bookIds {
+      retiredWaiterIDs[bookId] = readingWaiterIDs(instanceId: instanceId, bookId: bookId)
+    }
     if isActiveInstance {
       // Block replacement attempts until this reset finishes cancelling transfers and
       // removing files, so cleanup can never hit a newer download.
@@ -170,7 +175,6 @@ extension OfflineManager {
         #endif
         if hadLiveWork {
           retiredBookIds.append(bookId)
-          retiredWaiterIDs[bookId] = readingWaiterIDs(instanceId: instanceId, bookId: bookId)
         }
       }
     }
@@ -407,11 +411,15 @@ extension OfflineManager {
   /// Commits exactly the books captured at staging time: anything downloaded during
   /// the undo window was never staged and must survive.
   func commitPendingDeletion(id: UUID) async {
-    guard let entry = pendingDeletions[id] else { return }
+    guard let instanceId = pendingDeletions[id]?.instanceId else { return }
     // Wait behind earlier resets before claiming the entry, so an explicit requeue
-    // can still supersede this cancellation while it waits.
-    await resetTasks[entry.instanceId]?.value
-    guard pendingDeletions.removeValue(forKey: id) != nil else { return }
+    // can still supersede (or shrink) this cancellation while it waits.
+    await resetTasks[instanceId]?.value
+    guard let entry = pendingDeletions.removeValue(forKey: id) else { return }
+    var preCommitWaiterIDs: [String: Set<UUID>] = [:]
+    for bookId in entry.bookIds {
+      preCommitWaiterIDs[bookId] = readingWaiterIDs(instanceId: entry.instanceId, bookId: bookId)
+    }
     switch entry.kind {
     case .manualBooks, .allDownloaded:
       await deleteStagedBooks(entry, protectFromRedownload: true)
@@ -456,20 +464,19 @@ extension OfflineManager {
         readListId: readListId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
     }
 
-    // Reconcile any remaining waiters (already-resumed waiters are a no-op). A book
-    // whose record is gone or unreadable is failed rather than left suspended.
+    // Reconcile only the waiters that existed before this commit's mutations; a reader
+    // that registered during cleanup belongs to a newer request and keeps waiting.
     for bookId in entry.bookIds {
-      guard
-        readingDownloadWaiters[readingWaiterKey(instanceId: entry.instanceId, bookId: bookId)]
-          != nil
-      else { continue }
+      let waiterIDs = preCommitWaiterIDs[bookId] ?? []
+      guard !waiterIDs.isEmpty else { continue }
       let status =
         (try? await DatabaseOperator.database().findDownloadStatus(
           bookId: bookId, instanceId: entry.instanceId)) ?? nil
         ?? .failed(error: AppErrorType.resourceNotFound(message: "Book not found.").localizedDescription)
       switch status {
       case .downloaded, .failed, .notDownloaded:
-        resumeReadingWaiters(instanceId: entry.instanceId, bookId: bookId, status: status)
+        resumeReadingWaiters(
+          instanceId: entry.instanceId, bookId: bookId, waiterIDs: waiterIDs, status: status)
       case .pending:
         break
       }
@@ -484,12 +491,12 @@ extension OfflineManager {
   /// An explicit (re)download supersedes a staged deletion of the same book: dismiss
   /// its toast like tapping Undo and keep the book.
   func cancelPendingDeletion(forBookId bookId: String) async {
-    guard let entry = pendingDeletions.values.first(where: { $0.bookIds.contains(bookId) })
-    else { return }
-    if let notificationId = entry.notificationId {
-      await ErrorManager.shared.performAction(id: notificationId)
-    } else {
-      await cancelStagedDeletion(id: entry.id)
+    // Mutate staging synchronously like bulk requeues: once expiry dispatches the
+    // commit, the toast callback is gone and cannot supersede it.
+    let instanceIds = Set(
+      pendingDeletions.values.filter { $0.bookIds.contains(bookId) }.map(\.instanceId))
+    for instanceId in instanceIds {
+      await cancelPendingDeletions(forBookIds: [bookId], instanceId: instanceId)
     }
   }
 
