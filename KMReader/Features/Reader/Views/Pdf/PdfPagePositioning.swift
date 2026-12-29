@@ -7,15 +7,15 @@
     case pending(page: Int, origin: Origin)
     case applying
 
-    enum Origin {
+    enum Origin: Equatable {
       case presentation
       case navigation(ReaderNavigationAction)
     }
 
-    /// Scrollable geometry of a continuous document along its rendered axis, measured
-    /// from the scroll view rather than `displayDirection` (macOS stacks two-up
-    /// continuous spreads vertically even when the direction is horizontal).
+    /// Scrollable geometry of a continuous document along its reading axis, measured
+    /// in the scroll view's own coordinate space.
     struct ScrollExtent: Equatable {
+      let vertical: Bool
       /// Distance from the scroll view's leading edge.
       let offset: CGFloat
       /// Scrollable travel (content length minus viewport length) along the axis.
@@ -27,18 +27,20 @@
         reversed ? offset : travel - offset
       }
 
-      /// Only a document with real scrollable travel can be scrolled to its end.
       var isAtEnd: Bool {
         travel > 1 && remainingToEnd <= 1
       }
 
       func movedTowardEnd(from start: ScrollExtent?) -> Bool {
-        guard let start, start.reversed == reversed, abs(start.travel - travel) < 1 else { return false }
+        guard let start, start.vertical == vertical, start.reversed == reversed,
+          abs(start.travel - travel) < 1
+        else { return false }
         return remainingToEnd < start.remainingToEnd - 1
       }
     }
 
-    /// A user scroll in progress, owning the action captured when it began.
+    /// One user scroll gesture (a drag with its deceleration, a phased scroll with its
+    /// momentum, or a single discrete wheel tick), owning its starting extent.
     struct ActiveScroll {
       let origin: Origin
       let start: ScrollExtent?
@@ -105,29 +107,56 @@
       visiblePageNumber(view.currentPage, in: view)
     }
 
-    static func scrollExtent(in view: PDFView, viewport: CGRect, contentSize: CGSize) -> ScrollExtent? {
-      guard let document = view.document, document.pageCount > 0,
+    #if os(iOS)
+      static func scrollExtent(in view: PDFView, scrollView: UIScrollView) -> ScrollExtent? {
+        makeScrollExtent(
+          in: view,
+          viewport: scrollView.bounds,
+          contentSize: scrollView.contentSize,
+          invertedVerticalAxis: false,
+          convertToScrollSpace: { scrollView.convert($0, from: view) }
+        )
+      }
+    #elseif os(macOS)
+      static func scrollExtent(in view: PDFView, clipView: NSClipView) -> ScrollExtent? {
+        makeScrollExtent(
+          in: view,
+          viewport: clipView.bounds,
+          contentSize: clipView.documentView?.frame.size ?? .zero,
+          invertedVerticalAxis: !clipView.isFlipped,
+          convertToScrollSpace: { clipView.convert($0, from: view) }
+        )
+      }
+    #endif
+
+    private static func makeScrollExtent(
+      in view: PDFView,
+      viewport: CGRect,
+      contentSize: CGSize,
+      invertedVerticalAxis: Bool,
+      convertToScrollSpace: (CGRect) -> CGRect
+    ) -> ScrollExtent? {
+      guard let document = view.document, document.pageCount > 1,
         let first = document.page(at: 0), let last = document.page(at: document.pageCount - 1),
-        let firstFrame = continuousFrame(of: first, in: view),
-        let lastFrame = continuousFrame(of: last, in: view),
+        let firstPageFrame = continuousFrame(of: first, in: view),
+        let lastPageFrame = continuousFrame(of: last, in: view),
         viewport.width > 0, viewport.height > 0
       else { return nil }
-      let verticalTravel = contentSize.height - viewport.height
-      let horizontalTravel = contentSize.width - viewport.width
-      let vertical = verticalTravel > 1 && verticalTravel >= horizontalTravel
-      guard vertical || horizontalTravel > 1 else { return nil }
-      #if os(macOS)
-        // A non-flipped document view puts y = 0 at the visual bottom.
-        let inverted = vertical && !view.isFlipped
-      #else
-        let inverted = false
-      #endif
-      let travel = vertical ? verticalTravel : horizontalTravel
+      // PDFView and its scroll view can use different flippedness on macOS; compare
+      // page order and offsets in the scroll view's coordinate space.
+      let firstFrame = convertToScrollSpace(firstPageFrame)
+      let lastFrame = convertToScrollSpace(lastPageFrame)
+      // Reading advances along whichever axis the pages progress on, never a zoom pan axis.
+      let vertical = abs(lastFrame.midY - firstFrame.midY) >= abs(lastFrame.midX - firstFrame.midX)
+      let travel = vertical ? contentSize.height - viewport.height : contentSize.width - viewport.width
+      guard travel > 1 else { return nil }
+      let inverted = vertical && invertedVerticalAxis
       let rawOffset = vertical ? viewport.minY : viewport.minX
       let offset = inverted ? travel - rawOffset : rawOffset
       let firstMid = vertical ? firstFrame.midY : firstFrame.midX
       let lastMid = vertical ? lastFrame.midY : lastFrame.midX
-      return ScrollExtent(offset: offset, travel: travel, reversed: (lastMid < firstMid) != inverted)
+      return ScrollExtent(
+        vertical: vertical, offset: offset, travel: travel, reversed: (lastMid < firstMid) != inverted)
     }
 
     static func apply(page: Int, to view: PDFView) -> PDFPage? {
@@ -198,7 +227,8 @@
       movedTowardEnd: Bool = false
     ) {
       guard case .displaying(let anchor) = positioning else { return }
-      if case .presentation = origin, PdfPagePositioning.visiblePageNumber(anchor, in: view) != nil {
+      let anchorVisible = anchor != nil && PdfPagePositioning.visiblePageNumber(anchor, in: view) != nil
+      if case .presentation = origin, anchorVisible {
         // Keep PDFKit's settled page as the baseline so a small reverse scroll does
         // not undo a confirmed landing, such as the document's last page.
         reportedNativePage = view.currentPage
@@ -214,7 +244,10 @@
         if anchor !== last { land(in: view, target: last, origin: origin) }
         return
       }
-      if case .navigation = origin, view.currentPage === reportedNativePage { return }
+      // Suppress an unchanged native page only while a confirmed anchor still holds.
+      if case .navigation = origin, view.currentPage === reportedNativePage, anchor == nil || anchorVisible {
+        return
+      }
       guard let page = PdfPagePositioning.displayedPage(in: view), let document = view.document else { return }
       positioning = .displaying(anchor: nil)
       reportedNativePage = view.currentPage
@@ -242,18 +275,19 @@
     /// any other movement discards that pending landing.
     func handleScroll(
       in view: PDFView,
+      extent: PdfPagePositioning.ScrollExtent?,
       viewport: CGRect,
-      contentSize: CGSize,
       origin: PdfPagePositioning.Origin
     ) {
-      let extent = PdfPagePositioning.scrollExtent(in: view, viewport: viewport, contentSize: contentSize)
       defer { lastScrollExtent = extent }
       guard case .displaying = positioning else { return }
       guard case .navigation = origin else {
         pendingScroll = nil
         return
       }
-      if activeScroll == nil {
+      // Each input action (discrete tick, phased gesture, drag) gets its own baseline;
+      // a gesture keeps its baseline through deceleration and momentum.
+      if activeScroll?.origin != origin {
         activeScroll = PdfPagePositioning.ActiveScroll(origin: origin, start: lastScrollExtent)
       }
       let movedTowardEnd = extent?.movedTowardEnd(from: activeScroll?.start) ?? false
@@ -264,13 +298,10 @@
 
     func handleNativePageChange(
       in view: PDFView,
+      extent: PdfPagePositioning.ScrollExtent?,
       viewport: CGRect?,
-      contentSize: CGSize?,
       origin: PdfPagePositioning.Origin
     ) {
-      let extent = viewport.flatMap { rect in
-        contentSize.flatMap { PdfPagePositioning.scrollExtent(in: view, viewport: rect, contentSize: $0) }
-      }
       if case .presentation = origin, let pending = pendingScroll,
         pending.viewport == viewport, view.currentPage !== pending.nativePage
       {

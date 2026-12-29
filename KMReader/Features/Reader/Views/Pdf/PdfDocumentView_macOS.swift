@@ -127,9 +127,7 @@
           observedPDFView.currentEventAction.map(PdfPagePositioning.Origin.navigation) ?? observedPDFView.beginDrag()
         beginUserScroll(
           origin: scrollOrigin,
-          start: PdfPagePositioning.scrollExtent(
-            in: observedPDFView, viewport: scroll.contentView.bounds,
-            contentSize: scroll.documentView?.frame.size ?? .zero)
+          start: PdfPagePositioning.scrollExtent(in: observedPDFView, clipView: scroll.contentView)
         )
       }
 
@@ -150,7 +148,9 @@
         else { return }
         scrolledClipView = clip
         handleScroll(
-          in: observedPDFView, viewport: clip.bounds, contentSize: clip.documentView?.frame.size ?? .zero,
+          in: observedPDFView,
+          extent: PdfPagePositioning.scrollExtent(in: observedPDFView, clipView: clip),
+          viewport: clip.bounds,
           origin: currentScrollOrigin(in: observedPDFView))
       }
 
@@ -158,8 +158,9 @@
       private func handlePageChanged() {
         guard let observedPDFView else { return }
         handleNativePageChange(
-          in: observedPDFView, viewport: scrolledClipView?.bounds,
-          contentSize: scrolledClipView?.documentView?.frame.size,
+          in: observedPDFView,
+          extent: scrolledClipView.flatMap { PdfPagePositioning.scrollExtent(in: observedPDFView, clipView: $0) },
+          viewport: scrolledClipView?.bounds,
           origin: currentScrollOrigin(in: observedPDFView))
       }
 

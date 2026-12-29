@@ -156,8 +156,7 @@
         if let observedPDFView, let activeScrollView {
           beginUserScroll(
             origin: scrollOrigin,
-            start: PdfPagePositioning.scrollExtent(
-              in: observedPDFView, viewport: activeScrollView.bounds, contentSize: activeScrollView.contentSize)
+            start: PdfPagePositioning.scrollExtent(in: observedPDFView, scrollView: activeScrollView)
           )
         }
         scrollObservation = activeScrollView?.observe(\.contentOffset) { [weak self] _, _ in
@@ -173,7 +172,9 @@
       private func scrollMoved() {
         guard let observedPDFView, let activeScrollView else { return }
         handleScroll(
-          in: observedPDFView, viewport: activeScrollView.bounds, contentSize: activeScrollView.contentSize,
+          in: observedPDFView,
+          extent: PdfPagePositioning.scrollExtent(in: observedPDFView, scrollView: activeScrollView),
+          viewport: activeScrollView.bounds,
           origin: currentScrollOrigin)
       }
 
@@ -181,7 +182,9 @@
       private func handlePageChanged() {
         guard let observedPDFView else { return }
         handleNativePageChange(
-          in: observedPDFView, viewport: activeScrollView?.bounds, contentSize: activeScrollView?.contentSize,
+          in: observedPDFView,
+          extent: activeScrollView.flatMap { PdfPagePositioning.scrollExtent(in: observedPDFView, scrollView: $0) },
+          viewport: activeScrollView?.bounds,
           origin: currentScrollOrigin)
       }
 
