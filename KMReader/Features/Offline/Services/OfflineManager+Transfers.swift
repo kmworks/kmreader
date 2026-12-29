@@ -78,6 +78,8 @@ extension OfflineManager {
       } catch {
         let outcome = await self.failureOutcome(
           after: error, instanceId: instanceId, bookId: info.bookId)
+        // A cancelled or replaced attempt leaves its files and task to whoever revoked it.
+        guard await self.ownsActiveTask(bookId: info.bookId, token: transferToken) else { return }
         if Task.isCancelled {
           try? FileManager.default.removeItem(at: bookDir)
           logger.info("⛔ Download cancelled for book: \(info.bookId)")
@@ -119,6 +121,7 @@ extension OfflineManager {
           await self.postDownloadProjectionDidChange(bookId: info.bookId, instanceId: instanceId)
           await self.refreshQueueStatus(instanceId: instanceId)
         }
+        guard await self.ownsActiveTask(bookId: info.bookId, token: transferToken) else { return }
         await removeActiveTask(info.bookId)
         #if os(iOS)
           await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
@@ -425,6 +428,9 @@ extension OfflineManager {
     bookDir: URL,
     owner: CompletionOwner = .none
   ) async -> Bool {
+    // A transfer cancelled during its final progress update must not overwrite the
+    // status its cancellation owner wrote.
+    guard stillOwnsCompletion(bookId: bookId, owner: owner) else { return false }
     let completedAt = Date()
     let didPersist = await persistDownloadStatus(
       bookId: bookId,
@@ -439,6 +445,11 @@ extension OfflineManager {
     // clear a replacement's task.
     let stillOwned = stillOwnsCompletion(bookId: bookId, owner: owner)
     if stillOwned {
+      #if os(iOS)
+        if case .transfer = owner {
+          clearBackgroundDownloadContext(bookId: bookId)
+        }
+      #endif
       removeActiveTask(bookId)
     }
     guard didPersist else {

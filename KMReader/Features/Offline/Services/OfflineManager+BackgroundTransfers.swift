@@ -919,14 +919,14 @@ import UniformTypeIdentifiers
         }
       }
 
+      // Clears the background context and active task together while this attempt
+      // still owns the book.
       let didFinalize = await finalizeDownload(
         instanceId: info.instanceId,
         bookId: bookId,
         bookDir: bookDir,
         owner: attemptID.map(CompletionOwner.transfer) ?? .none
       )
-      guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
-      clearBackgroundDownloadContext(bookId: bookId)
       guard didFinalize else { return }
       logger.info("✅ All background downloads complete for book: \(bookId)")
 
