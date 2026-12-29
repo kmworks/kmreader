@@ -1348,16 +1348,12 @@ class ReaderViewModel: ReaderProgressOwner {
     }
   }
 
-  /// The page to record for a position. A spread that shows the book's last page
-  /// has reached it, whichever of its pages is focused.
-  private func progressPageID(for pageID: ReaderPageID, in item: ReaderViewItem?) -> ReaderPageID {
-    guard let last = lastPageID(forSegmentBookId: pageID.bookId), item?.pageIDs.contains(last) == true else {
-      return pageID
-    }
-    return last
-  }
-
-  private func commitNavigation(_ action: ReaderNavigationAction, from previous: ReaderPageID?, to page: ReaderPageID) {
+  private func commitNavigation(
+    _ action: ReaderNavigationAction,
+    from previous: ReaderPageID?,
+    to page: ReaderPageID,
+    in item: ReaderViewItem?
+  ) {
     guard !incognitoMode, let previous, let session = progressSessions[page.bookId],
       let last = lastPageID(forSegmentBookId: page.bookId),
       let count = segmentPageRangeByBookId[page.bookId]?.count
@@ -1366,6 +1362,7 @@ class ReaderViewModel: ReaderProgressOwner {
     session.navigate(
       action, to: page.pageNumber, from: sameBook ? previous.pageNumber : nil,
       enteringBackwards: !sameBook && isSegmentBook(page.bookId, before: previous.bookId),
+      showsFinalPage: item?.pageIDs.contains(last) == true,
       finalPage: last.pageNumber, pageCount: count
     ) { [weak self] in
       self?.scheduleRemainingUnreadCountRefresh(forSegmentBookId: page.bookId)
@@ -1714,7 +1711,7 @@ class ReaderViewModel: ReaderProgressOwner {
     currentViewItemID = anchor.item
     currentPageID = anchor.focusedPageID
     if let action, let pageID = anchor.focusedPageID, pageID != previousPage || enteringEnd {
-      commitNavigation(action, from: previousPage, to: progressPageID(for: pageID, in: anchor.item))
+      commitNavigation(action, from: previousPage, to: pageID, in: anchor.item)
     }
     updateSplitPartPreference(for: anchor)
     syncPageLoadSchedulerCurrentPage()
