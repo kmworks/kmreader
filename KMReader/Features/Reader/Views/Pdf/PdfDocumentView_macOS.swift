@@ -25,7 +25,9 @@
       var positioning = PdfPagePositioning.displaying(anchor: nil)
       // PDFKit's own current page when the position was last reported.
       weak var reportedNativePage: PDFPage?
-      var userScroll: PdfPagePositioning.UserScroll?
+      var activeScroll: PdfPagePositioning.ActiveScroll?
+      var pendingScroll: PdfPagePositioning.PendingScroll?
+      var lastScrollExtent: PdfPagePositioning.ScrollExtent?
       private weak var scrolledClipView: NSClipView?
       private weak var singleClickRecognizer: NSClickGestureRecognizer?
       private weak var doubleClickRecognizer: NSClickGestureRecognizer?
@@ -123,12 +125,19 @@
         activeScrollView = scroll
         scrollOrigin =
           observedPDFView.currentEventAction.map(PdfPagePositioning.Origin.navigation) ?? observedPDFView.beginDrag()
+        beginUserScroll(
+          origin: scrollOrigin,
+          start: PdfPagePositioning.scrollExtent(
+            in: observedPDFView, viewport: scroll.contentView.bounds,
+            contentSize: scroll.documentView?.frame.size ?? .zero)
+        )
       }
 
       @objc private func scrollEnded(_ notification: Notification) {
         guard let scroll = notification.object as? NSScrollView, scroll === activeScrollView else { return }
         activeScrollView = nil
         scrollOrigin = .presentation
+        endUserScroll()
       }
 
       private func currentScrollOrigin(in view: ReaderPDFView) -> PdfPagePositioning.Origin {
@@ -141,7 +150,8 @@
         else { return }
         scrolledClipView = clip
         handleScroll(
-          in: observedPDFView, viewport: clip.bounds, origin: currentScrollOrigin(in: observedPDFView))
+          in: observedPDFView, viewport: clip.bounds, contentSize: clip.documentView?.frame.size ?? .zero,
+          origin: currentScrollOrigin(in: observedPDFView))
       }
 
       @objc
@@ -149,6 +159,7 @@
         guard let observedPDFView else { return }
         handleNativePageChange(
           in: observedPDFView, viewport: scrolledClipView?.bounds,
+          contentSize: scrolledClipView?.documentView?.frame.size,
           origin: currentScrollOrigin(in: observedPDFView))
       }
 

@@ -15,12 +15,17 @@
     // status bar / safe area change (controls overlay toggles it) shifts the
     // rendered page vertically on iOS 18. Lock all of them to .never.
     func configureScrolling(in view: UIView, coordinator: Coordinator) {
+      coordinator.resetScrollObservation()
+      configureScrollingRecursively(in: view, coordinator: coordinator)
+    }
+
+    private func configureScrollingRecursively(in view: UIView, coordinator: Coordinator) {
       if let scrollView = view as? UIScrollView {
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.panGestureRecognizer.addTarget(coordinator, action: #selector(Coordinator.scrollPan(_:)))
       }
       for subview in view.subviews {
-        configureScrolling(in: subview, coordinator: coordinator)
+        configureScrollingRecursively(in: subview, coordinator: coordinator)
       }
     }
 
@@ -39,7 +44,9 @@
       var positioning = PdfPagePositioning.displaying(anchor: nil)
       // PDFKit's own current page when the position was last reported.
       weak var reportedNativePage: PDFPage?
-      var userScroll: PdfPagePositioning.UserScroll?
+      var activeScroll: PdfPagePositioning.ActiveScroll?
+      var pendingScroll: PdfPagePositioning.PendingScroll?
+      var lastScrollExtent: PdfPagePositioning.ScrollExtent?
       private weak var singleTapRecognizer: UITapGestureRecognizer?
       private weak var doubleTapRecognizer: UITapGestureRecognizer?
       private weak var longPressRecognizer: UILongPressGestureRecognizer?
@@ -135,10 +142,24 @@
         singleTapRecognizer = recognizer
       }
 
+      func resetScrollObservation() {
+        scrollObservation = nil
+        activeScrollView = nil
+        scrollOrigin = .presentation
+        clearScrollTracking()
+      }
+
       @objc func scrollPan(_ gesture: UIPanGestureRecognizer) {
         guard gesture.state == .began else { return }
         activeScrollView = gesture.view as? UIScrollView
         scrollOrigin = observedPDFView?.beginDrag() ?? .presentation
+        if let observedPDFView, let activeScrollView {
+          beginUserScroll(
+            origin: scrollOrigin,
+            start: PdfPagePositioning.scrollExtent(
+              in: observedPDFView, viewport: activeScrollView.bounds, contentSize: activeScrollView.contentSize)
+          )
+        }
         scrollObservation = activeScrollView?.observe(\.contentOffset) { [weak self] _, _ in
           MainActor.assumeIsolated { self?.scrollMoved() }
         }
@@ -151,14 +172,17 @@
 
       private func scrollMoved() {
         guard let observedPDFView, let activeScrollView else { return }
-        handleScroll(in: observedPDFView, viewport: activeScrollView.bounds, origin: currentScrollOrigin)
+        handleScroll(
+          in: observedPDFView, viewport: activeScrollView.bounds, contentSize: activeScrollView.contentSize,
+          origin: currentScrollOrigin)
       }
 
       @objc
       private func handlePageChanged() {
         guard let observedPDFView else { return }
         handleNativePageChange(
-          in: observedPDFView, viewport: activeScrollView?.bounds, origin: currentScrollOrigin)
+          in: observedPDFView, viewport: activeScrollView?.bounds, contentSize: activeScrollView?.contentSize,
+          origin: currentScrollOrigin)
       }
 
       @objc
