@@ -279,9 +279,10 @@
       guard case .displaying(let anchor) = positioning else { return }
       let anchorVisible = anchor != nil && PdfPagePositioning.visiblePageNumber(anchor, in: view) != nil
       if case .presentation = origin, anchorVisible {
-        // Keep PDFKit's settled page as the baseline so a small reverse scroll does
-        // not undo a confirmed landing, such as the document's last page.
+        // Keep PDFKit's settled page and centered spread as the baseline so a small
+        // reverse scroll does not undo a confirmed landing after a resize or layout.
         reportedNativePage = view.currentPage
+        anchorSpread = PdfPagePositioning.centeredSpread(in: view)
         return
       }
       // PDFKit reports the page in the middle of the viewport; a scroll that moved
