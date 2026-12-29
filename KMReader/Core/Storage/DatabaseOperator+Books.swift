@@ -371,7 +371,13 @@ extension DatabaseOperator {
   func deleteBook(id: String, instanceId: String) {
     do {
       _ = try write { db in
+        // Capture the book before deleting so its series and read lists are recounted
+        // in the same transaction even if a staged download deletion can no longer find it.
+        let book = try fetchBookRecord(db: db, id: id, instanceId: instanceId)
         try KomgaBook.deleteOne(db, key: CompositeID.generate(instanceId: instanceId, id: id))
+        if let book {
+          try recountDownloadAggregates(db: db, books: [book], instanceId: instanceId)
+        }
       }
     } catch {
       logger.error("Failed to delete book: \(error)")
@@ -438,6 +444,8 @@ extension DatabaseOperator {
     let instanceId = snapshot.instanceId
     return try write { db in
       var deletedCount = 0
+      var deletedSeriesIds = Set<String>()
+      var deletedBookIds: [String] = []
       var lastScannedId: String?
 
       while true {
@@ -457,10 +465,19 @@ extension DatabaseOperator {
 
         for book in batch where !bookIds.contains(book.bookId) {
           try KomgaBook.deleteOne(db, key: book.id)
+          deletedSeriesIds.insert(book.seriesId)
+          deletedBookIds.append(book.bookId)
           deletedCount += 1
         }
       }
 
+      // Recount from IDs only, keeping the scan bounded instead of retaining deleted rows.
+      for seriesId in deletedSeriesIds {
+        try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
+      }
+      if !deletedBookIds.isEmpty {
+        try syncReadListsContainingBooksInTransaction(db: db, bookIds: deletedBookIds, instanceId: instanceId)
+      }
       return deletedCount
     }
   }

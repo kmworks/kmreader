@@ -232,7 +232,17 @@ extension OfflineManager {
   func startDownload(
     instanceId: String, info: DownloadInfo
   ) async -> DownloadStartOutcome {
-    guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return .stop }
+    guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal,
+      !suspendingInstanceIds.contains(instanceId)
+    else { return .stop }
+    // Wait behind any in-flight reset for this instance before registering a
+    // preparation, so cleanup never cancels a replacement attempt, then revalidate.
+    if let pendingReset = resetTasks[instanceId] {
+      await pendingReset.value
+      guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal,
+        !suspendingInstanceIds.contains(instanceId)
+      else { return .stop }
+    }
     // Join an in-flight preparation (for example the reader's) and act on its real
     // outcome, so a synchronous completion still advances the caller's queue. One
     // bound to an ended session is replaced instead of consuming this trigger.
@@ -272,8 +282,31 @@ extension OfflineManager {
     session: InstanceSession,
     token: UUID
   ) async -> DownloadStartOutcome {
-    // A preparation cancelled by a switch may only start running afterwards; never
-    // judge the outgoing book against the new active account.
+    // Wait behind any reset for this instance, then always re-read the persisted
+    // status: a queued `.pending` may have been cancelled before this preparation ran.
+    // The ownership guard below re-checks after these suspensions.
+    if let pendingReset = resetTasks[instanceId] {
+      await pendingReset.value
+    }
+    guard !Task.isCancelled, preparationTokens[info.bookId] == token else { return .stop }
+    let settledStatus = await readDownloadStatus(bookId: info.bookId, instanceId: instanceId)
+    guard !Task.isCancelled, preparationTokens[info.bookId] == token else { return .stop }
+    switch settledStatus {
+    case .pending:
+      break
+    case .some(let status):
+      // The reader's priority request was already consumed; settle its waiters too.
+      resumeReadingWaiters(
+        instanceId: instanceId, bookId: info.bookId,
+        waiterIDs: readingWaiterIDs(instanceId: instanceId, bookId: info.bookId), status: status)
+      return .skipped
+    case nil:
+      // Never leave a reader waiting on a read failure.
+      releaseCancelledPreparation(instanceId: instanceId, bookId: info.bookId, token: token)
+      return .stop
+    }
+    // A preparation cancelled by a switch or reset may only resume afterwards; never
+    // judge the outgoing or reset book against the current state.
     guard !Task.isCancelled, preparationTokens[info.bookId] == token,
       session.instanceId == instanceId, !session.isLocal,
       instanceId == AppConfig.current.instanceId, (try? session.requireLatestActive()) != nil
@@ -343,6 +376,10 @@ extension OfflineManager {
   }
 
   private func performInstanceSwitchSuspension(from instanceId: String) async {
+    // Block new preparations and resets for the outgoing instance from acquiring live
+    // ownership, revoke existing ownership first, then drain the reset chain.
+    suspendingInstanceIds.insert(instanceId)
+    defer { suspendingInstanceIds.remove(instanceId) }
     syncTask?.cancel()
     syncTask = nil
     pendingQueueSyncInstanceId = nil
@@ -355,21 +392,31 @@ extension OfflineManager {
     }
     for bookId in suspendedBookIds {
       removeActiveTask(bookId)
+      #if os(iOS)
+        clearBackgroundDownloadContext(bookId: bookId)
+      #endif
+    }
+    #if os(iOS)
+      // Revoke background transfer tracking before draining resets, so a queued reset
+      // cannot delete a directory while a transfer is still authorized to publish.
+      suspendedBackgroundBookIds.formUnion(suspendedBookIds)
+      for bookId in suspendedBookIds {
+        await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
+      }
+      await BackgroundDownloadManager.shared.cancelRestoredDownloads(forInstanceId: instanceId)
+    #endif
+    // Drain resets admitted before teardown. Clear each awaited tail here so the loop
+    // never spins on a completed task whose caller still needs the actor to clear it.
+    while let pendingReset = resetTasks[instanceId] {
+      await pendingReset.value
+      if resetTasks[instanceId] == pendingReset {
+        resetTasks[instanceId] = nil
+      }
     }
     readingDownloadRequests = readingDownloadRequests.filter { $0.value.instanceId != instanceId }
     readingDownloadRequestOrder.removeAll { readingDownloadRequests[$0] == nil }
     failReadingWaitersForOffline()
     #if os(iOS)
-      // Cancel the outgoing transfers and drop their contexts before a rollback can
-      // restart the queue, so late callbacks cannot complete the new attempt.
-      suspendedBackgroundBookIds.formUnion(suspendedBookIds)
-      for bookId in suspendedBookIds {
-        clearBackgroundDownloadContext(bookId: bookId)
-        await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
-      }
-      // Also drop transfers restored from a previous launch for this instance (for
-      // example when logging out at launch before the queue ever activated).
-      await BackgroundDownloadManager.shared.cancelRestoredDownloads(forInstanceId: instanceId)
       // Late callbacks from the outgoing instance no longer update or end the activity.
       await LiveActivityManager.shared.endActivity()
     #endif
