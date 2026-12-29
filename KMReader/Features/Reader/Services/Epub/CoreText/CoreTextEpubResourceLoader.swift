@@ -142,18 +142,23 @@
           guard let end = endOfDeclaration(in: rest) else { return isComplete ? .other : .incomplete }
           rest = rest[end...]
         } else if rest.hasPrefix("<") {
-          // The prefix may have cut the root tag itself.
-          if !isComplete, rest.count < 64 { return .incomplete }
-          let isSVG =
-            rest.range(
-              of: #"^<(?:[A-Za-z_][A-Za-z0-9_.-]*:)?svg(?=[\s/>])"#,
-              options: [.regularExpression, .caseInsensitive]
-            ) != nil
-          return isSVG ? .svg : .other
+          let name = rest.dropFirst().prefix { !$0.isWhitespace && $0 != "/" && $0 != ">" }
+          // The prefix may have cut the root tag name itself.
+          if !isComplete, name.endIndex == rest.endIndex { return .incomplete }
+          guard let first = name.first, first.isLetter || first == "_",
+            name.allSatisfy(isXMLNameCharacter)
+          else { return .other }
+          let localName = name.split(separator: ":").last ?? name
+          return localName.lowercased() == "svg" ? .svg : .other
         } else {
           return .other
         }
       }
+    }
+
+    private static func isXMLNameCharacter(_ character: Character) -> Bool {
+      character.isLetter || character.isNumber || character == "_" || character == "-"
+        || character == "." || character == ":"
     }
 
     /// Index just past the `>` closing a `<!...>` declaration, skipping comments,
