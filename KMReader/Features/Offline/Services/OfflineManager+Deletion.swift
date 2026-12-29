@@ -407,11 +407,11 @@ extension OfflineManager {
   /// Commits exactly the books captured at staging time: anything downloaded during
   /// the undo window was never staged and must survive.
   func commitPendingDeletion(id: UUID) async {
-    guard let entry = pendingDeletions[id] else { return }
+    guard let instanceId = pendingDeletions[id]?.instanceId else { return }
     // Wait behind earlier resets before claiming the entry, so an explicit requeue
-    // can still supersede this cancellation while it waits.
-    await resetTasks[entry.instanceId]?.value
-    guard pendingDeletions.removeValue(forKey: id) != nil else { return }
+    // can still supersede or shrink this cancellation while it waits.
+    await resetTasks[instanceId]?.value
+    guard let entry = pendingDeletions.removeValue(forKey: id) else { return }
     switch entry.kind {
     case .manualBooks, .allDownloaded:
       await deleteStagedBooks(entry, protectFromRedownload: true)
