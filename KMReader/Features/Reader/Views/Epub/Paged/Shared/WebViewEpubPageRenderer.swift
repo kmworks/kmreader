@@ -141,7 +141,7 @@
 
     func prepareNavigation() {
       guard isContentLoaded, let host else { return }
-      if host.destination.requiresFullExtent
+      if host.awaitsFullExtent
         || host.requiresFullExtentProvider?(host.chapterIndex) == true
       {
         host.rendererWillPaginate()
@@ -208,9 +208,10 @@
         waitForLoadEvents: true,
         paginationLayout: paginationLayout,
         generation: layoutGeneration,
-        requiresFullExtent: host?.destination.requiresFullExtent == true
+        requiresFullExtent: host?.awaitsFullExtent == true
           || host?.requiresFullExtentProvider?(configuration.chapterIndex) == true,
-        targetProgression: host?.destination.progression
+        targetProgression: host?.destination?.progression,
+        keepsPlace: host?.destination == nil
       )
       webView.evaluateJavaScript(js, completionHandler: nil)
     }
@@ -368,13 +369,13 @@
           let normalizedTotal = max(1, total)
           host.rendererStopLoading()
           webView.alpha = 1
-          host.rendererDidFinishPagination(normalizedTotal)
+          host.rendererDidFinishPagination(normalizedTotal, placePageIndex: body["currentPage"] as? Int)
         }
       } else if type == "pageCountUpdate", let total = body["totalPages"] as? Int {
         // Handle incremental layout updates from the extent watchers
         if let generation = body["generation"] as? Int, generation != layoutGeneration { return }
         let normalizedTotal = max(1, total)
-        host.rendererDidFinishPagination(normalizedTotal)
+        host.rendererDidFinishPagination(normalizedTotal, placePageIndex: body["currentPage"] as? Int)
       } else if type == "writingModeMismatch" {
         if let generation = body["generation"] as? Int, generation != layoutGeneration { return }
         // The content probe found publisher-declared vertical writing that

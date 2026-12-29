@@ -328,7 +328,7 @@
           let pageIndex = landing.pageIndex
           self.currentChapterIndex = chapterIndex
           self.currentPageIndex = pageIndex
-          self.parent.viewModel.receiveLanding(landing)
+          controller.land(landing, in: self.parent.viewModel)
         }
         if parent.renderingEngine == .coreText {
           controller.isTextSelectionHostActive = { [weak self, weak controller] in
@@ -534,8 +534,9 @@
         if !retainsSemanticDestination {
           host.prepareInteractiveDestination(preferLastPageOnReady ? .lastPage : .page(subPageIndex))
         }
-        let resolvedSubPageIndex = host.destination.pageIndex(pageCount: host.totalPagesInChapter)
-        if !host.destination.requiresFullExtent { host.scrollToPageIndex(resolvedSubPageIndex) }
+        let resolvedSubPageIndex =
+          host.destination?.pageIndex(pageCount: host.totalPagesInChapter) ?? host.currentSubPageIndex
+        if !host.awaitsFullExtent { host.scrollToPageIndex(resolvedSubPageIndex) }
         return TurnTarget(
           controller: host,
           chapterIndex: chapterIndex,
@@ -914,11 +915,11 @@
             return
           }
           if let controller = currentChapterController, controller.layout.pageCount != nil {
-            parent.viewModel.receiveLanding(
+            controller.land(
               EpubPageLanding(
                 chapterIndex: chapterIndex, pageIndex: controller.currentSubPageIndex,
                 layout: controller.layout, navigationID: requestID
-              ))
+              ), in: parent.viewModel)
             controller.applyPendingAnchor()
           }
         }

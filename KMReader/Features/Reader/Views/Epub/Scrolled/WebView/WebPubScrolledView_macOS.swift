@@ -143,7 +143,10 @@
         parent.viewModel.totalProgression(location: location, chapterProgress: nil)
       }
 
-      pendingDestination = parent.viewModel.navigationRequest?.destination ?? .page(max(0, selectedPageIndex))
+      // Without a request the document keeps the reader's place itself; a new one has none yet.
+      pendingDestination =
+        parent.viewModel.navigationRequest?.destination
+        ?? (shouldReload ? .page(max(0, selectedPageIndex)) : pendingDestination)
 
       if shouldReload {
         loadContent(in: webView)
@@ -404,7 +407,8 @@
         requiresFullExtent: pendingDestination?.progression != nil
           || parent.viewModel.navigationRequiresFullExtent(for: chapterIndex),
         waitForStableLayout: false,
-        targetProgression: pendingDestination?.progression
+        targetProgression: pendingDestination?.progression,
+        keepsPlace: pendingDestination == nil
       )
 
       webView.evaluateJavaScript(js, completionHandler: nil)

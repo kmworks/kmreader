@@ -1238,10 +1238,12 @@
         ))
     }
 
-    func receiveLanding(_ landing: EpubPageLanding) {
+    /// Returns whether the landing became the reader's position.
+    @discardableResult
+    func receiveLanding(_ landing: EpubPageLanding) -> Bool {
       guard canNavigate, landing.navigationID == navigationID,
         readingOrder.indices.contains(landing.chapterIndex), let pageCount = landing.layout.pageCount
-      else { return }
+      else { return false }
       let departure = navigationRequest?.departure ?? displayedPosition
       if landing.layout.isContent {
         updateChapterPageCount(pageCount, for: landing.chapterIndex, persists: landing.persistsPageCount)
@@ -1256,11 +1258,11 @@
       let request = navigationRequest
       let origin = request?.origin ?? landing.origin
       if let request {
-        guard request.chapterIndex == landing.chapterIndex else { return }
+        guard request.chapterIndex == landing.chapterIndex else { return false }
         if landing.layout.isContent {
           switch request.destination {
           case .anchor(let anchor):
-            guard landing.resolvedAnchor == anchor else { return }
+            guard landing.resolvedAnchor == anchor else { return false }
             if case .text(let location) = anchor {
               if landing.anchorWasFound {
                 committedSearchLocation = (landing.chapterIndex, location)
@@ -1272,7 +1274,7 @@
               }
             }
           default:
-            guard landing.pageIndex == request.destination.pageIndex(pageCount: pageCount) else { return }
+            guard landing.pageIndex == request.destination.pageIndex(pageCount: pageCount) else { return false }
           }
         }
         navigationRequest = nil
@@ -1284,16 +1286,17 @@
       {
         pushReturnPosition(departure)
       }
-      guard landing.layout.isContent, landing.anchorWasFound else { return }
+      guard landing.layout.isContent, landing.anchorWasFound else { return true }
       switch origin {
       case .layout:
         progressSession?.establishStart(displayedPosition)
       case .navigation(let action):
-        guard departure != displayedPosition, beginNavigation(action, from: departure) else { return }
+        guard departure != displayedPosition, beginNavigation(action, from: departure) else { return true }
         recordPosition()
       case .remoteChoice:
         persistChosenPosition()
       }
+      return true
     }
 
     private func updatePresentation(_ landing: EpubPageLanding, pageIndex: Int) {

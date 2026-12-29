@@ -17,13 +17,30 @@
       self.navigationID == navigationID && navigationIsCurrent?(navigationID) == true
     }
 
-    private(set) var destination: EpubNavigationDestination
+    /// Where the chapter is meant to open, until it gets there: a page once it is
+    /// shown, any other destination once the reader has landed on it. From then on
+    /// the renderer keeps the reader's place across relayouts.
+    private(set) var destination: EpubNavigationDestination?
 
-    func prepareNavigation(_ request: EpubNavigationRequest) {
-      guard navigationID != request.id else { return }
-      navigationID = request.id
-      destination = request.destination
+    var awaitsFullExtent: Bool { destination?.requiresFullExtent == true }
+
+    func prepareNavigation(id: UUID, destination: EpubNavigationDestination?) {
+      guard navigationID != id else { return }
+      navigationID = id
+      if let destination {
+        self.destination = destination
+      } else {
+        dropRequestedPosition()
+      }
       renderer?.prepareNavigation()
+    }
+
+    /// A position inside the chapter belongs to the request that named it.
+    private func dropRequestedPosition() {
+      switch destination {
+      case .fraction, .anchor: destination = .page(currentSubPageIndex)
+      case .page, .lastPage, nil: break
+      }
     }
 
     func prepareInteractiveDestination(_ destination: EpubNavigationDestination) {
@@ -32,12 +49,17 @@
 
     func finishInteractiveNavigation(_ action: ReaderNavigationAction, in viewModel: EpubReaderViewModel) {
       viewModel.commitInteractiveNavigation(
-        action, chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout, destination: destination)
+        action, chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout,
+        destination: destination ?? .page(currentSubPageIndex))
       if let request = viewModel.navigationRequest {
-        prepareNavigation(request)
+        prepareNavigation(id: request.id, destination: request.destination)
       } else {
-        destination = .page(currentSubPageIndex)
+        destination = nil
       }
+    }
+
+    func land(_ landing: EpubPageLanding, in viewModel: EpubReaderViewModel) {
+      if viewModel.receiveLanding(landing) { destination = nil }
     }
 
     private func reportLanding(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
@@ -203,10 +225,9 @@
         loadContentIfNeeded(force: true)
       } else if appearanceChanged {
         applyPagination(scrollToPage: currentSubPageIndex)
-      } else {
-        if isContentLoaded {
-          scrollToPage(currentSubPageIndex)
-        }
+      } else if layout.isContent {
+        // A running pagination picks the page itself; the current index is the old layout's.
+        scrollToPage(currentSubPageIndex)
       }
     }
 
@@ -346,9 +367,7 @@
 
     func scrollToPageIndex(_ pageIndex: Int, completion: (() -> Void)? = nil) {
       if pageIndex != currentSubPageIndex { clearTextSelection() }
-      rendererSetPendingPageIndex(pageIndex)
-      currentSubPageIndex = pageIndex
-      refreshRunningLabels()
+      showPage(pageIndex)
       if isContentLoaded {
         scrollToPage(pageIndex, completion: completion)
       } else {
@@ -356,13 +375,17 @@
       }
     }
 
+    private func showPage(_ pageIndex: Int) {
+      currentSubPageIndex = pageIndex
+      if !awaitsFullExtent { destination = layout.isContent ? nil : .page(pageIndex) }
+      refreshRunningLabels()
+    }
+
     // Unlike scrollToPageIndex, the completion fires only after the target page has
     // painted, so transitions that sample the live view can start safely.
     func scrollToPageIndexAndSettle(_ pageIndex: Int, completion: @escaping () -> Void) {
       if pageIndex != currentSubPageIndex { clearTextSelection() }
-      rendererSetPendingPageIndex(pageIndex)
-      currentSubPageIndex = pageIndex
-      refreshRunningLabels()
+      showPage(pageIndex)
       renderer?.scrollToPageAndSettle(pageIndex, completion: completion)
     }
 
@@ -432,11 +455,11 @@
     }
 
     func rendererPendingOrCurrentPageIndex() -> Int {
-      destination.estimatedPageIndex(pageCount: totalPagesInChapter)
+      destination?.estimatedPageIndex(pageCount: totalPagesInChapter) ?? currentSubPageIndex
     }
 
     func rendererSetPendingPageIndex(_ pageIndex: Int) {
-      if !destination.requiresFullExtent { destination = .page(pageIndex) }
+      if !awaitsFullExtent { destination = .page(pageIndex) }
     }
 
     func rendererDidFail() {
@@ -450,20 +473,23 @@
       onPaginationReady?()
     }
 
-    func rendererDidFinishPagination(_ pageCount: Int) {
+    /// `placePageIndex` is the page that holds the reader's place in the new layout.
+    func rendererDidFinishPagination(_ pageCount: Int, placePageIndex: Int? = nil) {
       guard let renderer else { return }
       let requestID = navigationID
       let generation = renderer.layoutGeneration
       layout = .content(pageCount: max(1, pageCount))
       totalPagesInChapter = max(1, pageCount)
       if isNavigationCurrent { onPageCountReady?(totalPagesInChapter) }
-      let pageIndex = destination.pageIndex(pageCount: totalPagesInChapter)
+      let pageIndex =
+        destination?.pageIndex(pageCount: totalPagesInChapter)
+        ?? max(0, min(placePageIndex ?? currentSubPageIndex, totalPagesInChapter - 1))
+      // Page numbers of the old layout end here, before the scroll settles.
+      showPage(pageIndex)
       renderer.scrollToPageAndSettle(pageIndex) { [weak self] in
         guard let self, self.navigationID == requestID,
           self.renderer?.layoutGeneration == generation
         else { return }
-        self.currentSubPageIndex = pageIndex
-        self.refreshRunningLabels()
         self.reportLanding()
         self.applyPendingAnchor()
         self.onPaginationReady?()
@@ -490,7 +516,7 @@
     private func commitAnchorLanding(page: Int, anchor: EpubContentAnchor, anchorWasFound: Bool = true) {
       guard isNavigationCurrent, page >= 0, page < totalPagesInChapter else { return }
       currentSubPageIndex = page
-      destination = .page(page)
+      destination = nil
       refreshRunningLabels()
       reportLanding(resolvedAnchor: anchor, anchorWasFound: anchorWasFound)
     }

@@ -544,7 +544,9 @@
 
       let navigationChanged = navigationRequest != nil && self.navigationID != navigationID
       if navigationChanged || shouldReload || appearanceChanged {
-        pendingDestination = navigationRequest?.destination ?? .page(currentSubPageIndex)
+        // Without a request the document keeps the reader's place itself; a new one has none yet.
+        pendingDestination =
+          navigationRequest?.destination ?? (shouldReload ? .page(currentSubPageIndex) : pendingDestination)
       }
 
       self.navigationID = navigationID
@@ -728,7 +730,8 @@
         paginationLayout: paginationLayout,
         generation: paginationGeneration,
         requiresFullExtent: pendingDestination?.progression != nil || requiresFullExtentProvider?(chapterIndex) == true,
-        targetProgression: pendingDestination?.progression
+        targetProgression: pendingDestination?.progression,
+        keepsPlace: pendingDestination == nil
       )
       webView.evaluateJavaScript(js, completionHandler: nil)
     }

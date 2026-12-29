@@ -54,6 +54,7 @@
       )
       let languageJSON = WebPubJavaScriptSupport.escapedJSONString(language)
       return """
+        \(EpubReadingPlaceJavaScript.suspendScript)
         (function() {
           var root = document.documentElement;
           var lang = \(languageJSON);

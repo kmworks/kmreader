@@ -153,7 +153,10 @@
         parent.viewModel.totalProgression(location: location, chapterProgress: nil)
       }
 
-      pendingDestination = parent.viewModel.navigationRequest?.destination ?? .page(max(0, selectedPageIndex))
+      // Without a request the document keeps the reader's place itself; a new one has none yet.
+      pendingDestination =
+        parent.viewModel.navigationRequest?.destination
+        ?? (shouldReload ? .page(max(0, selectedPageIndex)) : pendingDestination)
 
       rootView?.layer?.backgroundColor = NSColor(hex: theme.backgroundColorHex)?.cgColor
       webView.layer?.backgroundColor = NSColor(hex: theme.backgroundColorHex)?.cgColor
@@ -397,7 +400,8 @@
         generation: paginationGeneration,
         requiresFullExtent: pendingDestination?.progression != nil
           || parent.viewModel.navigationRequiresFullExtent(for: chapterIndex),
-        targetProgression: pendingDestination?.progression
+        targetProgression: pendingDestination?.progression,
+        keepsPlace: pendingDestination == nil
       )
       webView.evaluateJavaScript(js, completionHandler: nil)
     }

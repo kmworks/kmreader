@@ -39,7 +39,8 @@
       paginationLayout: WebPubPaginationLayout,
       generation: Int = 0,
       requiresFullExtent: Bool = false,
-      targetProgression: Double? = nil
+      targetProgression: Double? = nil,
+      keepsPlace: Bool
     ) -> String {
       """
       (function() {
@@ -48,9 +49,12 @@
         var isCurrent = function() { return window.__kmreaderPaginationGeneration === generation; };
         var target = \(targetPageIndex);
         var targetProgression = \(targetProgression.map { String(min(max($0, 0), 1)) } ?? "null");
-        var requiresFullExtent = \(requiresFullExtent ? "true" : "false");
         var preferLast = \(preferLastPage ? "true" : "false");
         \(paginationRuntimeScript(paginationLayout: paginationLayout))
+        var heldPage = function(metrics) {
+          return \(keepsPlace ? "placePage(metrics.pageWidth)" : "null");
+        };
+        var requiresFullExtent = \(requiresFullExtent ? "true" : "heldPage(measurePagination()) > 0");
         var lastReportedPageCount = 0;
         var hasFinalized = false;
 
@@ -88,8 +92,11 @@
           // Tolerate scrollWidth integer rounding against the fractional pitch.
           var total = Math.max(1, Math.ceil(currentWidth / pageWidth - 0.002));
           var requestedPage = targetProgression === null ? target : Math.floor(total * targetProgression);
+          var held = heldPage(metrics);
+          if (held !== null) { requestedPage = held; }
           var finalTarget = preferLast ? (total - 1) : Math.max(0, Math.min(total - 1, requestedPage));
 
+          readingPlace.settle();
           scrollToLogicalOffset(pageWidth * finalTarget, false);
 
           lastReportedPageCount = total;
@@ -195,9 +202,10 @@
         // Late-loading images and publisher DOM mutations keep changing the
         // content extent after the first measure, so the watchers stay alive
         // for the chapter's lifetime instead of disconnecting once the size
-        // looks stable. Every re-measure preserves the current page index;
+        // looks stable. Growth preserves the current page index, so it cannot
+        // skip unread pages, and a new viewport size the reader's place;
         // following the end is reserved for explicit last-page navigation at
-        // pagination-ready time, so ordinary growth cannot skip unread pages.
+        // pagination-ready time.
         var repaginateTimer = null;
         var repaginate = function() {
           if (!isCurrent() || !hasFinalized) { return; }
@@ -207,10 +215,13 @@
           if (pageWidth <= 0 || w <= 0) { return; }
           // Tolerate scrollWidth integer rounding against the fractional pitch.
           var total = Math.max(1, Math.ceil(w / pageWidth - 0.002));
-          if (total === lastReportedPageCount) { return; }
-          var keepIdx = Math.floor(currentLogicalOffset() / pageWidth);
+          var isResized = readingPlace.isResized();
+          if (total === lastReportedPageCount && !isResized) { return; }
+          var held = isResized ? placePage(pageWidth) : null;
+          var keepIdx = held === null ? Math.floor(currentLogicalOffset() / pageWidth) : held;
           lastReportedPageCount = total;
           var newPage = Math.max(0, Math.min(total - 1, keepIdx));
+          readingPlace.settle();
           scrollToLogicalOffset(pageWidth * newPage, false);
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
             window.webkit.messageHandlers.readerBridge.postMessage({
@@ -256,6 +267,13 @@
           });
           mo.observe(document.documentElement, { childList: true, subtree: true });
         }
+
+        // Native swipes scroll the document without a script of ours.
+        readingPlace.onScroll(function() {
+          if (reverseScrollLeft) { return; }
+          var pageWidth = measurePagination().pageWidth;
+          holdPlace(Math.round(currentLogicalOffset() / pageWidth), pageWidth);
+        });
 
         // A pinned body height means late images never trigger the observers
         // above; capture-phase load events still reach us.
@@ -349,7 +367,8 @@
       token: Int,
       requiresFullExtent: Bool,
       waitForStableLayout: Bool,
-      targetProgression: Double? = nil
+      targetProgression: Double? = nil,
+      keepsPlace: Bool
     ) -> String {
       let settlingScript: String
       if waitForStableLayout {
@@ -464,12 +483,14 @@
         (function() {
           var target = \(targetPageIndex);
           var progression = \(targetProgression.map { String($0) } ?? "null");
+          var keepsPlace = \(keepsPlace ? "true" : "false");
           var requiresFullExtent = \(requiresFullExtent || targetProgression != nil ? "true" : "false");
           var preferLast = \(preferLastPage ? "true" : "false");
           var token = \(token);
           \(WebPubPagedJavaScriptBuilder.scrolledPaginationGenerationScript)
           var hasFinalized = false;
           \(WebPubPagedJavaScriptBuilder.scrolledPaginationRuntimeScript)
+          \(EpubReadingPlaceJavaScript.scrolledScript)
 
           // Offsets past the first page depend on the full content extent;
           // finalizing while images are still in flight measures a short
@@ -536,6 +557,10 @@
             window.__kmreaderEndScrollInput = endInput;
             const resize = () => {
               endInput();
+              if (window.__kmreaderPlace.settled && readingPlace.isResized()) {
+                restoreScrolledPlace();
+                readingPlace.settle();
+              }
               window.__kmreaderPostMetrics('layout');
             };
             const beginInput = (id, key) => {
@@ -635,9 +660,15 @@
             var finalTarget = Math.max(0, Math.min(total - 1, requested));
             var offset = scrollPageOffset(finalTarget, total, maxScroll);
 
-            window.scrollTo(0, offset);
-            if (document.documentElement) { document.documentElement.scrollTop = offset; }
-            if (document.body) { document.body.scrollTop = offset; }
+            if (!keepsPlace || !restoreScrolledPlace()) {
+              window.scrollTo(0, offset);
+              if (document.documentElement) { document.documentElement.scrollTop = offset; }
+              if (document.body) { document.body.scrollTop = offset; }
+              window.__kmreaderPlace.node = null;
+            }
+            readingPlace.settle();
+            readingPlace.onScroll(holdScrolledPlace);
+            holdScrolledPlace();
 
             setTimeout(function() {
               if (isCurrent() && window.__kmreaderPostMetrics) {
@@ -690,16 +721,7 @@
           if (pageWidth <= 0) { return null; }
           var fragments = el.getClientRects();
           var rect = fragments.length ? fragments[0] : el.getBoundingClientRect();
-          var logical;
-          if (reverseScrollLeft) {
-            // Later columns lie left of the right-hand origin (negative
-            // physical x once the transform shift is removed), so the logical
-            // distance is measured back from the active offset.
-            logical = pageWidth + currentLogicalOffset() - rect.right;
-          } else {
-            logical = rect.left + (window.pageXOffset || (document.documentElement ? document.documentElement.scrollLeft : 0) || 0);
-          }
-          var page = Math.max(0, Math.floor(logical / pageWidth));
+          var page = Math.max(0, Math.floor(logicalStart(rect, pageWidth) / pageWidth));
           var maxPage = Math.max(0, Math.round(metrics.maxScroll / pageWidth));
           if (page > maxPage) { page = maxPage; }
           scrollToLogicalOffset(pageWidth * page, false);
@@ -866,6 +888,7 @@
         var left = window.pageXOffset || (root ? root.scrollLeft : 0) || 0;
         return Math.abs(left);
       };
+      \(EpubReadingPlaceJavaScript.pagedScript)
       var measurePagination = function() {
         var root = document.documentElement;
         var body = document.body;
@@ -899,6 +922,7 @@
         var offset = Math.max(0, Math.min(logicalOffset, metrics.maxScroll));
         var root = document.documentElement;
         var body = document.body;
+        holdPlace(Math.round(offset / metrics.pageWidth), metrics.pageWidth);
         if (reverseScrollLeft && body) {
           applyPageElementTransforms(offset, animated);
           window.scrollTo(0, 0);
