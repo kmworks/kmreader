@@ -13,6 +13,9 @@ final class InstanceLifecycleCoordinator {
   static let shared = InstanceLifecycleCoordinator()
 
   private let logger = AppLogger(.auth)
+  /// When a manual reconnect last reloaded the Dashboard immediately, so the
+  /// following offline → online transition does not schedule a second reload.
+  private var lastManualReconnectReloadAt: Date?
 
   private init() {}
 
@@ -154,6 +157,13 @@ final class InstanceLifecycleCoordinator {
     // Stop any recovery loop before the first await so a network blip during
     // the sync below can start a fresh loop without being killed here.
     OfflineRecoveryService.shared.stop()
+    // The rows still show what was stored on the device, unless a manual
+    // reconnect just reloaded them immediately.
+    let recentlyReloadedManually = lastManualReconnectReloadAt.map { Date().timeIntervalSince($0) < 5 } ?? false
+    lastManualReconnectReloadAt = nil
+    if !recentlyReloadedManually {
+      await DashboardSectionRefreshNotifier.postAll(source: .auto, reason: "Came online")
+    }
     // Re-establish SSE after recovery; without this the connection stays down
     // until the next foreground transition.
     if AppConfig.enableSSE {
@@ -247,6 +257,9 @@ final class InstanceLifecycleCoordinator {
     let serverReachable = await authViewModel.loadCurrentUser()
     let reconnected = serverReachable && AppConfig.isLoggedIn
     guard reconnected else { return false }
+    // Associate this transition with its manual reload before publishing it, so the
+    // connectivity observer never schedules a duplicate automatic reload.
+    lastManualReconnectReloadAt = Date()
     AppConfig.exitOfflineMode()
     await SSEService.shared.connect()
     ErrorManager.shared.notify(message: String(localized: "settings.connection_restored"))
@@ -267,6 +280,8 @@ final class InstanceLifecycleCoordinator {
 
     let reachable = await authViewModel.loadCurrentUser()
 
+    // A cancelled loop's late probe must never publish online state into a newer cycle.
+    guard !Task.isCancelled else { return .stop }
     // Re-check before mutating state: `loadCurrentUser` returns `true` on
     // `.unauthorized` after logging out, and another recovery path may have
     // already exited offline while this probe was in flight.
@@ -277,10 +292,10 @@ final class InstanceLifecycleCoordinator {
     guard AppConfig.connectionState.allowsAutomaticRecovery else { return .stop }
     guard reachable else { return .retry }
 
+    // Record the recovery before publishing the transition (which stops the loop),
+    // so rapid re-entry backs off. `handleCameOnline` reconnects SSE and resumes work.
+    OfflineRecoveryService.shared.noteRecovered(for: AppConfig.current.instanceId)
     AppConfig.exitOfflineMode()
-    if AppConfig.enableSSE {
-      await SSEService.shared.connect()
-    }
     ErrorManager.shared.notify(
       message: String(localized: "settings.connection_restored")
     )

@@ -330,7 +330,7 @@ Subsystem boundaries, ownership rules, and invariants for KMReader. `AGENTS.md` 
 ### Dashboard & Pull-to-Refresh
 
 - Dashboard sections share `DashboardSectionLayout`, render nothing when empty, and never animate their first fill. The scope header always renders so sections never jump when libraries arrive, and its connection-status icon is the Dashboard's only connection-status indicator.
-- Dashboard progress sections revalidate on `.readingProgress`; other sections revalidate only when `isSensitiveToReadingProgress`.
+- A `.readingProgress` projection updates Dashboard cards in place but never reloads the rows. Whoever learns about progress made elsewhere (SSE, the catch-up pull in `SyncWorker`) also posts `DashboardSectionRefreshNotifier.postReadStatusChanged(source: .auto)`; `InstanceLifecycleCoordinator.handleCameOnline` reloads all sections.
 - Dashboard and Lists outer-page strips show the first page only, with deeper browsing on the section or single-type detail page.
 - A `.refreshable` closure must await the reload it triggers, and the view carrying `.refreshable` must not read state mutated by that reload (keep view models on the shell, render state in child views). Fast-loading surfaces use `refreshableWithMinimumHold`.
 - `DashboardRefreshCoordinator` handles only auto-refresh debounce and reader-session deferral; external reloads arrive as root-observed notifications. iOS/macOS Dashboards have no toolbar refresh button; tvOS keeps its header refresh button only when SSE is enabled and the instance is online.

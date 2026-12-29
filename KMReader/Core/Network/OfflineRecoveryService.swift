@@ -43,9 +43,19 @@ final class OfflineRecoveryService {
 
   private var task: Task<Void, Never>?
   private var taskID: UUID?
+  /// Instance the running loop probes; switching servers replaces it.
+  private var taskInstanceId: String?
   private var sleepTask: Task<Bool, Never>?
   private var sleepID: UUID?
   private var nextBackoffSeconds: UInt64 = 5
+  /// When the last probe recovered. If auto-offline re-enters soon after (for
+  /// example a partially responsive server failing post-recovery traffic), keep
+  /// backing off instead of restarting at the minimum interval.
+  private var lastRecoveredAt: Date?
+  /// Instance that recorded `lastRecoveredAt`, so a newly selected server never
+  /// inherits another server's backoff.
+  private var lastRecoveredInstanceId: String?
+  private static let flapWindowSeconds: TimeInterval = 60
   private let logger = AppLogger(.api)
 
   private init() {}
@@ -53,15 +63,26 @@ final class OfflineRecoveryService {
   /// Begin the recovery probe loop if it is not already running. A new loop
   /// starts with the minimum backoff.
   func startIfNeeded() {
-    guard task == nil else { return }
-    startTask(resetBackoff: true)
+    let instanceId = AppConfig.current.instanceId
+    if task != nil, taskInstanceId == instanceId { return }
+    let isFlapping =
+      lastRecoveredInstanceId == instanceId
+      && (lastRecoveredAt.map { Date().timeIntervalSince($0) < Self.flapWindowSeconds } ?? false)
+    startTask(resetBackoff: !isFlapping, instanceId: instanceId)
+  }
+
+  /// Records a successful recovery for `instanceId`. Call before publishing the
+  /// online transition, which stops the loop.
+  func noteRecovered(for instanceId: String) {
+    lastRecoveredAt = Date()
+    lastRecoveredInstanceId = instanceId
   }
 
   /// Wake the loop by cancelling the current sleep and probing immediately,
   /// while preserving the current backoff interval. If a probe is already in
   /// flight, this is a no-op so we do not duplicate server requests.
   func wakeNow() {
-    guard task != nil else {
+    guard task != nil, taskInstanceId == AppConfig.current.instanceId else {
       startIfNeeded()
       return
     }
@@ -71,58 +92,75 @@ final class OfflineRecoveryService {
   /// Cancel the recovery loop. Used when the app exits auto-offline mode by
   /// any path (probe success, manual reconnect, login, transition to manual
   /// offline mode). Safe to call when no loop is running.
+  /// Keeps `nextBackoffSeconds` and `lastRecoveredAt` so a rapid re-entry backs
+  /// off; `startTask(resetBackoff: true)` clears them once the flap window passes.
   func stop() {
     task?.cancel()
     sleepTask?.cancel()
     task = nil
     taskID = nil
+    taskInstanceId = nil
     sleepTask = nil
     sleepID = nil
-    nextBackoffSeconds = 5
   }
 
-  private func startTask(resetBackoff: Bool) {
+  private func startTask(resetBackoff: Bool, instanceId: String) {
     task?.cancel()
     if resetBackoff {
       nextBackoffSeconds = 5
+      lastRecoveredAt = nil
+      lastRecoveredInstanceId = nil
     }
+    let delayFirstProbe = !resetBackoff
     let id = UUID()
     taskID = id
+    taskInstanceId = instanceId
     task = Task { [weak self] in
-      await self?.runLoop(taskID: id)
+      await self?.runLoop(taskID: id, delayFirstProbe: delayFirstProbe)
     }
   }
 
-  private func runLoop(taskID id: UUID) async {
+  private func runLoop(taskID id: UUID, delayFirstProbe: Bool) async {
     logger.debug("🔁 [OfflineRecovery] Loop started")
     defer {
       logger.debug("🔁 [OfflineRecovery] Loop ended")
       if taskID == id {
         task = nil
         taskID = nil
+        taskInstanceId = nil
         sleepTask = nil
         sleepID = nil
       }
     }
 
+    var sleepBeforeProbe = delayFirstProbe
     while !Task.isCancelled {
-      switch await (probe?() ?? .stop) {
-      case .recovered:
-        logger.info("✅ [OfflineRecovery] Probe succeeded; exiting loop")
-        return
-      case .stop:
-        logger.debug("🔁 [OfflineRecovery] Probe no longer eligible; exiting loop")
-        return
-      case .retry:
-        break
+      if sleepBeforeProbe {
+        // Rapid re-entry after a recovery: wait out the backoff before probing again.
+        sleepBeforeProbe = false
+      } else {
+        let result = await (probe?() ?? .stop)
+        // A cancelled or replaced loop must not record its late result.
+        guard taskID == id, !Task.isCancelled else { return }
+        switch result {
+        case .recovered:
+          // The probe already called `noteRecovered(for:)` before going online.
+          logger.info("✅ [OfflineRecovery] Probe succeeded; exiting loop")
+          return
+        case .stop:
+          logger.debug("🔁 [OfflineRecovery] Probe no longer eligible; exiting loop")
+          return
+        case .retry:
+          break
+        }
       }
 
       let sleepSeconds = nextBackoffSeconds
       logger.debug(
-        "⏳ [OfflineRecovery] Probe failed; sleeping \(sleepSeconds)s before retry"
+        "⏳ [OfflineRecovery] Sleeping \(sleepSeconds)s before next probe"
       )
       let completedSleep = await sleep(seconds: sleepSeconds)
-      if Task.isCancelled { return }
+      guard taskID == id, !Task.isCancelled else { return }
       if completedSleep {
         nextBackoffSeconds = min(sleepSeconds * 2, 300)
       }
