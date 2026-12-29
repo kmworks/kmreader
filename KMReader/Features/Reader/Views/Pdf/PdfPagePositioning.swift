@@ -137,26 +137,55 @@
       convertToScrollSpace: (CGRect) -> CGRect
     ) -> ScrollExtent? {
       guard let document = view.document, document.pageCount > 1,
-        let first = document.page(at: 0), let last = document.page(at: document.pageCount - 1),
-        let firstPageFrame = continuousFrame(of: first, in: view),
-        let lastPageFrame = continuousFrame(of: last, in: view),
+        let firstSpread = spreadFrame(containing: 0, in: view, convertToScrollSpace: convertToScrollSpace),
+        let lastSpread = spreadFrame(
+          containing: document.pageCount - 1, in: view, convertToScrollSpace: convertToScrollSpace),
         viewport.width > 0, viewport.height > 0
       else { return nil }
-      // PDFView and its scroll view can use different flippedness on macOS; compare
-      // page order and offsets in the scroll view's coordinate space.
-      let firstFrame = convertToScrollSpace(firstPageFrame)
-      let lastFrame = convertToScrollSpace(lastPageFrame)
-      // Reading advances along whichever axis the pages progress on, never a zoom pan axis.
-      let vertical = abs(lastFrame.midY - firstFrame.midY) >= abs(lastFrame.midX - firstFrame.midX)
+      // Reading advances along whichever axis consecutive spreads progress on, never
+      // the sideways span of a landscape spread or a zoom pan axis.
+      let vertical = abs(lastSpread.midY - firstSpread.midY) >= abs(lastSpread.midX - firstSpread.midX)
       let travel = vertical ? contentSize.height - viewport.height : contentSize.width - viewport.width
       guard travel > 1 else { return nil }
       let inverted = vertical && invertedVerticalAxis
       let rawOffset = vertical ? viewport.minY : viewport.minX
       let offset = inverted ? travel - rawOffset : rawOffset
-      let firstMid = vertical ? firstFrame.midY : firstFrame.midX
-      let lastMid = vertical ? lastFrame.midY : lastFrame.midX
+      let firstMid = vertical ? firstSpread.midY : firstSpread.midX
+      let lastMid = vertical ? lastSpread.midY : lastSpread.midX
       return ScrollExtent(
         vertical: vertical, offset: offset, travel: travel, reversed: (lastMid < firstMid) != inverted)
+    }
+
+    /// Union frame of the spread holding page `index`, in the scroll view's coordinate
+    /// space. Two-up layouts pair pages after an optional solo cover (`displaysAsBook`).
+    private static func spreadFrame(
+      containing index: Int,
+      in view: PDFView,
+      convertToScrollSpace: (CGRect) -> CGRect
+    ) -> CGRect? {
+      guard let document = view.document else { return nil }
+      let pageCount = document.pageCount
+      let range: Range<Int>
+      if view.displayMode == .twoUpContinuous {
+        let lead = view.displaysAsBook ? 1 : 0
+        if index < lead {
+          range = 0..<min(lead, pageCount)
+        } else {
+          let start = lead + ((index - lead) / 2) * 2
+          range = start..<min(start + 2, pageCount)
+        }
+      } else {
+        range = index..<min(index + 1, pageCount)
+      }
+      var union: CGRect?
+      for pageIndex in range {
+        guard let page = document.page(at: pageIndex),
+          let frame = continuousFrame(of: page, in: view)
+        else { continue }
+        let converted = convertToScrollSpace(frame)
+        union = union?.union(converted) ?? converted
+      }
+      return union
     }
 
     static func apply(page: Int, to view: PDFView) -> PDFPage? {
@@ -244,10 +273,17 @@
         if anchor !== last { land(in: view, target: last, origin: origin) }
         return
       }
-      // Suppress an unchanged native page only while a confirmed anchor still holds.
-      if case .navigation = origin, view.currentPage === reportedNativePage, anchor == nil || anchorVisible {
+      // While a confirmed anchor stays visible, neither an unchanged native page nor
+      // PDFKit catching up from a different native page (delayed settlement after an
+      // end landing) is a new navigation; track PDFKit's page and keep the anchor.
+      let awaitingSettlement = anchor != nil && anchor !== reportedNativePage
+      if case .navigation = origin, anchorVisible,
+        awaitingSettlement || view.currentPage === reportedNativePage
+      {
+        reportedNativePage = view.currentPage
         return
       }
+      if case .navigation = origin, anchor == nil, view.currentPage === reportedNativePage { return }
       guard let page = PdfPagePositioning.displayedPage(in: view), let document = view.document else { return }
       positioning = .displaying(anchor: nil)
       reportedNativePage = view.currentPage
