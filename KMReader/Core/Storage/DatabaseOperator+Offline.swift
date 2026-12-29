@@ -1153,6 +1153,9 @@ extension DatabaseOperator {
         let allowedIds = Set(preRequested)
         let now = Date.now
         for index in books.indices where allowedIds.contains(books[index].bookId) {
+          guard capabilities.canDownload(books[index].downloadContentKind),
+            !(AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true)
+          else { continue }
           if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
             books[index].downloadStatusRaw = "pending"
             books[index].downloadAt = now.addingTimeInterval(Double(index) * 0.001)
@@ -1272,6 +1275,9 @@ extension DatabaseOperator {
             books = books.filter { targetIds.contains($0.bookId) }
           }
           for index in books.indices where allowedIds.contains(books[index].bookId) {
+            guard capabilities.canDownload(books[index].downloadContentKind),
+              !(AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true)
+            else { continue }
             if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
               books[index].downloadStatusRaw = "pending"
               books[index].downloadError = nil
@@ -1448,6 +1454,9 @@ extension DatabaseOperator {
         let allowedIds = Set(preRequested)
         let now = Date.now
         for index in books.indices where allowedIds.contains(books[index].bookId) {
+          guard capabilities.canDownload(books[index].downloadContentKind),
+            !(AppConfig.offlineAutoDeleteRead && books[index].progressCompleted == true)
+          else { continue }
           if books[index].downloadStatusRaw != "downloaded" && books[index].downloadStatusRaw != "pending" {
             books[index].downloadStatusRaw = "pending"
             books[index].downloadAt = now.addingTimeInterval(Double(index) * 0.001)

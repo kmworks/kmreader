@@ -681,7 +681,8 @@ extension DatabaseOperator {
       }
       await OfflineManager.shared.cancelPendingDeletions(forBookIds: requestedBookIds, instanceId: instanceId)
       try write { db in
-        var books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
+        // Restrict to the IDs whose staged cancellations were superseded above.
+        var books = try fetchBooksByIds(db: db, ids: requestedBookIds, instanceId: instanceId)
         let now = Date.now
         for index in books.indices {
           guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
