@@ -515,6 +515,24 @@ extension OfflineManager {
     await refreshQueueStatus(instanceId: entry.instanceId)
   }
 
+  /// Removes a series' downloads and cleans up their transfers and files inside one
+  /// serialized reset, so no replacement attempt can slip between commit and cleanup.
+  func removeSeriesDownloads(seriesId: String, instanceId: String) async {
+    let previous = resetTasks[instanceId]
+    let task = Task { [self] in
+      await previous?.value
+      guard let database = await DatabaseOperator.databaseIfConfigured() else { return }
+      let removed = await database.removeSeriesOffline(seriesId: seriesId, instanceId: instanceId)
+      await cleanupCommittedRemovals(bookIds: removed, instanceId: instanceId)
+      await notifyCommittedRemoval(bookIds: removed, instanceId: instanceId, readListId: nil)
+    }
+    resetTasks[instanceId] = task
+    await task.value
+    if resetTasks[instanceId] == task {
+      resetTasks[instanceId] = nil
+    }
+  }
+
   /// Cleans up live transfers and files for books whose `.notDownloaded` status was
   /// already committed, serialized on the instance's reset chain so a later requeue is
   /// never overwritten. Never rewrites download statuses.

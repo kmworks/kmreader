@@ -235,10 +235,13 @@ extension OfflineManager {
     guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal,
       !suspendingInstanceIds.contains(instanceId)
     else { return .stop }
-    // Wait for an in-flight reset of this book before registering a preparation, so
-    // cleanup never cancels a replacement attempt that started mid-cleanup.
-    if resettingBookIds.contains(info.bookId), let pendingReset = resetTasks[instanceId] {
+    // Wait behind any in-flight reset for this instance before registering a
+    // preparation, so cleanup never cancels a replacement attempt, then revalidate.
+    if let pendingReset = resetTasks[instanceId] {
       await pendingReset.value
+      guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal,
+        !suspendingInstanceIds.contains(instanceId)
+      else { return .stop }
     }
     // Join an in-flight preparation (for example the reader's) and act on its real
     // outcome, so a synchronous completion still advances the caller's queue. One

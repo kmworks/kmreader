@@ -446,8 +446,7 @@ extension DatabaseOperator {
     }
     switch series.downloadStatus {
     case .downloaded, .partiallyDownloaded, .pending:
-      let removed = await removeSeriesOffline(seriesId: seriesId, instanceId: instanceId)
-      await OfflineManager.shared.finishCommittedDownloadRemoval(bookIds: removed, instanceId: instanceId)
+      await OfflineManager.shared.removeSeriesDownloads(seriesId: seriesId, instanceId: instanceId)
     case .notDownloaded, .failed:
       await downloadSeriesOffline(seriesId: seriesId, instanceId: instanceId)
     }
