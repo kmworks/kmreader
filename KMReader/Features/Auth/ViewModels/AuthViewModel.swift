@@ -154,6 +154,9 @@ class AuthViewModel {
     bootstrapState = .requiresValidation
 
     Task {
+      if !outgoing.isLocal, !outgoing.instanceId.isEmpty {
+        await OfflineManager.shared.suspendForInstanceSwitch(from: outgoing.instanceId)
+      }
       await DashboardLibrarySelectionStore.persistSelection(libraryIds, instanceId: outgoing.instanceId)
       await AuthService.sendLogout(for: outgoing)
     }
@@ -529,10 +532,11 @@ class AuthViewModel {
       finalProtected = protected
     }
 
-    // A direct login (Add Another Server) bypasses switchTo: suspend the outgoing
-    // instance's downloads so its transfers cannot block the incoming queue.
+    // A direct login (Add Another Server, or signing in after logout) bypasses
+    // switchTo: finish suspending any leftover downloads before publishing, so they
+    // cannot block the incoming queue.
     let outgoingInstanceId = AppConfig.current.instanceId
-    if !outgoingInstanceId.isEmpty, outgoingInstanceId != finalInstanceId {
+    if outgoingInstanceId != finalInstanceId {
       await OfflineManager.shared.suspendForInstanceSwitch(from: outgoingInstanceId)
     }
 
@@ -561,6 +565,12 @@ class AuthViewModel {
     // Reset offline mode on successful login/switch
     if AppConfig.isOffline {
       AppConfig.exitOfflineMode()
+    }
+
+    // Re-logging into the same account keeps its identity (so no activation runs) but
+    // ended the session its preparations were bound to; restart the queue explicitly.
+    if outgoingInstanceId == finalInstanceId {
+      OfflineManager.shared.triggerSync(instanceId: finalInstanceId, restart: true)
     }
 
     await DashboardLibrarySelectionStore.loadSelection(for: finalInstanceId)
