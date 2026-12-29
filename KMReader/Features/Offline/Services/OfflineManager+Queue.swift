@@ -231,23 +231,38 @@ extension OfflineManager {
     instanceId: String, info: DownloadInfo
   ) async -> DownloadStartOutcome {
     guard instanceId == AppConfig.current.instanceId, !AppConfig.current.isLocal else { return .stop }
-    guard activeTasks[info.bookId] == nil, preparingTasks[info.bookId] == nil else { return .started }
+    // Join an in-flight preparation (for example the reader's) and act on its real
+    // outcome, so a synchronous completion still advances the caller's queue.
+    if let existing = preparingTasks[info.bookId] {
+      return await existing.value
+    }
+    guard activeTasks[info.bookId] == nil else { return .started }
     // Claim the book before any suspension so an instance switch cancels preparation
     // and a concurrent reader request does not prepare the same book twice.
+    let session = InstanceSession.current
+    let token = UUID()
     let task = Task<DownloadStartOutcome, Never> { [self] in
-      await prepareAndStartDownload(instanceId: instanceId, info: info)
+      await prepareAndStartDownload(instanceId: instanceId, info: info, session: session, token: token)
     }
     preparingTasks[info.bookId] = task
+    preparationTokens[info.bookId] = token
     let outcome = await task.value
     if preparingTasks[info.bookId] == task {
       preparingTasks[info.bookId] = nil
+    }
+    if preparationTokens[info.bookId] == token {
+      preparationTokens[info.bookId] = nil
     }
     return outcome
   }
 
   private func prepareAndStartDownload(
-    instanceId: String, info: DownloadInfo
+    instanceId: String,
+    info: DownloadInfo,
+    session: InstanceSession,
+    token: UUID
   ) async -> DownloadStartOutcome {
+    guard session.instanceId == instanceId, !session.isLocal else { return .stop }
     guard canStartDownload(instanceId: instanceId, kind: info.kind) else {
       logger.warning("⛔️ Download blocked by account permissions: \(info.bookId)")
       guard
@@ -273,12 +288,16 @@ extension OfflineManager {
 
     let bookDir = bookDirectory(instanceId: instanceId, bookId: info.bookId)
 
+    // Metadata lookups above suspended; an instance switch meanwhile ends this attempt.
+    guard !Task.isCancelled, (try? session.requireLatestActive()) != nil else { return .stop }
+
     #if os(iOS)
       // Use background downloads on iOS for all content kinds.
-      return await startBackgroundDownload(instanceId: instanceId, info: info, bookDir: bookDir)
+      return await startBackgroundDownload(
+        instanceId: instanceId, info: info, session: session, token: token, bookDir: bookDir)
     #else
       // Use in-process downloads on macOS/tvOS
-      await startForegroundDownload(instanceId: instanceId, info: info, bookDir: bookDir)
+      await startForegroundDownload(instanceId: instanceId, info: info, session: session, bookDir: bookDir)
       return .started
     #endif
   }
@@ -292,6 +311,7 @@ extension OfflineManager {
     pendingQueueSyncInstanceId = nil
     for task in preparingTasks.values { task.cancel() }
     preparingTasks.removeAll()
+    preparationTokens.removeAll()
     let suspendedBookIds = Array(activeTasks.keys)
     for bookId in suspendedBookIds {
       removeActiveTask(bookId)

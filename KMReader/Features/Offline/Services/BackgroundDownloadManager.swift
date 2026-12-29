@@ -81,14 +81,14 @@ import OSLog
     /// Start a background download for an EPUB file
     func downloadEpub(
       bookId: String,
-      instanceId: String,
+      session: InstanceSession,
       attemptID: UUID,
       url: URL,
       destinationPath: String
     ) {
       downloadFile(
         bookId: bookId,
-        instanceId: instanceId,
+        session: session,
         attemptID: attemptID,
         url: url,
         destinationPath: destinationPath,
@@ -99,7 +99,7 @@ import OSLog
     /// Start a background download for any single file resource
     func downloadFile(
       bookId: String,
-      instanceId: String,
+      session: InstanceSession,
       attemptID: UUID,
       url: URL,
       destinationPath: String,
@@ -107,7 +107,7 @@ import OSLog
     ) {
       startDownload(
         bookId: bookId,
-        instanceId: instanceId,
+        session: session,
         attemptID: attemptID,
         pageNumber: nil,
         url: url,
@@ -120,7 +120,7 @@ import OSLog
     /// Start a background download for a page image
     func downloadPage(
       bookId: String,
-      instanceId: String,
+      session: InstanceSession,
       attemptID: UUID,
       pageNumber: Int,
       url: URL,
@@ -128,7 +128,7 @@ import OSLog
     ) {
       startDownload(
         bookId: bookId,
-        instanceId: instanceId,
+        session: session,
         attemptID: attemptID,
         pageNumber: pageNumber,
         url: url,
@@ -140,7 +140,7 @@ import OSLog
 
     private func startDownload(
       bookId: String,
-      instanceId: String,
+      session: InstanceSession,
       attemptID: UUID,
       pageNumber: Int?,
       url: URL,
@@ -149,13 +149,10 @@ import OSLog
       logAsInfo: Bool
     ) {
       guard activeAttemptByBook[bookId] == attemptID else { return }
-      // Never pair a URL captured for one server with another server's credentials.
-      guard AppConfig.current.instanceId == instanceId else {
+      // URL, custom headers, and credentials all come from the same validated session,
+      // so an endpoint or server switch never mixes one server's URL with another's secrets.
+      guard let active = try? session.requireLatestActive(), !active.isLocal else {
         onDownloadFailed?(bookId, pageNumber, CancellationError(), attemptID)
-        return
-      }
-      guard !AppConfig.current.isLocal else {
-        onDownloadFailed?(bookId, pageNumber, APIError.noServer, attemptID)
         return
       }
       guard AppConfig.capabilities.canReadOnline else {
@@ -163,14 +160,14 @@ import OSLog
         return
       }
       var request = URLRequest(url: url)
-      APIClient.applyCustomHeaders(to: &request)
-      addAuthHeaders(to: &request)
+      APIClient.applyCustomHeaders(active.route.customHeaders, to: &request)
+      addAuthHeaders(to: &request, session: active)
 
       let task = backgroundSession.downloadTask(with: request)
       task.taskDescription = destinationPath
       let taskInfo = BackgroundDownloadTaskInfo(
         bookId: bookId,
-        instanceId: instanceId,
+        instanceId: active.instanceId,
         pageNumber: pageNumber,
         isEpub: reportByteProgress,
         destinationPath: destinationPath,
@@ -242,18 +239,18 @@ import OSLog
 
     // MARK: - Private Helpers
 
-    private func addAuthHeaders(to request: inout URLRequest) {
+    private func addAuthHeaders(to request: inout URLRequest, session: InstanceSession) {
       // Send both credentials: the server prefers the session token while it
       // is valid (avoiding per-request API key authentication activity) and
       // falls back to the API key, which never expires. Password logins only
       // have the session token; an expired session fails the task (caught by
       // status validation) until the next foreground refresh.
-      let sessionToken = AppConfig.current.sessionToken
+      let sessionToken = session.sessionToken
       if !sessionToken.isEmpty {
         request.setValue(sessionToken, forHTTPHeaderField: "X-Auth-Token")
       }
-      if AppConfig.current.authMethod == .apiKey, !AppConfig.current.authToken.isEmpty {
-        request.setValue(AppConfig.current.authToken, forHTTPHeaderField: "X-API-Key")
+      if session.route.authMethod == .apiKey, !session.route.authToken.isEmpty {
+        request.setValue(session.route.authToken, forHTTPHeaderField: "X-API-Key")
       }
     }
 

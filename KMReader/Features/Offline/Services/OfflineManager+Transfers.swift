@@ -14,13 +14,16 @@ import UniformTypeIdentifiers
 /// In-process book transfers (archives, PDF, EPUB, pages) and completion.
 extension OfflineManager {
   func startForegroundDownload(
-    instanceId: String, info: DownloadInfo, bookDir: URL
+    instanceId: String, info: DownloadInfo, session: InstanceSession, bookDir: URL
   ) async {
     #if os(iOS)
       foregroundDownloadInfoByBookId[info.bookId] = (instanceId: instanceId, info: info)
       await startDownloadLiveActivity(
         instanceId: instanceId, seriesTitle: info.seriesTitle, bookInfo: info.bookInfo)
     #endif
+
+    // Preparation may have been cancelled or its server left before this task starts.
+    guard !Task.isCancelled, (try? session.requireLatestActive()) != nil else { return }
 
     activeTasks[info.bookId] = Task { [weak self, logger] in
       guard let self else { return }
@@ -29,13 +32,13 @@ extension OfflineManager {
 
         switch info.kind {
         case .epubWebPub, .epubDivina:
-          try await downloadEpub(bookId: info.bookId, kind: info.kind, to: bookDir)
+          try await downloadEpub(bookId: info.bookId, kind: info.kind, session: session, to: bookDir)
         case .pdf:
-          try await downloadPdfFile(bookId: info.bookId, to: bookDir)
+          try await downloadPdfFile(bookId: info.bookId, session: session, to: bookDir)
         case .archiveImages(let format):
-          try await downloadImageArchive(bookId: info.bookId, format: format, to: bookDir)
+          try await downloadImageArchive(bookId: info.bookId, format: format, session: session, to: bookDir)
         case .pages:
-          try await downloadPages(instanceId: instanceId, bookId: info.bookId, to: bookDir)
+          try await downloadPages(instanceId: instanceId, bookId: info.bookId, session: session, to: bookDir)
         }
 
         #if os(iOS)
@@ -148,6 +151,7 @@ extension OfflineManager {
   func downloadImageArchive(
     bookId: String,
     format: DownloadedImageArchiveFormat,
+    session: InstanceSession,
     to bookDir: URL
   ) async throws {
     let pages = try await savePageMetadataFromServer(bookId: bookId, bookDir: bookDir)
@@ -155,7 +159,7 @@ extension OfflineManager {
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 0.0)
 
     let archiveFile = bookDir.appendingPathComponent(format.fileName)
-    _ = try await BookService.downloadBookFile(bookId: bookId, to: archiveFile)
+    _ = try await BookService.downloadBookFile(bookId: bookId, to: archiveFile, session: session)
     BookStorageLayout.excludeFromBackupIfNeeded(at: archiveFile)
 
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 1.0)
@@ -179,6 +183,7 @@ extension OfflineManager {
   func downloadEpub(
     bookId: String,
     kind: DownloadContentKind,
+    session: InstanceSession,
     to bookDir: URL
   ) async throws {
     switch kind {
@@ -201,7 +206,7 @@ extension OfflineManager {
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 0.0)
 
     let epubFile = bookDir.appendingPathComponent(BookStorageLayout.epubFileName)
-    _ = try await BookService.downloadBookFile(bookId: bookId, to: epubFile)
+    _ = try await BookService.downloadBookFile(bookId: bookId, to: epubFile, session: session)
     BookStorageLayout.excludeFromBackupIfNeeded(at: epubFile)
     try await BookContentStore.shared.validateEpubArchiveFile(epubFile, bookId: bookId)
 
@@ -229,9 +234,9 @@ extension OfflineManager {
     try await BookContentStore.shared.validateImageArchiveFile(archiveFile: archiveFile, pages: pages)
   }
 
-  func downloadPdfFile(bookId: String, to bookDir: URL) async throws {
+  func downloadPdfFile(bookId: String, session: InstanceSession, to bookDir: URL) async throws {
     let fileURL = bookDir.appendingPathComponent(BookStorageLayout.pdfFileName)
-    _ = try await BookService.downloadBookFile(bookId: bookId, to: fileURL)
+    _ = try await BookService.downloadBookFile(bookId: bookId, to: fileURL, session: session)
     BookStorageLayout.excludeFromBackupIfNeeded(at: fileURL)
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 1.0)
     #if os(iOS)
@@ -261,7 +266,9 @@ extension OfflineManager {
     return bookDir.appendingPathComponent(format.fileName)
   }
 
-  func downloadPages(instanceId: String, bookId: String, to bookDir: URL) async throws {
+  func downloadPages(
+    instanceId: String, bookId: String, session: InstanceSession, to bookDir: URL
+  ) async throws {
     let pages = try await savePageMetadataFromServer(bookId: bookId, bookDir: bookDir)
     await saveDivinaManifestTOCFromServerIfAvailable(bookId: bookId)
 
@@ -314,7 +321,7 @@ extension OfflineManager {
 
             if !FileManager.default.fileExists(atPath: dest.path) {
               let (data, _) = try await BookService.getBookPage(
-                bookId: bookId, page: page.number)
+                bookId: bookId, page: page.number, session: session)
               try data.write(to: dest, options: [.atomic])
               BookStorageLayout.excludeFromBackupIfNeeded(at: dest)
             }

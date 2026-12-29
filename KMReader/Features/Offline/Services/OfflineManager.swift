@@ -31,6 +31,9 @@ actor OfflineManager {
   /// Books claimed for download preparation before any transfer is registered, so an
   /// instance switch cancels preparation and a second request cannot prepare twice.
   var preparingTasks: [String: Task<DownloadStartOutcome, Never>] = [:]
+  /// Owning token of each in-flight preparation, so a cancelled attempt's late
+  /// cleanup never clears a replacement attempt's context or task.
+  var preparationTokens: [String: UUID] = [:]
   /// An instance whose queue trigger arrived while another pass owned `isProcessingQueue`;
   /// the running pass starts it when it releases.
   var pendingQueueSyncInstanceId: String?
