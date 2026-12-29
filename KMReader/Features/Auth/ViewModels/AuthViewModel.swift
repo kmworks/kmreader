@@ -529,6 +529,13 @@ class AuthViewModel {
       finalProtected = protected
     }
 
+    // A direct login (Add Another Server) bypasses switchTo: suspend the outgoing
+    // instance's downloads so its transfers cannot block the incoming queue.
+    let outgoingInstanceId = AppConfig.current.instanceId
+    if !outgoingInstanceId.isEmpty, outgoingInstanceId != finalInstanceId {
+      await OfflineManager.shared.suspendForInstanceSwitch(from: outgoingInstanceId)
+    }
+
     // Publish the new server in one write, with the account's roles and only
     // the session token its own login returned. Activation starts as soon as
     // this lands and reads the roles. Without a token every request would go out

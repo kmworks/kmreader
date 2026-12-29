@@ -277,7 +277,10 @@ extension OfflineManager {
     guard !Task.isCancelled, preparationTokens[info.bookId] == token,
       session.instanceId == instanceId, !session.isLocal,
       instanceId == AppConfig.current.instanceId, (try? session.requireLatestActive()) != nil
-    else { return .stop }
+    else {
+      releaseCancelledPreparation(instanceId: instanceId, bookId: info.bookId, token: token)
+      return .stop
+    }
     guard canStartDownload(instanceId: instanceId, kind: info.kind) else {
       logger.warning("⛔️ Download blocked by account permissions: \(info.bookId)")
       guard
