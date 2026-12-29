@@ -623,6 +623,9 @@
           } else if direction == .backward || isInteractive
             || parent.viewModel.navigationRequest?.destination.requiresFullExtent != true
           {
+            // Hold the committed place only once the snapshot exists, so a failed
+            // session never leaves an unbalanced hold.
+            current.beginInteractivePreview()
             current.scrollToPageIndex(target.subPageIndex)
           }
           overlay.layer.zPosition = 2
@@ -667,6 +670,7 @@
             configureSlot(current.view, isFront: false)
           } else {
             if isInteractive || parent.viewModel.navigationRequest?.destination.requiresFullExtent != true {
+              current.beginInteractivePreview()
               current.scrollToPageIndex(target.subPageIndex)
             }
           }
@@ -681,6 +685,7 @@
             current.view.layer.zPosition = 0
             configureSlot(current.view, isFront: false)
           } else {
+            current.beginInteractivePreview()
             current.scrollToPageIndex(target.subPageIndex)
           }
           target.host.view.frame = container.view.bounds.offsetBy(dx: -backwardDragSign * width, dy: 0)
@@ -885,7 +890,7 @@
             resetPresentation()
           } else if let current = currentController {
             // The live view still shows the target page; restore it only after the scroll-back lands.
-            current.cancelInteractiveNavigation()
+            current.releaseInteractivePreview(committed: false)
             current.scrollToPageIndex(session.originPage, completion: resetPresentation)
           } else {
             resetPresentation()

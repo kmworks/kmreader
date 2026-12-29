@@ -671,17 +671,31 @@
             holdScrolledPlace();
 
             // Late images or fonts can grow the document without a scroll or resize;
-            // recapture the place at the unchanged scroll position.
+            // recapture only when the viewport is unchanged and the body actually grew,
+            // never on the observer's initial notification or a viewport-driven change.
+            var viewportSize = function() {
+              var r = document.documentElement;
+              return r ? r.clientWidth + 'x' + r.clientHeight : '';
+            };
+            var bodySize = function() {
+              return document.body ? document.body.scrollWidth + 'x' + document.body.scrollHeight : '';
+            };
+            var settledViewport = viewportSize();
+            var settledBody = bodySize();
             var rebaseTimer = null;
-            var scheduleRebase = function() {
+            var scheduleRebase = function(fromImage) {
               if (rebaseTimer) { clearTimeout(rebaseTimer); }
               rebaseTimer = setTimeout(function() {
-                if (isCurrent()) { rebaseScrolledPlace(); }
+                if (!isCurrent() || viewportSize() !== settledViewport) { return; }
+                var currentBody = bodySize();
+                if (!fromImage && currentBody === settledBody) { return; }
+                settledBody = currentBody;
+                rebaseScrolledPlace();
               }, 100);
             };
             document.addEventListener('load', function(event) {
               var target = event.target;
-              if (target && target.tagName === 'IMG') { scheduleRebase(); }
+              if (target && target.tagName === 'IMG') { scheduleRebase(true); }
             }, true);
             if (window.ResizeObserver && document.body) {
               var growthObserver = new ResizeObserver(function() {
@@ -689,7 +703,7 @@
                   growthObserver.disconnect();
                   return;
                 }
-                scheduleRebase();
+                scheduleRebase(false);
               });
               growthObserver.observe(document.body);
             }

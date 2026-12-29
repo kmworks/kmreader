@@ -156,7 +156,7 @@
             isBefore: function(rect) { return rect.left >= window.innerWidth - 1; },
             hidden: function(rect) { return rect.right > window.innerWidth ? (rect.right - window.innerWidth) / rect.width : 0; },
             inset: function(rect) { return Math.max(0, window.innerWidth - rect.right); },
-            delta: function(rect, hidden, inset) { return rect.right + hidden * rect.width + inset - window.innerWidth; }
+            delta: function(rect, hidden, inset) { return rect.right - hidden * rect.width + inset - window.innerWidth; }
           };
         }
         return {
@@ -173,7 +173,8 @@
         var place = window.__kmreaderPlace;
         var axis = scrollAxis();
         // At its landing the place holds even where the document end kept it from the edge.
-        if (place.node && Math.abs(axis.pos() - place.landing) <= 1) { return; }
+        // Require a numeric landing: `null` would coerce to 0 and suppress recapture at 0.
+        if (place.node && typeof place.landing === 'number' && Math.abs(axis.pos() - place.landing) <= 1) { return; }
         place.node = null;
         readingPlace.hold(axis.isBefore, function() { return true; });
         var rect = readingPlace.rect();

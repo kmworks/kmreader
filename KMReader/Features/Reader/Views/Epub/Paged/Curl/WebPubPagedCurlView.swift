@@ -628,6 +628,7 @@
           targetShell.adopt(current)
           let session = makeSession(snapshot: snapshot, mirror: mirror)
           onReady(session)
+          current.beginInteractivePreview()
           if target.isForward {
             current.scrollToPageIndex(target.subPageIndex)
           } else {
@@ -648,6 +649,7 @@
           // A programmatic curl samples the live view from its first frame, so the
           // view must already show the target page; it keeps rendering under the
           // leaf snapshot, keeping the early scroll invisible.
+          current.beginInteractivePreview()
           current.scrollToPageIndexAndSettle(target.subPageIndex) {
             let targetMirror =
               !target.isForward
@@ -877,7 +879,7 @@
           return
         }
         session.leafShell.adopt(current)
-        current.cancelInteractiveNavigation()
+        current.releaseInteractivePreview(committed: false)
         current.scrollToPageIndex(session.originPage, completion: finish)
       }
 

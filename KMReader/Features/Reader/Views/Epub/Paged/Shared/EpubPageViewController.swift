@@ -45,17 +45,27 @@
 
     func prepareInteractiveDestination(_ destination: EpubNavigationDestination) {
       self.destination = destination
-      // Keep the committed place until the turn finishes; a cancelled preview must
-      // not move it to the previewed page.
+    }
+
+    /// Holds the committed reading place right before a turn's first live preview
+    /// scroll. Every hold is balanced by `releaseInteractivePreview(committed:)` on
+    /// commit (interactive or programmatic landing) or cancel.
+    private var isHoldingReadingPlace = false
+
+    func beginInteractivePreview() {
+      guard !isHoldingReadingPlace else { return }
+      isHoldingReadingPlace = true
       renderer?.holdReadingPlace()
     }
 
-    func cancelInteractiveNavigation() {
-      renderer?.releaseReadingPlace(capturing: false)
+    func releaseInteractivePreview(committed: Bool) {
+      guard isHoldingReadingPlace else { return }
+      isHoldingReadingPlace = false
+      renderer?.releaseReadingPlace(capturing: committed)
     }
 
     func finishInteractiveNavigation(_ action: ReaderNavigationAction, in viewModel: EpubReaderViewModel) {
-      renderer?.releaseReadingPlace(capturing: true)
+      releaseInteractivePreview(committed: true)
       viewModel.commitInteractiveNavigation(
         action, chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout,
         destination: destination ?? .page(currentSubPageIndex))
@@ -67,7 +77,11 @@
     }
 
     func land(_ landing: EpubPageLanding, in viewModel: EpubReaderViewModel) {
-      if viewModel.receiveLanding(landing) { destination = nil }
+      let accepted = viewModel.receiveLanding(landing)
+      if accepted {
+        releaseInteractivePreview(committed: true)
+        destination = nil
+      }
     }
 
     private func reportLanding(resolvedAnchor: EpubContentAnchor? = nil, anchorWasFound: Bool = true) {
