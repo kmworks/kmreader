@@ -470,17 +470,25 @@ extension OfflineManager {
         await deleteBook(instanceId: entry.instanceId, bookId: bookId)
       }
     case .seriesAll(let seriesId):
-      try? await DatabaseOperator.database().removeSeriesOffline(
+      guard let database = await DatabaseOperator.databaseIfConfigured() else { return }
+      let removed = await database.removeSeriesOffline(
         seriesId: seriesId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
+      await cleanupCommittedRemovals(bookIds: removed, instanceId: entry.instanceId)
     case .seriesRead(let seriesId):
-      try? await DatabaseOperator.database().removeSeriesReadOffline(
+      guard let database = await DatabaseOperator.databaseIfConfigured() else { return }
+      let removed = await database.removeSeriesReadOffline(
         seriesId: seriesId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
+      await cleanupCommittedRemovals(bookIds: removed, instanceId: entry.instanceId)
     case .readListAll(let readListId):
-      try? await DatabaseOperator.database().removeReadListOffline(
+      guard let database = await DatabaseOperator.databaseIfConfigured() else { return }
+      let removed = await database.removeReadListOffline(
         readListId: readListId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
+      await cleanupCommittedRemovals(bookIds: removed, instanceId: entry.instanceId)
     case .readListRead(let readListId):
-      try? await DatabaseOperator.database().removeReadListReadOffline(
+      guard let database = await DatabaseOperator.databaseIfConfigured() else { return }
+      let removed = await database.removeReadListReadOffline(
         readListId: readListId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
+      await cleanupCommittedRemovals(bookIds: removed, instanceId: entry.instanceId)
     }
 
     // Reconcile only the waiters that existed before this commit's mutations; a reader
@@ -501,6 +509,51 @@ extension OfflineManager {
       }
     }
     await refreshQueueStatus(instanceId: entry.instanceId)
+  }
+
+  /// Cleans up live transfers and files for books whose `.notDownloaded` status was
+  /// already committed, serialized on the instance's reset chain so a later requeue is
+  /// never overwritten. Never rewrites download statuses.
+  func finishCommittedDownloadRemoval(bookIds: [String], instanceId: String) async {
+    guard !bookIds.isEmpty else { return }
+    let previous = resetTasks[instanceId]
+    let task = Task { [self] in
+      await previous?.value
+      await cleanupCommittedRemovals(bookIds: bookIds, instanceId: instanceId)
+    }
+    resetTasks[instanceId] = task
+    await task.value
+    if resetTasks[instanceId] == task {
+      resetTasks[instanceId] = nil
+    }
+  }
+
+  /// Caller must already be on the instance's serialized reset chain.
+  private func cleanupCommittedRemovals(bookIds: [String], instanceId: String) async {
+    guard !bookIds.isEmpty else { return }
+    let isActiveInstance = instanceId == AppConfig.current.instanceId
+    if isActiveInstance {
+      for bookId in bookIds {
+        cancelPreparation(bookId: bookId)
+        removeActiveTask(bookId)
+        #if os(iOS)
+          clearBackgroundDownloadContext(bookId: bookId)
+        #endif
+      }
+    }
+    for bookId in bookIds {
+      #if os(iOS)
+        if isActiveInstance {
+          await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
+        }
+        await BackgroundDownloadManager.shared.cancelRestoredDownloads(
+          instanceId: instanceId, bookId: bookId)
+      #endif
+      removeBookDirectory(instanceId: instanceId, bookId: bookId)
+      #if os(iOS) || os(macOS)
+        SpotlightIndexService.removeBook(bookId: bookId, instanceId: instanceId)
+      #endif
+    }
   }
 
   func isPendingDeletion(bookId: String, instanceId: String) -> Bool {

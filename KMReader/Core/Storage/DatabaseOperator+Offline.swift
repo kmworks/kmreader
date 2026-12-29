@@ -423,15 +423,20 @@ extension DatabaseOperator {
     await updateSeriesBooksOffline(seriesId: seriesId, instanceId: instanceId, mode: .unread(limit: limit))
   }
 
-  func removeSeriesOffline(seriesId: String, instanceId: String, onlyBookIds: Set<String>? = nil) {
-    removeSeriesBooksOffline(
+  /// Commits the removal and returns the book IDs whose files the caller must clean up.
+  @discardableResult
+  func removeSeriesOffline(
+    seriesId: String, instanceId: String, onlyBookIds: Set<String>? = nil
+  ) async -> [String] {
+    await removeSeriesBooksOffline(
       seriesId: seriesId, instanceId: instanceId, readOnly: false, onlyBookIds: onlyBookIds)
   }
 
+  @discardableResult
   func removeSeriesReadOffline(
     seriesId: String, instanceId: String, onlyBookIds: Set<String>? = nil
-  ) {
-    removeSeriesBooksOffline(
+  ) async -> [String] {
+    await removeSeriesBooksOffline(
       seriesId: seriesId, instanceId: instanceId, readOnly: true, onlyBookIds: onlyBookIds)
   }
 
@@ -441,7 +446,8 @@ extension DatabaseOperator {
     }
     switch series.downloadStatus {
     case .downloaded, .partiallyDownloaded, .pending:
-      removeSeriesOffline(seriesId: seriesId, instanceId: instanceId)
+      let removed = await removeSeriesOffline(seriesId: seriesId, instanceId: instanceId)
+      await OfflineManager.shared.finishCommittedDownloadRemoval(bookIds: removed, instanceId: instanceId)
     case .notDownloaded, .failed:
       await downloadSeriesOffline(seriesId: seriesId, instanceId: instanceId)
     }
@@ -557,15 +563,20 @@ extension DatabaseOperator {
     await updateReadListBooksOffline(readListId: readListId, instanceId: instanceId, mode: .unread(limit: limit))
   }
 
-  func removeReadListOffline(readListId: String, instanceId: String, onlyBookIds: Set<String>? = nil) {
-    removeReadListBooksOffline(
+  /// Commits the removal and returns the book IDs whose files the caller must clean up.
+  @discardableResult
+  func removeReadListOffline(
+    readListId: String, instanceId: String, onlyBookIds: Set<String>? = nil
+  ) async -> [String] {
+    await removeReadListBooksOffline(
       readListId: readListId, instanceId: instanceId, readOnly: false, onlyBookIds: onlyBookIds)
   }
 
+  @discardableResult
   func removeReadListReadOffline(
     readListId: String, instanceId: String, onlyBookIds: Set<String>? = nil
-  ) {
-    removeReadListBooksOffline(
+  ) async -> [String] {
+    await removeReadListBooksOffline(
       readListId: readListId, instanceId: instanceId, readOnly: true, onlyBookIds: onlyBookIds)
   }
 
@@ -1361,9 +1372,9 @@ extension DatabaseOperator {
 
   /// `onlyBookIds` bounds the removal to a staged set (undoable deletions): books
   /// downloaded after staging are left alone.
-  func removeSeriesBooksOffline(
+  private func removeSeriesBooksOffline(
     seriesId: String, instanceId: String, readOnly: Bool, onlyBookIds: Set<String>? = nil
-  ) {
+  ) async -> [String] {
     do {
       var bookIdsToRemove: [String] = []
       var affectedBookIds: [String] = []
@@ -1413,22 +1424,17 @@ extension DatabaseOperator {
         try syncReadListsContainingBooksInTransaction(db: db, bookIds: affectedBookIds, instanceId: instanceId)
         try save(series, db: db)
       }
-      Task {
-        if !affectedBookIds.isEmpty {
-          await ContentProjectionNotifier.postBooksAndSeriesDidChange(
-            bookIds: affectedBookIds,
-            instanceId: instanceId,
-            reason: .downloadStatus
-          )
-        }
-        for bookId in bookIdsToRemove {
-          await OfflineManager.shared.deleteBook(
-            instanceId: instanceId, bookId: bookId, commit: false, syncSeriesStatus: false)
-        }
-        self.syncSeriesDownloadStatus(seriesId: seriesId, instanceId: instanceId)
+      if !affectedBookIds.isEmpty {
+        await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+          bookIds: affectedBookIds,
+          instanceId: instanceId,
+          reason: .downloadStatus
+        )
       }
+      return bookIdsToRemove
     } catch {
       logger.error("Failed to remove series offline books: \(error)")
+      return []
     }
   }
 
@@ -1506,9 +1512,9 @@ extension DatabaseOperator {
 
   /// `onlyBookIds` bounds the removal to a staged set (undoable deletions): books
   /// downloaded after staging are left alone.
-  func removeReadListBooksOffline(
+  private func removeReadListBooksOffline(
     readListId: String, instanceId: String, readOnly: Bool, onlyBookIds: Set<String>? = nil
-  ) {
+  ) async -> [String] {
     do {
       var bookIdsToRemove: [String] = []
       var affectedBookIds: [String] = []
@@ -1572,23 +1578,18 @@ extension DatabaseOperator {
         try syncReadListDownloadStatus(db: db, readList: &readList)
         try save(readList, db: db)
       }
-      Task {
-        if !affectedBookIds.isEmpty {
-          await ContentProjectionNotifier.postBooksAndSeriesDidChange(
-            bookIds: affectedBookIds,
-            instanceId: instanceId,
-            reason: .downloadStatus
-          )
-          await ContentProjectionNotifier.postReadListDidChange(readListId: readListId)
-        }
-        for bookId in bookIdsToRemove {
-          await OfflineManager.shared.deleteBook(
-            instanceId: instanceId, bookId: bookId, commit: false, syncSeriesStatus: false)
-        }
-        self.syncReadListDownloadStatus(readListId: readListId, instanceId: instanceId)
+      if !affectedBookIds.isEmpty {
+        await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+          bookIds: affectedBookIds,
+          instanceId: instanceId,
+          reason: .downloadStatus
+        )
+        await ContentProjectionNotifier.postReadListDidChange(readListId: readListId)
       }
+      return bookIdsToRemove
     } catch {
       logger.error("Failed to remove read-list offline books: \(error)")
+      return []
     }
   }
 }
