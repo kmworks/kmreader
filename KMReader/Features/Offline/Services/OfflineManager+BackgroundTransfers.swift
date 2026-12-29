@@ -112,7 +112,13 @@ import UniformTypeIdentifiers
             instanceId: instanceId,
             status: .failed(error: error.diagnosticDescription)
           )
-        else { return .stop }
+        else {
+          // Stop the queue, but never leave a reader waiting on this book.
+          resumeReadingWaiters(
+            instanceId: instanceId, bookId: info.bookId,
+            status: .failed(error: error.diagnosticDescription))
+          return .stop
+        }
         await postDownloadProjectionDidChange(bookId: info.bookId, instanceId: instanceId)
         await refreshQueueStatus(instanceId: instanceId)
         return .skipped
