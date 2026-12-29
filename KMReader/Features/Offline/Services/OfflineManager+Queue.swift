@@ -272,7 +272,12 @@ extension OfflineManager {
     session: InstanceSession,
     token: UUID
   ) async -> DownloadStartOutcome {
-    guard session.instanceId == instanceId, !session.isLocal else { return .stop }
+    // A preparation cancelled by a switch may only start running afterwards; never
+    // judge the outgoing book against the new active account.
+    guard !Task.isCancelled, preparationTokens[info.bookId] == token,
+      session.instanceId == instanceId, !session.isLocal,
+      instanceId == AppConfig.current.instanceId, (try? session.requireLatestActive()) != nil
+    else { return .stop }
     guard canStartDownload(instanceId: instanceId, kind: info.kind) else {
       logger.warning("⛔️ Download blocked by account permissions: \(info.bookId)")
       guard
@@ -323,12 +328,13 @@ extension OfflineManager {
     syncTask?.cancel()
     syncTask = nil
     pendingQueueSyncInstanceId = nil
-    for bookId in Array(preparingTasks.keys) {
-      // Preparation-only books hold progress without an active task yet.
-      removeActiveTask(bookId)
+    // Snapshot before clearing anything: a book in background submission is both
+    // preparing and active, and its transfers must still be cancelled below.
+    let preparingBookIds = Array(preparingTasks.keys)
+    let suspendedBookIds = Array(Set(activeTasks.keys).union(preparingBookIds))
+    for bookId in preparingBookIds {
       cancelPreparation(bookId: bookId)
     }
-    let suspendedBookIds = Array(activeTasks.keys)
     for bookId in suspendedBookIds {
       removeActiveTask(bookId)
     }

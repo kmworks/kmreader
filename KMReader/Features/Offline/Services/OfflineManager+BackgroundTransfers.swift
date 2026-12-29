@@ -129,6 +129,7 @@ import UniformTypeIdentifiers
     ) async throws -> DownloadStartOutcome {
       let totalTaskCount = pages.count
       guard totalTaskCount > 0 else {
+        try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         // Completed synchronously: the caller's queue loop advances after the
@@ -159,6 +160,7 @@ import UniformTypeIdentifiers
 
       let completedTaskCount = totalTaskCount - pagesToDownload.count
       if pagesToDownload.isEmpty {
+        try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         logger.info("✅ All pages already downloaded for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
@@ -218,6 +220,7 @@ import UniformTypeIdentifiers
     ) async throws -> DownloadStartOutcome {
       let destinationURL = bookDir.appendingPathComponent(BookStorageLayout.pdfFileName)
       if FileManager.default.fileExists(atPath: destinationURL.path) {
+        try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         logger.info("✅ Background PDF already exists for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
@@ -262,6 +265,7 @@ import UniformTypeIdentifiers
       if FileManager.default.fileExists(atPath: destinationURL.path) {
         logger.info("✅ Background image archive already exists for book: \(info.bookId)")
         try await finalizeExistingImageArchiveFile(info: info, bookDir: bookDir)
+        try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         return await finalizeDownload(instanceId: instanceId, bookId: info.bookId, bookDir: bookDir)
@@ -313,6 +317,7 @@ import UniformTypeIdentifiers
         }
       }
       if FileManager.default.fileExists(atPath: destinationURL.path) {
+        try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
         logger.info("✅ Background EPUB already exists for book: \(info.bookId)")
         await DownloadProgressTracker.shared.updateProgress(bookId: info.bookId, value: 1.0)
         try ensureActiveAttempt(session: session, bookId: info.bookId, token: token)
