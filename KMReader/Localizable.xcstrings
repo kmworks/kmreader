@@ -117108,7 +117108,72 @@
         }
       }
     },
+    "When disabled, the dashboard will not automatically refresh when content changes. You can still manually refresh." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn deaktiviert, wird das Dashboard bei Inhaltsänderungen nicht automatisch aktualisiert. Du kannst weiterhin manuell aktualisieren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When disabled, the dashboard will not automatically refresh when content changes. You can still manually refresh."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si se desactiva, el panel no se actualizará automáticamente cuando cambie el contenido. Aún puedes actualizarlo manualmente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si cette option est désactivée, le tableau de bord ne s’actualisera pas automatiquement lorsque le contenu change. Vous pouvez toujours actualiser manuellement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se disattivata, la dashboard non si aggiornerà automaticamente quando il contenuto cambia. Puoi comunque aggiornarla manualmente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無効にすると、コンテンツが変更されてもダッシュボードは自動更新されません。手動での更新は引き続き可能です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비활성화하면 콘텐츠가 변경되어도 대시보드가 자동으로 새로고침되지 않습니다. 수동 새로고침은 계속 사용할 수 있습니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если отключено, панель не будет автоматически обновляться при изменении контента. Вы по-прежнему можете обновить её вручную."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭后，内容变化时仪表盘将不会自动刷新。你仍可手动刷新。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉後，內容變更時儀表板將不會自動重新整理。你仍可手動重新整理。"
+          }
+        }
+      }
+    },
     "When disabled, the dashboard will not automatically refresh when SSE events are received. You can still manually refresh." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {

@@ -58,17 +58,14 @@ struct SettingsSSEView: View {
               .foregroundColor(.secondary)
           }
         }
-        .disabled(!enableSSE)
       } header: {
         Text(String(localized: "Auto-refresh"))
       } footer: {
         Text(
-          enableSSE
-            ? String(
-              localized:
-                "When disabled, the dashboard will not automatically refresh when SSE events are received. You can still manually refresh."
-            )
-            : String(localized: "Enable Real-time Updates above to use this feature.")
+          String(
+            localized:
+              "When disabled, the dashboard will not automatically refresh when content changes. You can still manually refresh."
+          )
         )
       }
 

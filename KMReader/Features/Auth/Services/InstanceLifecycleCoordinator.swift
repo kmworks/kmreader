@@ -13,6 +13,9 @@ final class InstanceLifecycleCoordinator {
   static let shared = InstanceLifecycleCoordinator()
 
   private let logger = AppLogger(.auth)
+  /// When a manual reconnect last reloaded the Dashboard immediately, so the
+  /// following offline → online transition does not schedule a second reload.
+  private var lastManualReconnectReloadAt: Date?
 
   private init() {}
 
@@ -144,8 +147,13 @@ final class InstanceLifecycleCoordinator {
     // Stop any recovery loop before the first await so a network blip during
     // the sync below can start a fresh loop without being killed here.
     OfflineRecoveryService.shared.stop()
-    // The rows still show what was stored on the device.
-    await DashboardSectionRefreshNotifier.postAll(source: .auto, reason: "Came online")
+    // The rows still show what was stored on the device, unless a manual
+    // reconnect just reloaded them immediately.
+    let recentlyReloadedManually = lastManualReconnectReloadAt.map { Date().timeIntervalSince($0) < 5 } ?? false
+    lastManualReconnectReloadAt = nil
+    if !recentlyReloadedManually {
+      await DashboardSectionRefreshNotifier.postAll(source: .auto, reason: "Came online")
+    }
     // Re-establish SSE after recovery; without this the connection stays down
     // until the next foreground transition.
     if AppConfig.enableSSE {
@@ -229,6 +237,7 @@ final class InstanceLifecycleCoordinator {
     AppConfig.exitOfflineMode()
     await SSEService.shared.connect()
     ErrorManager.shared.notify(message: String(localized: "settings.connection_restored"))
+    lastManualReconnectReloadAt = Date()
     await DashboardSectionRefreshNotifier.postAll(source: .manual, reason: "Reconnected")
     return true
   }

@@ -10,6 +10,9 @@ actor SyncWorker {
   private let syncPageSize = 1000
   private let recentlyReadInitialPageSize = 200
   private let recentlyReadIncrementalPageSize = 20
+  /// Last reported read date per `instanceId:bookId`, so a stalled scan marker
+  /// re-pulling the same page does not reload the Dashboard repeatedly.
+  private var reportedReadDates: [String: Date] = [:]
 
   func sync(
     request: SyncRequest,
@@ -150,6 +153,7 @@ actor SyncWorker {
         var latestServerReadDate = marker
         var failedLocators = Set<String>()
         var syncedBookIds: [String] = []
+        var syncedBooks: [Book] = []
         var deferred = Set<String>()
 
         while shouldContinue {
@@ -194,6 +198,7 @@ actor SyncWorker {
             deferred.formUnion(merge.pending)
             let accepted = booksToSync.filter { !merge.pending.contains($0.id) }
             syncedBookIds.append(contentsOf: accepted.map { $0.id })
+            syncedBooks.append(contentsOf: accepted)
             let failures = try await refreshDownloadedEpubProgressions(
               books: accepted, database: database, snapshot: scan.snapshot)
             failedLocators.formUnion(failures)
@@ -213,11 +218,17 @@ actor SyncWorker {
             reason: .readingProgress
           )
           // The projection updates cards in place; which books the rows hold
-          // and their order come from the server.
-          await DashboardSectionRefreshNotifier.postReadStatusChanged(
-            source: .auto,
-            reason: "Remote read progress pulled"
-          )
+          // and their order come from the server. Bind the refresh to this
+          // session and skip positions already reported on an earlier pull.
+          let instanceId = session.instanceId
+          if session.isActive, AppConfig.current.instanceId == instanceId,
+            recordNewlySeenProgress(books: syncedBooks, instanceId: instanceId)
+          {
+            await DashboardSectionRefreshNotifier.postReadStatusChanged(
+              source: .auto,
+              reason: "Remote read progress pulled"
+            )
+          }
         }
 
         logger.debug(
@@ -230,6 +241,22 @@ actor SyncWorker {
       logger.warning("⚠️ Failed to sync latest recently-read progress: \(error)")
       return false
     }
+  }
+
+  /// Records the pulled read dates for `instanceId` and returns whether any book
+  /// carries a position not already reported by an earlier pull.
+  private func recordNewlySeenProgress(books: [Book], instanceId: String) -> Bool {
+    let prefix = "\(instanceId):"
+    reportedReadDates = reportedReadDates.filter { $0.key.hasPrefix(prefix) }
+    var hasNewProgress = false
+    for book in books {
+      guard let readDate = book.readProgress?.readDate else { continue }
+      let key = prefix + book.id
+      if let previous = reportedReadDates[key], previous >= readDate { continue }
+      reportedReadDates[key] = readDate
+      hasNewProgress = true
+    }
+    return hasNewProgress
   }
 
   /// Tolerates clock skew between the server-side readProgress.lastModified

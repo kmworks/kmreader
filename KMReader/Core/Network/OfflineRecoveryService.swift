@@ -46,6 +46,11 @@ final class OfflineRecoveryService {
   private var sleepTask: Task<Bool, Never>?
   private var sleepID: UUID?
   private var nextBackoffSeconds: UInt64 = 5
+  /// When the last probe recovered. If auto-offline re-enters soon after (for
+  /// example a partially responsive server failing post-recovery traffic), keep
+  /// backing off instead of restarting at the minimum interval.
+  private var lastRecoveredAt: Date?
+  private static let flapWindowSeconds: TimeInterval = 60
   private let logger = AppLogger(.api)
 
   private init() {}
@@ -54,7 +59,8 @@ final class OfflineRecoveryService {
   /// starts with the minimum backoff.
   func startIfNeeded() {
     guard task == nil else { return }
-    startTask(resetBackoff: true)
+    let isFlapping = lastRecoveredAt.map { Date().timeIntervalSince($0) < Self.flapWindowSeconds } ?? false
+    startTask(resetBackoff: !isFlapping)
   }
 
   /// Wake the loop by cancelling the current sleep and probing immediately,
@@ -79,12 +85,14 @@ final class OfflineRecoveryService {
     sleepTask = nil
     sleepID = nil
     nextBackoffSeconds = 5
+    lastRecoveredAt = nil
   }
 
   private func startTask(resetBackoff: Bool) {
     task?.cancel()
     if resetBackoff {
       nextBackoffSeconds = 5
+      lastRecoveredAt = nil
     }
     let id = UUID()
     taskID = id
@@ -109,6 +117,8 @@ final class OfflineRecoveryService {
       switch await (probe?() ?? .stop) {
       case .recovered:
         logger.info("✅ [OfflineRecovery] Probe succeeded; exiting loop")
+        lastRecoveredAt = Date()
+        nextBackoffSeconds = min(nextBackoffSeconds * 2, 300)
         return
       case .stop:
         logger.debug("🔁 [OfflineRecovery] Probe no longer eligible; exiting loop")
