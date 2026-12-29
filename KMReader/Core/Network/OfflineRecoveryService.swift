@@ -77,6 +77,8 @@ final class OfflineRecoveryService {
   /// Cancel the recovery loop. Used when the app exits auto-offline mode by
   /// any path (probe success, manual reconnect, login, transition to manual
   /// offline mode). Safe to call when no loop is running.
+  /// Keeps `nextBackoffSeconds` and `lastRecoveredAt` so a rapid re-entry backs
+  /// off; `startTask(resetBackoff: true)` clears them once the flap window passes.
   func stop() {
     task?.cancel()
     sleepTask?.cancel()
@@ -84,8 +86,6 @@ final class OfflineRecoveryService {
     taskID = nil
     sleepTask = nil
     sleepID = nil
-    nextBackoffSeconds = 5
-    lastRecoveredAt = nil
   }
 
   private func startTask(resetBackoff: Bool) {
@@ -94,14 +94,15 @@ final class OfflineRecoveryService {
       nextBackoffSeconds = 5
       lastRecoveredAt = nil
     }
+    let delayFirstProbe = !resetBackoff
     let id = UUID()
     taskID = id
     task = Task { [weak self] in
-      await self?.runLoop(taskID: id)
+      await self?.runLoop(taskID: id, delayFirstProbe: delayFirstProbe)
     }
   }
 
-  private func runLoop(taskID id: UUID) async {
+  private func runLoop(taskID id: UUID, delayFirstProbe: Bool) async {
     logger.debug("🔁 [OfflineRecovery] Loop started")
     defer {
       logger.debug("🔁 [OfflineRecovery] Loop ended")
@@ -113,26 +114,34 @@ final class OfflineRecoveryService {
       }
     }
 
+    var sleepBeforeProbe = delayFirstProbe
     while !Task.isCancelled {
-      switch await (probe?() ?? .stop) {
-      case .recovered:
-        logger.info("✅ [OfflineRecovery] Probe succeeded; exiting loop")
-        lastRecoveredAt = Date()
-        nextBackoffSeconds = min(nextBackoffSeconds * 2, 300)
-        return
-      case .stop:
-        logger.debug("🔁 [OfflineRecovery] Probe no longer eligible; exiting loop")
-        return
-      case .retry:
-        break
+      if sleepBeforeProbe {
+        // Rapid re-entry after a recovery: wait out the backoff before probing again.
+        sleepBeforeProbe = false
+      } else {
+        let result = await (probe?() ?? .stop)
+        // A cancelled or replaced loop must not record its late result.
+        guard taskID == id, !Task.isCancelled else { return }
+        switch result {
+        case .recovered:
+          logger.info("✅ [OfflineRecovery] Probe succeeded; exiting loop")
+          lastRecoveredAt = Date()
+          return
+        case .stop:
+          logger.debug("🔁 [OfflineRecovery] Probe no longer eligible; exiting loop")
+          return
+        case .retry:
+          break
+        }
       }
 
       let sleepSeconds = nextBackoffSeconds
       logger.debug(
-        "⏳ [OfflineRecovery] Probe failed; sleeping \(sleepSeconds)s before retry"
+        "⏳ [OfflineRecovery] Sleeping \(sleepSeconds)s before next probe"
       )
       let completedSleep = await sleep(seconds: sleepSeconds)
-      if Task.isCancelled { return }
+      guard taskID == id, !Task.isCancelled else { return }
       if completedSleep {
         nextBackoffSeconds = min(sleepSeconds * 2, 300)
       }

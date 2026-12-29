@@ -61,12 +61,26 @@ struct SettingsSSEView: View {
       } header: {
         Text(String(localized: "Auto-refresh"))
       } footer: {
-        Text(
-          String(
-            localized:
-              "When disabled, the dashboard will not automatically refresh when content changes. You can still manually refresh."
+        // tvOS shows its Dashboard refresh button only while SSE is enabled.
+        #if os(tvOS)
+          Text(
+            enableSSE
+              ? String(
+                localized:
+                  "When disabled, the dashboard will not automatically refresh when content changes. You can still manually refresh."
+              )
+              : String(
+                localized: "When disabled, the dashboard will not automatically refresh when content changes."
+              )
           )
-        )
+        #else
+          Text(
+            String(
+              localized:
+                "When disabled, the dashboard will not automatically refresh when content changes. You can still manually refresh."
+            )
+          )
+        #endif
       }
 
       Section {

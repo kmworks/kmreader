@@ -234,10 +234,12 @@ final class InstanceLifecycleCoordinator {
     let serverReachable = await authViewModel.loadCurrentUser()
     let reconnected = serverReachable && AppConfig.isLoggedIn
     guard reconnected else { return false }
+    // Associate this transition with its manual reload before publishing it, so the
+    // connectivity observer never schedules a duplicate automatic reload.
+    lastManualReconnectReloadAt = Date()
     AppConfig.exitOfflineMode()
     await SSEService.shared.connect()
     ErrorManager.shared.notify(message: String(localized: "settings.connection_restored"))
-    lastManualReconnectReloadAt = Date()
     await DashboardSectionRefreshNotifier.postAll(source: .manual, reason: "Reconnected")
     return true
   }

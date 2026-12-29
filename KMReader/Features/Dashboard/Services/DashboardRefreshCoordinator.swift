@@ -16,8 +16,10 @@ final class DashboardRefreshCoordinator {
   private var activeReaderSessionID: UUID?
   private var pendingAutoRefreshTask: Task<Void, Never>?
   private var pendingAutoSections: Set<DashboardSection>?
+  private var pendingAutoInstanceId: String?
   private var hasDeferredAutoRefresh = false
   private var deferredAutoSections: Set<DashboardSection>?
+  private var deferredAutoInstanceId: String?
   private var hasDeferredProjectionRefresh = false
   private var deferredProjectionSections: Set<DashboardSection>?
   private var projectionObserverTasks: [Task<Void, Never>] = []
@@ -53,10 +55,12 @@ final class DashboardRefreshCoordinator {
     pendingAutoRefreshTask?.cancel()
     pendingAutoRefreshTask = nil
     pendingAutoSections = nil
+    pendingAutoInstanceId = nil
 
     if clearDeferred {
       hasDeferredAutoRefresh = false
       deferredAutoSections = nil
+      deferredAutoInstanceId = nil
     }
   }
 
@@ -126,14 +130,29 @@ final class DashboardRefreshCoordinator {
   ) {
     guard isAutoRefreshEnabled else { return }
 
+    // Bind pending work to the instance that requested it; a logout or switch
+    // discards it instead of reloading the incoming Dashboard.
+    let instanceId = AppConfig.current.instanceId
+    if let pendingAutoInstanceId, pendingAutoInstanceId != instanceId {
+      pendingAutoSections = nil
+      self.pendingAutoInstanceId = nil
+    }
+    if let deferredAutoInstanceId, deferredAutoInstanceId != instanceId {
+      hasDeferredAutoRefresh = false
+      deferredAutoSections = nil
+      self.deferredAutoInstanceId = nil
+    }
+
     logger.debug("Dashboard auto refresh scheduled: \(reason)")
 
     if activeReaderSessionID != nil {
       mergeDeferredAutoSections(sections)
+      deferredAutoInstanceId = instanceId
       return
     }
 
     mergePendingAutoSections(sections)
+    pendingAutoInstanceId = instanceId
 
     pendingAutoRefreshTask?.cancel()
     let refreshDelay = delay ?? debounceInterval
@@ -155,11 +174,19 @@ final class DashboardRefreshCoordinator {
 
   private func finishPendingAutoRefresh(reason: String, refreshDelay: TimeInterval) {
     let sections = pendingAutoSections
+    let instanceId = pendingAutoInstanceId
     pendingAutoRefreshTask = nil
     pendingAutoSections = nil
+    pendingAutoInstanceId = nil
+
+    guard instanceId == AppConfig.current.instanceId else {
+      logger.debug("Dashboard auto refresh dropped after instance change")
+      return
+    }
 
     if activeReaderSessionID != nil {
       mergeDeferredAutoSections(sections)
+      deferredAutoInstanceId = instanceId
       return
     }
 
@@ -225,15 +252,20 @@ final class DashboardRefreshCoordinator {
 
   private func movePendingAutoRefreshToDeferred() {
     guard pendingAutoRefreshTask != nil else { return }
+    let instanceId = pendingAutoInstanceId
     mergeDeferredAutoSections(pendingAutoSections)
     cancelPendingAutoRefresh()
+    deferredAutoInstanceId = instanceId
   }
 
   private func flushDeferredAutoRefresh() {
     guard hasDeferredAutoRefresh else { return }
     let sections = deferredAutoSections
+    let instanceId = deferredAutoInstanceId
     hasDeferredAutoRefresh = false
     deferredAutoSections = nil
+    deferredAutoInstanceId = nil
+    guard instanceId == AppConfig.current.instanceId else { return }
     scheduleAutoRefresh(
       sections: sections,
       reason: "Reader closed after deferred dashboard refresh",
