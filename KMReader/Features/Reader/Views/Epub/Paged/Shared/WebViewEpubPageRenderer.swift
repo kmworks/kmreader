@@ -141,7 +141,7 @@
 
     func prepareNavigation() {
       guard isContentLoaded, let host else { return }
-      if host.destination.requiresFullExtent
+      if host.awaitsFullExtent
         || host.requiresFullExtentProvider?(host.chapterIndex) == true
       {
         host.rendererWillPaginate()
@@ -208,9 +208,10 @@
         waitForLoadEvents: true,
         paginationLayout: paginationLayout,
         generation: layoutGeneration,
-        requiresFullExtent: host?.destination.requiresFullExtent == true
+        requiresFullExtent: host?.awaitsFullExtent == true
           || host?.requiresFullExtentProvider?(configuration.chapterIndex) == true,
-        targetProgression: host?.destination.progression
+        targetProgression: host?.destination?.progression,
+        keepsPlace: host?.destination == nil && host?.isPreviewingInteractiveTurn != true
       )
       webView.evaluateJavaScript(js, completionHandler: nil)
     }
@@ -248,6 +249,44 @@
     // Jumps to an in-chapter anchor (footnote, endnote, cross-reference) and
     // lands on the page containing it. The completion reports the resolved
     // page index, or nil when the anchor does not exist.
+    func holdReadingPlace() {
+      guard isContentLoaded else { return }
+      webView.evaluateJavaScript(
+        "if (window.__kmreaderPlace) { window.__kmreaderPlace.held = true; }", completionHandler: nil)
+    }
+
+    func releaseReadingPlace(capturing: Bool) {
+      guard isContentLoaded else { return }
+      let capture = capturing ? "if (window.__kmreaderCapturePlace) { window.__kmreaderCapturePlace(); }" : ""
+      webView.evaluateJavaScript(
+        "if (window.__kmreaderPlace) { window.__kmreaderPlace.held = false; \(capture) }", completionHandler: nil)
+    }
+
+    func restoreReadingPlace(
+      fallbackPage: Int, completion: @escaping (ReadingPlaceRestoration) -> Void
+    ) {
+      guard isContentLoaded, let host else {
+        completion(.unresolved)
+        return
+      }
+      // A preview pagination still in flight targeted the previewed page; supersede it
+      // with a new generation that restores the preserved place (`destination == nil`),
+      // falling back to `fallbackPage` when there is no anchor.
+      if !host.layout.isContent {
+        applyPagination(scrollToPage: fallbackPage)
+        completion(.pending)
+        return
+      }
+      let js = WebPubPagedJavaScriptBuilder.makeRestoreReadingPlaceScript(paginationLayout: paginationLayout)
+      webView.evaluateJavaScript(js) { result, _ in
+        if let page = result as? Int {
+          completion(.restored(page))
+        } else {
+          completion(.unresolved)
+        }
+      }
+    }
+
     func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void) {
       guard isContentLoaded else {
         completion(nil)
@@ -368,13 +407,13 @@
           let normalizedTotal = max(1, total)
           host.rendererStopLoading()
           webView.alpha = 1
-          host.rendererDidFinishPagination(normalizedTotal)
+          host.rendererDidFinishPagination(normalizedTotal, placePageIndex: body["currentPage"] as? Int)
         }
       } else if type == "pageCountUpdate", let total = body["totalPages"] as? Int {
         // Handle incremental layout updates from the extent watchers
         if let generation = body["generation"] as? Int, generation != layoutGeneration { return }
         let normalizedTotal = max(1, total)
-        host.rendererDidFinishPagination(normalizedTotal)
+        host.rendererDidFinishPagination(normalizedTotal, placePageIndex: body["currentPage"] as? Int)
       } else if type == "writingModeMismatch" {
         if let generation = body["generation"] as? Int, generation != layoutGeneration { return }
         // The content probe found publisher-declared vertical writing that

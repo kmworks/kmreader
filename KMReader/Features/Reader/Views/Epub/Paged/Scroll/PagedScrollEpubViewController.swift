@@ -544,7 +544,9 @@
 
       let navigationChanged = navigationRequest != nil && self.navigationID != navigationID
       if navigationChanged || shouldReload || appearanceChanged {
-        pendingDestination = navigationRequest?.destination ?? .page(currentSubPageIndex)
+        // Without a request the document keeps the reader's place itself; a new one has none yet.
+        pendingDestination =
+          navigationRequest?.destination ?? (shouldReload ? .page(currentSubPageIndex) : pendingDestination)
       }
 
       self.navigationID = navigationID
@@ -728,7 +730,8 @@
         paginationLayout: paginationLayout,
         generation: paginationGeneration,
         requiresFullExtent: pendingDestination?.progression != nil || requiresFullExtentProvider?(chapterIndex) == true,
-        targetProgression: pendingDestination?.progression
+        targetProgression: pendingDestination?.progression,
+        keepsPlace: pendingDestination == nil
       )
       webView.evaluateJavaScript(js, completionHandler: nil)
     }
@@ -880,15 +883,21 @@
         }
         guard let total = body["totalPages"] as? Int else { return }
         let normalizedTotal = max(1, total)
-        if let currentPage = body["currentPage"] as? Int,
-          currentPage != currentSubPageIndex
-        {
-          currentSubPageIndex = min(max(0, currentPage), normalizedTotal - 1)
+        var pageChanged = false
+        if let currentPage = body["currentPage"] as? Int {
+          let clampedPage = min(max(0, currentPage), normalizedTotal - 1)
+          pageChanged = clampedPage != currentSubPageIndex
+          currentSubPageIndex = clampedPage
         }
         if totalPagesInChapter != normalizedTotal {
           totalPagesInChapter = normalizedTotal
           refreshRunningLabels()
           onPageCountReady?(chapterIndex, normalizedTotal, paginationNavigationID)
+        }
+        // A resize can move the reader to another page without changing the count;
+        // report that measured landing too so the view model and labels follow.
+        if pageChanged {
+          reportCurrentPosition()
         }
       } else if type == "writingModeMismatch" {
         if let generation = body["generation"] as? Int,

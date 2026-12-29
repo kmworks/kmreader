@@ -328,7 +328,7 @@
           let pageIndex = landing.pageIndex
           self.currentChapterIndex = chapterIndex
           self.currentPageIndex = pageIndex
-          self.parent.viewModel.receiveLanding(landing)
+          controller.land(landing, in: self.parent.viewModel)
         }
         if parent.renderingEngine == .coreText {
           controller.isTextSelectionHostActive = { [weak self, weak controller] in
@@ -504,9 +504,7 @@
           parent.viewModel.navigationRequest?.chapterIndex == chapterIndex
           && parent.viewModel.navigationRequest?.destination.requiresFullExtent == true
         if chapterIndex == current.chapterIndex {
-          if !retainsSemanticDestination {
-            current.prepareInteractiveDestination(.page(subPageIndex))
-          }
+          // Same-chapter destination and preview hold wait until the snapshot exists.
           return TurnTarget(
             controller: current,
             chapterIndex: chapterIndex,
@@ -534,8 +532,9 @@
         if !retainsSemanticDestination {
           host.prepareInteractiveDestination(preferLastPageOnReady ? .lastPage : .page(subPageIndex))
         }
-        let resolvedSubPageIndex = host.destination.pageIndex(pageCount: host.totalPagesInChapter)
-        if !host.destination.requiresFullExtent { host.scrollToPageIndex(resolvedSubPageIndex) }
+        let resolvedSubPageIndex =
+          host.destination?.pageIndex(pageCount: host.totalPagesInChapter) ?? host.currentSubPageIndex
+        if !host.awaitsFullExtent { host.scrollToPageIndex(resolvedSubPageIndex) }
         return TurnTarget(
           controller: host,
           chapterIndex: chapterIndex,
@@ -627,6 +626,7 @@
           targetShell.adopt(current)
           let session = makeSession(snapshot: snapshot, mirror: mirror)
           onReady(session)
+          beginSameChapterPreview(on: current, target: target)
           if target.isForward {
             current.scrollToPageIndex(target.subPageIndex)
           } else {
@@ -647,6 +647,7 @@
           // A programmatic curl samples the live view from its first frame, so the
           // view must already show the target page; it keeps rendering under the
           // leaf snapshot, keeping the early scroll invisible.
+          beginSameChapterPreview(on: current, target: target)
           current.scrollToPageIndexAndSettle(target.subPageIndex) {
             let targetMirror =
               !target.isForward
@@ -862,6 +863,18 @@
         )
       }
 
+      /// Sets the same-chapter destination and holds the committed reading place once
+      /// the turn's snapshot exists, so a failed session leaves neither behind.
+      private func beginSameChapterPreview(on current: EpubPageViewController, target: TurnTarget) {
+        let retainsSemanticDestination =
+          parent.viewModel.navigationRequest?.chapterIndex == target.chapterIndex
+          && parent.viewModel.navigationRequest?.destination.requiresFullExtent == true
+        if !retainsSemanticDestination {
+          current.prepareInteractiveDestination(.page(target.subPageIndex))
+        }
+        current.beginInteractivePreview()
+      }
+
       private func cancelTurnSession(_ session: TurnSession) {
         turnSession = nil
         let finish = {
@@ -876,7 +889,7 @@
           return
         }
         session.leafShell.adopt(current)
-        current.scrollToPageIndex(session.originPage, completion: finish)
+        current.cancelInteractivePreview(fallbackPage: session.originPage, completion: finish)
       }
 
       func commitLocation(
@@ -914,11 +927,11 @@
             return
           }
           if let controller = currentChapterController, controller.layout.pageCount != nil {
-            parent.viewModel.receiveLanding(
+            controller.land(
               EpubPageLanding(
                 chapterIndex: chapterIndex, pageIndex: controller.currentSubPageIndex,
                 layout: controller.layout, navigationID: requestID
-              ))
+              ), in: parent.viewModel)
             controller.applyPendingAnchor()
           }
         }

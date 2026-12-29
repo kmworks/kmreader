@@ -292,7 +292,7 @@
           let pageIndex = landing.pageIndex
           self.currentChapterIndex = chapterIndex
           self.currentPageIndex = pageIndex
-          self.parent.viewModel.receiveLanding(landing)
+          controller.land(landing, in: self.parent.viewModel)
         }
         if parent.renderingEngine == .coreText {
           controller.isTextSelectionHostActive = { [weak self, weak controller] in
@@ -345,7 +345,7 @@
         controller.view.isHidden = false
         controller.view.layer.zPosition = 1
         configureSlot(controller.view, isFront: true)
-        if controller.currentSubPageIndex != subPageIndex, !controller.destination.requiresFullExtent {
+        if controller.currentSubPageIndex != subPageIndex, !controller.awaitsFullExtent {
           controller.scrollToPageIndex(subPageIndex)
         }
 
@@ -492,9 +492,7 @@
           parent.viewModel.navigationRequest?.chapterIndex == chapterIndex
           && parent.viewModel.navigationRequest?.destination.requiresFullExtent == true
         if chapterIndex == current.chapterIndex {
-          if !retainsSemanticDestination {
-            current.prepareInteractiveDestination(.page(subPageIndex))
-          }
+          // Same-chapter destination and preview hold wait until the snapshot exists.
           return TurnTarget(
             host: current,
             chapterIndex: chapterIndex,
@@ -522,7 +520,7 @@
         if !retainsSemanticDestination {
           host.prepareInteractiveDestination(preferLastPageOnReady ? .lastPage : .page(subPageIndex))
         }
-        if host.currentSubPageIndex != subPageIndex, !host.destination.requiresFullExtent {
+        if host.currentSubPageIndex != subPageIndex, !host.awaitsFullExtent {
           host.scrollToPageIndex(subPageIndex)
         }
         return TurnTarget(
@@ -568,17 +566,29 @@
             return
           }
           if let controller = currentController, controller.layout.pageCount != nil {
-            parent.viewModel.receiveLanding(
+            controller.land(
               EpubPageLanding(
                 chapterIndex: chapterIndex, pageIndex: controller.currentSubPageIndex,
                 layout: controller.layout, navigationID: requestID
-              ))
+              ), in: parent.viewModel)
             controller.applyPendingAnchor()
           }
         }
       }
 
       // MARK: - Slide sessions
+
+      /// Sets the same-chapter destination and holds the committed reading place once
+      /// the turn's snapshot exists, so a failed session leaves neither behind.
+      private func beginSameChapterPreview(on current: EpubPageViewController, target: TurnTarget) {
+        let retainsSemanticDestination =
+          parent.viewModel.navigationRequest?.chapterIndex == target.chapterIndex
+          && parent.viewModel.navigationRequest?.destination.requiresFullExtent == true
+        if !retainsSemanticDestination {
+          current.prepareInteractiveDestination(.page(target.subPageIndex))
+        }
+        current.beginInteractivePreview()
+      }
 
       private func beginSlideSession(
         direction: SlideDirection, target: TurnTarget, input: ReaderNavigationAction?
@@ -623,6 +633,9 @@
           } else if direction == .backward || isInteractive
             || parent.viewModel.navigationRequest?.destination.requiresFullExtent != true
           {
+            // Set the destination and hold the committed place only once the snapshot
+            // exists, so a failed session leaves neither pending.
+            beginSameChapterPreview(on: current, target: target)
             current.scrollToPageIndex(target.subPageIndex)
           }
           overlay.layer.zPosition = 2
@@ -667,6 +680,7 @@
             configureSlot(current.view, isFront: false)
           } else {
             if isInteractive || parent.viewModel.navigationRequest?.destination.requiresFullExtent != true {
+              beginSameChapterPreview(on: current, target: target)
               current.scrollToPageIndex(target.subPageIndex)
             }
           }
@@ -681,6 +695,7 @@
             current.view.layer.zPosition = 0
             configureSlot(current.view, isFront: false)
           } else {
+            beginSameChapterPreview(on: current, target: target)
             current.scrollToPageIndex(target.subPageIndex)
           }
           target.host.view.frame = container.view.bounds.offsetBy(dx: -backwardDragSign * width, dy: 0)
@@ -885,7 +900,7 @@
             resetPresentation()
           } else if let current = currentController {
             // The live view still shows the target page; restore it only after the scroll-back lands.
-            current.scrollToPageIndex(session.originPage, completion: resetPresentation)
+            current.cancelInteractivePreview(fallbackPage: session.originPage, completion: resetPresentation)
           } else {
             resetPresentation()
           }

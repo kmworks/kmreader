@@ -69,11 +69,9 @@
       }
       controller.runningLabelsProvider = runningLabelsProvider(for: controller)
       controller.prepareNavigation(
-        viewModel.navigationRequest.flatMap { $0.chapterIndex == chapterIndex ? $0 : nil }
-          ?? EpubNavigationRequest(
-            id: viewModel.navigationID, chapterIndex: chapterIndex,
-            destination: preferLastPageOnReady ? .lastPage : .page(subPageIndex)
-          )
+        id: viewModel.navigationID,
+        destination: viewModel.navigationRequest.flatMap { $0.chapterIndex == chapterIndex ? $0.destination : nil }
+          ?? (preferLastPageOnReady ? .lastPage : .page(subPageIndex))
       )
       controller.requiresFullExtentProvider = { [weak viewModel] chapterIndex in
         viewModel?.navigationRequiresFullExtent(for: chapterIndex) ?? false
@@ -133,12 +131,7 @@
       let chapterIndex = controller.chapterIndex
       if viewModel.targetChapterIndex == nil || viewModel.targetChapterIndex == chapterIndex {
         controller.prepareNavigation(
-          viewModel.navigationRequest
-            ?? EpubNavigationRequest(
-              id: viewModel.navigationID, chapterIndex: chapterIndex,
-              destination: .page(controller.currentSubPageIndex)
-            )
-        )
+          id: viewModel.navigationID, destination: viewModel.navigationRequest?.destination)
       }
     }
 

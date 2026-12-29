@@ -17,26 +17,126 @@
       self.navigationID == navigationID && navigationIsCurrent?(navigationID) == true
     }
 
-    private(set) var destination: EpubNavigationDestination
+    /// Where the chapter is meant to open, until it gets there: a page once it is
+    /// shown, any other destination once the reader has landed on it. From then on
+    /// the renderer keeps the reader's place across relayouts.
+    private(set) var destination: EpubNavigationDestination?
 
-    func prepareNavigation(_ request: EpubNavigationRequest) {
-      guard navigationID != request.id else { return }
-      navigationID = request.id
-      destination = request.destination
+    var awaitsFullExtent: Bool { destination?.requiresFullExtent == true }
+
+    func prepareNavigation(id: UUID, destination: EpubNavigationDestination?) {
+      guard navigationID != id else { return }
+      restorationGeneration += 1
+      navigationID = id
+      if let destination {
+        self.destination = destination
+      } else {
+        dropRequestedPosition()
+      }
       renderer?.prepareNavigation()
+    }
+
+    /// A position inside the chapter belongs to the request that named it.
+    private func dropRequestedPosition() {
+      switch destination {
+      case .fraction, .anchor: destination = .page(currentSubPageIndex)
+      case .page, .lastPage, nil: break
+      }
     }
 
     func prepareInteractiveDestination(_ destination: EpubNavigationDestination) {
       self.destination = destination
     }
 
+    /// Holds the committed reading place right before a turn's first live preview
+    /// scroll. Every hold is balanced by `releaseInteractivePreview(committed:)` on
+    /// commit (interactive or programmatic landing) or cancel.
+    private var isHoldingReadingPlace = false
+
+    var isPreviewingInteractiveTurn: Bool { isHoldingReadingPlace }
+
+    func beginInteractivePreview() {
+      // A newer turn supersedes any in-flight cancellation restore.
+      restorationGeneration += 1
+      guard !isHoldingReadingPlace else { return }
+      isHoldingReadingPlace = true
+      renderer?.holdReadingPlace()
+    }
+
+    func releaseInteractivePreview(committed: Bool) {
+      guard isHoldingReadingPlace else { return }
+      isHoldingReadingPlace = false
+      renderer?.releaseReadingPlace(capturing: committed)
+    }
+
+    /// Ends a cancelled preview by returning to the preserved place in the current
+    /// layout. The restore owns `restorationGeneration`, so a late callback from a
+    /// superseded turn applies neither the restored page nor the fallback.
+    private var restorationGeneration = 0
+
+    func cancelInteractivePreview(fallbackPage: Int, completion: @escaping () -> Void) {
+      restorationGeneration += 1
+      let generation = restorationGeneration
+      releaseInteractivePreview(committed: false)
+      destination = nil
+      // Establish the fallback synchronously: if a relayout lands before the restore
+      // replies, it prefers the preserved place and otherwise uses this index.
+      currentSubPageIndex = fallbackPage
+      refreshRunningLabels()
+      guard let renderer else {
+        completion()
+        return
+      }
+      let layoutGeneration = renderer.layoutGeneration
+      renderer.restoreReadingPlace(fallbackPage: fallbackPage) { [weak self] outcome in
+        guard let self, self.restorationGeneration == generation,
+          self.renderer?.layoutGeneration == layoutGeneration
+        else {
+          completion()
+          return
+        }
+        switch outcome {
+        case .restored(let page):
+          self.scrollToPageIndex(page) { [weak self] in
+            self?.reportRestoredLanding()
+            completion()
+          }
+        case .pending:
+          completion()
+        case .unresolved:
+          let clamped = max(0, min(fallbackPage, max(1, self.totalPagesInChapter) - 1))
+          self.scrollToPageIndex(clamped) { [weak self] in
+            self?.reportRestoredLanding()
+            completion()
+          }
+        }
+      }
+    }
+
+    /// Reports a restored place through the guarded landing path so the coordinator
+    /// and view model follow the page actually shown.
+    func reportRestoredLanding() {
+      reportLanding()
+    }
+
     func finishInteractiveNavigation(_ action: ReaderNavigationAction, in viewModel: EpubReaderViewModel) {
+      restorationGeneration += 1
+      releaseInteractivePreview(committed: true)
       viewModel.commitInteractiveNavigation(
-        action, chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout, destination: destination)
+        action, chapterIndex: chapterIndex, pageIndex: currentSubPageIndex, layout: layout,
+        destination: destination ?? .page(currentSubPageIndex))
       if let request = viewModel.navigationRequest {
-        prepareNavigation(request)
+        prepareNavigation(id: request.id, destination: request.destination)
       } else {
-        destination = .page(currentSubPageIndex)
+        destination = nil
+      }
+    }
+
+    func land(_ landing: EpubPageLanding, in viewModel: EpubReaderViewModel) {
+      let accepted = viewModel.receiveLanding(landing)
+      if accepted {
+        releaseInteractivePreview(committed: true)
+        destination = nil
       }
     }
 
@@ -203,10 +303,9 @@
         loadContentIfNeeded(force: true)
       } else if appearanceChanged {
         applyPagination(scrollToPage: currentSubPageIndex)
-      } else {
-        if isContentLoaded {
-          scrollToPage(currentSubPageIndex)
-        }
+      } else if layout.isContent {
+        // A running pagination picks the page itself; the current index is the old layout's.
+        scrollToPage(currentSubPageIndex)
       }
     }
 
@@ -346,9 +445,7 @@
 
     func scrollToPageIndex(_ pageIndex: Int, completion: (() -> Void)? = nil) {
       if pageIndex != currentSubPageIndex { clearTextSelection() }
-      rendererSetPendingPageIndex(pageIndex)
-      currentSubPageIndex = pageIndex
-      refreshRunningLabels()
+      showPage(pageIndex)
       if isContentLoaded {
         scrollToPage(pageIndex, completion: completion)
       } else {
@@ -356,13 +453,17 @@
       }
     }
 
+    private func showPage(_ pageIndex: Int) {
+      currentSubPageIndex = pageIndex
+      if !awaitsFullExtent { destination = layout.isContent ? nil : .page(pageIndex) }
+      refreshRunningLabels()
+    }
+
     // Unlike scrollToPageIndex, the completion fires only after the target page has
     // painted, so transitions that sample the live view can start safely.
     func scrollToPageIndexAndSettle(_ pageIndex: Int, completion: @escaping () -> Void) {
       if pageIndex != currentSubPageIndex { clearTextSelection() }
-      rendererSetPendingPageIndex(pageIndex)
-      currentSubPageIndex = pageIndex
-      refreshRunningLabels()
+      showPage(pageIndex)
       renderer?.scrollToPageAndSettle(pageIndex, completion: completion)
     }
 
@@ -432,11 +533,11 @@
     }
 
     func rendererPendingOrCurrentPageIndex() -> Int {
-      destination.estimatedPageIndex(pageCount: totalPagesInChapter)
+      destination?.estimatedPageIndex(pageCount: totalPagesInChapter) ?? currentSubPageIndex
     }
 
     func rendererSetPendingPageIndex(_ pageIndex: Int) {
-      if !destination.requiresFullExtent { destination = .page(pageIndex) }
+      if !awaitsFullExtent { destination = .page(pageIndex) }
     }
 
     func rendererDidFail() {
@@ -450,20 +551,23 @@
       onPaginationReady?()
     }
 
-    func rendererDidFinishPagination(_ pageCount: Int) {
+    /// `placePageIndex` is the page that holds the reader's place in the new layout.
+    func rendererDidFinishPagination(_ pageCount: Int, placePageIndex: Int? = nil) {
       guard let renderer else { return }
       let requestID = navigationID
       let generation = renderer.layoutGeneration
       layout = .content(pageCount: max(1, pageCount))
       totalPagesInChapter = max(1, pageCount)
       if isNavigationCurrent { onPageCountReady?(totalPagesInChapter) }
-      let pageIndex = destination.pageIndex(pageCount: totalPagesInChapter)
+      let pageIndex =
+        destination?.pageIndex(pageCount: totalPagesInChapter)
+        ?? max(0, min(placePageIndex ?? currentSubPageIndex, totalPagesInChapter - 1))
+      // Page numbers of the old layout end here, before the scroll settles.
+      showPage(pageIndex)
       renderer.scrollToPageAndSettle(pageIndex) { [weak self] in
         guard let self, self.navigationID == requestID,
           self.renderer?.layoutGeneration == generation
         else { return }
-        self.currentSubPageIndex = pageIndex
-        self.refreshRunningLabels()
         self.reportLanding()
         self.applyPendingAnchor()
         self.onPaginationReady?()
@@ -490,7 +594,7 @@
     private func commitAnchorLanding(page: Int, anchor: EpubContentAnchor, anchorWasFound: Bool = true) {
       guard isNavigationCurrent, page >= 0, page < totalPagesInChapter else { return }
       currentSubPageIndex = page
-      destination = .page(page)
+      destination = nil
       refreshRunningLabels()
       reportLanding(resolvedAnchor: anchor, anchorWasFound: anchorWasFound)
     }
