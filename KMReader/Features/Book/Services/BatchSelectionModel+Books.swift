@@ -36,14 +36,8 @@ extension BatchSelectionModel {
       ErrorManager.shared.notify(message: String(localized: "No matching downloads found."))
       return
     }
-    var seriesIds = Set<String>()
-    for bookId in bookIds {
-      if let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId) {
-        seriesIds.insert(item.book.seriesId)
-      }
-    }
     await OfflineManager.shared.deleteBooksWithUndo(
-      seriesIds: seriesIds, instanceId: instanceId, bookIds: bookIds,
+      instanceId: instanceId, bookIds: bookIds,
       message: String(localized: "notification.book.offlineRemoved")
     )
     finish([])
@@ -53,19 +47,13 @@ extension BatchSelectionModel {
     let ids = selectedIdsInDisplayOrder
     guard !ids.isEmpty, !controller.isRunning else { return }
     guard let database = try? await DatabaseOperator.database() else { return }
-    let taskIds = (try? await database.filterBookIds(ids, matching: .notDownloaded, instanceId: instanceId)) ?? []
+    let taskIds = (try? await database.filterDownloadTaskBookIds(ids, instanceId: instanceId)) ?? []
     guard !taskIds.isEmpty else {
       ErrorManager.shared.notify(message: String(localized: "No matching downloads found."))
       return
     }
-    var seriesIds = Set<String>()
-    for bookId in taskIds {
-      if let item = try? await database.fetchBookDisplayItem(bookId: bookId, instanceId: instanceId) {
-        seriesIds.insert(item.book.seriesId)
-      }
-    }
     await OfflineManager.shared.cancelDownloadsWithUndo(
-      seriesIds: seriesIds, instanceId: instanceId, bookIds: taskIds,
+      instanceId: instanceId, bookIds: taskIds,
       message: String(localized: "notification.book.downloadCancelled", defaultValue: "Download cancelled")
     )
     finish([])

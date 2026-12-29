@@ -558,9 +558,9 @@
       )
       viewportPagination = pagination
       if let anchor = viewModel.pendingAnchorNavigation(for: currentChapterIndex)?.anchor {
-        let range = CoreTextEpubAnchorResolver.range(
-          for: anchor, sourceText: owner.facts.sourceText, anchors: owner.facts.anchorOffsets)
-        let anchorOffset = range?.location
+        let anchorOffset = CoreTextEpubAnchorResolver.target(
+          for: anchor, sourceText: owner.facts.sourceText, anchors: owner.facts.anchorOffsets
+        )?.sourceOffset
         let estimatedY = anchorOffset.map { initialSnapshot.documentY(for: $0) } ?? 0
         let demand = Self.viewportDemandRect(
           around: estimatedY,
@@ -756,37 +756,64 @@
     private func navigateToAnchor(_ anchor: EpubContentAnchor) {
       guard let document else { return }
       if materializingNavigationID == viewModel.navigationID { return }
-      let range = CoreTextEpubAnchorResolver.range(
+      let target = CoreTextEpubAnchorResolver.target(
         for: anchor, sourceText: document.sourceText, anchors: document.anchorOffsets)
+      let sourceOffset = target?.sourceOffset
       if let owner = viewportOwner, let snapshot = viewportSnapshot {
-        let estimatedY = range.map { snapshot.documentY(for: $0.location) } ?? 0
+        let estimatedY = sourceOffset.map { Self.documentY(for: $0, snapshot: snapshot, document: document) } ?? 0
         if !isMaterialized(offsetY: estimatedY, in: snapshot) {
-          materializeForNavigation(owner: owner, snapshot: snapshot, around: estimatedY, anchorOffset: range?.location)
-          {
+          materializeForNavigation(owner: owner, snapshot: snapshot, around: estimatedY, anchorOffset: sourceOffset) {
             [weak self] in
-            self?.applyAnchorLanding(anchor, range: range)
+            self?.applyAnchorLanding(anchor, target: target)
           }
           return
         }
       }
-      applyAnchorLanding(anchor, range: range)
+      applyAnchorLanding(anchor, target: target)
     }
 
-    private func applyAnchorLanding(_ anchor: EpubContentAnchor, range: NSRange?) {
-      if case .text = anchor { documentView.searchRange = range } else { documentView.searchRange = nil }
-      let anchorRect = range.flatMap { document?.displayList.selectionRects(for: $0).first }
+    private func applyAnchorLanding(_ anchor: EpubContentAnchor, target: CoreTextEpubAnchorResolver.Target?) {
+      let highlight = target?.highlightRange
+      documentView.searchRange = highlight
+      let sourceOffset = target?.sourceOffset
+      let anchorRect = highlight.flatMap { document?.displayList.selectionRects(for: $0).first }
       let offset: CGFloat
       if isHorizontalScrollAxis {
-        // Right-align the column that holds the anchor.
-        let columnRight = anchorRect?.maxX ?? document?.documentPoint(forCharOffset: range?.location ?? 0)?.x
+        // Right-align the column that holds the anchor, resolving fragments in collapsed
+        // whitespace, on pictures, or at chapter end to the next or last content.
+        let columnRight =
+          anchorRect?.maxX
+          ?? sourceOffset.flatMap { offset in
+            document.flatMap {
+              CoreTextEpubAnchorResolver.contentRect(forFragmentOffset: offset, in: $0.displayList)?.maxX
+            }
+          }
         offset = (columnRight ?? contentExtent) - viewportWidth
+      } else if let anchorRect {
+        offset = anchorRect.minY
+      } else if let sourceOffset, let document {
+        offset = Self.documentY(for: sourceOffset, snapshot: viewportSnapshot, document: document)
       } else {
-        let snapshotY = range.flatMap { viewportSnapshot?.documentY(for: $0.location) }
-        offset = anchorRect?.minY ?? snapshotY ?? 0
+        offset = 0
       }
       setScrollOffset(offset, animated: false)
       updateDocumentVisibleRect(forceRedraw: true)
-      updatePageFromScroll(resolvedAnchor: anchor, anchorWasFound: range != nil)
+      updatePageFromScroll(resolvedAnchor: anchor, anchorWasFound: target != nil)
+    }
+
+    /// Document y showing a source offset: exact materialized text or picture geometry
+    /// when available (a block picture's offset can otherwise map to the preceding
+    /// paragraph), else the layout's offset mapping.
+    private static func documentY(
+      for sourceOffset: Int,
+      snapshot: BrowserViewportSnapshot?,
+      document: BrowserScrollDocument
+    ) -> CGFloat {
+      let displayList = snapshot?.document.displayList ?? document.displayList
+      if let rect = CoreTextEpubAnchorResolver.exactContentRect(at: sourceOffset, in: displayList) {
+        return rect.minY
+      }
+      return snapshot?.documentY(for: sourceOffset) ?? document.documentY(forCharOffset: sourceOffset)
     }
 
     private func navigateToTargetPage(_ targetPage: Int) {
@@ -841,17 +868,18 @@
       viewportTask = Task { [weak self] in
         do {
           let newSnapshot = try await owner.layout(in: demand, anchorOffset: anchorOffset)
-          guard let self, generation == self.layoutGeneration, token == self.viewportTaskToken,
-            !Task.isCancelled
-          else { return }
+          guard let self, generation == self.layoutGeneration, token == self.viewportTaskToken else { return }
           self.viewportTask = nil
           self.materializingNavigationID = nil
+          // A newer in-viewport jump may have superseded this request while it laid out.
+          guard requestID == self.viewModel.navigationID, !Task.isCancelled else { return }
           self.installViewportSnapshot(newSnapshot)
           completion()
         } catch {
           guard let self, generation == self.layoutGeneration, token == self.viewportTaskToken else { return }
           self.viewportTask = nil
           self.materializingNavigationID = nil
+          guard requestID == self.viewModel.navigationID else { return }
           if case HTMLLayoutError.cancelled = error { return }
           if error is CancellationError { return }
           self.showChapterError(error)

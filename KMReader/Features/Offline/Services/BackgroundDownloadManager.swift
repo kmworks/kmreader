@@ -32,6 +32,10 @@ import OSLog
     /// Track active download tasks by task identifier
     private var activeTasks: [Int: BackgroundDownloadTaskInfo] = [:]
 
+    /// Tasks restored from a previous launch. Nothing in this process owns their
+    /// transfers, so a fresh attempt for the same instance and book cancels them.
+    private var restoredTaskIdentifiers: Set<Int> = []
+
     /// Current submission attempt per book. Cancelling clears it so a page loop
     /// that is still submitting stops instead of starting transfers nobody owns.
     private var activeAttemptByBook: [String: UUID] = [:]
@@ -77,57 +81,57 @@ import OSLog
     /// Start a background download for an EPUB file
     func downloadEpub(
       bookId: String,
-      instanceId: String,
+      session: InstanceSession,
       attemptID: UUID,
-      url: URL,
+      path: String,
       destinationPath: String
     ) {
       downloadFile(
         bookId: bookId,
-        instanceId: instanceId,
+        session: session,
         attemptID: attemptID,
-        url: url,
+        path: path,
         destinationPath: destinationPath,
         reportByteProgress: true
       )
     }
 
-    /// Start a background download for any single file resource
+    /// Start a background download for any single file resource, by server-relative path.
     func downloadFile(
       bookId: String,
-      instanceId: String,
+      session: InstanceSession,
       attemptID: UUID,
-      url: URL,
+      path: String,
       destinationPath: String,
       reportByteProgress: Bool
     ) {
       startDownload(
         bookId: bookId,
-        instanceId: instanceId,
+        session: session,
         attemptID: attemptID,
         pageNumber: nil,
-        url: url,
+        path: path,
         destinationPath: destinationPath,
         reportByteProgress: reportByteProgress,
         logAsInfo: reportByteProgress
       )
     }
 
-    /// Start a background download for a page image
+    /// Start a background download for a page image, by server-relative path.
     func downloadPage(
       bookId: String,
-      instanceId: String,
+      session: InstanceSession,
       attemptID: UUID,
       pageNumber: Int,
-      url: URL,
+      path: String,
       destinationPath: String
     ) {
       startDownload(
         bookId: bookId,
-        instanceId: instanceId,
+        session: session,
         attemptID: attemptID,
         pageNumber: pageNumber,
-        url: url,
+        path: path,
         destinationPath: destinationPath,
         reportByteProgress: false,
         logAsInfo: false
@@ -136,32 +140,39 @@ import OSLog
 
     private func startDownload(
       bookId: String,
-      instanceId: String,
+      session: InstanceSession,
       attemptID: UUID,
       pageNumber: Int?,
-      url: URL,
+      path: String,
       destinationPath: String,
       reportByteProgress: Bool,
       logAsInfo: Bool
     ) {
       guard activeAttemptByBook[bookId] == attemptID else { return }
-      guard !AppConfig.current.isLocal else {
-        onDownloadFailed?(bookId, pageNumber, APIError.noServer, attemptID)
+      // URL, custom headers, and credentials are all built here from one resolved
+      // session, so an endpoint or server switch never mixes one server's URL with
+      // another's secrets.
+      guard let active = try? session.requireLatestActive(), !active.isLocal else {
+        onDownloadFailed?(bookId, pageNumber, CancellationError(), attemptID)
         return
       }
       guard AppConfig.capabilities.canReadOnline else {
         onDownloadFailed?(bookId, pageNumber, AppErrorType.downloadPermissionRequired, attemptID)
         return
       }
+      guard let url = URL(string: active.route.serverURL + path) else {
+        onDownloadFailed?(bookId, pageNumber, AppErrorType.invalidFileURL(url: path), attemptID)
+        return
+      }
       var request = URLRequest(url: url)
-      APIClient.applyCustomHeaders(to: &request)
-      addAuthHeaders(to: &request)
+      APIClient.applyCustomHeaders(active.route.customHeaders, to: &request)
+      addAuthHeaders(to: &request, session: active)
 
       let task = backgroundSession.downloadTask(with: request)
       task.taskDescription = destinationPath
       let taskInfo = BackgroundDownloadTaskInfo(
         bookId: bookId,
-        instanceId: instanceId,
+        instanceId: active.instanceId,
         pageNumber: pageNumber,
         isEpub: reportByteProgress,
         destinationPath: destinationPath,
@@ -184,13 +195,18 @@ import OSLog
     /// Cancel all downloads for a specific book. Its callbacks stop once this returns, so the
     /// book can be started again.
     func cancelDownloads(forBookId bookId: String) async {
-      for task in await backgroundSession.allTasks
-      where activeTasks[task.taskIdentifier]?.bookId == bookId {
+      // Revoke publication rights synchronously before awaiting the session, so a late
+      // completion can never publish while (or after) cleanup removes files.
+      activeAttemptByBook.removeValue(forKey: bookId)
+      let revokedIDs = Set(activeTasks.compactMap { $0.value.bookId == bookId ? $0.key : nil })
+      for id in revokedIDs {
+        activeTasks.removeValue(forKey: id)
+        restoredTaskIdentifiers.remove(id)
+      }
+      saveTaskInfo()
+      for task in await backgroundSession.allTasks where revokedIDs.contains(task.taskIdentifier) {
         task.cancel()
       }
-      activeAttemptByBook.removeValue(forKey: bookId)
-      activeTasks = activeTasks.filter { $0.value.bookId != bookId }
-      saveTaskInfo()
       logger.info("⛔ Cancelled all background downloads for book: \(bookId)")
     }
 
@@ -201,8 +217,42 @@ import OSLog
       }
       activeAttemptByBook.removeAll()
       activeTasks.removeAll()
+      restoredTaskIdentifiers.removeAll()
       saveTaskInfo()
       logger.info("⛔ Cancelled all background downloads")
+    }
+
+    /// Cancels transfers restored from a previous launch for this instance and book.
+    /// Transfers started in this launch belong to a live attempt and are left alone.
+    func cancelRestoredDownloads(instanceId: String, bookId: String) async {
+      await cancelRestoredTasks { $0.instanceId == instanceId && $0.bookId == bookId }
+    }
+
+    /// Cancels every transfer restored from a previous launch for `instanceId`.
+    func cancelRestoredDownloads(forInstanceId instanceId: String) async {
+      await cancelRestoredTasks { $0.instanceId == instanceId }
+    }
+
+    private func cancelRestoredTasks(matching predicate: (BackgroundDownloadTaskInfo) -> Bool) async {
+      // Revoke tracking before awaiting the session: a transfer whose file is already
+      // staged may be absent from `allTasks` while its completion callback is pending,
+      // and its stale entry must not authorize publication.
+      let revokedIDs = Set(
+        restoredTaskIdentifiers.filter { id in
+          guard let info = activeTasks[id] else { return false }
+          return predicate(info)
+        }
+      )
+      guard !revokedIDs.isEmpty else { return }
+      for id in revokedIDs {
+        activeTasks.removeValue(forKey: id)
+        restoredTaskIdentifiers.remove(id)
+      }
+      saveTaskInfo()
+      for task in await backgroundSession.allTasks where revokedIDs.contains(task.taskIdentifier) {
+        task.cancel()
+      }
+      logger.info("⛔ Cancelled \(revokedIDs.count) restored background download(s)")
     }
 
     /// Check if there are active downloads for a book
@@ -212,18 +262,18 @@ import OSLog
 
     // MARK: - Private Helpers
 
-    private func addAuthHeaders(to request: inout URLRequest) {
+    private func addAuthHeaders(to request: inout URLRequest, session: InstanceSession) {
       // Send both credentials: the server prefers the session token while it
       // is valid (avoiding per-request API key authentication activity) and
       // falls back to the API key, which never expires. Password logins only
       // have the session token; an expired session fails the task (caught by
       // status validation) until the next foreground refresh.
-      let sessionToken = AppConfig.current.sessionToken
+      let sessionToken = session.sessionToken
       if !sessionToken.isEmpty {
         request.setValue(sessionToken, forHTTPHeaderField: "X-Auth-Token")
       }
-      if AppConfig.current.authMethod == .apiKey, !AppConfig.current.authToken.isEmpty {
-        request.setValue(AppConfig.current.authToken, forHTTPHeaderField: "X-API-Key")
+      if session.route.authMethod == .apiKey, !session.route.authToken.isEmpty {
+        request.setValue(session.route.authToken, forHTTPHeaderField: "X-API-Key")
       }
     }
 
@@ -269,6 +319,7 @@ import OSLog
         return
       }
       activeTasks = tasks
+      restoredTaskIdentifiers = Set(tasks.keys)
       logger.info("📂 Loaded \(tasks.count) pending background download tasks")
     }
 
@@ -320,24 +371,38 @@ import OSLog
       }
     }
 
+    /// Unique staging sibling of `destinationURL`, so an untracked task's late file
+    /// never lands on (or deletes) content owned by a replacement attempt.
+    nonisolated private static func stagingURL(for destinationURL: URL) -> URL {
+      destinationURL.deletingLastPathComponent()
+        .appendingPathComponent(".\(destinationURL.lastPathComponent).\(UUID().uuidString).part")
+    }
+
     private func handleDownloadCompletion(
       taskIdentifier: Int,
+      stagedURL: URL,
       destinationURL: URL,
       moveError: Error?
     ) {
       guard let taskInfo = activeTasks[taskIdentifier] else {
         logger.warning("⚠️ Completed download for unknown task: \(taskIdentifier)")
-        // The task is no longer tracked (cancelled or reset), so nothing will
-        // consume the file: drop it and the shell that moveDownloadedFile created.
-        try? FileManager.default.removeItem(at: destinationURL)
-        Self.pruneEmptyAncestorDirectories(of: destinationURL)
+        // The task is no longer tracked (cancelled or reset): drop only its own
+        // staged file, never the shared destination.
+        try? FileManager.default.removeItem(at: stagedURL)
+        Self.pruneEmptyAncestorDirectories(of: stagedURL)
         return
       }
 
-      if let moveError {
+      // Publish to the destination only now that the task is known to still be tracked.
+      let publishError =
+        moveError
+        ?? (stagedURL == destinationURL ? nil : moveDownloadedFile(from: stagedURL, to: destinationURL))
+
+      if let publishError {
         logger.error(
-          "❌ Failed to move downloaded file: \(moveError.localizedDescription)")
-        onDownloadFailed?(taskInfo.bookId, taskInfo.pageNumber, moveError, taskInfo.attemptID)
+          "❌ Failed to move downloaded file: \(publishError.localizedDescription)")
+        try? FileManager.default.removeItem(at: stagedURL)
+        onDownloadFailed?(taskInfo.bookId, taskInfo.pageNumber, publishError, taskInfo.attemptID)
       } else {
         if let pageNumber = taskInfo.pageNumber {
           logger.debug("✅ Background page download complete: \(taskInfo.bookId) page \(pageNumber)")
@@ -351,6 +416,7 @@ import OSLog
 
       // Remove from active tasks
       activeTasks.removeValue(forKey: taskIdentifier)
+      restoredTaskIdentifiers.remove(taskIdentifier)
       saveTaskInfo()
 
       // Check if all downloads for this book are complete
@@ -370,6 +436,7 @@ import OSLog
       onDownloadFailed?(taskInfo.bookId, taskInfo.pageNumber, error, taskInfo.attemptID)
 
       activeTasks.removeValue(forKey: taskIdentifier)
+      restoredTaskIdentifiers.remove(taskIdentifier)
       saveTaskInfo()
     }
   }
@@ -414,6 +481,7 @@ import OSLog
         Task { @MainActor in
           self.handleDownloadCompletion(
             taskIdentifier: downloadTask.taskIdentifier,
+            stagedURL: location,
             destinationURL: location,
             moveError: error
           )
@@ -422,11 +490,13 @@ import OSLog
       }
 
       let destinationURL = URL(fileURLWithPath: destinationPath)
-      let moveError = moveDownloadedFile(from: location, to: destinationURL)
+      let stagedURL = Self.stagingURL(for: destinationURL)
+      let moveError = moveDownloadedFile(from: location, to: stagedURL)
 
       Task { @MainActor in
         self.handleDownloadCompletion(
           taskIdentifier: downloadTask.taskIdentifier,
+          stagedURL: stagedURL,
           destinationURL: destinationURL,
           moveError: moveError
         )

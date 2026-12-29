@@ -94,20 +94,15 @@
     /// Draws MathML and vector SVG elements requested by the evaluation on the
     /// main actor, then serves them ahead of chapter resources. If any embed
     /// cannot be drawn, the chapter surfaces the unsupported error (with the
-    /// explicit WebView opt-in) instead of silently showing blanks.
+    /// explicit WebView opt-in) instead of silently showing blanks. An SVG image
+    /// file that cannot be drawn is left out like any other broken image.
     private func resolveImageLoader(
       base: @escaping @Sendable (String) -> PlatformImage?,
       preparedEmbeds: PreparedExternalEmbeds
     ) async throws -> @Sendable (String) -> PlatformImage? {
-      guard !preparedEmbeds.requests.isEmpty else { return base }
-      let result = await CoreTextExternalEmbedRenderer.shared.render(
-        requests: preparedEmbeds.requests,
-        chapterURL: input.chapterURL,
-        rootURL: input.rootURL,
-        theme: input.theme,
-        renderWidth: preparedEmbeds.renderWidth
-      )
-      if isCancelled || Task.isCancelled { throw HTMLLayoutError.cancelled }
+      // Mandatory embeds run first so an unsupported formula fails fast instead of
+      // waiting behind optional SVG image files.
+      let result = try await render(preparedEmbeds.requests, width: preparedEmbeds.renderWidth)
       guard result.failedKinds.isEmpty else {
         let features = result.failedKinds.map { kind -> UnsupportedFeature in
           switch kind {
@@ -117,14 +112,47 @@
         }
         throw HTMLLayoutError.unsupported(features)
       }
-      let rendered = result.images
-      guard !rendered.isEmpty else { return base }
+      let vectorImagesBySource = preparedEmbeds.vectorImagesBySource
+      var vectorImages: [String: CoreTextRenderedEmbedImage] = [:]
+      if !preparedEmbeds.renderableVectorImages.isEmpty {
+        let renderedVectors = await CoreTextExternalEmbedRenderer.shared.renderVectorImages(
+          preparedEmbeds.renderableVectorImages,
+          payloads: preparedEmbeds.vectorImagePayloads,
+          chapterURL: input.chapterURL,
+          rootURL: input.rootURL,
+          theme: input.theme,
+          renderWidth: preparedEmbeds.renderWidth
+        )
+        if isCancelled || Task.isCancelled { throw HTMLLayoutError.cancelled }
+        vectorImages = vectorImagesBySource.compactMapValues { renderedVectors.images[$0.sourceKey] }
+      }
+      let rendered = result.images.merging(vectorImages) { embed, _ in embed }
+      guard !rendered.isEmpty || !vectorImagesBySource.isEmpty else { return base }
       return { source in
         if let image = rendered[source]?.makeImage() {
           return image
         }
+        // An SVG file that failed to render or exceeded the budget is left out rather
+        // than handed back to native decoding (`NSImage` would accept it on macOS).
+        if vectorImagesBySource[source] != nil {
+          return nil
+        }
         return base(source)
       }
+    }
+
+    private func render(
+      _ requests: [BrowserExternalRenderRequest], width: CGFloat
+    ) async throws -> CoreTextExternalEmbedRenderer.RenderResult {
+      let result = await CoreTextExternalEmbedRenderer.shared.render(
+        requests: requests,
+        chapterURL: input.chapterURL,
+        rootURL: input.rootURL,
+        theme: input.theme,
+        renderWidth: width
+      )
+      if isCancelled || Task.isCancelled { throw HTMLLayoutError.cancelled }
+      return result
     }
 
     // MARK: - Background pipeline
@@ -179,8 +207,8 @@
       return .continuous(document: scrollDocument, writingMode: writingMode)
     }
 
-    /// Mirrors `HTMLLayoutDocument`'s validation (image resources + admission)
-    /// while keeping the parsed style tree for the layout that follows.
+    /// Mirrors `HTMLLayoutDocument`'s admission while keeping the parsed style tree for
+    /// the layout that follows. Unlike it, a missing image never fails the chapter.
     @concurrent
     nonisolated private static func prepareEvaluation(
       input: CoreTextChapterLayoutInput
@@ -206,15 +234,10 @@
         ),
         baseStylesheet: CoreTextEpubLayoutConfiguration.baseStylesheet(preferences: input.preferences)
       )
+      // Include `<object>` pictures: a missing one no longer fails the chapter, and an
+      // SVG one must reach the renderer rather than native decoding.
       let imageSources = try HTMLResourceReferences.imageSources(
-        in: frontendInput.html, includingFallbackPictures: false)
-      let rawImageLoader = resourceLoader.rawImageLoader
-      for source in imageSources {
-        try Task.checkCancellation()
-        guard rawImageLoader(source) != nil else {
-          throw HTMLLayoutError.resourceFailure(source)
-        }
-      }
+        in: frontendInput.html, includingFallbackPictures: true)
       let parsed = try await BrowserChapterDocument.parse(input: frontendInput)
       try Task.checkCancellation()
       // The chapter's own principal writing mode (`<html>`/`<body>` cascade)
@@ -251,9 +274,16 @@
       guard evaluation.capabilities.supported else {
         throw HTMLLayoutError.unsupported(evaluation.capabilities.unsupportedFeatures)
       }
+      let backgroundSources = Set(evaluation.backgroundImageSources)
+      let vectorImages = try CoreTextEpubResourceLoader.vectorImages(
+        among: imageSources.union(backgroundSources),
+        backgrounds: backgroundSources,
+        rootURL: resourceRootURL,
+        chapterURL: resourceChapterURL
+      )
       let adaptedImages = CoreTextEpubResourceLoader.prepareDarkLineArt(
-        sources: imageSources,
-        excluding: Set(evaluation.backgroundImageSources),
+        sources: imageSources.subtracting(vectorImages.bySource.keys),
+        excluding: backgroundSources,
         palette: darkPalette,
         rootURL: resourceRootURL,
         chapterURL: resourceChapterURL
@@ -267,6 +297,9 @@
         evaluation, imageLoader, spreadBuilder, writingMode,
         PreparedExternalEmbeds(
           requests: evaluation.externalRenderRequests,
+          vectorImagesBySource: vectorImages.bySource,
+          renderableVectorImages: vectorImages.renderable,
+          vectorImagePayloads: vectorImages.payloads,
           renderWidth: configurationRenderWidth
         )
       )

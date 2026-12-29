@@ -83,6 +83,23 @@ extension DatabaseOperator {
   }
 
   /// Keeps the input order; remote pages are upserted into GRDB before filtering.
+  /// IDs among `ids` that are cancellable download tasks (pending, downloading, or
+  /// failed), excluding untouched books.
+  func filterDownloadTaskBookIds(_ ids: [String], instanceId: String) throws -> [String] {
+    guard !ids.isEmpty, !instanceId.isEmpty else { return [] }
+    return try read { db in
+      let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+      let sql = """
+        SELECT book_id FROM \(KomgaBook.databaseTableName)
+        WHERE instance_id = ? AND book_id IN (\(placeholders))
+          AND download_status_raw IN ('pending', 'downloading', 'failed')
+        """
+      let matched = try Set(
+        String.fetchAll(db, sql: sql, arguments: StatementArguments([instanceId] + ids)))
+      return ids.filter { matched.contains($0) }
+    }
+  }
+
   func filterBookIds(
     _ ids: [String], matching filter: BrowseDownloadFilter, instanceId: String
   ) throws -> [String] {

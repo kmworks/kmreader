@@ -60,8 +60,12 @@ final class ReaderProgressSession<Position> {
 }
 
 extension ReaderProgressSession where Position == Int {
+  /// Records a landing on `page` (the focused page, which owns the session baseline and
+  /// movement distance). When `showsFinalPage` is set — a spread that displays the book's
+  /// last page — the saved position is the final page and counts as completion.
   func navigate(
     _ action: ReaderNavigationAction, to page: Int, from previous: Int?, enteringBackwards: Bool = false,
+    showsFinalPage: Bool = false,
     finalPage: Int, pageCount: Int, onCompletion: (@MainActor () -> Void)? = nil
   ) {
     guard beginNavigation(action, from: previous ?? page) else { return }
@@ -72,7 +76,8 @@ extension ReaderProgressSession where Position == Int {
       }
       enteredBackwards = enteringBackwards
     }
-    let completed = page >= finalPage
+    let recordedPage = showsFinalPage ? max(page, finalPage) : page
+    let completed = recordedPage >= finalPage
     let baseline = start ?? page
     if enteredBackwards {
       guard gate.allowsRecording(page: page, landingPage: baseline, finalPage: finalPage) else { return }
@@ -81,7 +86,8 @@ extension ReaderProgressSession where Position == Int {
       guard admit(distance: abs(page - baseline), completed: completed, pageCount: pageCount) else { return }
     }
     enqueue { source in
-      await ReaderProgressDispatchService.shared.submitPageProgress(source: source, page: page, completed: completed)
+      await ReaderProgressDispatchService.shared.submitPageProgress(
+        source: source, page: recordedPage, completed: completed)
       if completed { onCompletion?() }
     }
   }

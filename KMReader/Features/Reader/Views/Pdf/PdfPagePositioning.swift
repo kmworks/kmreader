@@ -7,9 +7,69 @@
     case pending(page: Int, origin: Origin)
     case applying
 
-    enum Origin {
+    enum Origin: Equatable {
       case presentation
       case navigation(ReaderNavigationAction)
+    }
+
+    /// Scrollable geometry of a continuous document along its reading axis, measured
+    /// in the scroll view's own coordinate space.
+    struct ScrollExtent: Equatable {
+      let vertical: Bool
+      /// Distance from the scroll view's leading edge.
+      let offset: CGFloat
+      /// Scrollable travel (content length minus viewport length) along the axis.
+      let travel: CGFloat
+      /// True when page order runs toward offset 0.
+      let reversed: Bool
+
+      var remainingToEnd: CGFloat {
+        reversed ? offset : travel - offset
+      }
+
+      var isAtEnd: Bool {
+        travel > 1 && remainingToEnd <= 1
+      }
+
+      func sharesGeometry(with other: ScrollExtent?) -> Bool {
+        guard let other else { return false }
+        return other.vertical == vertical && other.reversed == reversed && abs(other.travel - travel) < 1
+      }
+    }
+
+    /// One user scroll gesture (a drag with its deceleration, a phased scroll with its
+    /// momentum, or a single discrete wheel tick), tracking the furthest distance from
+    /// the document's trailing end it has reached so returning to the end still counts.
+    struct ActiveScroll {
+      let origin: Origin
+      var reference: ScrollExtent?
+      var furthestRemaining: CGFloat?
+
+      mutating func observe(_ extent: ScrollExtent?) {
+        guard let extent else { return }
+        guard extent.sharesGeometry(with: reference) else {
+          reference = extent
+          furthestRemaining = extent.remainingToEnd
+          return
+        }
+        furthestRemaining = max(furthestRemaining ?? extent.remainingToEnd, extent.remainingToEnd)
+      }
+
+      func movedTowardEnd(at extent: ScrollExtent?) -> Bool {
+        guard let extent, extent.travel > 1, extent.sharesGeometry(with: reference), let furthestRemaining else {
+          return false
+        }
+        return extent.remainingToEnd < furthestRemaining - 1
+      }
+    }
+
+    /// A user scroll whose landing PDFKit has not announced yet. Discarded by any
+    /// other viewport movement, command, or presentation change, and consumed on use.
+    struct PendingScroll {
+      let origin: Origin
+      let viewport: CGRect
+      let nativePage: PDFPage?
+      let movedTowardEnd: Bool
     }
 
     enum Command {
@@ -64,6 +124,107 @@
       visiblePageNumber(view.currentPage, in: view)
     }
 
+    #if os(iOS)
+      static func scrollExtent(in view: PDFView, scrollView: UIScrollView) -> ScrollExtent? {
+        makeScrollExtent(
+          in: view,
+          viewport: scrollView.bounds,
+          contentSize: scrollView.contentSize,
+          invertedVerticalAxis: false,
+          convertToScrollSpace: { scrollView.convert($0, from: view) }
+        )
+      }
+    #elseif os(macOS)
+      static func scrollExtent(in view: PDFView, clipView: NSClipView) -> ScrollExtent? {
+        makeScrollExtent(
+          in: view,
+          viewport: clipView.bounds,
+          contentSize: clipView.documentView?.frame.size ?? .zero,
+          invertedVerticalAxis: !clipView.isFlipped,
+          convertToScrollSpace: { clipView.convert($0, from: view) }
+        )
+      }
+    #endif
+
+    private static func makeScrollExtent(
+      in view: PDFView,
+      viewport: CGRect,
+      contentSize: CGSize,
+      invertedVerticalAxis: Bool,
+      convertToScrollSpace: (CGRect) -> CGRect
+    ) -> ScrollExtent? {
+      guard let document = view.document, document.pageCount > 1,
+        let firstSpread = spreadFrame(containing: 0, in: view, convertToScrollSpace: convertToScrollSpace),
+        let lastSpread = spreadFrame(
+          containing: document.pageCount - 1, in: view, convertToScrollSpace: convertToScrollSpace),
+        viewport.width > 0, viewport.height > 0
+      else { return nil }
+      // Reading advances along whichever axis consecutive spreads progress on, never
+      // the sideways span of a landscape spread or a zoom pan axis.
+      let vertical = abs(lastSpread.midY - firstSpread.midY) >= abs(lastSpread.midX - firstSpread.midX)
+      let travel = vertical ? contentSize.height - viewport.height : contentSize.width - viewport.width
+      guard travel > 1 else { return nil }
+      let inverted = vertical && invertedVerticalAxis
+      let rawOffset = vertical ? viewport.minY : viewport.minX
+      let offset = inverted ? travel - rawOffset : rawOffset
+      let firstMid = vertical ? firstSpread.midY : firstSpread.midX
+      let lastMid = vertical ? lastSpread.midY : lastSpread.midX
+      return ScrollExtent(
+        vertical: vertical, offset: offset, travel: travel, reversed: (lastMid < firstMid) != inverted)
+    }
+
+    /// Pages laid out together as one spread. Two-up layouts pair pages after an
+    /// optional solo cover (`displaysAsBook`).
+    private static func spreadRange(containing index: Int, in view: PDFView) -> Range<Int> {
+      let pageCount = view.document?.pageCount ?? 0
+      guard view.displayMode == .twoUpContinuous else { return index..<min(index + 1, pageCount) }
+      let lead = view.displaysAsBook ? 1 : 0
+      if index < lead { return 0..<min(lead, pageCount) }
+      let start = lead + ((index - lead) / 2) * 2
+      return start..<min(start + 2, pageCount)
+    }
+
+    /// The spread at the viewport's center in a continuous layout, used to tell PDFKit
+    /// settling within a spread from the reader scrolling to another one.
+    static func centeredSpread(in view: PDFView) -> Range<Int>? {
+      switch view.displayMode {
+      case .singlePageContinuous, .twoUpContinuous: break
+      default: return nil
+      }
+      guard let document = view.document, document.pageCount > 0, !view.bounds.isEmpty,
+        let page = view.page(for: CGPoint(x: view.bounds.midX, y: view.bounds.midY), nearest: true)
+      else { return nil }
+      let index = document.index(for: page)
+      guard (0..<document.pageCount).contains(index) else { return nil }
+      return spreadRange(containing: index, in: view)
+    }
+
+    static func centeredSpreadContains(_ page: PDFPage?, in view: PDFView) -> Bool {
+      guard let document = view.document, let page, page.document === document,
+        let spread = centeredSpread(in: view)
+      else { return false }
+      return spread.contains(document.index(for: page))
+    }
+
+    /// Union frame of the spread holding page `index`, in the scroll view's coordinate space.
+    private static func spreadFrame(
+      containing index: Int,
+      in view: PDFView,
+      convertToScrollSpace: (CGRect) -> CGRect
+    ) -> CGRect? {
+      guard let document = view.document else { return nil }
+      let range = spreadRange(containing: index, in: view)
+      var union: CGRect?
+      for pageIndex in range {
+        guard let page = document.page(at: pageIndex),
+          let frame = continuousFrame(of: page, in: view)
+        else { continue }
+        let converted = convertToScrollSpace(frame)
+        union = union?.union(converted) ?? converted
+      }
+      return union
+    }
+
     static func apply(page: Int, to view: PDFView) -> PDFPage? {
       guard let document = view.document, document.pageCount > 0,
         let target = document.page(at: min(max(0, page - 1), document.pageCount - 1))
@@ -82,6 +243,7 @@
         return
       }
       positioning = .applying
+      clearScrollTracking()
       let page = PdfPagePositioning.apply(page: target, to: view)
       positioning = .displaying(anchor: nil)
       land(in: view, target: page, origin: origin)
@@ -99,6 +261,7 @@
       let previous = positioning
       let command = PdfPagePositioning.Command(action, in: view)
       positioning = .applying
+      clearScrollTracking()
       execute()
       positioning = previous
       switch command {
@@ -119,15 +282,128 @@
         return
       }
       positioning = .displaying(anchor: target)
+      anchorSpread = PdfPagePositioning.centeredSpread(in: view)
+      reportedNativePage = view.currentPage
       onPageChange(page, document.pageCount, origin)
     }
 
-    func notifyPositionedPage(from view: PDFView, origin: PdfPagePositioning.Origin) {
+    func notifyPositionedPage(
+      from view: PDFView,
+      origin: PdfPagePositioning.Origin,
+      extent: PdfPagePositioning.ScrollExtent? = nil,
+      movedTowardEnd: Bool = false
+    ) {
       guard case .displaying(let anchor) = positioning else { return }
-      if case .presentation = origin, PdfPagePositioning.visiblePageNumber(anchor, in: view) != nil { return }
+      let anchorVisible = anchor != nil && PdfPagePositioning.visiblePageNumber(anchor, in: view) != nil
+      if case .presentation = origin, anchorVisible {
+        // Keep PDFKit's settled page and centered spread as the baseline so a small
+        // reverse scroll does not undo a confirmed landing after a resize or layout.
+        reportedNativePage = view.currentPage
+        anchorSpread = PdfPagePositioning.centeredSpread(in: view)
+        return
+      }
+      // PDFKit reports the page in the middle of the viewport; a scroll that moved
+      // to the document's trailing end has reached the last page.
+      if case .navigation = origin, movedTowardEnd, extent?.isAtEnd == true,
+        let document = view.document, let last = document.page(at: document.pageCount - 1),
+        PdfPagePositioning.visiblePageNumber(last, in: view) != nil
+      {
+        reportedNativePage = view.currentPage
+        if anchor !== last { land(in: view, target: last, origin: origin) }
+        return
+      }
+      // While a confirmed anchor stays visible, PDFKit catching up within the same
+      // centered spread (delayed settlement after an end landing) is not a new
+      // navigation, nor is an unchanged native page unless the reader has moved to
+      // another spread that contains it.
+      let spreadChanged = anchorSpread != nil && PdfPagePositioning.centeredSpread(in: view) != anchorSpread
+      let awaitingSettlement = anchor != nil && anchor !== reportedNativePage && anchorSpread != nil && !spreadChanged
+      let unchangedNativePage =
+        view.currentPage === reportedNativePage
+        && !(spreadChanged && PdfPagePositioning.centeredSpreadContains(view.currentPage, in: view))
+      if case .navigation = origin, anchorVisible, awaitingSettlement || unchangedNativePage {
+        reportedNativePage = view.currentPage
+        return
+      }
+      if case .navigation = origin, anchor == nil, view.currentPage === reportedNativePage { return }
       guard let page = PdfPagePositioning.displayedPage(in: view), let document = view.document else { return }
       positioning = .displaying(anchor: nil)
+      anchorSpread = nil
+      reportedNativePage = view.currentPage
       onPageChange(page, document.pageCount, origin)
+    }
+
+    // MARK: - User scroll tracking
+
+    func beginUserScroll(origin: PdfPagePositioning.Origin, start: PdfPagePositioning.ScrollExtent?) {
+      guard case .navigation = origin, case .displaying = positioning else { return }
+      let reference = start ?? lastScrollExtent
+      activeScroll = PdfPagePositioning.ActiveScroll(
+        origin: origin, reference: reference, furthestRemaining: reference?.remainingToEnd)
+    }
+
+    func endUserScroll() {
+      activeScroll = nil
+    }
+
+    func clearScrollTracking() {
+      activeScroll = nil
+      pendingScroll = nil
+    }
+
+    /// Observes every viewport movement. A user scroll resolves its landing as it
+    /// moves and leaves one pending landing for PDFKit's post-scroll notification;
+    /// any other movement discards that pending landing.
+    func handleScroll(
+      in view: PDFView,
+      extent: PdfPagePositioning.ScrollExtent?,
+      viewport: CGRect,
+      origin: PdfPagePositioning.Origin
+    ) {
+      defer { lastScrollExtent = extent }
+      guard case .displaying = positioning else { return }
+      guard case .navigation = origin else {
+        pendingScroll = nil
+        // A presentation-driven viewport change (resize, layout) moves the baseline a
+        // visible anchor is measured against, even when PDFKit posts no page change.
+        if case .displaying(let anchor) = positioning, anchor != nil,
+          PdfPagePositioning.visiblePageNumber(anchor, in: view) != nil
+        {
+          reportedNativePage = view.currentPage
+          anchorSpread = PdfPagePositioning.centeredSpread(in: view)
+        }
+        return
+      }
+      // Each input action (discrete tick, phased gesture, drag) gets its own baseline;
+      // a gesture keeps its baseline through deceleration and momentum.
+      if activeScroll?.origin != origin {
+        activeScroll = PdfPagePositioning.ActiveScroll(
+          origin: origin, reference: lastScrollExtent ?? extent,
+          furthestRemaining: (lastScrollExtent ?? extent)?.remainingToEnd)
+      }
+      activeScroll?.observe(extent)
+      let movedTowardEnd = activeScroll?.movedTowardEnd(at: extent) ?? false
+      pendingScroll = PdfPagePositioning.PendingScroll(
+        origin: origin, viewport: viewport, nativePage: view.currentPage, movedTowardEnd: movedTowardEnd)
+      notifyPositionedPage(from: view, origin: origin, extent: extent, movedTowardEnd: movedTowardEnd)
+    }
+
+    func handleNativePageChange(
+      in view: PDFView,
+      extent: PdfPagePositioning.ScrollExtent?,
+      viewport: CGRect?,
+      origin: PdfPagePositioning.Origin
+    ) {
+      if case .presentation = origin, let pending = pendingScroll,
+        pending.viewport == viewport, view.currentPage !== pending.nativePage
+      {
+        pendingScroll = nil
+        notifyPositionedPage(
+          from: view, origin: pending.origin, extent: extent, movedTowardEnd: pending.movedTowardEnd)
+        return
+      }
+      let movedTowardEnd = activeScroll?.movedTowardEnd(at: extent) ?? false
+      notifyPositionedPage(from: view, origin: origin, extent: extent, movedTowardEnd: movedTowardEnd)
     }
   }
 #endif

@@ -108,12 +108,8 @@ struct CollectionOfflineActions {
         collectionId: collectionId, instanceId: instanceId, readOnly: readOnly
       )
       guard !bookIds.isEmpty else { return }
-      let seriesIds = Set(
-        (try? await database.fetchCollectionDisplayItem(
-          collectionId: collectionId, instanceId: instanceId))?.seriesIds ?? []
-      )
       await OfflineManager.shared.deleteBooksWithUndo(
-        seriesIds: seriesIds, instanceId: instanceId, bookIds: bookIds,
+        instanceId: instanceId, bookIds: bookIds,
         message: String(localized: "notification.series.offlineRemoved")
       )
       onMutationCompleted?()
@@ -127,12 +123,8 @@ struct CollectionOfflineActions {
         collectionId: collectionId, instanceId: instanceId
       )
       guard !bookIds.isEmpty else { return }
-      let seriesIds = Set(
-        (try? await database.fetchCollectionDisplayItem(
-          collectionId: collectionId, instanceId: instanceId))?.seriesIds ?? []
-      )
       await OfflineManager.shared.cancelDownloadsWithUndo(
-        seriesIds: seriesIds, instanceId: instanceId, bookIds: bookIds,
+        instanceId: instanceId, bookIds: bookIds,
         message: String(localized: "notification.book.downloadCancelled", defaultValue: "Download cancelled")
       )
       onMutationCompleted?()

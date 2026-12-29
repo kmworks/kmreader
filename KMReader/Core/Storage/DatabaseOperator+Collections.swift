@@ -612,7 +612,12 @@ extension DatabaseOperator {
     if existing.bookIds != dto.bookIds { existing.bookIds = dto.bookIds }
   }
 
-  func replaceReadListBookMemberships(db: Database, readList: KomgaReadList) throws {
+  /// Rewrites the members of a read list in their current order, storing each member's
+  /// ComicInfo declared number from `declaredNumbers` (absent means none). Callers that
+  /// keep existing members pass the current numbers so remote syncs read nothing extra.
+  func replaceReadListBookMemberships(
+    db: Database, readList: KomgaReadList, declaredNumbers: [String: Int] = [:]
+  ) throws {
     try deleteReadListBookMemberships(
       db: db,
       readListId: readList.readListId,
@@ -623,8 +628,17 @@ extension DatabaseOperator {
         instanceId: readList.instanceId,
         readListId: readList.readListId,
         bookId: bookId,
-        position: position
+        position: position,
+        declaredNumber: declaredNumbers[bookId]
       ).insert(db)
+    }
+  }
+
+  func fetchDeclaredNumbers(db: Database, readList: KomgaReadList) throws -> [String: Int] {
+    try fetchReadListBookMemberships(
+      db: db, instanceId: readList.instanceId, readListIds: [readList.readListId]
+    ).reduce(into: [:]) { numbers, membership in
+      numbers[membership.bookId] = membership.declaredNumber
     }
   }
 

@@ -142,24 +142,43 @@ extension DatabaseOperator {
     }
   }
 
-  func retryFailedBooks(instanceId: String) {
+  /// Re-queues the given books that are still failed and permitted for this account,
+  /// returning the IDs actually committed.
+  @discardableResult
+  func retryFailedBooks(bookIds: [String], instanceId: String) throws -> [String] {
     let capabilities = AppConfig.capabilities
-    guard instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
-      return
+    guard !bookIds.isEmpty, instanceId != LocalInstance.instanceId, capabilities.canReadOnline else {
+      return []
     }
-    try? write { db in
-      var books =
-        try KomgaBook
-        .filter(KomgaBook.Columns.instanceId == instanceId && KomgaBook.Columns.downloadStatusRaw == "failed")
-        .fetchAll(db)
+    return try write { db in
+      var books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
+      var committed: [String] = []
       for index in books.indices {
-        guard capabilities.canDownload(books[index].downloadContentKind) else { continue }
+        guard books[index].downloadStatusRaw == "failed",
+          capabilities.canDownload(books[index].downloadContentKind)
+        else { continue }
         books[index].downloadStatusRaw = "pending"
         books[index].downloadError = nil
         books[index].downloadAt = Date.now
         try save(books[index], db: db)
+        committed.append(books[index].bookId)
       }
-      try recountDownloadAggregates(db: db, books: books, instanceId: instanceId)
+      if !committed.isEmpty {
+        try recountDownloadAggregates(db: db, books: books, instanceId: instanceId)
+      }
+      return committed
+    }
+  }
+
+  /// Failed books this account is permitted to re-download.
+  func fetchRetryableFailedBookIds(instanceId: String) throws -> [String] {
+    let capabilities = AppConfig.capabilities
+    return try read { db in
+      try KomgaBook
+        .filter(KomgaBook.Columns.instanceId == instanceId && KomgaBook.Columns.downloadStatusRaw == "failed")
+        .fetchAll(db)
+        .filter { capabilities.canDownload($0.downloadContentKind) }
+        .map(\.bookId)
     }
   }
 
@@ -181,7 +200,7 @@ extension DatabaseOperator {
 
   /// Bulk status writes bypass the per-book delta path, so the series/read-list
   /// rollups are recounted explicitly.
-  private func recountDownloadAggregates(db: Database, books: [KomgaBook], instanceId: String) throws {
+  func recountDownloadAggregates(db: Database, books: [KomgaBook], instanceId: String) throws {
     for seriesId in Set(books.map(\.seriesId)) {
       try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
     }
@@ -611,6 +630,14 @@ extension DatabaseOperator {
     } ?? .notDownloaded
   }
 
+  /// Like `getDownloadStatus`, but returns `nil` when the book record does not exist.
+  func findDownloadStatus(bookId: String, instanceId: String) throws -> DownloadStatus? {
+    guard !instanceId.isEmpty else { return nil }
+    return try read { db in
+      try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)?.downloadStatus
+    }
+  }
+
   func isBookReadCompleted(bookId: String, instanceId: String) -> Bool {
     (try? read { db in
       try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)?.progressCompleted == true
@@ -631,7 +658,7 @@ extension DatabaseOperator {
   }
 
   @discardableResult
-  func queueBooksOffline(bookIds: [String], instanceId: String) -> Int {
+  func queueBooksOffline(bookIds: [String], instanceId: String) async -> Int {
     let capabilities = AppConfig.capabilities
     guard !bookIds.isEmpty, instanceId != LocalInstance.instanceId,
       capabilities.canReadOnline
@@ -640,8 +667,22 @@ extension DatabaseOperator {
     var affectedSeriesIds = Set<String>()
     var affectedBookIds: [String] = []
     do {
+      // Supersede staged cancellations before writing so an Undo expiring mid-write
+      // cannot cancel books this request is queueing (including already-pending ones).
+      // Abort queueing if the pre-read fails rather than leaving cancellations armed.
+      let requestedBookIds: [String] = try read { db in
+        try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId).compactMap { book -> String? in
+          guard capabilities.canDownload(book.downloadContentKind),
+            !(AppConfig.offlineAutoDeleteRead && book.progressCompleted == true),
+            book.downloadStatusRaw != "downloaded"
+          else { return nil }
+          return book.bookId
+        }
+      }
+      await OfflineManager.shared.cancelPendingDeletions(forBookIds: requestedBookIds, instanceId: instanceId)
       try write { db in
-        var books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
+        // Restrict to the IDs whose staged cancellations were superseded above.
+        var books = try fetchBooksByIds(db: db, ids: requestedBookIds, instanceId: instanceId)
         let now = Date.now
         for index in books.indices {
           guard capabilities.canDownload(books[index].downloadContentKind) else { continue }

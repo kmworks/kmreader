@@ -28,7 +28,6 @@ struct PendingDownloadDeletion: Sendable {
   /// cancel and is dropped directly.
   var notificationId: UUID?
   let instanceId: String
-  let seriesIds: Set<String>
-  let bookIds: [String]
+  var bookIds: [String]
   let kind: CommitKind
 }

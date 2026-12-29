@@ -14,14 +14,24 @@ import UniformTypeIdentifiers
 /// In-process book transfers (archives, PDF, EPUB, pages) and completion.
 extension OfflineManager {
   func startForegroundDownload(
-    instanceId: String, info: DownloadInfo, bookDir: URL
-  ) async {
+    instanceId: String, info: DownloadInfo, session: InstanceSession, token: UUID, bookDir: URL
+  ) async -> DownloadStartOutcome {
     #if os(iOS)
       foregroundDownloadInfoByBookId[info.bookId] = (instanceId: instanceId, info: info)
       await startDownloadLiveActivity(
         instanceId: instanceId, seriesTitle: info.seriesTitle, bookInfo: info.bookInfo)
     #endif
 
+    // Preparation may have been cancelled or its session ended while progress was shown.
+    guard !Task.isCancelled, preparationTokens[info.bookId] == token,
+      (try? session.requireLatestActive()) != nil
+    else {
+      releaseCancelledPreparation(instanceId: instanceId, bookId: info.bookId, token: token)
+      return .stop
+    }
+
+    let transferToken = UUID()
+    activeTaskTokens[info.bookId] = transferToken
     activeTasks[info.bookId] = Task { [weak self, logger] in
       guard let self else { return }
       do {
@@ -29,13 +39,15 @@ extension OfflineManager {
 
         switch info.kind {
         case .epubWebPub, .epubDivina:
-          try await downloadEpub(bookId: info.bookId, kind: info.kind, to: bookDir)
+          try await downloadEpub(
+            instanceId: instanceId, bookId: info.bookId, kind: info.kind, session: session, to: bookDir)
         case .pdf:
-          try await downloadPdfFile(bookId: info.bookId, to: bookDir)
+          try await downloadPdfFile(bookId: info.bookId, session: session, to: bookDir)
         case .archiveImages(let format):
-          try await downloadImageArchive(bookId: info.bookId, format: format, to: bookDir)
+          try await downloadImageArchive(
+            instanceId: instanceId, bookId: info.bookId, format: format, session: session, to: bookDir)
         case .pages:
-          try await downloadPages(instanceId: instanceId, bookId: info.bookId, to: bookDir)
+          try await downloadPages(instanceId: instanceId, bookId: info.bookId, session: session, to: bookDir)
         }
 
         #if os(iOS)
@@ -51,7 +63,8 @@ extension OfflineManager {
         let didFinalize = await finalizeDownload(
           instanceId: instanceId,
           bookId: info.bookId,
-          bookDir: bookDir
+          bookDir: bookDir,
+          owner: .transfer(transferToken)
         )
         #if os(iOS)
           await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
@@ -63,66 +76,95 @@ extension OfflineManager {
         await syncDownloadQueue(instanceId: instanceId)
 
       } catch {
-        let outcome = await self.failureOutcome(
-          after: error, instanceId: instanceId, bookId: info.bookId)
-        if Task.isCancelled {
-          try? FileManager.default.removeItem(at: bookDir)
-          logger.info("⛔ Download cancelled for book: \(info.bookId)")
-        } else if outcome == .keepPending {
-          // Finished pages stay on disk so the retry resumes where this attempt stopped.
-          #if os(iOS)
-            await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
-          #endif
-          await self.keepPending(bookId: info.bookId, instanceId: instanceId, after: error)
-          return
-        } else if outcome == .remove {
-          logger.info(
-            "🧹 Book \(info.bookId) no longer exists on server; removing local record"
-          )
-          let removed = await self.removeBookAfterPermanentNotFound(
-            bookId: info.bookId, instanceId: instanceId)
-          #if os(iOS)
-            await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
-          #endif
-          if removed {
-            await syncDownloadQueue(instanceId: instanceId)
-          }
-          return
-        } else {
-          try? FileManager.default.removeItem(at: bookDir)
-          logger.error("❌ Download failed for book \(info.bookId): \(error)")
-          guard
-            await persistDownloadStatus(
-              bookId: info.bookId,
-              instanceId: instanceId,
-              status: .failed(error: error.diagnosticDescription)
-            )
-          else {
-            #if os(iOS)
-              await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
-            #endif
-            return
-          }
-          await self.postDownloadProjectionDidChange(bookId: info.bookId, instanceId: instanceId)
-          await self.refreshQueueStatus(instanceId: instanceId)
-        }
-        await removeActiveTask(info.bookId)
-        #if os(iOS)
-          await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
-        #endif
-
-        // Trigger next download even on failure or cancellation
-        await syncDownloadQueue(instanceId: instanceId)
+        await self.handleForegroundTransferFailure(
+          instanceId: instanceId,
+          bookId: info.bookId,
+          transferToken: transferToken,
+          bookDir: bookDir,
+          error: error
+        )
       }
     }
+    return .started
+  }
+
+  /// Runs on `OfflineManager` so each ownership check and the destructive step it
+  /// guards execute in one uninterrupted actor turn.
+  private func handleForegroundTransferFailure(
+    instanceId: String,
+    bookId: String,
+    transferToken: UUID,
+    bookDir: URL,
+    error: Error
+  ) async {
+    let outcome = await failureOutcome(after: error, instanceId: instanceId, bookId: bookId)
+    // A cancelled or replaced attempt leaves its files and task to whoever revoked it.
+    guard ownsActiveTask(bookId: bookId, token: transferToken) else { return }
+    if Task.isCancelled {
+      try? FileManager.default.removeItem(at: bookDir)
+      logger.info("⛔ Download cancelled for book: \(bookId)")
+    } else if outcome == .keepPending {
+      // Finished pages stay on disk so the retry resumes where this attempt stopped.
+      #if os(iOS)
+        await finishForegroundLiveActivity(bookId: bookId, instanceId: instanceId)
+      #endif
+      await keepPending(bookId: bookId, instanceId: instanceId, after: error)
+      return
+    } else if outcome == .remove {
+      logger.info("🧹 Book \(bookId) no longer exists on server; removing local record")
+      let removed = await removeBookAfterPermanentNotFound(bookId: bookId, instanceId: instanceId)
+      #if os(iOS)
+        await finishForegroundLiveActivity(bookId: bookId, instanceId: instanceId)
+      #endif
+      if removed {
+        await syncDownloadQueue(instanceId: instanceId)
+      }
+      return
+    } else {
+      logger.error("❌ Download failed for book \(bookId): \(error)")
+      guard
+        await persistDownloadStatus(
+          bookId: bookId,
+          instanceId: instanceId,
+          status: .failed(error: error.diagnosticDescription)
+        )
+      else {
+        // The terminal write did not land: keep the files and stop without advancing
+        // the queue, but retire the attempt so waiting readers and later retries are
+        // not blocked behind a finished task.
+        resumeReadingWaiters(
+          instanceId: instanceId, bookId: bookId,
+          status: .failed(error: error.diagnosticDescription))
+        if ownsActiveTask(bookId: bookId, token: transferToken) {
+          removeActiveTask(bookId)
+        }
+        #if os(iOS)
+          await finishForegroundLiveActivity(bookId: bookId, instanceId: instanceId)
+        #endif
+        return
+      }
+      guard ownsActiveTask(bookId: bookId, token: transferToken) else { return }
+      try? FileManager.default.removeItem(at: bookDir)
+      await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
+      await refreshQueueStatus(instanceId: instanceId)
+    }
+    guard ownsActiveTask(bookId: bookId, token: transferToken) else { return }
+    removeActiveTask(bookId)
+    #if os(iOS)
+      await finishForegroundLiveActivity(bookId: bookId, instanceId: instanceId)
+    #endif
+
+    // Trigger next download even on failure or cancellation
+    await syncDownloadQueue(instanceId: instanceId)
   }
 
   @discardableResult
-  func savePageMetadataFromServer(bookId: String, bookDir: URL? = nil) async throws
-    -> [BookPage]
-  {
-    let pages = try await BookService.getBookPages(id: bookId)
-    try? await DatabaseOperator.database().updateBookPages(bookId: bookId, pages: pages)
+  func savePageMetadataFromServer(
+    instanceId: String, bookId: String, session: InstanceSession, bookDir: URL? = nil
+  ) async throws -> [BookPage] {
+    let pages = try await BookService.getBookPages(id: bookId, session: session)
+    try? await DatabaseOperator.database().updateBookPages(
+      bookId: bookId, instanceId: instanceId, pages: pages)
     if let bookDir {
       try BookStorageLayout.writeArchivePagesSidecar(pages, to: bookDir)
     }
@@ -130,32 +172,37 @@ extension OfflineManager {
     return pages
   }
 
-  func saveDivinaManifestTOCFromServerIfAvailable(bookId: String) async {
-    if let manifest = try? await BookService.getBookManifest(id: bookId) {
-      let toc = await ReaderManifestService(bookId: bookId).parseTOC(manifest: manifest)
-      try? await DatabaseOperator.database().updateBookTOC(bookId: bookId, toc: toc)
+  func saveDivinaManifestTOCFromServerIfAvailable(
+    instanceId: String, bookId: String, session: InstanceSession
+  ) async {
+    if let manifest = try? await BookService.getBookManifest(id: bookId, session: session) {
+      await saveDivinaManifestTOC(instanceId: instanceId, bookId: bookId, manifest: manifest)
     }
   }
 
   func saveDivinaManifestTOC(
+    instanceId: String,
     bookId: String,
     manifest: DivinaManifest
   ) async {
     let toc = await ReaderManifestService(bookId: bookId).parseTOC(manifest: manifest)
-    try? await DatabaseOperator.database().updateBookTOC(bookId: bookId, toc: toc)
+    try? await DatabaseOperator.database().updateBookTOC(bookId: bookId, instanceId: instanceId, toc: toc)
   }
 
   func downloadImageArchive(
+    instanceId: String,
     bookId: String,
     format: DownloadedImageArchiveFormat,
+    session: InstanceSession,
     to bookDir: URL
   ) async throws {
-    let pages = try await savePageMetadataFromServer(bookId: bookId, bookDir: bookDir)
+    let pages = try await savePageMetadataFromServer(
+      instanceId: instanceId, bookId: bookId, session: session, bookDir: bookDir)
 
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 0.0)
 
     let archiveFile = bookDir.appendingPathComponent(format.fileName)
-    _ = try await BookService.downloadBookFile(bookId: bookId, to: archiveFile)
+    _ = try await BookService.downloadBookFile(bookId: bookId, to: archiveFile, session: session)
     BookStorageLayout.excludeFromBackupIfNeeded(at: archiveFile)
 
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 1.0)
@@ -177,23 +224,28 @@ extension OfflineManager {
   }
 
   func downloadEpub(
+    instanceId: String,
     bookId: String,
     kind: DownloadContentKind,
+    session: InstanceSession,
     to bookDir: URL
   ) async throws {
     switch kind {
     case .epubWebPub:
-      try await savePageMetadataFromServer(bookId: bookId, bookDir: bookDir)
-      let webPubManifest = try await BookService.getBookWebPubManifest(bookId: bookId)
+      try await savePageMetadataFromServer(
+        instanceId: instanceId, bookId: bookId, session: session, bookDir: bookDir)
+      let webPubManifest = try await BookService.getBookWebPubManifest(bookId: bookId, session: session)
       try? await DatabaseOperator.database().updateBookWebPubManifest(
         bookId: bookId,
+        instanceId: instanceId,
         manifest: webPubManifest
       )
       try BookStorageLayout.writeWebPubManifestSidecar(webPubManifest, to: bookDir)
     case .epubDivina:
-      let manifest = try await BookService.getBookManifest(id: bookId)
-      await saveDivinaManifestTOC(bookId: bookId, manifest: manifest)
-      _ = try await savePageMetadataFromServer(bookId: bookId, bookDir: bookDir)
+      let manifest = try await BookService.getBookManifest(id: bookId, session: session)
+      await saveDivinaManifestTOC(instanceId: instanceId, bookId: bookId, manifest: manifest)
+      _ = try await savePageMetadataFromServer(
+        instanceId: instanceId, bookId: bookId, session: session, bookDir: bookDir)
     default:
       return
     }
@@ -201,7 +253,7 @@ extension OfflineManager {
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 0.0)
 
     let epubFile = bookDir.appendingPathComponent(BookStorageLayout.epubFileName)
-    _ = try await BookService.downloadBookFile(bookId: bookId, to: epubFile)
+    _ = try await BookService.downloadBookFile(bookId: bookId, to: epubFile, session: session)
     BookStorageLayout.excludeFromBackupIfNeeded(at: epubFile)
     try await BookContentStore.shared.validateEpubArchiveFile(epubFile, bookId: bookId)
 
@@ -229,9 +281,9 @@ extension OfflineManager {
     try await BookContentStore.shared.validateImageArchiveFile(archiveFile: archiveFile, pages: pages)
   }
 
-  func downloadPdfFile(bookId: String, to bookDir: URL) async throws {
+  func downloadPdfFile(bookId: String, session: InstanceSession, to bookDir: URL) async throws {
     let fileURL = bookDir.appendingPathComponent(BookStorageLayout.pdfFileName)
-    _ = try await BookService.downloadBookFile(bookId: bookId, to: fileURL)
+    _ = try await BookService.downloadBookFile(bookId: bookId, to: fileURL, session: session)
     BookStorageLayout.excludeFromBackupIfNeeded(at: fileURL)
     await DownloadProgressTracker.shared.updateProgress(bookId: bookId, value: 1.0)
     #if os(iOS)
@@ -261,9 +313,12 @@ extension OfflineManager {
     return bookDir.appendingPathComponent(format.fileName)
   }
 
-  func downloadPages(instanceId: String, bookId: String, to bookDir: URL) async throws {
-    let pages = try await savePageMetadataFromServer(bookId: bookId, bookDir: bookDir)
-    await saveDivinaManifestTOCFromServerIfAvailable(bookId: bookId)
+  func downloadPages(
+    instanceId: String, bookId: String, session: InstanceSession, to bookDir: URL
+  ) async throws {
+    let pages = try await savePageMetadataFromServer(
+      instanceId: instanceId, bookId: bookId, session: session, bookDir: bookDir)
+    await saveDivinaManifestTOCFromServerIfAvailable(instanceId: instanceId, bookId: bookId, session: session)
 
     var pagesToDownload: [BookPage] = []
 
@@ -314,7 +369,7 @@ extension OfflineManager {
 
             if !FileManager.default.fileExists(atPath: dest.path) {
               let (data, _) = try await BookService.getBookPage(
-                bookId: bookId, page: page.number)
+                bookId: bookId, page: page.number, session: session)
               try data.write(to: dest, options: [.atomic])
               BookStorageLayout.excludeFromBackupIfNeeded(at: dest)
             }
@@ -374,31 +429,69 @@ extension OfflineManager {
     await ImageCache.clearDiskCache(forBookId: bookId, instanceId: instanceId)
   }
 
+  /// Who owns a completion, checked after persistence before clearing the book's task.
+  enum CompletionOwner {
+    /// A live transfer registered in `activeTasks` / `activeTaskTokens`.
+    case transfer(UUID)
+    /// A synchronous cached completion still owned by its preparation.
+    case preparation(UUID)
+    case none
+  }
+
+  private func stillOwnsCompletion(bookId: String, owner: CompletionOwner) -> Bool {
+    switch owner {
+    case .transfer(let token): return ownsActiveTask(bookId: bookId, token: token)
+    case .preparation(let token): return preparationTokens[bookId] == token
+    case .none: return true
+    }
+  }
+
   func finalizeDownload(
     instanceId: String,
     bookId: String,
-    bookDir: URL
+    bookDir: URL,
+    owner: CompletionOwner = .none
   ) async -> Bool {
+    // A transfer cancelled during its final progress update must not overwrite the
+    // status its cancellation owner wrote.
+    guard stillOwnsCompletion(bookId: bookId, owner: owner) else { return false }
+    let completedAt = Date()
     let didPersist = await persistDownloadStatus(
       bookId: bookId,
       instanceId: instanceId,
       status: .downloaded,
-      downloadAt: .now
+      downloadAt: completedAt
     )
     await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
     await refreshQueueStatus(instanceId: instanceId)
     await clearCachesAfterDownload(bookId: bookId, instanceId: instanceId)
-    removeActiveTask(bookId)
+    // The completion may have been cancelled or replaced while persisting; never
+    // clear a replacement's task.
+    let stillOwned = stillOwnsCompletion(bookId: bookId, owner: owner)
+    if stillOwned {
+      #if os(iOS)
+        if case .transfer = owner {
+          clearBackgroundDownloadContext(bookId: bookId)
+        }
+      #endif
+      removeActiveTask(bookId)
+    }
     guard didPersist else {
-      resumeReadingWaiters(
-        instanceId: instanceId,
-        bookId: bookId,
-        status: .failed(
-          error: String(localized: "Failed to save download status. Please try again."))
-      )
+      if stillOwned {
+        resumeReadingWaiters(
+          instanceId: instanceId,
+          bookId: bookId,
+          status: .failed(
+            error: String(localized: "Failed to save download status. Please try again."))
+        )
+      }
       return false
     }
-    scheduleDownloadedSizeUpdate(instanceId: instanceId, bookId: bookId, bookDir: bookDir)
+    // Scheduled as soon as the completion is durable; the update itself is guarded
+    // transactionally against later cancellations.
+    scheduleDownloadedSizeUpdate(
+      instanceId: instanceId, bookId: bookId, bookDir: bookDir, completedAt: completedAt)
+    guard stillOwned else { return false }
 
     #if os(iOS) || os(macOS)
       let compositeId = CompositeID.generate(instanceId: instanceId, id: bookId)
@@ -409,19 +502,26 @@ extension OfflineManager {
     return true
   }
 
+  /// Records the directory size only while the book still reflects the completion that
+  /// scheduled it, so a cancellation or re-download meanwhile is never overwritten.
   func scheduleDownloadedSizeUpdate(
     instanceId: String,
     bookId: String,
-    bookDir: URL
+    bookDir: URL,
+    completedAt: Date
   ) {
     Task.detached {
       guard let size = try? BookStorageLayout.calculateDirectorySize(bookDir) else { return }
-      await self.persistDownloadStatus(
-        bookId: bookId,
-        instanceId: instanceId,
-        status: .downloaded,
-        downloadedSize: size
-      )
+      do {
+        try await DatabaseOperator.database().recordDownloadedSizeIfUnchanged(
+          bookId: bookId, instanceId: instanceId, completedAt: completedAt, size: size)
+      } catch {
+        await self.logDeferredSizeFailure(bookId: bookId, error: error)
+      }
     }
+  }
+
+  private func logDeferredSizeFailure(bookId: String, error: Error) {
+    logger.error("❌ Failed to record downloaded size for book \(bookId): \(error)")
   }
 }
