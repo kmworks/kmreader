@@ -182,7 +182,9 @@ extension DatabaseOperator {
 
   /// Applies ComicInfo collection (`SeriesGroup` / `Collections`) and read-list
   /// (`AlternateSeries` / `StoryArc` / `ReadLists`) declarations for one book
-  /// inside an existing write transaction. Returns changed list ids.
+  /// inside an existing write transaction. Books arrive in any order, so a numbered
+  /// one goes before the first book with a higher number; a member without a number
+  /// counts by its place in the list. Returns changed list ids.
   @discardableResult
   func applyLocalComicInfoLists(
     db: Database,
@@ -268,15 +270,16 @@ extension DatabaseOperator {
         }
 
         guard !allReadLists[index].bookIds.contains(bookId) else { continue }
-        var bookIds = allReadLists[index].bookIds
-        if let number = entry.number, number > 0 {
-          bookIds.insert(bookId, at: min(number - 1, bookIds.count))
-        } else {
-          bookIds.append(bookId)
+        let numbers = try fetchDeclaredNumbers(db: db, readList: allReadLists[index])
+        let position = entry.number.flatMap { number in
+          allReadLists[index].bookIds.enumerated().first { place, id in
+            numbers[id].map { $0 > number } ?? (place + 1 >= number)
+          }?.offset
         }
-        allReadLists[index].bookIds = bookIds
+        allReadLists[index].bookIds.insert(bookId, at: position ?? allReadLists[index].bookIds.endIndex)
         allReadLists[index].lastModifiedDate = now
-        try replaceReadListBookMemberships(db: db, readList: allReadLists[index])
+        try replaceReadListBookMemberships(
+          db: db, readList: allReadLists[index], declaredNumbers: entry.number.map { [bookId: $0] } ?? [:])
         try syncReadListDownloadStatus(db: db, readList: &allReadLists[index])
         try save(allReadLists[index], db: db)
         changedReadListIds.append(allReadLists[index].readListId)

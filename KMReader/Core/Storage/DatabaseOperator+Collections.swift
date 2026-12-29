@@ -612,7 +612,13 @@ extension DatabaseOperator {
     if existing.bookIds != dto.bookIds { existing.bookIds = dto.bookIds }
   }
 
-  func replaceReadListBookMemberships(db: Database, readList: KomgaReadList) throws {
+  /// Rewrites the members of a read list in their current order. Declared numbers of
+  /// books that stay are kept, and `declaredNumbers` adds or replaces some.
+  func replaceReadListBookMemberships(
+    db: Database, readList: KomgaReadList, declaredNumbers: [String: Int] = [:]
+  ) throws {
+    let numbers = try fetchDeclaredNumbers(db: db, readList: readList)
+      .merging(declaredNumbers) { _, new in new }
     try deleteReadListBookMemberships(
       db: db,
       readListId: readList.readListId,
@@ -623,8 +629,17 @@ extension DatabaseOperator {
         instanceId: readList.instanceId,
         readListId: readList.readListId,
         bookId: bookId,
-        position: position
+        position: position,
+        declaredNumber: numbers[bookId]
       ).insert(db)
+    }
+  }
+
+  func fetchDeclaredNumbers(db: Database, readList: KomgaReadList) throws -> [String: Int] {
+    try fetchReadListBookMemberships(
+      db: db, instanceId: readList.instanceId, readListIds: [readList.readListId]
+    ).reduce(into: [:]) { numbers, membership in
+      numbers[membership.bookId] = membership.declaredNumber
     }
   }
 

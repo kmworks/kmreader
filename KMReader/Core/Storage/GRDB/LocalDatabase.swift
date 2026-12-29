@@ -285,6 +285,12 @@ nonisolated enum LocalDatabase {
       }
     }
 
+    migrator.registerMigration("00022_add_read_list_declared_numbers") { db in
+      try db.alter(table: ReadListBookMembership.databaseTableName) { table in
+        table.add(column: "declared_number", .integer)
+      }
+    }
+
     try migrator.migrate(writer)
   }
 
@@ -489,12 +495,15 @@ nonisolated enum LocalDatabase {
       let bookIdsRaw: Data? = row["book_ids_raw"]
       let bookIds = bookIdsRaw.flatMap { try? decoder.decode([String].self, from: $0) } ?? []
       for (position, bookId) in bookIds.enumerated() {
-        try ReadListBookMembership(
-          instanceId: instanceId,
-          readListId: readListId,
-          bookId: bookId,
-          position: position
-        ).insert(db)
+        // Plain SQL: the record type has columns that later migrations add.
+        try db.execute(
+          sql: """
+            INSERT INTO \(ReadListBookMembership.databaseTableName)
+            (instance_id, read_list_id, book_id, position)
+            VALUES (?, ?, ?, ?)
+            """,
+          arguments: [instanceId, readListId, bookId, position]
+        )
       }
     }
   }
