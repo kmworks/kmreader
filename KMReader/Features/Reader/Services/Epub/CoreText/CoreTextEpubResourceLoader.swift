@@ -1,5 +1,6 @@
 #if os(iOS) || os(macOS)
   import CoreText
+  import CryptoKit
   import Foundation
   import SwiftSoup
   import YueduCoreText
@@ -12,6 +13,8 @@
   #endif
 
   nonisolated final class CoreTextEpubResourceLoader {
+    private static let logger = AppLogger(.reader)
+
     let rootURL: URL
     let chapterURL: URL
     let darkPalette: CoreTextDarkModeAdapter.Palette?
@@ -31,13 +34,200 @@
       }
     }
 
-    /// Lazy raw image lookup (header-only until drawn), used for validation and light themes.
-    var rawImageLoader: @Sendable (String) -> PlatformImage? {
-      let rootURL = rootURL
-      let chapterURL = chapterURL
-      return { source in
-        Self.loadImage(source: source, chapterURL: chapterURL, rootURL: rootURL)
+    /// SVG files among the chapter's image sources, prepared for the offscreen renderer.
+    /// SVGs take that path on every platform: `NSImage` accepts them on macOS, which
+    /// would bypass rasterization, fragment views, and dark-mode line-art adaptation.
+    /// Every other source the platform cannot decode is left out of the page: the engine
+    /// draws nothing for it and keeps the text around it.
+    static func vectorImages(
+      among sources: Set<String>,
+      backgrounds: Set<String>,
+      rootURL: URL,
+      chapterURL: URL
+    ) throws -> (
+      bySource: [String: PreparedVectorImage],
+      renderable: [PreparedVectorImage],
+      payloads: [String: String]
+    ) {
+      var bySource: [String: PreparedVectorImage] = [:]
+      var renderable: [PreparedVectorImage] = []
+      var seen: Set<PreparedVectorImage> = []
+      var payloads: [String: String] = [:]
+      // Sorted so the per-chapter budget always drops the same sources.
+      for source in sources.sorted() {
+        try Task.checkCancellation()
+        let (path, fragment) = splitFragment(source)
+        guard let data = imageData(source: path, chapterURL: chapterURL, rootURL: rootURL) else {
+          skipImage(source, in: chapterURL)
+          continue
+        }
+        guard isSVGImage(data) else {
+          if CoreTextPlatform.decodedImage(data: data) == nil {
+            skipImage(source, in: chapterURL)
+          }
+          continue
+        }
+        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        // Like raster line art, CSS backgrounds (textures, ornaments) stay as authored.
+        let image = PreparedVectorImage(
+          digest: digest, fragment: fragment, adaptsToDarkMode: !backgrounds.contains(source))
+        // Record every SVG source, even over budget, so none falls back to native decoding.
+        bySource[source] = image
+        guard seen.insert(image).inserted else { continue }
+        guard renderable.count < CoreTextExternalEmbedRenderer.maximumEmbedsPerChapter else {
+          skipImage(source, in: chapterURL, detail: "embed limit reached")
+          continue
+        }
+        renderable.append(image)
+        // Encode each distinct file once, however many fragments reference it.
+        if payloads[digest] == nil {
+          payloads[digest] = data.base64EncodedString()
+        }
       }
+      return (bySource, renderable, payloads)
+    }
+
+    private static func skipImage(_ source: String, in chapterURL: URL, detail: String? = nil) {
+      let name = source.hasPrefix("data:") ? "data URL" : source
+      let suffix = detail.map { " (\($0))" } ?? ""
+      logger.warning("Skipping unreadable EPUB image \(name) in \(chapterURL.lastPathComponent)\(suffix)")
+    }
+
+    /// Splits a URI reference into its path and fragment (`sprite.svg#left`).
+    private static func splitFragment(_ source: String) -> (path: String, fragment: String?) {
+      guard let hash = source.firstIndex(of: "#") else { return (source, nil) }
+      let fragment = String(source[source.index(after: hash)...])
+      return (String(source[..<hash]), fragment.isEmpty ? nil : fragment)
+    }
+
+    private static let xmlSniffInitialByteLimit = 8192
+
+    private enum XMLPrologScan {
+      case svg
+      case other
+      case incomplete
+    }
+
+    /// Sniffs an SVG document from its XML prolog, honoring UTF-8/UTF-16 byte order,
+    /// XML declarations, comments, DOCTYPE, and namespace-prefixed root elements.
+    /// Grows the decoded prefix only while it still looks like an unfinished prolog
+    /// (for example a long license comment), so binary files stop at the first chunk.
+    private static func isSVGImage(_ data: Data) -> Bool {
+      var limit = min(data.count, xmlSniffInitialByteLimit)
+      while limit > 0 {
+        let isComplete = limit >= data.count
+        switch scanXMLProlog(decodeXMLHead(data.prefix(limit)), isComplete: isComplete) {
+        case .svg: return true
+        case .other: return false
+        case .incomplete:
+          if isComplete { return false }
+          limit = min(data.count, limit * 8)
+        }
+      }
+      return false
+    }
+
+    private static func scanXMLProlog(_ head: String, isComplete: Bool) -> XMLPrologScan {
+      var rest = Substring(head)
+      while true {
+        rest = rest.drop(while: \.isWhitespace)
+        if rest.isEmpty { return isComplete ? .other : .incomplete }
+        if rest.hasPrefix("<?") {
+          guard let end = rest.range(of: "?>") else { return isComplete ? .other : .incomplete }
+          rest = rest[end.upperBound...]
+        } else if rest.hasPrefix("<!--") {
+          guard let end = rest.range(of: "-->") else { return isComplete ? .other : .incomplete }
+          rest = rest[end.upperBound...]
+        } else if rest.hasPrefix("<!") {
+          guard let end = endOfDeclaration(in: rest) else { return isComplete ? .other : .incomplete }
+          rest = rest[end...]
+        } else if rest.hasPrefix("<") {
+          let name = rest.dropFirst().prefix { !$0.isWhitespace && $0 != "/" && $0 != ">" }
+          // The prefix may have cut the root tag name itself.
+          if !isComplete, name.endIndex == rest.endIndex { return .incomplete }
+          guard let first = name.first, first.isLetter || first == "_",
+            name.allSatisfy(isXMLNameCharacter)
+          else { return .other }
+          let localName = name.split(separator: ":").last ?? name
+          return localName.lowercased() == "svg" ? .svg : .other
+        } else {
+          return .other
+        }
+      }
+    }
+
+    private static func isXMLNameCharacter(_ character: Character) -> Bool {
+      character.isLetter || character.isNumber || character == "_" || character == "-"
+        || character == "." || character == ":"
+    }
+
+    /// Index just past the `>` closing a `<!...>` declaration, skipping comments,
+    /// processing instructions, quoted literals, and an optional `[...]` internal
+    /// subset (which may end `] >`).
+    private static func endOfDeclaration(in text: Substring) -> Substring.Index? {
+      var index = text.index(text.startIndex, offsetBy: 2)
+      var quote: Character?
+      var inSubset = false
+      while index < text.endIndex {
+        let rest = text[index...]
+        if quote == nil {
+          if rest.hasPrefix("<!--") {
+            guard let end = rest.range(of: "-->") else { return nil }
+            index = end.upperBound
+            continue
+          }
+          if rest.hasPrefix("<?") {
+            guard let end = rest.range(of: "?>") else { return nil }
+            index = end.upperBound
+            continue
+          }
+        }
+        let character = text[index]
+        if let active = quote {
+          if character == active { quote = nil }
+        } else {
+          switch character {
+          case "\"", "'": quote = character
+          case "[": inSubset = true
+          case "]": inSubset = false
+          case ">": if !inSubset { return text.index(after: index) }
+          default: break
+          }
+        }
+        index = text.index(after: index)
+      }
+      return nil
+    }
+
+    /// Decodes leniently: the byte limit can cut a character in half, and only the ASCII
+    /// markup before the root element matters.
+    private static func decodeXMLHead(_ prefix: Data) -> String {
+      let head = [UInt8](prefix)
+      if head.starts(with: [0xEF, 0xBB, 0xBF]) {
+        return String(decoding: head.dropFirst(3), as: UTF8.self)
+      }
+      if head.starts(with: [0xFF, 0xFE]) {
+        return decodeUTF16(head.dropFirst(2), bigEndian: false)
+      }
+      if head.starts(with: [0xFE, 0xFF]) {
+        return decodeUTF16(head.dropFirst(2), bigEndian: true)
+      }
+      if head.starts(with: [0x3C, 0x00]) {
+        return decodeUTF16(head[...], bigEndian: false)
+      }
+      if head.starts(with: [0x00, 0x3C]) {
+        return decodeUTF16(head[...], bigEndian: true)
+      }
+      return String(decoding: head, as: UTF8.self)
+    }
+
+    private static func decodeUTF16(_ bytes: ArraySlice<UInt8>, bigEndian: Bool) -> String {
+      let units = stride(from: bytes.startIndex, to: bytes.endIndex - 1, by: 2).map { index in
+        let first = UInt16(bytes[index])
+        let second = UInt16(bytes[index + 1])
+        return bigEndian ? first << 8 | second : second << 8 | first
+      }
+      return String(decoding: units, as: UTF16.self)
     }
 
     static func makeImageLoader(
@@ -105,7 +295,7 @@
       for link in try document.select("link[rel~=stylesheet]") {
         let href = try link.attr("href").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !href.isEmpty else { continue }
-        stylesheets.append(contentsOf: try loadStylesheet(href: href, relativeTo: chapterURL, visited: &visited))
+        stylesheets.append(contentsOf: loadStylesheet(href: href, relativeTo: chapterURL, visited: &visited))
       }
       for style in try document.select("style") {
         let css = try style.html()
@@ -173,13 +363,18 @@
       )
     }
 
-    private func loadStylesheet(href: String, relativeTo baseURL: URL, visited: inout Set<URL>) throws -> [String] {
+    /// A stylesheet that cannot be loaded is skipped, as browsers do.
+    private func loadStylesheet(href: String, relativeTo baseURL: URL, visited: inout Set<URL>) -> [String] {
       guard let fileURL = resourceURL(for: href, relativeTo: baseURL) else {
-        throw HTMLLayoutError.resourceFailure(href)
+        Self.logger.warning("Skipping unreadable EPUB stylesheet \(href) in \(baseURL.lastPathComponent)")
+        return []
       }
       guard visited.insert(fileURL).inserted else { return [] }
+      guard let css = try? loadText(from: fileURL) else {
+        Self.logger.warning("Skipping unreadable EPUB stylesheet \(href) in \(baseURL.lastPathComponent)")
+        return []
+      }
 
-      let css = try loadText(from: fileURL)
       var stylesheets: [String] = []
       for match in Self.importExpression.matches(in: css, range: NSRange(css.startIndex..., in: css)) {
         guard match.numberOfRanges > 1, let range = match.range(at: 1) as NSRange?,
@@ -189,7 +384,7 @@
         }
         let importedHref = String(css[importRange])
         stylesheets.append(
-          contentsOf: try loadStylesheet(href: importedHref, relativeTo: fileURL, visited: &visited)
+          contentsOf: loadStylesheet(href: importedHref, relativeTo: fileURL, visited: &visited)
         )
       }
       prepareFonts(in: css, relativeTo: fileURL)
@@ -214,16 +409,13 @@
     }
 
     private static func loadImage(source: String, chapterURL: URL, rootURL: URL) -> PlatformImage? {
-      if source.hasPrefix("data:") {
-        guard let data = decodeDataURL(source) else { return nil }
-        return CoreTextPlatform.decodedImage(data: data)
-      }
-      guard let fileURL = EpubResourceFileLocator.fileURL(forSource: source, chapterURL: chapterURL, rootURL: rootURL),
-        let data = try? Data(contentsOf: fileURL)
-      else {
-        return nil
-      }
-      return CoreTextPlatform.decodedImage(data: data)
+      imageData(source: source, chapterURL: chapterURL, rootURL: rootURL).flatMap(CoreTextPlatform.decodedImage)
+    }
+
+    private static func imageData(source: String, chapterURL: URL, rootURL: URL) -> Data? {
+      if source.hasPrefix("data:") { return decodeDataURL(source) }
+      return EpubResourceFileLocator.fileURL(forSource: source, chapterURL: chapterURL, rootURL: rootURL)
+        .flatMap { try? Data(contentsOf: $0) }
     }
 
     private static func decodeDataURL(_ source: String) -> Data? {
