@@ -701,7 +701,8 @@
             };
             document.addEventListener('load', function(event) {
               var target = event.target;
-              if (target && target.tagName === 'IMG') { rebaseIfGrown(); }
+              // XHTML reports lowercase `img`, matching the paged listener above.
+              if (target && (target.localName || '').toLowerCase() === 'img') { rebaseIfGrown(); }
             }, true);
             if (window.ResizeObserver && document.body) {
               var growthObserver = new ResizeObserver(function() {
