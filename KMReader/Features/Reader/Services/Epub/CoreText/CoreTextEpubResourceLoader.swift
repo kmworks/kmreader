@@ -39,7 +39,11 @@
     /// would bypass rasterization, fragment views, and dark-mode line-art adaptation.
     /// Every other source the platform cannot decode is left out of the page: the engine
     /// draws nothing for it and keeps the text around it.
-    func vectorImages(among sources: Set<String>) throws -> (
+    static func vectorImages(
+      among sources: Set<String>,
+      rootURL: URL,
+      chapterURL: URL
+    ) throws -> (
       bySource: [String: PreparedVectorImage],
       renderable: [PreparedVectorImage],
       payloads: [String: String]
@@ -51,14 +55,14 @@
       // Sorted so the per-chapter budget always drops the same sources.
       for source in sources.sorted() {
         try Task.checkCancellation()
-        let (path, fragment) = Self.splitFragment(source)
-        guard let data = Self.imageData(source: path, chapterURL: chapterURL, rootURL: rootURL) else {
-          skipImage(source)
+        let (path, fragment) = splitFragment(source)
+        guard let data = imageData(source: path, chapterURL: chapterURL, rootURL: rootURL) else {
+          skipImage(source, in: chapterURL)
           continue
         }
-        guard Self.isSVGImage(data) else {
+        guard isSVGImage(data) else {
           if CoreTextPlatform.decodedImage(data: data) == nil {
-            skipImage(source)
+            skipImage(source, in: chapterURL)
           }
           continue
         }
@@ -68,7 +72,7 @@
         bySource[source] = image
         guard seen.insert(image).inserted else { continue }
         guard renderable.count < CoreTextExternalEmbedRenderer.maximumEmbedsPerChapter else {
-          skipImage(source, detail: "embed limit reached")
+          skipImage(source, in: chapterURL, detail: "embed limit reached")
           continue
         }
         renderable.append(image)
@@ -80,10 +84,10 @@
       return (bySource, renderable, payloads)
     }
 
-    private func skipImage(_ source: String, detail: String? = nil) {
+    private static func skipImage(_ source: String, in chapterURL: URL, detail: String? = nil) {
       let name = source.hasPrefix("data:") ? "data URL" : source
       let suffix = detail.map { " (\($0))" } ?? ""
-      Self.logger.warning("Skipping unreadable EPUB image \(name) in \(chapterURL.lastPathComponent)\(suffix)")
+      logger.warning("Skipping unreadable EPUB image \(name) in \(chapterURL.lastPathComponent)\(suffix)")
     }
 
     /// Splits a URI reference into its path and fragment (`sprite.svg#left`).
@@ -120,13 +124,27 @@
       ) != nil
     }
 
-    /// Index just past the `>` closing a `<!...>` declaration, skipping quoted literals
-    /// and an optional `[...]` internal subset (which may end `] >`).
+    /// Index just past the `>` closing a `<!...>` declaration, skipping comments,
+    /// processing instructions, quoted literals, and an optional `[...]` internal
+    /// subset (which may end `] >`).
     private static func endOfDeclaration(in text: Substring) -> Substring.Index? {
       var index = text.index(text.startIndex, offsetBy: 2)
       var quote: Character?
       var inSubset = false
       while index < text.endIndex {
+        let rest = text[index...]
+        if quote == nil {
+          if rest.hasPrefix("<!--") {
+            guard let end = rest.range(of: "-->") else { return nil }
+            index = end.upperBound
+            continue
+          }
+          if rest.hasPrefix("<?") {
+            guard let end = rest.range(of: "?>") else { return nil }
+            index = end.upperBound
+            continue
+          }
+        }
         let character = text[index]
         if let active = quote {
           if character == active { quote = nil }

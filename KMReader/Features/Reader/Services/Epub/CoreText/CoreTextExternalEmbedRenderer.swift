@@ -197,11 +197,16 @@
 
       for job in pending {
         if Task.isCancelled { break }
+        let key = CacheKey(sourceKey: job.sourceKey, stageWidth: widthKey, themeKey: themeKey)
+        // An earlier job may have rendered the same embed while this one waited.
+        if let cached = cachedImage(for: key) {
+          rendered[job.sourceKey] = cached
+          continue
+        }
         guard let request = job.makeRequest() else {
           failedKinds.insert(job.kind)
           continue
         }
-        let key = CacheKey(sourceKey: job.sourceKey, stageWidth: widthKey, themeKey: themeKey)
         switch await renderOne(
           request,
           in: webView,

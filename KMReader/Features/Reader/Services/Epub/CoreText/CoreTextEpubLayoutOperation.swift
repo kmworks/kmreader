@@ -234,9 +234,10 @@
         ),
         baseStylesheet: CoreTextEpubLayoutConfiguration.baseStylesheet(preferences: input.preferences)
       )
+      // Include `<object>` pictures: a missing one no longer fails the chapter, and an
+      // SVG one must reach the renderer rather than native decoding.
       let imageSources = try HTMLResourceReferences.imageSources(
-        in: frontendInput.html, includingFallbackPictures: false)
-      let vectorImages = try resourceLoader.vectorImages(among: imageSources)
+        in: frontendInput.html, includingFallbackPictures: true)
       let parsed = try await BrowserChapterDocument.parse(input: frontendInput)
       try Task.checkCancellation()
       // The chapter's own principal writing mode (`<html>`/`<body>` cascade)
@@ -273,6 +274,11 @@
       guard evaluation.capabilities.supported else {
         throw HTMLLayoutError.unsupported(evaluation.capabilities.unsupportedFeatures)
       }
+      let vectorImages = try CoreTextEpubResourceLoader.vectorImages(
+        among: imageSources.union(evaluation.backgroundImageSources),
+        rootURL: resourceRootURL,
+        chapterURL: resourceChapterURL
+      )
       let adaptedImages = CoreTextEpubResourceLoader.prepareDarkLineArt(
         sources: imageSources.subtracting(vectorImages.bySource.keys),
         excluding: Set(evaluation.backgroundImageSources),
