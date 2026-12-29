@@ -267,15 +267,17 @@
     }
 
     func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Int?) -> Void) {
-      guard let range = CoreTextEpubAnchorResolver.range(for: anchor, sourceText: sourceText, anchors: anchorOffsets),
-        let page = CoreTextEpubAnchorResolver.page(for: range, in: displayLists)
+      guard
+        let resolved = CoreTextEpubAnchorResolver.resolve(
+          anchor, sourceText: sourceText, anchors: anchorOffsets, in: displayLists)
       else {
+        displayView.searchRange = nil
         completion(nil)
         return
       }
-      if case .text = anchor { displayView.searchRange = range } else { displayView.searchRange = nil }
-      showPage(at: page)
-      completion(page)
+      displayView.searchRange = resolved.highlight
+      showPage(at: resolved.page)
+      completion(resolved.page)
     }
 
     func handleLinkTap(at point: CGPoint, in hostView: UIView, input: ReaderNavigationAction) -> Bool {
