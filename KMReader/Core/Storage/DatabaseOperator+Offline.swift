@@ -448,10 +448,15 @@ extension DatabaseOperator {
     }
   }
 
-  func syncReadListsContainingBooks(bookIds: [String], instanceId: String) {
+  /// Recounts every series and read list that contains one of these books.
+  func syncDownloadRollups(forBookIds bookIds: [String], instanceId: String) {
     guard !bookIds.isEmpty else { return }
     do {
       try write { db in
+        let books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
+        for seriesId in Set(books.map(\.seriesId)) {
+          try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
+        }
         try syncReadListsContainingBooksInTransaction(db: db, bookIds: bookIds, instanceId: instanceId)
       }
     } catch {

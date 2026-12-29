@@ -131,7 +131,6 @@ struct OfflineBooksView: View {
   private func deleteBook(_ book: OfflineDownloadedBookItem) {
     Task {
       await OfflineManager.shared.deleteBooksWithUndo(
-        seriesIds: [book.seriesId],
         instanceId: book.instanceId,
         bookIds: [book.bookId],
         message: String(localized: "notification.book.offlineRemoved")
@@ -152,7 +151,6 @@ struct OfflineBooksView: View {
     guard let firstBook = books.first else { return }
     Task {
       await OfflineManager.shared.deleteBooksWithUndo(
-        seriesIds: Set(books.map(\.seriesId)),
         instanceId: firstBook.instanceId,
         bookIds: books.map { $0.bookId },
         message: message

@@ -56,7 +56,7 @@ extension BatchSelectionModel {
       return
     }
     await OfflineManager.shared.deleteBooksWithUndo(
-      seriesIds: Set(ids), instanceId: instanceId, bookIds: bookIds,
+      instanceId: instanceId, bookIds: bookIds,
       message: String(localized: "notification.series.offlineRemoved")
     )
     finish([])
@@ -77,7 +77,7 @@ extension BatchSelectionModel {
       return
     }
     await OfflineManager.shared.cancelDownloadsWithUndo(
-      seriesIds: Set(ids), instanceId: instanceId, bookIds: bookIds,
+      instanceId: instanceId, bookIds: bookIds,
       message: String(localized: "notification.book.downloadCancelled", defaultValue: "Download cancelled")
     )
     finish([])
