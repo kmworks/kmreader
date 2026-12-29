@@ -474,21 +474,25 @@ extension OfflineManager {
       let removed = await database.removeSeriesOffline(
         seriesId: seriesId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
       await cleanupCommittedRemovals(bookIds: removed, instanceId: entry.instanceId)
+      await notifyCommittedRemoval(bookIds: removed, instanceId: entry.instanceId, readListId: nil)
     case .seriesRead(let seriesId):
       guard let database = await DatabaseOperator.databaseIfConfigured() else { return }
       let removed = await database.removeSeriesReadOffline(
         seriesId: seriesId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
       await cleanupCommittedRemovals(bookIds: removed, instanceId: entry.instanceId)
+      await notifyCommittedRemoval(bookIds: removed, instanceId: entry.instanceId, readListId: nil)
     case .readListAll(let readListId):
       guard let database = await DatabaseOperator.databaseIfConfigured() else { return }
       let removed = await database.removeReadListOffline(
         readListId: readListId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
       await cleanupCommittedRemovals(bookIds: removed, instanceId: entry.instanceId)
+      await notifyCommittedRemoval(bookIds: removed, instanceId: entry.instanceId, readListId: readListId)
     case .readListRead(let readListId):
       guard let database = await DatabaseOperator.databaseIfConfigured() else { return }
       let removed = await database.removeReadListReadOffline(
         readListId: readListId, instanceId: entry.instanceId, onlyBookIds: Set(entry.bookIds))
       await cleanupCommittedRemovals(bookIds: removed, instanceId: entry.instanceId)
+      await notifyCommittedRemoval(bookIds: removed, instanceId: entry.instanceId, readListId: readListId)
     }
 
     // Reconcile only the waiters that existed before this commit's mutations; a reader
@@ -514,17 +518,31 @@ extension OfflineManager {
   /// Cleans up live transfers and files for books whose `.notDownloaded` status was
   /// already committed, serialized on the instance's reset chain so a later requeue is
   /// never overwritten. Never rewrites download statuses.
-  func finishCommittedDownloadRemoval(bookIds: [String], instanceId: String) async {
+  func finishCommittedDownloadRemoval(
+    bookIds: [String], instanceId: String, readListId: String? = nil
+  ) async {
     guard !bookIds.isEmpty else { return }
     let previous = resetTasks[instanceId]
     let task = Task { [self] in
       await previous?.value
       await cleanupCommittedRemovals(bookIds: bookIds, instanceId: instanceId)
+      await notifyCommittedRemoval(bookIds: bookIds, instanceId: instanceId, readListId: readListId)
     }
     resetTasks[instanceId] = task
     await task.value
     if resetTasks[instanceId] == task {
       resetTasks[instanceId] = nil
+    }
+  }
+
+  private func notifyCommittedRemoval(
+    bookIds: [String], instanceId: String, readListId: String?
+  ) async {
+    guard !bookIds.isEmpty else { return }
+    await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+      bookIds: bookIds, instanceId: instanceId, reason: .downloadStatus)
+    if let readListId {
+      await ContentProjectionNotifier.postReadListDidChange(readListId: readListId)
     }
   }
 
