@@ -76,62 +76,77 @@ extension OfflineManager {
         await syncDownloadQueue(instanceId: instanceId)
 
       } catch {
-        let outcome = await self.failureOutcome(
-          after: error, instanceId: instanceId, bookId: info.bookId)
-        // A cancelled or replaced attempt leaves its files and task to whoever revoked it.
-        guard await self.ownsActiveTask(bookId: info.bookId, token: transferToken) else { return }
-        if Task.isCancelled {
-          try? FileManager.default.removeItem(at: bookDir)
-          logger.info("⛔ Download cancelled for book: \(info.bookId)")
-        } else if outcome == .keepPending {
-          // Finished pages stay on disk so the retry resumes where this attempt stopped.
-          #if os(iOS)
-            await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
-          #endif
-          await self.keepPending(bookId: info.bookId, instanceId: instanceId, after: error)
-          return
-        } else if outcome == .remove {
-          logger.info(
-            "🧹 Book \(info.bookId) no longer exists on server; removing local record"
-          )
-          let removed = await self.removeBookAfterPermanentNotFound(
-            bookId: info.bookId, instanceId: instanceId)
-          #if os(iOS)
-            await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
-          #endif
-          if removed {
-            await syncDownloadQueue(instanceId: instanceId)
-          }
-          return
-        } else {
-          try? FileManager.default.removeItem(at: bookDir)
-          logger.error("❌ Download failed for book \(info.bookId): \(error)")
-          guard
-            await persistDownloadStatus(
-              bookId: info.bookId,
-              instanceId: instanceId,
-              status: .failed(error: error.diagnosticDescription)
-            )
-          else {
-            #if os(iOS)
-              await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
-            #endif
-            return
-          }
-          await self.postDownloadProjectionDidChange(bookId: info.bookId, instanceId: instanceId)
-          await self.refreshQueueStatus(instanceId: instanceId)
-        }
-        guard await self.ownsActiveTask(bookId: info.bookId, token: transferToken) else { return }
-        await removeActiveTask(info.bookId)
-        #if os(iOS)
-          await self.finishForegroundLiveActivity(bookId: info.bookId, instanceId: instanceId)
-        #endif
-
-        // Trigger next download even on failure or cancellation
-        await syncDownloadQueue(instanceId: instanceId)
+        await self.handleForegroundTransferFailure(
+          instanceId: instanceId,
+          bookId: info.bookId,
+          transferToken: transferToken,
+          bookDir: bookDir,
+          error: error
+        )
       }
     }
     return .started
+  }
+
+  /// Runs on `OfflineManager` so each ownership check and the destructive step it
+  /// guards execute in one uninterrupted actor turn.
+  private func handleForegroundTransferFailure(
+    instanceId: String,
+    bookId: String,
+    transferToken: UUID,
+    bookDir: URL,
+    error: Error
+  ) async {
+    let outcome = await failureOutcome(after: error, instanceId: instanceId, bookId: bookId)
+    // A cancelled or replaced attempt leaves its files and task to whoever revoked it.
+    guard ownsActiveTask(bookId: bookId, token: transferToken) else { return }
+    if Task.isCancelled {
+      try? FileManager.default.removeItem(at: bookDir)
+      logger.info("⛔ Download cancelled for book: \(bookId)")
+    } else if outcome == .keepPending {
+      // Finished pages stay on disk so the retry resumes where this attempt stopped.
+      #if os(iOS)
+        await finishForegroundLiveActivity(bookId: bookId, instanceId: instanceId)
+      #endif
+      await keepPending(bookId: bookId, instanceId: instanceId, after: error)
+      return
+    } else if outcome == .remove {
+      logger.info("🧹 Book \(bookId) no longer exists on server; removing local record")
+      let removed = await removeBookAfterPermanentNotFound(bookId: bookId, instanceId: instanceId)
+      #if os(iOS)
+        await finishForegroundLiveActivity(bookId: bookId, instanceId: instanceId)
+      #endif
+      if removed {
+        await syncDownloadQueue(instanceId: instanceId)
+      }
+      return
+    } else {
+      logger.error("❌ Download failed for book \(bookId): \(error)")
+      guard
+        await persistDownloadStatus(
+          bookId: bookId,
+          instanceId: instanceId,
+          status: .failed(error: error.diagnosticDescription)
+        )
+      else {
+        #if os(iOS)
+          await finishForegroundLiveActivity(bookId: bookId, instanceId: instanceId)
+        #endif
+        return
+      }
+      guard ownsActiveTask(bookId: bookId, token: transferToken) else { return }
+      try? FileManager.default.removeItem(at: bookDir)
+      await postDownloadProjectionDidChange(bookId: bookId, instanceId: instanceId)
+      await refreshQueueStatus(instanceId: instanceId)
+    }
+    guard ownsActiveTask(bookId: bookId, token: transferToken) else { return }
+    removeActiveTask(bookId)
+    #if os(iOS)
+      await finishForegroundLiveActivity(bookId: bookId, instanceId: instanceId)
+    #endif
+
+    // Trigger next download even on failure or cancellation
+    await syncDownloadQueue(instanceId: instanceId)
   }
 
   @discardableResult

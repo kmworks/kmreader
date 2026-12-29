@@ -829,11 +829,20 @@ import UniformTypeIdentifiers
       func failFinalization(_ message: String, removeBookDir: Bool) async {
         guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
         logger.error("❌ \(message): \(bookId)")
+        // Files are removed only after the terminal status lands; a failed write keeps
+        // the slot held so the queue stops instead of advancing past a pending book.
+        guard
+          await persistDownloadStatus(
+            bookId: bookId, instanceId: info.instanceId, status: .failed(error: message))
+        else {
+          resumeReadingWaiters(
+            instanceId: info.instanceId, bookId: bookId, status: .failed(error: message))
+          return
+        }
+        guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
         if removeBookDir {
           try? FileManager.default.removeItem(at: bookDir)
         }
-        await persistDownloadStatus(
-          bookId: bookId, instanceId: info.instanceId, status: .failed(error: message))
         await postDownloadProjectionDidChange(bookId: bookId, instanceId: info.instanceId)
         guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
         clearBackgroundDownloadContext(bookId: bookId)
