@@ -67,14 +67,28 @@
     }
 
     /// Ends a cancelled preview by returning to the preserved place in the current
-    /// layout, rather than a page index captured before any repagination.
-    func cancelInteractivePreview(completion: @escaping () -> Void) {
+    /// layout, rather than a page index captured before any repagination. Falls back to
+    /// `fallbackPage` only when the place has no resolvable anchor in this layout.
+    func cancelInteractivePreview(fallbackPage: Int, completion: @escaping () -> Void) {
       releaseInteractivePreview(committed: false)
+      destination = nil
       guard let renderer else {
         completion()
         return
       }
-      renderer.restoreReadingPlace(completion: completion)
+      renderer.restoreReadingPlace { [weak self] restored in
+        if restored {
+          completion()
+        } else {
+          self?.scrollToPageIndex(fallbackPage, completion: completion)
+        }
+      }
+    }
+
+    /// Reports a restored place through the guarded landing path so the coordinator
+    /// and view model follow the page actually shown.
+    func reportRestoredLanding() {
+      reportLanding()
     }
 
     func finishInteractiveNavigation(_ action: ReaderNavigationAction, in viewModel: EpubReaderViewModel) {

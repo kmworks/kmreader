@@ -262,26 +262,28 @@
         "if (window.__kmreaderPlace) { window.__kmreaderPlace.held = false; \(capture) }", completionHandler: nil)
     }
 
-    func restoreReadingPlace(completion: @escaping () -> Void) {
+    func restoreReadingPlace(completion: @escaping (Bool) -> Void) {
       guard isContentLoaded, let host else {
-        completion()
+        completion(false)
         return
       }
-      let js = """
-        (function() {
-          if (typeof placePage !== 'function') { return null; }
-          var metrics = measurePagination();
-          var page = placePage(metrics.pageWidth);
-          if (page !== null) { scrollToLogicalOffset(metrics.pageWidth * page, false); }
-          return page;
-        })();
-        """
+      // A preview pagination still in flight targeted the previewed page; supersede it
+      // with a new generation that restores the preserved place (`destination == nil`).
+      if !host.layout.isContent {
+        applyPagination(scrollToPage: host.currentSubPageIndex)
+        completion(true)
+        return
+      }
+      let js = WebPubPagedJavaScriptBuilder.makeRestoreReadingPlaceScript(paginationLayout: paginationLayout)
       webView.evaluateJavaScript(js) { [weak host] result, _ in
-        if let page = result as? Int {
-          host?.currentSubPageIndex = page
-          host?.refreshRunningLabels()
+        guard let page = result as? Int else {
+          completion(false)
+          return
         }
-        completion()
+        host?.currentSubPageIndex = page
+        host?.refreshRunningLabels()
+        host?.reportRestoredLanding()
+        completion(true)
       }
     }
 

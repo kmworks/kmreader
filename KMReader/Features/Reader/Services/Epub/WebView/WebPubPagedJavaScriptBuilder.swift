@@ -276,11 +276,33 @@
         });
 
         // A pinned body height means late images never trigger the observers
-        // above; capture-phase load events still reach us.
+        // above; capture-phase load events still reach us. Match `localName`
+        // (XHTML reports lowercase `img`) and recapture the settled page at once
+        // so a resize right after restores what is on screen, not a stale anchor.
         document.addEventListener('load', function(event) {
           var t = event.target;
-          if (t && t.tagName === 'IMG') { scheduleRepaginate(); }
+          if (t && (t.localName || '').toLowerCase() === 'img') {
+            if (isCurrent() && hasFinalized) {
+              var loadedMetrics = measurePagination();
+              holdPlace(Math.round(currentLogicalOffset() / loadedMetrics.pageWidth), loadedMetrics.pageWidth);
+            }
+            scheduleRepaginate();
+          }
         }, true);
+      })();
+      """
+    }
+
+    /// Resolves the preserved reading place against the current paged layout and
+    /// scrolls to it, returning the page index or null when no place is held.
+    static func makeRestoreReadingPlaceScript(paginationLayout: WebPubPaginationLayout) -> String {
+      """
+      (function() {
+        \(paginationRuntimeScript(paginationLayout: paginationLayout))
+        var metrics = measurePagination();
+        var page = placePage(metrics.pageWidth);
+        if (page !== null) { scrollToLogicalOffset(metrics.pageWidth * page, false); }
+        return page;
       })();
       """
     }

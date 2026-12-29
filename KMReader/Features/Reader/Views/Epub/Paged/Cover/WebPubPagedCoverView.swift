@@ -900,7 +900,7 @@
             resetPresentation()
           } else if let current = currentController {
             // The live view still shows the target page; restore it only after the scroll-back lands.
-            current.cancelInteractivePreview(completion: resetPresentation)
+            current.cancelInteractivePreview(fallbackPage: session.originPage, completion: resetPresentation)
           } else {
             resetPresentation()
           }
