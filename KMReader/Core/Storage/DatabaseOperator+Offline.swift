@@ -195,6 +195,24 @@ extension DatabaseOperator {
     }
   }
 
+  /// Resets books that still count as downloaded although their files are gone,
+  /// then recounts their series and read lists, whose policies may queue them again.
+  func resetLostDownloads(bookIds: [String], instanceId: String) throws {
+    try write { db in
+      var books = try fetchBooksByIds(db: db, ids: bookIds, instanceId: instanceId)
+        .filter { $0.downloadStatusRaw == "downloaded" }
+      for index in books.indices {
+        books[index].clearDownload()
+        try save(books[index], db: db)
+      }
+      for seriesId in Set(books.map(\.seriesId)) {
+        try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
+      }
+      try syncReadListsContainingBooksInTransaction(
+        db: db, bookIds: books.map(\.bookId), instanceId: instanceId)
+    }
+  }
+
   func updateBookDownloadStatus(
     bookId: String,
     instanceId: String,
@@ -208,20 +226,16 @@ extension DatabaseOperator {
       let oldStatusRaw = book.downloadStatusRaw
       let oldDownloadedSize = book.downloadedSize
       let oldDownloadAt = book.downloadAt
-      book.downloadStatus = status
+      if case .notDownloaded = status {
+        book.clearDownload()
+      } else {
+        book.downloadStatus = status
+      }
       if let downloadAt {
         book.downloadAt = downloadAt
       }
       if let downloadedSize {
         book.downloadedSize = downloadedSize
-      } else if case .notDownloaded = status {
-        book.downloadedSize = 0
-      }
-
-      if case .notDownloaded = status {
-        book.pagesRaw = nil
-        book.tocRaw = nil
-        book.webPubManifestRaw = nil
       }
 
       try save(book, db: db)

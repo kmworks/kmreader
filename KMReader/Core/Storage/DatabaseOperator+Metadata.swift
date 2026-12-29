@@ -724,6 +724,18 @@ extension DatabaseOperator {
     }) ?? []
   }
 
+  func fetchInstanceIdsWithDownloadedBooks() throws -> [String] {
+    try read { db in
+      try String.fetchAll(
+        db,
+        KomgaBook
+          .filter(KomgaBook.Columns.downloadStatusRaw == "downloaded")
+          .select(KomgaBook.Columns.instanceId)
+          .distinct()
+      )
+    }
+  }
+
   /// Raw download status by book ID for books in any active download state. Books
   /// absent from the map have no download intent, so their on-disk data is orphaned.
   /// Read failures must propagate because callers use absence to authorize deletion.
