@@ -463,7 +463,16 @@
     }
 
     private func navigateToChapterLink(chapterIndex: Int, fragment: String?, origin: EpubPositionOrigin) {
-      if chapterIndex == currentChapterIndex, fragment == nil || fragment?.isEmpty == true {
+      let anchor = fragment.flatMap { $0.isEmpty ? nil : EpubContentAnchor.fragment($0) }
+      if chapterIndex == currentChapterIndex {
+        if let anchor {
+          // A same-chapter anchor's page is unknown until measured; record the departure
+          // on landing only when the reader actually moves.
+          requestNavigation(
+            chapterIndex: chapterIndex, destination: .anchor(anchor), origin: origin,
+            recordsReturnOnLanding: true)
+          return
+        }
         if currentPageIndex != 0 {
           recordCurrentPositionForReturn()
         }
@@ -473,7 +482,7 @@
       recordCurrentPositionForReturn()
       requestNavigation(
         chapterIndex: chapterIndex,
-        destination: fragment.flatMap { $0.isEmpty ? nil : .anchor(.fragment($0)) } ?? .page(0),
+        destination: anchor.map(EpubNavigationDestination.anchor) ?? .page(0),
         origin: origin
       )
     }
@@ -491,13 +500,16 @@
 
     private func recordCurrentPositionForReturn() {
       guard !readingOrder.isEmpty else { return }
-      let position = (chapterIndex: currentChapterIndex, pageIndex: currentPageIndex)
+      pushReturnPosition(displayedPosition)
+    }
+
+    private func pushReturnPosition(_ position: EpubReadingPosition) {
       if let last = positionBackStack.last,
         last.chapterIndex == position.chapterIndex, last.pageIndex == position.pageIndex
       {
         return
       }
-      positionBackStack.append(position)
+      positionBackStack.append((chapterIndex: position.chapterIndex, pageIndex: position.pageIndex))
       if positionBackStack.count > Self.positionBackStackLimit {
         positionBackStack.removeFirst(positionBackStack.count - Self.positionBackStackLimit)
       }
@@ -1267,6 +1279,11 @@
       }
       let pageIndex = max(0, min(landing.pageIndex, pageCount - 1))
       updatePresentation(landing, pageIndex: pageIndex)
+      if let request, request.recordsReturnOnLanding, landing.layout.isContent,
+        let departure = request.departure, departure != displayedPosition
+      {
+        pushReturnPosition(departure)
+      }
       guard landing.layout.isContent, landing.anchorWasFound else { return }
       switch origin {
       case .layout:
@@ -1321,7 +1338,8 @@
     }
 
     private func requestNavigation(
-      chapterIndex: Int, destination: EpubNavigationDestination, origin: EpubPositionOrigin
+      chapterIndex: Int, destination: EpubNavigationDestination, origin: EpubPositionOrigin,
+      recordsReturnOnLanding: Bool = false
     ) {
       guard canNavigate, readingOrder.indices.contains(chapterIndex) else { return }
       dismissFootnote()
@@ -1332,7 +1350,7 @@
       navigationID = UUID()
       navigationRequest = EpubNavigationRequest(
         id: navigationID, chapterIndex: chapterIndex, destination: destination,
-        origin: origin, departure: displayedPosition
+        origin: origin, departure: displayedPosition, recordsReturnOnLanding: recordsReturnOnLanding
       )
     }
 
@@ -1390,7 +1408,9 @@
       var sectionTitles: [String: String] = [:]
       func collect(_ links: [WebPubLink]) {
         for link in links {
-          if let href = link.href, let title = link.title, !title.isEmpty {
+          if let href = link.href,
+            let title = link.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty
+          {
             let key = Self.normalizedHref(href)
             if Self.fragment(of: href) == nil {
               fileTitles[key] = fileTitles[key] ?? title
@@ -1586,9 +1606,10 @@
       guard readingOrder.indices.contains(index) else { return nil }
       for candidate in stride(from: index, through: 0, by: -1) {
         let link = readingOrder[candidate]
-        let raw = link.title ?? tocTitleByHref[Self.normalizedHref(link.href ?? "")]
-        if let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
-          return trimmed
+        let spineTitle = link.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let spineTitle, !spineTitle.isEmpty { return spineTitle }
+        if let tocTitle = tocTitleByHref[Self.normalizedHref(link.href ?? "")], !tocTitle.isEmpty {
+          return tocTitle
         }
       }
       return nil
