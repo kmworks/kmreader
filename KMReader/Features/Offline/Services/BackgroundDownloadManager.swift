@@ -230,20 +230,25 @@ import OSLog
     }
 
     private func cancelRestoredTasks(matching predicate: (BackgroundDownloadTaskInfo) -> Bool) async {
-      let restored = await backgroundSession.allTasks.filter { task in
-        guard restoredTaskIdentifiers.contains(task.taskIdentifier),
-          let info = activeTasks[task.taskIdentifier]
-        else { return false }
-        return predicate(info)
-      }
-      guard !restored.isEmpty else { return }
-      for task in restored {
-        task.cancel()
-        activeTasks.removeValue(forKey: task.taskIdentifier)
-        restoredTaskIdentifiers.remove(task.taskIdentifier)
+      // Revoke tracking before awaiting the session: a transfer whose file is already
+      // staged may be absent from `allTasks` while its completion callback is pending,
+      // and its stale entry must not authorize publication.
+      let revokedIDs = Set(
+        restoredTaskIdentifiers.filter { id in
+          guard let info = activeTasks[id] else { return false }
+          return predicate(info)
+        }
+      )
+      guard !revokedIDs.isEmpty else { return }
+      for id in revokedIDs {
+        activeTasks.removeValue(forKey: id)
+        restoredTaskIdentifiers.remove(id)
       }
       saveTaskInfo()
-      logger.info("⛔ Cancelled \(restored.count) restored background download(s)")
+      for task in await backgroundSession.allTasks where revokedIDs.contains(task.taskIdentifier) {
+        task.cancel()
+      }
+      logger.info("⛔ Cancelled \(revokedIDs.count) restored background download(s)")
     }
 
     /// Check if there are active downloads for a book

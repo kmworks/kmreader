@@ -129,10 +129,15 @@ extension OfflineManager {
           status: .failed(error: error.diagnosticDescription)
         )
       else {
-        // Keep the slot and files so the queue stops, but never leave a reader waiting.
+        // The terminal write did not land: keep the files and stop without advancing
+        // the queue, but retire the attempt so waiting readers and later retries are
+        // not blocked behind a finished task.
         resumeReadingWaiters(
           instanceId: instanceId, bookId: bookId,
           status: .failed(error: error.diagnosticDescription))
+        if ownsActiveTask(bookId: bookId, token: transferToken) {
+          removeActiveTask(bookId)
+        }
         #if os(iOS)
           await finishForegroundLiveActivity(bookId: bookId, instanceId: instanceId)
         #endif

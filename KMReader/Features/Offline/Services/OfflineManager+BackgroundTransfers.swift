@@ -829,14 +829,19 @@ import UniformTypeIdentifiers
       func failFinalization(_ message: String, removeBookDir: Bool) async {
         guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
         logger.error("❌ \(message): \(bookId)")
-        // Files are removed only after the terminal status lands; a failed write keeps
-        // the slot held so the queue stops instead of advancing past a pending book.
+        // Files are removed only after the terminal status lands. On a failed write,
+        // stop without advancing the queue, keep the files, and retire the attempt so
+        // waiting readers and later retries are not blocked behind a finished task.
         guard
           await persistDownloadStatus(
             bookId: bookId, instanceId: info.instanceId, status: .failed(error: message))
         else {
           resumeReadingWaiters(
             instanceId: info.instanceId, bookId: bookId, status: .failed(error: message))
+          if ownsActiveTask(bookId: bookId, token: attemptID) {
+            clearBackgroundDownloadContext(bookId: bookId)
+            removeActiveTask(bookId)
+          }
           return
         }
         guard ownsActiveTask(bookId: bookId, token: attemptID) else { return }
