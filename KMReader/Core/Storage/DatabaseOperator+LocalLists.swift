@@ -154,8 +154,9 @@ extension DatabaseOperator {
         let uniqueBookIds = Self.uniquePreservingOrder(bookIds)
         affectedBookIds.formUnion(readList.bookIds)
         affectedBookIds.formUnion(uniqueBookIds)
+        let declaredNumbers = try fetchDeclaredNumbers(db: db, readList: readList)
         readList.bookIds = uniqueBookIds
-        try replaceReadListBookMemberships(db: db, readList: readList)
+        try replaceReadListBookMemberships(db: db, readList: readList, declaredNumbers: declaredNumbers)
       }
       readList.lastModifiedDate = Date()
       try syncReadListDownloadStatus(db: db, readList: &readList)
@@ -182,7 +183,10 @@ extension DatabaseOperator {
 
   /// Applies ComicInfo collection (`SeriesGroup` / `Collections`) and read-list
   /// (`AlternateSeries` / `StoryArc` / `ReadLists`) declarations for one book
-  /// inside an existing write transaction. Returns changed list ids.
+  /// inside an existing write transaction. Books arrive in any order, so a numbered
+  /// one goes into the gap between known lower and higher numbers; unnumbered members
+  /// there keep their relative order and count by their place. Re-importing a member
+  /// only updates its stored number, never its position. Returns changed list ids.
   @discardableResult
   func applyLocalComicInfoLists(
     db: Database,
@@ -267,16 +271,22 @@ extension DatabaseOperator {
           changedReadListIds.append(readList.readListId)
         }
 
-        guard !allReadLists[index].bookIds.contains(bookId) else { continue }
-        var bookIds = allReadLists[index].bookIds
-        if let number = entry.number, number > 0 {
-          bookIds.insert(bookId, at: min(number - 1, bookIds.count))
-        } else {
-          bookIds.append(bookId)
+        var numbers = try fetchDeclaredNumbers(db: db, readList: allReadLists[index])
+        if allReadLists[index].bookIds.contains(bookId) {
+          // In-place refresh: keep the member's position (and any manual order) and
+          // only track a changed or removed ComicInfo number.
+          guard numbers[bookId] != entry.number else { continue }
+          numbers[bookId] = entry.number
+          try replaceReadListBookMemberships(db: db, readList: allReadLists[index], declaredNumbers: numbers)
+          continue
         }
-        allReadLists[index].bookIds = bookIds
+        let position =
+          entry.number.map { Self.insertionPosition(for: $0, in: allReadLists[index].bookIds, numbers: numbers) }
+          ?? allReadLists[index].bookIds.endIndex
+        allReadLists[index].bookIds.insert(bookId, at: position)
+        numbers[bookId] = entry.number
         allReadLists[index].lastModifiedDate = now
-        try replaceReadListBookMemberships(db: db, readList: allReadLists[index])
+        try replaceReadListBookMemberships(db: db, readList: allReadLists[index], declaredNumbers: numbers)
         try syncReadListDownloadStatus(db: db, readList: &allReadLists[index])
         try save(allReadLists[index], db: db)
         changedReadListIds.append(allReadLists[index].readListId)
@@ -288,6 +298,25 @@ extension DatabaseOperator {
     }
 
     return (changedCollectionIds, changedReadListIds)
+  }
+
+  /// Where a book declaring `number` goes: before the first member with a higher
+  /// declared number and after the last one with a lower or equal number. Unnumbered
+  /// members inside that gap keep their relative order and count by their place.
+  nonisolated static func insertionPosition(
+    for number: Int,
+    in bookIds: [String],
+    numbers: [String: Int]
+  ) -> Int {
+    let upperBound = bookIds.firstIndex { numbers[$0].map { $0 > number } ?? false } ?? bookIds.endIndex
+    var lowerBound = 0
+    for index in 0..<upperBound where numbers[bookIds[index]].map({ $0 <= number }) == true {
+      lowerBound = index + 1
+    }
+    for index in lowerBound..<upperBound where index + 1 >= number {
+      return index
+    }
+    return upperBound
   }
 
   private func refreshLocalSeriesCollectionIds(
@@ -368,9 +397,10 @@ extension DatabaseOperator {
       for var readList in try fetchReadLists(db: db, instanceId: instanceId) {
         let remaining = readList.bookIds.filter { !bookIds.contains($0) }
         guard remaining.count != readList.bookIds.count else { continue }
+        let declaredNumbers = try fetchDeclaredNumbers(db: db, readList: readList)
         readList.bookIds = remaining
         readList.lastModifiedDate = Date()
-        try replaceReadListBookMemberships(db: db, readList: readList)
+        try replaceReadListBookMemberships(db: db, readList: readList, declaredNumbers: declaredNumbers)
         try syncReadListDownloadStatus(db: db, readList: &readList)
         try save(readList, db: db)
         changes.readListIds.insert(readList.readListId)
