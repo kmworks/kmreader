@@ -1082,12 +1082,12 @@ extension DatabaseOperator {
     }
     do {
       var shouldTriggerSync = false
+      var affectedBookIds: [String] = []
       try write { db in
         guard var series = try fetchSeriesRecord(db: db, id: seriesId, instanceId: instanceId) else {
           return
         }
         series.offlinePolicy = .manual
-        var affectedBookIds: [String] = []
         var books = try fetchBooks(db: db, instanceId: instanceId, seriesId: seriesId)
           .sorted(by: KomgaBook.seriesOfflinePolicySort)
         if case .unread(let limit) = mode {
@@ -1114,6 +1114,12 @@ extension DatabaseOperator {
         try syncSeriesDownloadStatus(db: db, series: &series)
         try syncReadListsContainingBooksInTransaction(db: db, bookIds: affectedBookIds, instanceId: instanceId)
         try save(series, db: db)
+      }
+      if !affectedBookIds.isEmpty {
+        Task {
+          await OfflineManager.shared.cancelPendingDeletions(
+            forBookIds: affectedBookIds, instanceId: instanceId)
+        }
       }
       if shouldTriggerSync {
         OfflineManager.shared.triggerSync(instanceId: instanceId)
@@ -1234,6 +1240,12 @@ extension DatabaseOperator {
       Task {
         await ContentProjectionNotifier.postBooksAndSeriesDidChange(
           bookIds: affectedBookIds, instanceId: instanceId, reason: .downloadStatus)
+      }
+      if !affectedBookIds.isEmpty {
+        Task {
+          await OfflineManager.shared.cancelPendingDeletions(
+            forBookIds: affectedBookIds, instanceId: instanceId)
+        }
       }
       OfflineManager.shared.triggerSync(instanceId: instanceId)
     }
@@ -1370,12 +1382,12 @@ extension DatabaseOperator {
     }
     do {
       var shouldTriggerSync = false
+      var affectedBookIds: [String] = []
       try write { db in
         guard var readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
           return
         }
         var seriesIdsToSync = Set<String>()
-        var affectedBookIds: [String] = []
         readList.offlinePolicy = .manual
         var books = try fetchBooksByIds(db: db, ids: readList.bookIds, instanceId: instanceId)
         if case .unread(let limit) = mode {
@@ -1410,6 +1422,12 @@ extension DatabaseOperator {
         )
         try syncReadListDownloadStatus(db: db, readList: &readList)
         try save(readList, db: db)
+      }
+      if !affectedBookIds.isEmpty {
+        Task {
+          await OfflineManager.shared.cancelPendingDeletions(
+            forBookIds: affectedBookIds, instanceId: instanceId)
+        }
       }
       if shouldTriggerSync {
         OfflineManager.shared.triggerSync(instanceId: instanceId)

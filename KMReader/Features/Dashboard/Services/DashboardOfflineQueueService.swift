@@ -47,7 +47,6 @@ enum DashboardOfflineQueueService {
     var pageIndex = 0
     var queuedCount = 0
     var foundBooks = false
-    var queuedBookIds: [String] = []
 
     while let page = try await section.fetchBooks(
       libraryIds: libraryIds,
@@ -56,17 +55,18 @@ enum DashboardOfflineQueueService {
     ) {
       foundBooks = foundBooks || !page.content.isEmpty
       let ids = page.content.map(\.id)
-      queuedBookIds.append(contentsOf: ids)
       queuedCount += await database.queueBooksOffline(
         bookIds: ids,
         instanceId: instanceId
       )
+      // Supersede staged cancellations per page so a slow or failed later page
+      // cannot let a toast commit against books already queued.
+      await OfflineManager.shared.cancelPendingDeletions(forBookIds: ids, instanceId: instanceId)
 
       guard !page.last else { break }
       pageIndex += 1
     }
 
-    await OfflineManager.shared.cancelPendingDeletions(forBookIds: queuedBookIds, instanceId: instanceId)
     return DashboardOfflineQueueResult(queuedCount: queuedCount, foundBooks: foundBooks)
   }
 }

@@ -707,7 +707,8 @@ import UniformTypeIdentifiers
 
       // The first failed file ends the attempt. Without its context the book's other callbacks
       // are ignored, and its active task keeps the queue from starting it again meanwhile.
-      let attempt = activeTasks[bookId]
+      // Require a live attempt: a cancelled book must not be written back as `.failed`.
+      guard let attempt = activeTasks[bookId] else { return }
       clearBackgroundDownloadContext(bookId: bookId)
       await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
 

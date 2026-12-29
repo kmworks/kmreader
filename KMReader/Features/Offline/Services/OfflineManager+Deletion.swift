@@ -111,14 +111,22 @@ extension OfflineManager {
     eligibleStatuses: Set<String>? = nil,
     protectFromRedownload: Bool
   ) async -> [String]? {
-    // Retire live preparation/transfer ownership for every target in one actor turn
-    // before the transaction, so no late completion can persist `.downloaded` for a
-    // book whose directory is about to be removed.
+    // Retire live preparation/transfer ownership and background context for every
+    // target in one actor turn before the transaction, so no late completion or
+    // failure callback can write a terminal status for a book being reset.
     let isActiveInstance = instanceId == AppConfig.current.instanceId
+    var retiredBookIds: [String] = []
     if isActiveInstance {
       for bookId in bookIds {
+        let hadLiveWork = preparingTasks[bookId] != nil || activeTasks[bookId] != nil
         cancelPreparation(bookId: bookId)
         removeActiveTask(bookId)
+        #if os(iOS)
+          clearBackgroundDownloadContext(bookId: bookId)
+        #endif
+        if hadLiveWork {
+          retiredBookIds.append(bookId)
+        }
       }
     }
 
@@ -132,7 +140,13 @@ extension OfflineManager {
       )
     } catch {
       logger.error("❌ Failed to reset downloads for \(bookIds.count) book(s): \(error)")
-      // Pending books whose transfers were just stopped still read as pending; resume them.
+      // Rolled-back books still read as pending with their transfers revoked; fail any
+      // reader waiting on them so it offers Retry instead of hanging behind a paused queue.
+      for bookId in retiredBookIds {
+        resumeReadingWaiters(
+          instanceId: instanceId, bookId: bookId,
+          status: .failed(error: String(localized: "Failed to save download status. Please try again.")))
+      }
       if isActiveInstance {
         triggerSync(instanceId: instanceId, restart: true)
       }
@@ -142,13 +156,17 @@ extension OfflineManager {
       #if os(iOS)
         if isActiveInstance {
           await BackgroundDownloadManager.shared.cancelDownloads(forBookId: bookId)
-          clearBackgroundDownloadContext(bookId: bookId)
         }
       #endif
       removeBookDirectory(instanceId: instanceId, bookId: bookId)
       #if os(iOS) || os(macOS)
         SpotlightIndexService.removeBook(bookId: bookId, instanceId: instanceId)
       #endif
+    }
+    // A book that persisted `.downloaded` just before revocation was skipped by
+    // revalidation and its finalizer returned early; reschedule so the queue moves on.
+    if isActiveInstance, committedIds.isEmpty, !retiredBookIds.isEmpty {
+      triggerSync(instanceId: instanceId, restart: true)
     }
     return committedIds
   }
@@ -377,7 +395,8 @@ extension OfflineManager {
           != nil
       else { continue }
       let status =
-        await readDownloadStatus(bookId: bookId, instanceId: entry.instanceId)
+        (try? await DatabaseOperator.database().findDownloadStatus(
+          bookId: bookId, instanceId: entry.instanceId)) ?? nil
         ?? .failed(error: AppErrorType.resourceNotFound(message: "Book not found.").localizedDescription)
       switch status {
       case .downloaded, .failed, .notDownloaded:

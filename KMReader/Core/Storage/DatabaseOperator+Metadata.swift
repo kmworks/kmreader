@@ -611,6 +611,14 @@ extension DatabaseOperator {
     } ?? .notDownloaded
   }
 
+  /// Like `getDownloadStatus`, but returns `nil` when the book record does not exist.
+  func findDownloadStatus(bookId: String, instanceId: String) throws -> DownloadStatus? {
+    guard !instanceId.isEmpty else { return nil }
+    return try read { db in
+      try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)?.downloadStatus
+    }
+  }
+
   func isBookReadCompleted(bookId: String, instanceId: String) -> Bool {
     (try? read { db in
       try fetchBookRecord(db: db, id: bookId, instanceId: instanceId)?.progressCompleted == true
