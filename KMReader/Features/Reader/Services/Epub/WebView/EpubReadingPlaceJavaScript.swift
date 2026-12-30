@@ -163,48 +163,26 @@
       };
       """
 
-    /// Holds and restores the place in a continuously scrolled document, along y for
-    /// horizontal writing and along x from the right edge for vertical writing.
+    /// Holds and restores the place in a continuously scrolled document.
     static let scrolledScript = """
       \(runtimeScript)
-      var scrollAxis = function() {
-        var body = document.body || document.documentElement;
-        var writingMode = (body && window.getComputedStyle(body).writingMode) || '';
-        if (writingMode.indexOf('vertical') === 0) {
-          return {
-            pos: function() { return window.scrollX; },
-            scrollTo: function(value) { window.scrollTo(value, window.scrollY); },
-            // Vertical-rl reads from the right edge; content further right is already read.
-            isBefore: function(rect) { return rect.left >= window.innerWidth - 1; },
-            hidden: function(rect) { return rect.right > window.innerWidth ? (rect.right - window.innerWidth) / rect.width : 0; },
-            inset: function(rect) { return Math.max(0, window.innerWidth - rect.right); },
-            delta: function(rect, hidden, inset) { return rect.right - hidden * rect.width + inset - window.innerWidth; }
-          };
-        }
-        return {
-          pos: function() { return window.scrollY; },
-          scrollTo: function(value) { window.scrollTo(window.scrollX, value); },
-          isBefore: function(rect) { return rect.bottom <= 1; },
-          hidden: function(rect) { return rect.top < 0 ? -rect.top / rect.height : 0; },
-          inset: function(rect) { return Math.max(0, rect.top); },
-          delta: function(rect, hidden, inset) { return rect.top + hidden * rect.height - inset; }
-        };
-      };
+      \(EpubScrollAxisJavaScript.runtimeScript)
       var holdScrolledPlace = function() {
         if (!readingPlace.isSettled()) { return; }
         var place = window.__kmreaderPlace;
         var axis = scrollAxis();
         // At its landing the place holds even where the document end kept it from the edge.
         // Require a numeric landing: `null` would coerce to 0 and suppress recapture at 0.
-        if (place.node && typeof place.landing === 'number' && Math.abs(axis.pos() - place.landing) <= 1) { return; }
+        if (place.node && typeof place.landing === 'number' && Math.abs(axis.offset() - place.landing) <= 1) { return; }
         place.node = null;
-        readingPlace.hold(axis.isBefore, function() { return true; });
+        readingPlace.hold(function(rect) { return axis.end(rect) <= 1; }, function() { return true; });
         var rect = readingPlace.rect();
         if (!rect) { return; }
         // Part of the line or image past the reading edge, else its distance from it.
-        place.hidden = axis.hidden(rect);
-        place.inset = axis.inset(rect);
-        place.landing = axis.pos();
+        var start = axis.start(rect);
+        place.hidden = Math.max(0, -start) / axis.size(rect);
+        place.inset = Math.max(0, start);
+        place.landing = axis.offset();
       };
       // Content growing without a viewport change (for example a late image) shifts
       // what is on screen; recapture at the unchanged scroll position.
@@ -219,8 +197,8 @@
         if (!rect) { return false; }
         var place = window.__kmreaderPlace;
         var axis = scrollAxis();
-        axis.scrollTo(axis.pos() + axis.delta(rect, place.hidden || 0, place.inset || 0));
-        place.landing = axis.pos();
+        axis.scrollBy(axis.start(rect) + (place.hidden || 0) * axis.size(rect) - (place.inset || 0));
+        place.landing = axis.offset();
         return true;
       };
       """

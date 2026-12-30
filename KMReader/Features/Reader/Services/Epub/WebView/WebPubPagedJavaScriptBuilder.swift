@@ -314,27 +314,10 @@
         var isCurrent = function() { return window.__kmreaderScrollGeneration === token; };
         if (!isCurrent()) { return false; }
         window.__kmreaderEndScrollInput?.();
-        var top = \(targetOffset);
+        \(EpubScrollAxisJavaScript.runtimeScript)
+        var axis = scrollAxis();
+        var target = \(targetOffset);
         var duration = \(duration);
-        var root = document.documentElement;
-        var body = document.body;
-        var scrolling = document.scrollingElement || root || body;
-        var getCurrentTop = function() {
-          return Math.max(
-            0,
-            window.scrollY
-            || (scrolling && scrolling.scrollTop)
-            || (root && root.scrollTop)
-            || (body && body.scrollTop)
-            || 0
-          );
-        };
-        var setTop = function(value) {
-          window.scrollTo(0, value);
-          if (scrolling) { scrolling.scrollTop = value; }
-          if (root) { root.scrollTop = value; }
-          if (body) { body.scrollTop = value; }
-        };
         var finish = function() {
           if (window.__kmreaderPostMetrics) {
             window.requestAnimationFrame(function() {
@@ -347,14 +330,14 @@
           window.__kmreaderScrollAnimationFrame = null;
         }
         if (!(duration > 0)) {
-          setTop(top);
+          axis.scrollTo(target);
           finish();
           return true;
         }
-        var startTop = getCurrentTop();
-        var distance = top - startTop;
+        var start = Math.max(0, axis.offset());
+        var distance = target - start;
         if (Math.abs(distance) < 0.5) {
-          setTop(top);
+          axis.scrollTo(target);
           finish();
           return true;
         }
@@ -369,7 +352,7 @@
           }
           var progress = Math.min(1, (timestamp - startTime) / (duration * 1000));
           var eased = easeOutCubic(progress);
-          setTop(startTop + (distance * eased));
+          axis.scrollTo(start + (distance * eased));
           if (progress < 1) {
             window.__kmreaderScrollAnimationFrame = window.requestAnimationFrame(step);
             return;
@@ -396,8 +379,7 @@
       if waitForStableLayout {
         settlingScript = """
           var startLayoutCheck = function() {
-            var root = document.documentElement;
-            var lastH = root.scrollHeight || document.body.scrollHeight;
+            var lastExtent = 0;
             var stableCount = 0;
             var attempt = 0;
 
@@ -405,33 +387,18 @@
               if (!isCurrent() || hasFinalized) return;
 
               attempt++;
-              var body = document.body;
-              var scrolling = document.scrollingElement || root || body;
-              var bodyRectHeight = body ? Math.ceil(body.getBoundingClientRect().height) : 0;
-              var rootRectHeight = root ? Math.ceil(root.getBoundingClientRect().height) : 0;
-              var currentH = Math.max(
-                scrolling ? (scrolling.scrollHeight || 0) : 0,
-                root ? (root.scrollHeight || 0) : 0,
-                body ? (body.scrollHeight || 0) : 0,
-                bodyRectHeight,
-                rootRectHeight,
-                0
-              );
-              var pageHeight =
-                (window.visualViewport && window.visualViewport.height)
-                || window.innerHeight
-                || root.clientHeight;
-              if (!pageHeight || pageHeight <= 0) { pageHeight = 1; }
+              var axis = scrollAxis();
+              var extent = axis.extent();
 
-              if (currentH === lastH && currentH > 0) {
+              if (extent === lastExtent) {
                 stableCount++;
               } else {
                 stableCount = 0;
-                lastH = currentH;
+                lastExtent = extent;
               }
 
               var isProbablyReady = (stableCount >= 4);
-              if (needsFullExtent && currentH <= pageHeight && attempt < 40) {
+              if (needsFullExtent && extent <= axis.viewport() && attempt < 40) {
                 isProbablyReady = false;
               }
 
@@ -525,40 +492,13 @@
             }
             window.__kmreaderPostMetrics = function(type, inputID) {
               if (window.__kmreaderCurrentToken !== window.__kmreaderScrollGeneration) { return; }
-              var root = document.documentElement;
-              var body = document.body;
-              var scrolling = document.scrollingElement || root || body;
-              var viewportHeight =
-                (window.visualViewport && window.visualViewport.height)
-                || window.innerHeight
-                || (root && root.clientHeight)
-                || 1;
-              if (!viewportHeight || viewportHeight <= 0) { viewportHeight = 1; }
-
-              var bodyRectHeight = body ? Math.ceil(body.getBoundingClientRect().height) : 0;
-              var rootRectHeight = root ? Math.ceil(root.getBoundingClientRect().height) : 0;
-              var contentHeight = Math.max(
-                scrolling ? (scrolling.scrollHeight || 0) : 0,
-                root ? (root.scrollHeight || 0) : 0,
-                body ? (body.scrollHeight || 0) : 0,
-                bodyRectHeight,
-                rootRectHeight,
-                viewportHeight
-              );
-              var maxScroll = Math.max(0, contentHeight - viewportHeight);
-              var scrollTop = Math.max(
-                0,
-                Math.min(
-                  maxScroll,
-                  window.scrollY
-                  || (scrolling && scrolling.scrollTop)
-                  || (root && root.scrollTop)
-                  || (body && body.scrollTop)
-                  || 0
-                )
-              );
-              var total = Math.max(1, Math.ceil(contentHeight / viewportHeight));
-              var currentPage = scrollPageIndex(scrollTop, total, maxScroll);
+              var axis = scrollAxis();
+              var viewportExtent = axis.viewport();
+              var contentExtent = axis.extent();
+              var maxScroll = axis.maxOffset();
+              var scrollOffset = Math.max(0, Math.min(maxScroll, axis.offset()));
+              var total = Math.max(1, Math.ceil(contentExtent / viewportExtent));
+              var currentPage = scrollPageIndex(scrollOffset, total, maxScroll);
 
               if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
                 window.webkit.messageHandlers.readerBridge.postMessage({
@@ -567,9 +507,10 @@
                   token: window.__kmreaderCurrentToken || 0,
                   totalPages: total,
                   currentPage: currentPage,
-                  scrollTop: scrollTop,
-                  contentHeight: contentHeight,
-                  viewportHeight: viewportHeight
+                  scrollsSideways: axis.sideways,
+                  scrollOffset: scrollOffset,
+                  contentExtent: contentExtent,
+                  viewportExtent: viewportExtent
                 });
               }
             };
@@ -587,7 +528,8 @@
               window.__kmreaderPostMetrics('layout');
             };
             const beginInput = (id, key) => {
-              input = { id, key, moved: false, top: window.scrollY, extent: document.scrollingElement?.scrollHeight };
+              const axis = scrollAxis();
+              input = { id, key, moved: false, offset: axis.offset(), extent: axis.scrollExtent() };
             };
             // WebKit can coalesce native ticks or scroll without a DOM wheel.
             // Expire the measurement, keeping the gesture for its next trusted event.
@@ -602,10 +544,11 @@
                 else expire();
               });
             };
-            window.__kmreaderWheelInput = (id, delta) => {
-              const root = document.scrollingElement || document.documentElement;
-              const limit = root.scrollHeight - root.clientHeight;
-              if (delta > 0 ? window.scrollY <= 0 : window.scrollY >= limit) {
+            window.__kmreaderWheelInput = (id, deltaX, deltaY) => {
+              const axis = scrollAxis();
+              const delta = axis.wheelDelta(deltaX, deltaY);
+              if (!delta) return;
+              if (delta < 0 ? axis.offset() <= 0 : axis.offset() >= axis.maxOffset()) {
                 endInput();
                 return;
               }
@@ -614,16 +557,18 @@
               return true;
             };
             window.addEventListener('wheel', event => {
-              if (input?.key === 'wheel' && event.isTrusted && event.deltaY) measureWheel(event);
+              if (input?.key !== 'wheel' || !event.isTrusted) return;
+              if (scrollAxis().wheelDelta(event.deltaX, event.deltaY)) measureWheel(event);
             }, { capture: true, passive: true });
             window.addEventListener('scroll', event => {
               if (event.target !== document) {
                 if (input?.key === 'wheel') endInput();
                 return;
               }
-              if (input && input.extent !== document.scrollingElement?.scrollHeight) return resize();
-              if (!input || input.top === window.scrollY) return window.__kmreaderPostMetrics('scroll');
-              input.top = window.scrollY;
+              const axis = scrollAxis();
+              if (input && input.extent !== axis.scrollExtent()) return resize();
+              if (!input || input.offset === axis.offset()) return window.__kmreaderPostMetrics('scroll');
+              input.offset = axis.offset();
               if (input.key === 'wheel') {
                 const sample = input.sample;
                 input.sample = null;
@@ -642,7 +587,7 @@
             window.addEventListener('pointerup', endDrag, { passive: true });
             window.addEventListener('pointercancel', endDrag, { passive: true });
             window.addEventListener('keyup', function(event) {
-              if (input?.key === event.key && !input.moved && input.top === window.scrollY) { endInput(); }
+              if (input?.key === event.key && !input.moved && input.offset === scrollAxis().offset()) { endInput(); }
             });
             window.addEventListener('focusin', endInput, true);
             window.addEventListener('blur', endInput);
@@ -657,36 +602,14 @@
             hasFinalized = true;
             installMetricsBridge();
 
-            var root = document.documentElement;
-            var body = document.body;
-            var scrolling = document.scrollingElement || root || body;
-            var pageHeight =
-              (window.visualViewport && window.visualViewport.height)
-              || window.innerHeight
-              || root.clientHeight;
-            if (!pageHeight || pageHeight <= 0) { pageHeight = 1; }
-
-            var bodyRectHeight = body ? Math.ceil(body.getBoundingClientRect().height) : 0;
-            var rootRectHeight = root ? Math.ceil(root.getBoundingClientRect().height) : 0;
-            var currentHeight = Math.max(
-              scrolling ? (scrolling.scrollHeight || 0) : 0,
-              root ? (root.scrollHeight || 0) : 0,
-              body ? (body.scrollHeight || 0) : 0,
-              bodyRectHeight,
-              rootRectHeight,
-              pageHeight
-            );
-            var total = Math.max(1, Math.ceil(currentHeight / pageHeight));
-            var maxScroll = Math.max(0, currentHeight - pageHeight);
+            var axis = scrollAxis();
+            var total = Math.max(1, Math.ceil(axis.extent() / axis.viewport()));
 
             var requested = preferLast ? total - 1 : (progression !== null ? Math.floor(total * progression) : target);
             var finalTarget = Math.max(0, Math.min(total - 1, requested));
-            var offset = scrollPageOffset(finalTarget, total, maxScroll);
 
             if (!keepsPlace || !restoreScrolledPlace()) {
-              window.scrollTo(0, offset);
-              if (document.documentElement) { document.documentElement.scrollTop = offset; }
-              if (document.body) { document.body.scrollTop = offset; }
+              axis.scrollTo(scrollPageOffset(finalTarget, total, axis.maxOffset()));
               window.__kmreaderPlace.node = null;
             }
             readingPlace.settle();
@@ -775,18 +698,20 @@
         """
     }
 
-    /// Anchor landing for the continuous-scroll engine: the document scrolls
-    /// vertically, so the element is simply scrolled into view.
+    /// Anchor landing for the continuous-scroll engine. Returns the offset it
+    /// landed on, or null when the anchor does not exist.
     static func makeScrollToDocumentAnchorScript(anchor: EpubContentAnchor) -> String {
       return """
         (function() {
+          \(EpubScrollAxisJavaScript.runtimeScript)
           \(EpubSearchJavaScript.resolve(anchor))
-          if (!el) { return false; }
+          if (!el) { return null; }
           var rects = el.getClientRects();
           var rect = rects.length ? rects[0] : el.getBoundingClientRect();
           window.__kmreaderEndScrollInput?.();
-          window.scrollTo({ top: rect.top + window.scrollY, behavior: 'instant' });
-          return true;
+          var axis = scrollAxis();
+          axis.scrollTo(axis.offset() + axis.start(rect));
+          return axis.offset();
         })();
         """
     }
