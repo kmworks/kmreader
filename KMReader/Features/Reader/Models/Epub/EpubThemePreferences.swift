@@ -266,7 +266,7 @@ nonisolated struct EpubThemePreferences: RawRepresentable, Equatable, Sendable {
     let darkTextColorOverrideCSS = makeDarkTextColorOverrideCSS(theme: theme)
     let paginationCompatibilityCSS = makePaginationCompatibilityCSS()
     return (
-      css: fontFaceCSS + darkTextColorOverrideCSS + paginationCompatibilityCSS,
+      css: fontFaceCSS + Self.textSizeCSS + darkTextColorOverrideCSS + paginationCompatibilityCSS,
       properties: properties
     )
   }
@@ -403,6 +403,15 @@ nonisolated struct EpubThemePreferences: RawRepresentable, Equatable, Sendable {
   private var darkThemeLinkColors: (link: String, visited: String) {
     ("#63CAFF", "#0099E5")
   }
+
+  // Without this WebKit enlarges text in viewports wider than an upright phone.
+  // Readium sets the reader's own font size on the body, which wins over this.
+  private static let textSizeCSS = """
+    :root {
+      -webkit-text-size-adjust: 100%;
+    }
+
+    """
 
   private func makePaginationCompatibilityCSS() -> String {
     return """
