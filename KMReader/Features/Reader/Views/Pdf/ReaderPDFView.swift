@@ -27,6 +27,13 @@
       return .navigation(pointer.input)
     }
 
+    private func resize(to size: CGSize, apply: () -> Void) {
+      if size != bounds.size, !bounds.isEmpty {
+        coordinator?.viewportWillResize(in: self)
+      }
+      apply()
+    }
+
     override func perform(_ action: PDFAction) {
       guard let coordinator else {
         super.perform(action)
@@ -38,6 +45,21 @@
     }
 
     #if os(iOS)
+      // The document fills the reader edge to edge. PDFKit subtracts the safe area when it
+      // fits the pages, and on rotation it does so before the new orientation's safe area
+      // arrives, which leaves the pages too small.
+      override var safeAreaInsets: UIEdgeInsets { .zero }
+
+      override var frame: CGRect {
+        get { super.frame }
+        set { resize(to: newValue.size) { super.frame = newValue } }
+      }
+
+      override var bounds: CGRect {
+        get { super.bounds }
+        set { resize(to: newValue.size) { super.bounds = newValue } }
+      }
+
       override func didMoveToWindow() {
         super.didMoveToWindow()
         pointer = nil
@@ -48,6 +70,10 @@
         coordinator?.position(in: self)
       }
     #else
+      override func setFrameSize(_ newSize: NSSize) {
+        resize(to: newSize) { super.setFrameSize(newSize) }
+      }
+
       // PDFKit handles wheels in private subviews and may turn a page without
       // starting a live scroll. Capture the event before AppKit dispatches it.
       private var wheel = ReaderWheelInput()
