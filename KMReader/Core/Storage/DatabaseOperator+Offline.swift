@@ -733,6 +733,19 @@ extension DatabaseOperator {
     case unread(limit: Int)
   }
 
+  /// Every write that queues books announces them, so the rows that show them
+  /// follow even while downloads are paused. Only after the enclosing transaction
+  /// commits: a rolled-back write must not be announced, and rows read the new status.
+  func announceQueuedBooks(db: Database, bookIds: [String], instanceId: String) {
+    guard !bookIds.isEmpty else { return }
+    db.afterNextTransaction { _ in
+      Task {
+        await ContentProjectionNotifier.postBooksAndSeriesDidChange(
+          bookIds: bookIds, instanceId: instanceId, reason: .downloadStatus)
+      }
+    }
+  }
+
   func syncSeriesDownloadStatus(
     db: Database, seriesId: String, instanceId: String,
     policyEvaluation: OfflinePolicyEvaluation? = .current
@@ -847,6 +860,7 @@ extension DatabaseOperator {
     // Recount only: a series queue must not recursively evaluate shared read-list policies.
     try syncReadListsContainingBooksInTransaction(
       db: db, bookIds: queuedBookIds, instanceId: series.instanceId, policyEvaluation: nil)
+    announceQueuedBooks(db: db, bookIds: queuedBookIds, instanceId: series.instanceId)
 
     if needsSyncQueue {
       // Only after the enclosing transaction commits, so a later rollback never
@@ -937,6 +951,7 @@ extension DatabaseOperator {
       excludingReadListId: readList.readListId,
       policyEvaluation: nil
     )
+    announceQueuedBooks(db: db, bookIds: queuedBookIds, instanceId: readList.instanceId)
 
     if needsSyncQueue {
       // Only after the enclosing transaction commits (see the series policy above).
@@ -1246,6 +1261,7 @@ extension DatabaseOperator {
         try syncSeriesDownloadStatus(db: db, series: &series)
         try syncReadListsContainingBooksInTransaction(db: db, bookIds: affectedBookIds, instanceId: instanceId)
         try save(series, db: db)
+        announceQueuedBooks(db: db, bookIds: affectedBookIds, instanceId: instanceId)
       }
       if shouldTriggerSync {
         OfflineManager.shared.triggerSync(instanceId: instanceId)
@@ -1372,6 +1388,7 @@ extension DatabaseOperator {
           try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
         }
         try syncReadListsContainingBooksInTransaction(db: db, bookIds: queuedBookIds, instanceId: instanceId)
+        announceQueuedBooks(db: db, bookIds: queuedBookIds, instanceId: instanceId)
         return queuedBookIds
       }
     } catch {
@@ -1379,10 +1396,6 @@ extension DatabaseOperator {
       throw error
     }
     if !affectedBookIds.isEmpty {
-      Task {
-        await ContentProjectionNotifier.postBooksAndSeriesDidChange(
-          bookIds: affectedBookIds, instanceId: instanceId, reason: .downloadStatus)
-      }
       OfflineManager.shared.triggerSync(instanceId: instanceId)
     }
     return affectedBookIds.count
@@ -1556,6 +1569,7 @@ extension DatabaseOperator {
         )
         try syncReadListDownloadStatus(db: db, readList: &readList)
         try save(readList, db: db)
+        announceQueuedBooks(db: db, bookIds: affectedBookIds, instanceId: instanceId)
       }
       if shouldTriggerSync {
         OfflineManager.shared.triggerSync(instanceId: instanceId)
