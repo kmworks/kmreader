@@ -9,6 +9,7 @@ import SwiftUI
 struct LoginView: View {
   let authViewModel: AuthViewModel
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var scenePhase
   @AppStorage("currentAccount") private var current: Current = .init()
   @AppStorage("isLoggedInV2") private var isLoggedIn: Bool = false
   @State private var serverURLText: String = ""
@@ -24,6 +25,7 @@ struct LoginView: View {
   @State private var loginErrorMessage: String?
   @State private var authMethod: AuthenticationMethod = .basicAuth
   @State private var probeState: ProbeState = .idle
+  @State private var probeAttempt = 0
   @FocusState private var focusedField: LoginField?
 
   var body: some View {
@@ -50,12 +52,24 @@ struct LoginView: View {
     .task(id: probeKey) {
       await probeClaimStatus()
     }
+    .onChange(of: scenePhase) { _, phase in
+      // The way to the server may have opened outside the app: local network
+      // permission, VPN, Wi-Fi.
+      if phase == .active {
+        retryFailedProbe()
+      }
+    }
   }
 
   /// Re-probe when the address or its custom headers change; headers may
   /// be what makes the server reachable at all (authenticating proxy).
+  /// The attempt repeats a failed probe of the same address.
   private var probeKey: ProbeKey {
-    ProbeKey(url: serverURL, headers: CustomHTTPHeader.normalized(customHeaders))
+    ProbeKey(
+      url: serverURL,
+      headers: CustomHTTPHeader.normalized(customHeaders),
+      attempt: probeAttempt
+    )
   }
 
   /// Re-logging into a saved address keeps its stored headers so the probe can
@@ -131,16 +145,25 @@ struct LoginView: View {
       probeState = .idle
       return
     }
+    probeState = .probing
     try? await Task.sleep(for: .milliseconds(500))
     guard !Task.isCancelled else { return }
-    probeState = .probing
+    let result: ProbeState
     do {
       let status = try await AuthService.probeClaimStatus(endpoint: endpoint)
-      probeState = status.isClaimed ? .claimed : .unclaimed
+      result = status.isClaimed ? .claimed : .unclaimed
     } catch {
       // Unreachable or non-Komga servers get no form, just the failure hint
-      probeState = .failed
+      result = .failed
     }
+    // A cancelled probe says nothing about the address entered since
+    guard !Task.isCancelled else { return }
+    probeState = result
+  }
+
+  private func retryFailedProbe() {
+    guard probeState == .failed else { return }
+    probeAttempt += 1
   }
 
   // Partial input while typing must not fire requests; only a parseable host is probeable.
@@ -230,9 +253,17 @@ struct LoginView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .transition(.opacity)
       case .failed:
-        errorHint(
-          String(localized: "Could not connect to a Komga server. Check the address and try again.")
-        )
+        VStack(spacing: 16) {
+          errorHint(
+            String(localized: "Could not connect to a Komga server. Check the address and try again.")
+          )
+          Button {
+            retryFailedProbe()
+          } label: {
+            Label(String(localized: "Retry"), systemImage: AppIcon.refresh)
+          }
+          .adaptiveButtonStyle(.bordered)
+        }
         .transition(.opacity)
       case .claimed, .unclaimed:
         revealedForm
@@ -564,7 +595,11 @@ struct LoginView: View {
   private func advanceFocus(from field: LoginField) {
     switch field {
     case .serverURL:
-      focusedField = .instanceName
+      if probeState == .failed {
+        retryFailedProbe()
+      } else {
+        focusedField = .instanceName
+      }
     case .instanceName:
       if probeState == .unclaimed {
         focusedField = .email
@@ -633,6 +668,7 @@ private struct FieldContainer<Content: View>: View {
 private struct ProbeKey: Hashable {
   let url: String
   let headers: [CustomHTTPHeader]
+  let attempt: Int
 }
 
 private enum ProbeState {
