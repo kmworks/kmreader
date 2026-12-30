@@ -30,6 +30,7 @@
     private var readiumProperties: [String: String?]
     private var publicationLanguage: String?
     private var publicationReadingProgression: WebPubReadingProgression?
+    private var detectedVerticalLayout = false
     private var chapterURL: URL?
     private var chapterMediaType: String?
     private var rootURL: URL?
@@ -60,6 +61,14 @@
     /// Exposes the current link command without consuming it.
     var requiresFullExtentProvider: ((Int) -> Bool)?
     var pendingAnchorProvider: ((Int) -> EpubAnchorNavigation?)?
+
+    private var paginationLayout: WebPubPaginationLayout {
+      WebPubPaginationLayout.resolve(
+        language: publicationLanguage,
+        readingProgression: publicationReadingProgression,
+        forceVertical: detectedVerticalLayout
+      )
+    }
 
     var currentChapterIndex: Int { chapterIndex }
     var currentPageIndex: Int { currentSubPageIndex }
@@ -482,6 +491,7 @@
       }
 
       isContentLoaded = false
+      detectedVerticalLayout = false
       readyToken += 1
       lastKnownDocumentScrollTop = 0
       lastKnownDocumentContentHeight = 0
@@ -505,7 +515,8 @@
         readiumProperties: readiumProperties,
         readiumPropertyKeys: EpubThemePreferences.readiumPropertyKeys,
         language: publicationLanguage,
-        readingProgression: publicationReadingProgression
+        readingProgression: publicationReadingProgression,
+        forceVerticalLayout: detectedVerticalLayout
       )
       controller.addUserScript(
         WKUserScript(
@@ -753,7 +764,8 @@
         requiresFullExtent: pendingDestination?.progression != nil || requiresFullExtentProvider?(chapterIndex) == true,
         waitForStableLayout: true,
         targetProgression: pendingDestination?.progression,
-        keepsPlace: pendingDestination == nil
+        keepsPlace: pendingDestination == nil,
+        paginationLayout: paginationLayout
       )
 
       webView.evaluateJavaScript(js, completionHandler: nil)
@@ -767,6 +779,15 @@
       guard let type = body["type"] as? String else { return }
       guard paginationNavigationID == navigationID else { return }
       if let token = body["token"] as? Int, token != readyToken {
+        return
+      }
+
+      if type == "writingModeMismatch" {
+        guard !detectedVerticalLayout else { return }
+        detectedVerticalLayout = true
+        refreshDocumentStartUserScript()
+        applyPagination(
+          scrollToPage: pendingDestination?.estimatedPageIndex(pageCount: totalPagesInChapter) ?? currentSubPageIndex)
         return
       }
 
@@ -842,7 +863,8 @@
         readiumProperties: readiumProperties,
         readiumPropertyKeys: readiumPropertyKeys,
         language: language,
-        readingProgression: readingProgression
+        readingProgression: readingProgression,
+        forceVerticalLayout: detectedVerticalLayout
       )
       webView.evaluateJavaScript(js) { _, _ in
         completion?()

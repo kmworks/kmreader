@@ -70,6 +70,7 @@
     private var readiumProperties: [String: String?] = [:]
     private var publicationLanguage: String?
     private var publicationReadingProgression: WebPubReadingProgression?
+    private var detectedVerticalLayout = false
     private var isContentLoaded = false
     private var pendingDestination: EpubNavigationDestination?
     private var readyToken: Int = 0
@@ -77,6 +78,14 @@
     private var lastKnownDocumentViewportHeight: CGFloat = 0
     private var chapterTitle: String?
     private var totalProgression: Double?
+
+    private var paginationLayout: WebPubPaginationLayout {
+      WebPubPaginationLayout.resolve(
+        language: publicationLanguage,
+        readingProgression: publicationReadingProgression,
+        forceVertical: detectedVerticalLayout
+      )
+    }
 
     init(parent: WebPubScrolledView) {
       self.parent = parent
@@ -169,6 +178,7 @@
     private func loadContent(in webView: WKWebView) {
       guard let chapterURL, let rootURL else { return }
       isContentLoaded = false
+      detectedVerticalLayout = false
       readyToken += 1
       lastKnownDocumentContentHeight = 0
       lastKnownDocumentViewportHeight = 0
@@ -319,6 +329,16 @@
         return
       }
 
+      if type == "writingModeMismatch" {
+        guard !detectedVerticalLayout, let webView else { return }
+        detectedVerticalLayout = true
+        applyPagination(
+          on: webView,
+          targetPageIndex: pendingDestination?.estimatedPageIndex(pageCount: totalPagesInChapter) ?? currentSubPageIndex
+        )
+        return
+      }
+
       let origin = webView?.scrollOrigin(for: body) ?? .layout
       updateDocumentMetrics(from: body)
 
@@ -408,7 +428,8 @@
           || parent.viewModel.navigationRequiresFullExtent(for: chapterIndex),
         waitForStableLayout: false,
         targetProgression: pendingDestination?.progression,
-        keepsPlace: pendingDestination == nil
+        keepsPlace: pendingDestination == nil,
+        paginationLayout: paginationLayout
       )
 
       webView.evaluateJavaScript(js, completionHandler: nil)
@@ -420,7 +441,8 @@
         readiumProperties: readiumProperties,
         readiumPropertyKeys: EpubThemePreferences.readiumPropertyKeys,
         language: publicationLanguage,
-        readingProgression: publicationReadingProgression
+        readingProgression: publicationReadingProgression,
+        forceVerticalLayout: detectedVerticalLayout
       )
       webView.evaluateJavaScript(js) { _, _ in
         completion?()
