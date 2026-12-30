@@ -204,20 +204,28 @@ nonisolated enum AuthService {
     )
   }
 
-  /// Create an API key with explicit credentials, without touching the shared
-  /// session — for a server that is being added or edited, while the current
-  /// credentials may belong to another one.
-  static func createApiKey(
-    endpoint: ServerEndpoint, authToken: String, comment: String
+  /// Create this device's API key with explicit credentials, without touching
+  /// the shared session — for a server that is being added or edited, while the
+  /// current credentials may belong to another one.
+  ///
+  /// Komga accepts a comment only once per account and lists keys redacted, so
+  /// the key this device created earlier can neither be reused nor stay next to
+  /// the new one: it is revoked first. Keys in `keptIds` are still the
+  /// credential of another saved server and stay; creation then fails.
+  static func replaceAppManagedApiKey(
+    endpoint: ServerEndpoint, authToken: String, comment: String, keeping keptIds: Set<String>
   ) async throws -> ApiKey {
+    let path = "/api/v2/users/me/api-keys"
+    let keys: [ApiKey] = try await apiClient.performLoginTemporary(
+      endpoint: endpoint, path: path, authToken: authToken)
+    for key in keys
+    where key.comment.caseInsensitiveCompare(comment) == .orderedSame && !keptIds.contains(key.id) {
+      let _: EmptyResponse = try await apiClient.performLoginTemporary(
+        endpoint: endpoint, path: "\(path)/\(key.id)", method: "DELETE", authToken: authToken)
+    }
     let body = try JSONEncoder().encode(ApiKeyRequest(comment: comment))
     return try await apiClient.performLoginTemporary(
-      endpoint: endpoint,
-      path: "/api/v2/users/me/api-keys",
-      method: "POST",
-      authToken: authToken,
-      body: body
-    )
+      endpoint: endpoint, path: path, method: "POST", authToken: authToken, body: body)
   }
 
   static func deleteApiKey(id: String) async throws {
@@ -226,35 +234,6 @@ nonisolated enum AuthService {
       method: "DELETE",
       category: .general
     )
-  }
-
-  /// Best-effort revoke of other keys carrying this device's deterministic
-  /// comment, authenticated with the freshly created key: the key list only
-  /// returns redacted values, so a re-login/re-save cannot reuse an existing
-  /// key and would otherwise accumulate dead duplicates on the account.
-  static func deleteStaleAppManagedKeys(
-    endpoint: ServerEndpoint, authToken: String, comment: String, keeping keptId: String
-  ) async {
-    do {
-      let keys: [ApiKey] = try await apiClient.performLoginTemporary(
-        endpoint: endpoint,
-        path: "/api/v2/users/me/api-keys",
-        authToken: authToken,
-        authMethod: .apiKey
-      )
-      for key in keys where key.comment == comment && key.id != keptId {
-        let _: EmptyResponse? = try? await apiClient.performLoginTemporary(
-          endpoint: endpoint,
-          path: "/api/v2/users/me/api-keys/\(key.id)",
-          method: "DELETE",
-          authToken: authToken,
-          authMethod: .apiKey
-        )
-      }
-    } catch {
-      logger.warning(
-        "⚠️ Stale API key cleanup failed for \(endpoint.normalizedURL): \(error.diagnosticDescription)")
-    }
   }
 
   static func updatePassword(userId: String, password: String) async throws {
