@@ -27,6 +27,25 @@
       return .navigation(pointer.input)
     }
 
+    // PDFKit runs named actions and its own keyboard commands through these.
+    private var isReversed: Bool { readerDocument?.isReversed == true }
+
+    override func goToNextPage(_ sender: Any?) {
+      if isReversed { super.goToPreviousPage(sender) } else { super.goToNextPage(sender) }
+    }
+
+    override func goToPreviousPage(_ sender: Any?) {
+      if isReversed { super.goToNextPage(sender) } else { super.goToPreviousPage(sender) }
+    }
+
+    override func goToFirstPage(_ sender: Any?) {
+      if isReversed { super.goToLastPage(sender) } else { super.goToFirstPage(sender) }
+    }
+
+    override func goToLastPage(_ sender: Any?) {
+      if isReversed { super.goToFirstPage(sender) } else { super.goToLastPage(sender) }
+    }
+
     override func perform(_ action: PDFAction) {
       guard let coordinator else {
         super.perform(action)
