@@ -246,6 +246,7 @@
     }
 
     /// The point of `page` nearest to the viewport's leading corner, in page space.
+    /// Reversed pages lead from the right.
     static func leadingPoint(of page: PDFPage, in view: PDFView) -> CGPoint? {
       guard let frame = continuousFrame(of: page, in: view) else { return nil }
       #if os(iOS)
@@ -253,8 +254,9 @@
       #else
         let top = view.isFlipped ? view.bounds.minY : view.bounds.maxY
       #endif
+      let leading = view.readerDocument?.isReversed == true ? view.bounds.maxX : view.bounds.minX
       let corner = CGPoint(
-        x: min(max(view.bounds.minX, frame.minX), frame.maxX),
+        x: min(max(leading, frame.minX), frame.maxX),
         y: min(max(top, frame.minY), frame.maxY))
       return view.convert(corner, to: page)
     }
@@ -264,17 +266,10 @@
         let target = document.page(atReadingIndex: min(max(0, page - 1), document.pageCount - 1))
       else { return nil }
       let bounds = target.bounds(for: view.displayBox)
-      let destination: PDFDestination
-      if let point {
-        // `leadingPoint` measured the viewport's left edge, where PDFKit lands a destination.
-        destination = PDFDestination(page: target, at: point)
-      } else {
-        let start = CGPoint(x: document.isReversed ? bounds.maxX : bounds.minX, y: bounds.maxY)
-        destination =
-          document.isReversed
-          ? Self.destination(bringing: start, on: target, toRightEdgeOf: view)
-          : PDFDestination(page: target, at: start)
-      }
+      let start = point ?? CGPoint(x: document.isReversed ? bounds.maxX : bounds.minX, y: bounds.maxY)
+      let destination =
+        document.isReversed
+        ? Self.destination(bringing: start, on: target, toRightEdgeOf: view) : PDFDestination(page: target, at: start)
       destination.zoom = kPDFDestinationUnspecifiedValue
       view.go(to: destination)
       return target
