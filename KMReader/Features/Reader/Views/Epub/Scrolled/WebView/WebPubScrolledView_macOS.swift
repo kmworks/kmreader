@@ -70,13 +70,24 @@
     private var readiumProperties: [String: String?] = [:]
     private var publicationLanguage: String?
     private var publicationReadingProgression: WebPubReadingProgression?
+    private var detectedVerticalLayout = false
     private var isContentLoaded = false
     private var pendingDestination: EpubNavigationDestination?
     private var readyToken: Int = 0
-    private var lastKnownDocumentContentHeight: CGFloat = 0
-    private var lastKnownDocumentViewportHeight: CGFloat = 0
+    /// Reported by the document: vertical text reads sideways, from the right edge.
+    private var scrollsSideways = false
+    private var lastKnownDocumentContentExtent: CGFloat = 0
+    private var lastKnownDocumentViewportExtent: CGFloat = 0
     private var chapterTitle: String?
     private var totalProgression: Double?
+
+    private var paginationLayout: WebPubPaginationLayout {
+      WebPubPaginationLayout.resolve(
+        language: publicationLanguage,
+        readingProgression: publicationReadingProgression,
+        forceVertical: detectedVerticalLayout
+      )
+    }
 
     init(parent: WebPubScrolledView) {
       self.parent = parent
@@ -169,9 +180,11 @@
     private func loadContent(in webView: WKWebView) {
       guard let chapterURL, let rootURL else { return }
       isContentLoaded = false
+      detectedVerticalLayout = false
       readyToken += 1
-      lastKnownDocumentContentHeight = 0
-      lastKnownDocumentViewportHeight = 0
+      scrollsSideways = false
+      lastKnownDocumentContentExtent = 0
+      lastKnownDocumentViewportExtent = 0
       totalPagesInChapter = 1
       documentNavigation = webView.loadEPUBDocument(url: chapterURL, rootURL: rootURL)
     }
@@ -215,7 +228,7 @@
         currentPageIndex: currentSubPageIndex,
         totalPagesInChapter: totalPagesInChapter,
         showingControls: parent.showingControls,
-        isRTL: publicationReadingProgression == .rtl,
+        isRTL: publicationReadingProgression == .rtl || scrollsSideways,
         overlayPreferences: parent.overlayPreferences
       )
       infoOverlay?.update(content: content, animated: true)
@@ -247,12 +260,12 @@
     /// Lands on an in-chapter anchor (footnote, cross-reference). The
     /// resulting scroll position flows back through the scroll metrics
     /// messages, so no page commit is needed here. The completion reports
-    /// whether the anchor exists.
+    /// the offset it landed on, or nil when the anchor does not exist.
     private func scrollToAnchor(
-      _ anchor: EpubContentAnchor, on webView: WKWebView, completion: @escaping (Bool) -> Void
+      _ anchor: EpubContentAnchor, on webView: WKWebView, completion: @escaping (CGFloat?) -> Void
     ) {
       guard isContentLoaded else {
-        completion(false)
+        completion(nil)
         return
       }
       let js = WebPubPagedJavaScriptBuilder.makeScrollToDocumentAnchorScript(anchor: anchor)
@@ -262,7 +275,7 @@
           guard let self, self.navigationID == requestID, self.parent.viewModel.navigationID == requestID else {
             return
           }
-          completion((result as? Bool) ?? false)
+          completion((result as? Double).map { CGFloat($0) })
         }
       }
     }
@@ -319,6 +332,16 @@
         return
       }
 
+      if type == "writingModeMismatch" {
+        guard !detectedVerticalLayout, let webView else { return }
+        detectedVerticalLayout = true
+        applyPagination(
+          on: webView,
+          targetPageIndex: pendingDestination?.estimatedPageIndex(pageCount: totalPagesInChapter) ?? currentSubPageIndex
+        )
+        return
+      }
+
       let origin = webView?.scrollOrigin(for: body) ?? .layout
       updateDocumentMetrics(from: body)
 
@@ -343,18 +366,12 @@
         // A cross-chapter link with a fragment lands here once the target
         // chapter has laid out.
         if let webView, let anchor = parent.viewModel.pendingAnchorNavigation(for: chapterIndex) {
-          scrollToAnchor(anchor.anchor, on: webView) { [weak self] found in
+          scrollToAnchor(anchor.anchor, on: webView) { [weak self] offset in
             guard let self, navigationID == anchor.id, parent.viewModel.navigationID == anchor.id else { return }
-            if !found { scrollToStart() }
-            let requestID = navigationID
-            webView.evaluateJavaScript("window.scrollY") { [weak self] result, _ in
-              guard let self, self.navigationID == requestID, self.parent.viewModel.navigationID == requestID else {
-                return
-              }
-              let offset = (result as? Double) ?? 0
-              currentSubPageIndex = scrollPagination.pageIndex(at: CGFloat(offset))
-              updateViewModelLocation(from: currentSubPageIndex, resolvedAnchor: anchor.anchor, anchorWasFound: found)
-            }
+            if offset == nil { scrollToStart() }
+            currentSubPageIndex = scrollPagination.pageIndex(at: offset ?? 0)
+            updateViewModelLocation(
+              from: currentSubPageIndex, resolvedAnchor: anchor.anchor, anchorWasFound: offset != nil)
           }
         }
       } else if currentSubPageIndex != actualPage {
@@ -379,24 +396,27 @@
     }
 
     private func updateDocumentMetrics(from body: [String: Any]) {
-      if let contentHeight = body["contentHeight"] as? Double, contentHeight > 0 {
-        lastKnownDocumentContentHeight = CGFloat(contentHeight)
+      if let sideways = body["scrollsSideways"] as? Bool {
+        scrollsSideways = sideways
       }
-      if let viewportHeight = body["viewportHeight"] as? Double, viewportHeight > 0 {
-        lastKnownDocumentViewportHeight = CGFloat(viewportHeight)
+      if let contentExtent = body["contentExtent"] as? Double, contentExtent > 0 {
+        lastKnownDocumentContentExtent = CGFloat(contentExtent)
+      }
+      if let viewportExtent = body["viewportExtent"] as? Double, viewportExtent > 0 {
+        lastKnownDocumentViewportExtent = CGFloat(viewportExtent)
       }
     }
 
     private var scrollPagination: EpubScrollPagination {
-      EpubScrollPagination(contentHeight: effectiveContentHeight, viewportHeight: effectiveViewportHeight)
+      EpubScrollPagination(contentHeight: effectiveContentExtent, viewportHeight: effectiveViewportExtent)
     }
 
-    private var effectiveViewportHeight: CGFloat {
-      max(1, lastKnownDocumentViewportHeight)
+    private var effectiveViewportExtent: CGFloat {
+      max(1, lastKnownDocumentViewportExtent)
     }
 
-    private var effectiveContentHeight: CGFloat {
-      max(lastKnownDocumentContentHeight, effectiveViewportHeight)
+    private var effectiveContentExtent: CGFloat {
+      max(lastKnownDocumentContentExtent, effectiveViewportExtent)
     }
 
     private func injectPaginationJS(on webView: WKWebView, targetPageIndex: Int, preferLastPage: Bool, token: Int) {
@@ -408,7 +428,8 @@
           || parent.viewModel.navigationRequiresFullExtent(for: chapterIndex),
         waitForStableLayout: false,
         targetProgression: pendingDestination?.progression,
-        keepsPlace: pendingDestination == nil
+        keepsPlace: pendingDestination == nil,
+        paginationLayout: paginationLayout
       )
 
       webView.evaluateJavaScript(js, completionHandler: nil)
@@ -420,7 +441,8 @@
         readiumProperties: readiumProperties,
         readiumPropertyKeys: EpubThemePreferences.readiumPropertyKeys,
         language: publicationLanguage,
-        readingProgression: publicationReadingProgression
+        readingProgression: publicationReadingProgression,
+        forceVerticalLayout: detectedVerticalLayout
       )
       webView.evaluateJavaScript(js) { _, _ in
         completion?()

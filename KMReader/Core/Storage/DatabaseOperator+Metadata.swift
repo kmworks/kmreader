@@ -352,9 +352,7 @@ extension DatabaseOperator {
     return try write { db in
       let trimmedDisplayName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
       let instances = try KomgaInstance.fetchAll(db)
-      if var existing = instances.first(where: {
-        $0.containsServerURL(serverURL) && $0.username == username
-      }) {
+      if var existing = Self.savedInstance(in: instances, serverURL: serverURL, username: username) {
         // Heal legacy rows on touch: rewrite the stored URL in normalized
         // form so the row converges to the invariant without a migration.
         existing.endpoints = existing.endpoints.map { existingEndpoint in
@@ -422,6 +420,28 @@ extension DatabaseOperator {
     guard let uuid = UUID(uuidString: instanceId) else { return nil }
     return try read { db in
       try KomgaInstance.fetchOne(db, key: uuid)?.apiKeyId
+    }
+  }
+
+  /// The instance a login to this address and account signs in to again, if any.
+  func fetchInstanceId(serverURL: String, username: String) throws -> UUID? {
+    let normalized = Current.normalizeServerURL(serverURL)
+    return try read { db in
+      Self.savedInstance(
+        in: try KomgaInstance.fetchAll(db), serverURL: normalized, username: username)?.id
+    }
+  }
+
+  private static func savedInstance(
+    in instances: [KomgaInstance], serverURL: String, username: String
+  ) -> KomgaInstance? {
+    instances.first { $0.containsServerURL(serverURL) && $0.username == username }
+  }
+
+  /// Ids of the auto-created keys that the other saved instances sign in with.
+  func fetchApiKeyIds(excluding instanceId: UUID?) throws -> Set<String> {
+    try read { db in
+      Set(try KomgaInstance.fetchAll(db).filter { $0.id != instanceId }.compactMap(\.apiKeyId))
     }
   }
 

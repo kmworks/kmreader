@@ -69,8 +69,19 @@
         coordinator.lastResolvedSoloCoverPage = soloCoverPage
       }
       if load {
-        pdfView.document = PDFDocument(url: documentURL)
-        coordinator.loadedDocumentURL = pdfView.document == nil ? nil : documentURL
+        pdfView.document = nil
+      }
+      let document = load ? ReaderPDFDocument(url: documentURL) : pdfView.readerDocument
+      let reversed = pagePresentation == .singleContinuous && direction == .rtl
+      if let document, document.isReversed != reversed {
+        pdfView.document = nil
+        document.setReversed(reversed)
+      }
+      if pdfView.document !== document {
+        pdfView.document = document
+      }
+      if load {
+        coordinator.loadedDocumentURL = document == nil ? nil : documentURL
       }
       if load || reconfigure {
         coordinator.attachRecognizers(to: pdfView)

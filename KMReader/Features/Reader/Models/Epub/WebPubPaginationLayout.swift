@@ -4,37 +4,31 @@
   nonisolated enum WebPubPaginationLayout: String, Sendable {
     case horizontal
     case reverseHorizontal
+    /// Vertical-rl text: pages run right to left, like `reverseHorizontal`.
+    case vertical
 
     static func resolve(
       language: String?,
       readingProgression: WebPubReadingProgression?,
       forceVertical: Bool = false
     ) -> WebPubPaginationLayout {
-      if forceVertical {
-        return .reverseHorizontal
-      }
-
-      if readingProgression == .rtl {
-        return .reverseHorizontal
-      }
-
-      switch ReadiumCSSLoader.resolveVariantSubdirectory(
+      let variant = ReadiumCSSLoader.resolveVariantSubdirectory(
         language: language,
-        readingProgression: readingProgression
-      ) {
-      case "rtl", "cjk-vertical":
-        return .reverseHorizontal
-      default:
-        return .horizontal
+        readingProgression: readingProgression,
+        forceVertical: forceVertical
+      )
+      if variant == "cjk-vertical" {
+        return .vertical
       }
+      return readingProgression == .rtl ? .reverseHorizontal : .horizontal
     }
 
     var usesReverseScrollLeft: Bool {
-      self == .reverseHorizontal
+      self != .horizontal
     }
 
     var reversesHorizontalGestureDirection: Bool {
-      self == .reverseHorizontal
+      self != .horizontal
     }
   }
 #endif
