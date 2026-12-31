@@ -30,65 +30,80 @@
           .readerIgnoresSafeArea()
 
         ScrollView {
-          VStack(spacing: 24) {
-            Spacer(minLength: 32)
-
-            Image(systemName: "checkmark.circle.fill")
-              .font(.system(size: 60))
-              .foregroundStyle(theme.textColor.opacity(0.8))
-
-            Text("Book Finished")
-              .font(.title2)
-              .fontWeight(.semibold)
-              .foregroundStyle(theme.textColor)
-
-            if let bookTitle {
-              Text(bookTitle)
-                .font(.subheadline)
-                .foregroundStyle(theme.textColor.opacity(0.6))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
+          #if os(iOS)
+            // Page-turn swipes keep landing here. Taking sideways drags as a
+            // scroll cancels the button under the finger, which would otherwise
+            // fire when the swipe ends.
+            ScrollView(.horizontal, showsIndicators: false) {
+              content
+                .containerRelativeFrame(.horizontal)
             }
-
-            if previousBook != nil || nextBook != nil {
-              continuationSection
-            }
-
-            VStack(spacing: 12) {
-              Button {
-                onReturn()
-              } label: {
-                HStack {
-                  Text("Return")
-                    .font(.callout)
-                  Image(systemName: "arrow.uturn.backward")
-                }
-              }
-              .adaptiveButtonStyle(.bordered)
-              .buttonBorderShape(.capsule)
-              .tint(theme.textColor)
-              .controlSize(.large)
-
-              Button {
-                onClose()
-              } label: {
-                HStack {
-                  Text("Close")
-                    .font(.callout)
-                  Image(systemName: AppIcon.close)
-                }
-              }
-              .adaptiveButtonStyle(.bordered)
-              .buttonBorderShape(.capsule)
-              .tint(theme.textColor)
-              .controlSize(.large)
-            }
-
-            Spacer(minLength: 32)
-          }
-          .frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.always, axes: .horizontal)
+          #else
+            content
+          #endif
         }
       }
+    }
+
+    private var content: some View {
+      VStack(spacing: 24) {
+        Spacer(minLength: 32)
+
+        Image(systemName: "checkmark.circle.fill")
+          .font(.system(size: 60))
+          .foregroundStyle(theme.textColor.opacity(0.8))
+
+        Text("Book Finished")
+          .font(.title2)
+          .fontWeight(.semibold)
+          .foregroundStyle(theme.textColor)
+
+        if let bookTitle {
+          Text(bookTitle)
+            .font(.subheadline)
+            .foregroundStyle(theme.textColor.opacity(0.6))
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 32)
+        }
+
+        if previousBook != nil || nextBook != nil {
+          continuationSection
+        }
+
+        VStack(spacing: 12) {
+          Button {
+            onReturn()
+          } label: {
+            HStack {
+              Text("Return")
+                .font(.callout)
+              Image(systemName: "arrow.uturn.backward")
+            }
+          }
+          .adaptiveButtonStyle(.bordered)
+          .buttonBorderShape(.capsule)
+          .tint(theme.textColor)
+          .controlSize(.large)
+
+          Button {
+            onClose()
+          } label: {
+            HStack {
+              Text("Close")
+                .font(.callout)
+              Image(systemName: AppIcon.close)
+            }
+          }
+          .adaptiveButtonStyle(.bordered)
+          .buttonBorderShape(.capsule)
+          .tint(theme.textColor)
+          .controlSize(.large)
+        }
+
+        Spacer(minLength: 32)
+      }
+      .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
