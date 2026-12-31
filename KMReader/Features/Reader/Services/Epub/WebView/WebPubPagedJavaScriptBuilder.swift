@@ -63,20 +63,7 @@
         // mid-chapter once they load.
         \(fullExtentGuardScript)
 
-        // Manifest metadata misses books whose publisher CSS declares a
-        // vertical writing mode; probe the computed style like foliate does
-        // and let the native side re-lay out with the vertical variant.
-        var detectContentVertical = function() {
-          if (!window.getComputedStyle || !document.body) { return false; }
-          var wm = window.getComputedStyle(document.body).writingMode || '';
-          if (wm.indexOf('vertical') === 0) { return true; }
-          var first = document.body.firstElementChild;
-          if (first) {
-            var fwm = window.getComputedStyle(first).writingMode || '';
-            if (fwm.indexOf('vertical') === 0) { return true; }
-          }
-          return false;
-        };
+        \(verticalWritingProbeScript(paginationLayout: paginationLayout))
 
         var finalize = function() {
           if (!isCurrent()) return;
@@ -130,18 +117,7 @@
             if (hasFinalized) return;
 
             attempt++;
-            // Only ever escalate horizontal -> vertical; reverse layouts from
-            // RTL languages are legitimate and must not be second-guessed.
-            if (attempt === 1 && !reverseScrollLeft && detectContentVertical()) {
-              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
-                window.webkit.messageHandlers.readerBridge.postMessage({
-                  type: 'writingModeMismatch',
-                  vertical: true,
-                  generation: generation
-                });
-              }
-              return;
-            }
+            if (attempt === 1 && reportVerticalWriting({ generation: generation })) { return; }
             var metrics = measurePagination();
             var currentW = metrics.currentWidth;
             var pageWidth = metrics.pageWidth;
@@ -373,7 +349,8 @@
       requiresFullExtent: Bool,
       waitForStableLayout: Bool,
       targetProgression: Double? = nil,
-      keepsPlace: Bool
+      keepsPlace: Bool,
+      paginationLayout: WebPubPaginationLayout
     ) -> String {
       let settlingScript: String
       if waitForStableLayout {
@@ -477,6 +454,8 @@
           var preferLast = \(preferLastPage ? "true" : "false");
           var token = \(token);
           \(WebPubPagedJavaScriptBuilder.scrolledPaginationGenerationScript)
+          \(verticalWritingProbeScript(paginationLayout: paginationLayout))
+          if (reportVerticalWriting({ token: token })) { return; }
           var hasFinalized = false;
           \(WebPubPagedJavaScriptBuilder.scrolledPaginationRuntimeScript)
           \(EpubReadingPlaceJavaScript.scrolledScript)
@@ -778,6 +757,31 @@
         scrollToLogicalOffset(\(logicalOffset), \(animated ? "true" : "false"));
         return true;
       })();
+      """
+    }
+
+    // The metadata can miss vertical text: a manifest may not declare it, and
+    // Komga reports the series language instead of the book's. Probe the
+    // computed style like foliate does and let the native side lay the
+    // document out again with the vertical variant. Shared by paged and
+    // scrolled layouts; it only ever escalates to vertical.
+    private static func verticalWritingProbeScript(paginationLayout: WebPubPaginationLayout) -> String {
+      """
+      var reportVerticalWriting = function(identity) {
+        if (\(paginationLayout == .vertical ? "true" : "false")) { return false; }
+        var body = document.body;
+        if (!window.getComputedStyle || !body) { return false; }
+        var isVertical = [body, body.firstElementChild].some(function(element) {
+          return element && (window.getComputedStyle(element).writingMode || '').indexOf('vertical') === 0;
+        });
+        if (!isVertical) { return false; }
+        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerBridge) {
+          window.webkit.messageHandlers.readerBridge.postMessage(
+            Object.assign({ type: 'writingModeMismatch', vertical: true }, identity)
+          );
+        }
+        return true;
+      };
       """
     }
 

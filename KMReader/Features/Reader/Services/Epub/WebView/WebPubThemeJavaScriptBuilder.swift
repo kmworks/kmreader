@@ -66,10 +66,24 @@
               if (!document.body.hasAttribute('xml:lang')) { document.body.setAttribute('xml:lang', lang); }
             }
           }
-          if (\(shouldSetDir ? "true" : "false")) {
-            root.setAttribute('dir', 'rtl');
-            if (document.body) { document.body.setAttribute('dir', 'rtl'); }
-          }
+          // The vertical variant can replace this one in the same document, so the
+          // publisher's own direction has to come back.
+          [root, document.body].forEach(function(element) {
+            if (!element) { return; }
+            if (\(shouldSetDir ? "true" : "false")) {
+              if (element.__kmPublisherDir === undefined) {
+                element.__kmPublisherDir = element.getAttribute('dir');
+              }
+              element.setAttribute('dir', 'rtl');
+            } else if (element.__kmPublisherDir !== undefined) {
+              if (element.__kmPublisherDir === null) {
+                element.removeAttribute('dir');
+              } else {
+                element.setAttribute('dir', element.__kmPublisherDir);
+              }
+              delete element.__kmPublisherDir;
+            }
+          });
 
           var props = \(propertiesJSON);
           Object.keys(props).forEach(function(key) {
