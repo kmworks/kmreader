@@ -563,20 +563,15 @@ struct ServerEditView: View {
         if authMethod == .basicAuth, !password.isEmpty, autoCreateApiKey {
           let comment = ApiKey.appManagedComment(deviceName: PlatformHelper.deviceName)
           do {
-            let createdKey = try await AuthService.createApiKey(
+            let createdKey = try await AuthService.replaceAppManagedApiKey(
               endpoint: activeEndpoint,
               authToken: resolvedAuthToken,
-              comment: comment
+              comment: comment,
+              keeping: try await DatabaseOperator.database().fetchApiKeyIds(excluding: instance.id)
             )
             finalAuthToken = createdKey.key
             finalAuthMethod = .apiKey
             finalApiKeyId = createdKey.id
-            await AuthService.deleteStaleAppManagedKeys(
-              endpoint: activeEndpoint,
-              authToken: createdKey.key,
-              comment: comment,
-              keeping: createdKey.id
-            )
           } catch {
             logger.warning(
               "⚠️ API key creation failed, keeping password authentication for \(trimmedServerURL): \(error.diagnosticDescription)"

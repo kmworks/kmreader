@@ -56,7 +56,8 @@ class AuthViewModel {
     var apiKeyId: String?
     var sessionToken = result.sessionToken
     if autoCreateApiKey,
-      let credential = await createApiKeyCredential(endpoint: endpoint, authToken: result.authToken)
+      let credential = await createApiKeyCredential(
+        endpoint: endpoint, username: username, authToken: result.authToken)
     {
       authToken = credential.apiKey.key
       authMethod = .apiKey
@@ -84,12 +85,19 @@ class AuthViewModel {
   /// Returns nil (and keeps the caller on password auth) when key creation or
   /// verification fails, e.g. on older servers.
   private func createApiKeyCredential(
-    endpoint: ServerEndpoint, authToken: String
+    endpoint: ServerEndpoint, username: String, authToken: String
   ) async -> (apiKey: ApiKey, sessionToken: String)? {
     do {
       let comment = ApiKey.appManagedComment(deviceName: PlatformHelper.deviceName)
-      let apiKey = try await AuthService.createApiKey(
-        endpoint: endpoint, authToken: authToken, comment: comment)
+      let database = try await DatabaseOperator.database()
+      let instanceId = try await database.fetchInstanceId(
+        serverURL: endpoint.normalizedURL, username: username)
+      let apiKey = try await AuthService.replaceAppManagedApiKey(
+        endpoint: endpoint,
+        authToken: authToken,
+        comment: comment,
+        keeping: try await database.fetchApiKeyIds(excluding: instanceId)
+      )
       // Replace the password-established session with an API-key-established
       // one; this also verifies the key authenticates. Requests carrying
       // both X-Auth-Token and X-API-Key only skip server-side API key
@@ -103,8 +111,6 @@ class AuthViewModel {
         authMethod: .apiKey
       )
       logger.info("🔑 Created API key credential for \(endpoint.normalizedURL)")
-      await AuthService.deleteStaleAppManagedKeys(
-        endpoint: endpoint, authToken: apiKey.key, comment: comment, keeping: apiKey.id)
       return (apiKey, session.sessionToken)
     } catch {
       logger.warning(
