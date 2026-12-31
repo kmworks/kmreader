@@ -730,6 +730,7 @@ extension DatabaseOperator {
           try syncSeriesDownloadStatus(db: db, seriesId: seriesId, instanceId: instanceId)
         }
         try syncReadListsContainingBooksInTransaction(db: db, bookIds: affectedBookIds, instanceId: instanceId)
+        announceQueuedBooks(db: db, bookIds: affectedBookIds, instanceId: instanceId)
       }
     } catch {
       logger.error("Failed to queue books offline: \(error)")
