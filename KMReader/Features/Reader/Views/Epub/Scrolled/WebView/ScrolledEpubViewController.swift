@@ -8,7 +8,7 @@
   import UIKit
   import WebKit
 
-  /// A view controller that displays a single EPUB chapter with continuous vertical scrolling.
+  /// A view controller that displays a single EPUB chapter as one continuously scrolling document.
   @MainActor
   final class ScrolledEpubViewController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler,
     UIScrollViewDelegate, UIGestureRecognizerDelegate
@@ -38,9 +38,15 @@
     private var isContentLoaded = false
     private var pendingDestination: EpubNavigationDestination?
     private var readyToken: Int = 0
-    private var lastKnownDocumentScrollTop: CGFloat = 0
-    private var lastKnownDocumentContentHeight: CGFloat = 0
-    private var lastKnownDocumentViewportHeight: CGFloat = 0
+    /// Reported by the document: vertical text reads sideways, from the right edge.
+    private var scrollsSideways = false {
+      didSet {
+        if scrollsSideways != oldValue { applyBounceAxis() }
+      }
+    }
+    private var lastKnownDocumentScrollOffset: CGFloat = 0
+    private var lastKnownDocumentContentExtent: CGFloat = 0
+    private var lastKnownDocumentViewportExtent: CGFloat = 0
 
     private var useSafeArea: Bool
 
@@ -212,14 +218,13 @@
       refreshDocumentStartUserScript()
       webView.scrollView.isScrollEnabled = true
       webView.scrollView.bounces = true
-      webView.scrollView.alwaysBounceVertical = true
-      webView.scrollView.alwaysBounceHorizontal = false
       webView.scrollView.showsHorizontalScrollIndicator = false
       webView.scrollView.showsVerticalScrollIndicator = false
       webView.scrollView.contentInsetAdjustmentBehavior = .never
       webView.scrollView.isPagingEnabled = false
       webView.isOpaque = false
       webView.alpha = 0
+      applyBounceAxis()
 
       applyTheme()
 
@@ -314,37 +319,55 @@
     }
 
     private func tapReadingDirection() -> ReadingDirection {
-      .vertical
+      scrollsSideways ? .rtl : .vertical
     }
 
-    private var tapScrollStepRatio: CGFloat {
-      CGFloat(tapScrollPercentage / 100.0)
+    private func applyBounceAxis() {
+      webView.scrollView.alwaysBounceVertical = !scrollsSideways
+      webView.scrollView.alwaysBounceHorizontal = scrollsSideways
+    }
+
+    // Native offsets along the reading axis, counted from the start of the chapter.
+    private var maximumScrollOffset: CGFloat {
+      let content = webView.scrollView.contentSize
+      let viewport = webView.bounds.size
+      return max(0, scrollsSideways ? content.width - viewport.width : content.height - viewport.height)
+    }
+
+    private var currentScrollOffset: CGFloat {
+      let point = webView.scrollView.contentOffset
+      return scrollsSideways ? maximumScrollOffset - point.x : point.y
+    }
+
+    private func contentOffset(for scrollOffset: CGFloat) -> CGPoint {
+      scrollsSideways ? CGPoint(x: maximumScrollOffset - scrollOffset, y: 0) : CGPoint(x: 0, y: scrollOffset)
+    }
+
+    private var tapScrollStep: CGFloat {
+      let viewport = webView.bounds.size
+      return (scrollsSideways ? viewport.width : viewport.height) * CGFloat(tapScrollPercentage / 100.0)
     }
 
     private func scrollToPreviousPage(_ input: ReaderNavigationAction) {
       guard isContentLoaded else { return }
-      let pageHeight = webView.bounds.height
-      guard pageHeight > 0 else { return }
-      let currentOffset = webView.scrollView.contentOffset.y
+      let step = tapScrollStep
+      guard step > 0 else { return }
+      let currentOffset = currentScrollOffset
       if currentOffset <= 1 {
         if chapterIndex > 0 {
           onChapterNavigationNeeded?(chapterIndex - 1, input)
         }
         return
       }
-      let step = pageHeight * tapScrollStepRatio
-      let targetOffset = max(0, currentOffset - step)
-      scrollToOffset(targetOffset, input: input)
+      scrollToOffset(currentOffset - step, input: input)
     }
 
     private func scrollToNextPage(_ input: ReaderNavigationAction) {
       guard isContentLoaded else { return }
-      let pageHeight = webView.bounds.height
-      guard pageHeight > 0 else { return }
-      let contentHeight = webView.scrollView.contentSize.height
-      let maxOffset = max(0, contentHeight - pageHeight)
-      let currentOffset = webView.scrollView.contentOffset.y
-      if currentOffset >= maxOffset - 1 {
+      let step = tapScrollStep
+      guard step > 0 else { return }
+      let currentOffset = currentScrollOffset
+      if currentOffset >= maximumScrollOffset - 1 {
         if chapterIndex < totalChapters - 1 {
           onChapterNavigationNeeded?(chapterIndex + 1, input)
         } else {
@@ -352,9 +375,7 @@
         }
         return
       }
-      let step = pageHeight * tapScrollStepRatio
-      let targetOffset = min(maxOffset, currentOffset + step)
-      scrollToOffset(targetOffset, input: input)
+      scrollToOffset(currentOffset + step, input: input)
     }
 
     private func applyTheme() {
@@ -483,9 +504,10 @@
 
       isContentLoaded = false
       readyToken += 1
-      lastKnownDocumentScrollTop = 0
-      lastKnownDocumentContentHeight = 0
-      lastKnownDocumentViewportHeight = 0
+      scrollsSideways = false
+      lastKnownDocumentScrollOffset = 0
+      lastKnownDocumentContentExtent = 0
+      lastKnownDocumentViewportExtent = 0
       totalPagesInChapter = 1
       webView.alpha = 0.01
       loadingIndicator?.startAnimating()
@@ -538,21 +560,18 @@
         ))
     }
 
-    /// Scrolls to an in-document anchor (footnote, cross-reference).
-    private func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (Bool) -> Void) {
+    /// Scrolls to an in-document anchor (footnote, cross-reference) and reports
+    /// the offset it landed on, or nil when the anchor does not exist.
+    private func scrollToAnchor(_ anchor: EpubContentAnchor, completion: @escaping (CGFloat?) -> Void) {
       guard isContentLoaded else {
-        completion(false)
+        completion(nil)
         return
       }
       let js = WebPubPagedJavaScriptBuilder.makeScrollToDocumentAnchorScript(anchor: anchor)
       let requestID = navigationID
-      webView.evaluateJavaScript(js) { [weak self] result, error in
+      webView.evaluateJavaScript(js) { [weak self] result, _ in
         guard let self, self.navigationID == requestID else { return }
-        if error != nil {
-          completion(false)
-        } else {
-          completion((result as? Bool) ?? false)
-        }
+        completion((result as? Double).map { CGFloat($0) })
       }
     }
 
@@ -663,20 +682,10 @@
       }
     }
 
-    private func scrollToPage(_ pageIndex: Int, animated: Bool = true) {
-      guard isContentLoaded else { return }
-      let targetOffset = scrollPagination.offset(for: pageIndex)
-
-      scrollDocument(to: targetOffset, animated: animated)
-    }
-
     private func scrollToOffset(_ targetOffset: CGFloat, input: ReaderNavigationAction, animated: Bool = true) {
       guard isContentLoaded else { return }
-      let pageHeight = effectiveViewportHeight
-      guard pageHeight > 0 else { return }
-      let contentHeight = effectiveContentHeight
-      let maxOffset = max(0, contentHeight - pageHeight)
-      let clampedOffset = min(max(0, targetOffset), maxOffset)
+      guard effectiveViewportExtent > 0 else { return }
+      let clampedOffset = min(max(0, targetOffset), scrollPagination.maximumOffset)
 
       scrollOrigin = .navigation(input)
       scrollDocument(to: clampedOffset, animated: animated)
@@ -690,32 +699,32 @@
     }
 
     private var scrollPagination: EpubScrollPagination {
-      EpubScrollPagination(contentHeight: effectiveContentHeight, viewportHeight: effectiveViewportHeight)
+      EpubScrollPagination(contentHeight: effectiveContentExtent, viewportHeight: effectiveViewportExtent)
     }
 
-    private var effectiveViewportHeight: CGFloat {
-      let domViewportHeight = lastKnownDocumentViewportHeight
-      if domViewportHeight > 0 {
-        return domViewportHeight
+    private var effectiveViewportExtent: CGFloat {
+      let domViewportExtent = lastKnownDocumentViewportExtent
+      if domViewportExtent > 0 {
+        return domViewportExtent
       }
-      return webView.bounds.height
+      return scrollsSideways ? webView.bounds.width : webView.bounds.height
     }
 
-    private var effectiveContentHeight: CGFloat {
-      max(
-        webView.scrollView.contentSize.height,
-        lastKnownDocumentContentHeight,
-        effectiveViewportHeight
+    private var effectiveContentExtent: CGFloat {
+      let content = webView.scrollView.contentSize
+      return max(
+        scrollsSideways ? content.width : content.height,
+        lastKnownDocumentContentExtent,
+        effectiveViewportExtent
       )
     }
 
-    private var isNearDocumentTop: Bool {
-      lastKnownDocumentScrollTop <= documentBoundaryTolerance
+    private var isNearDocumentStart: Bool {
+      lastKnownDocumentScrollOffset <= documentBoundaryTolerance
     }
 
-    private var isNearDocumentBottom: Bool {
-      let maxOffset = max(0, effectiveContentHeight - effectiveViewportHeight)
-      return lastKnownDocumentScrollTop >= max(0, maxOffset - documentBoundaryTolerance)
+    private var isNearDocumentEnd: Bool {
+      lastKnownDocumentScrollOffset >= max(0, scrollPagination.maximumOffset - documentBoundaryTolerance)
     }
 
     private func scrollDocument(to targetOffset: CGFloat, animated: Bool) {
@@ -723,7 +732,7 @@
       imageHitPrefetchToken = UUID()
       prefetchedImageTarget = nil
       let clampedOffset = max(0, targetOffset)
-      lastKnownDocumentScrollTop = clampedOffset
+      lastKnownDocumentScrollOffset = clampedOffset
       let offset = Double(clampedOffset)
       let duration = animated && animateTapTurns ? 0.3 : 0
       let js = WebPubPagedJavaScriptBuilder.makeScrollDocumentScript(
@@ -734,14 +743,17 @@
     }
 
     private func updateDocumentMetrics(from body: [String: Any]) {
-      if let contentHeight = body["contentHeight"] as? Double, contentHeight > 0 {
-        lastKnownDocumentContentHeight = CGFloat(contentHeight)
+      if let sideways = body["scrollsSideways"] as? Bool {
+        scrollsSideways = sideways
       }
-      if let viewportHeight = body["viewportHeight"] as? Double, viewportHeight > 0 {
-        lastKnownDocumentViewportHeight = CGFloat(viewportHeight)
+      if let contentExtent = body["contentExtent"] as? Double, contentExtent > 0 {
+        lastKnownDocumentContentExtent = CGFloat(contentExtent)
       }
-      if let scrollTop = body["scrollTop"] as? Double, scrollTop >= 0 {
-        lastKnownDocumentScrollTop = CGFloat(scrollTop)
+      if let viewportExtent = body["viewportExtent"] as? Double, viewportExtent > 0 {
+        lastKnownDocumentViewportExtent = CGFloat(viewportExtent)
+      }
+      if let scrollOffset = body["scrollOffset"] as? Double, scrollOffset >= 0 {
+        lastKnownDocumentScrollOffset = CGFloat(scrollOffset)
       }
     }
 
@@ -793,16 +805,15 @@
           // Land on a pending in-book anchor (cross-chapter link) now that
           // the document is laid out.
           if let anchor = pendingAnchorProvider?(chapterIndex) {
-            scrollToAnchor(anchor.anchor) { [weak self] found in
+            scrollToAnchor(anchor.anchor) { [weak self] offset in
               guard let self, navigationID == anchor.id else { return }
-              if !found { scrollToPage(0, animated: false) }
-              let requestID = navigationID
-              webView.evaluateJavaScript("window.scrollY") { [weak self] result, _ in
-                guard let self, navigationID == requestID else { return }
-                lastKnownDocumentScrollTop = (result as? Double) ?? 0
-                currentSubPageIndex = scrollPagination.pageIndex(at: lastKnownDocumentScrollTop)
-                reportCurrentPosition(resolvedAnchor: anchor.anchor, anchorWasFound: found)
+              if let offset {
+                lastKnownDocumentScrollOffset = offset
+              } else {
+                scrollDocument(to: 0, animated: false)
               }
+              currentSubPageIndex = scrollPagination.pageIndex(at: lastKnownDocumentScrollOffset)
+              reportCurrentPosition(resolvedAnchor: anchor.anchor, anchorWasFound: offset != nil)
             }
           }
         }
@@ -872,22 +883,21 @@
       guard isContentLoaded else { return }
       guard !isBoundaryTransitionInFlight else { return }
 
-      let pageHeight = webView.bounds.height
-      guard pageHeight > 0 else { return }
+      let viewport = webView.bounds.size
+      guard viewport.width > 0, viewport.height > 0 else { return }
 
-      let maxOffset = max(0, scrollView.contentSize.height - pageHeight)
-      let topOverscroll = max(0, -scrollView.contentOffset.y)
-      let bottomOverscroll = max(0, scrollView.contentOffset.y - maxOffset)
+      let startOverscroll = max(0, -currentScrollOffset)
+      let endOverscroll = max(0, currentScrollOffset - maximumScrollOffset)
 
       var candidateDirection: BoundaryDirection?
       var overscrollDistance: CGFloat = 0
 
-      if topOverscroll > 0, chapterIndex > 0, isNearDocumentTop, topOverscroll >= bottomOverscroll {
+      if startOverscroll > 0, chapterIndex > 0, isNearDocumentStart, startOverscroll >= endOverscroll {
         candidateDirection = .previousChapter
-        overscrollDistance = topOverscroll
-      } else if bottomOverscroll > 0, chapterIndex < totalChapters - 1, isNearDocumentBottom {
+        overscrollDistance = startOverscroll
+      } else if endOverscroll > 0, chapterIndex < totalChapters - 1, isNearDocumentEnd {
         candidateDirection = .nextChapter
-        overscrollDistance = bottomOverscroll
+        overscrollDistance = endOverscroll
       }
 
       guard let candidateDirection, overscrollDistance >= boundaryOverscrollThreshold else {
@@ -911,9 +921,6 @@
       targetContentOffset: UnsafeMutablePointer<CGPoint>
     ) {
       guard isContentLoaded else { return }
-      let pageHeight = webView.bounds.height
-      guard pageHeight > 0 else { return }
-      let maxOffset = max(0, scrollView.contentSize.height - pageHeight)
       guard let direction = boundaryReadyDirection else {
         hideBoundaryHint()
         return
@@ -921,9 +928,9 @@
 
       switch direction {
       case .previousChapter:
-        targetContentOffset.pointee = CGPoint(x: 0, y: 0)
+        targetContentOffset.pointee = contentOffset(for: 0)
       case .nextChapter:
-        targetContentOffset.pointee = CGPoint(x: 0, y: maxOffset)
+        targetContentOffset.pointee = contentOffset(for: maximumScrollOffset)
       }
       triggerBoundaryNavigation(direction)
     }
@@ -998,13 +1005,12 @@
 
     private func updateCurrentPageFromScroll() {
       guard isContentLoaded else { return }
-      let pageHeight = effectiveViewportHeight
-      guard pageHeight > 0 else { return }
+      guard effectiveViewportExtent > 0 else { return }
 
       let scrollOffset =
-        lastKnownDocumentViewportHeight > 0
-        ? lastKnownDocumentScrollTop
-        : webView.scrollView.contentOffset.y
+        lastKnownDocumentViewportExtent > 0
+        ? lastKnownDocumentScrollOffset
+        : currentScrollOffset
       let newPageIndex = scrollPagination.pageIndex(at: scrollOffset)
       let clampedIndex = max(0, min(totalPagesInChapter - 1, newPageIndex))
 
