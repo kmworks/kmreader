@@ -272,7 +272,7 @@
         let start = CGPoint(x: document.isReversed ? bounds.maxX : bounds.minX, y: bounds.maxY)
         destination =
           document.isReversed
-          ? destination(bringing: start, on: target, toRightEdgeOf: view)
+          ? Self.destination(bringing: start, on: target, toRightEdgeOf: view)
           : PDFDestination(page: target, at: start)
       }
       destination.zoom = kPDFDestinationUnspecifiedValue
