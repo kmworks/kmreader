@@ -26,9 +26,10 @@
     }
 
     #if os(macOS)
-      func scrollWheel(_ input: ReaderNavigationAction, delta: CGFloat) {
+      /// Deltas follow the DOM: positive scrolls right or down.
+      func scrollWheel(_ input: ReaderNavigationAction, deltaX: CGFloat, deltaY: CGFloat) {
         evaluateJavaScript(
-          "window.__kmreaderWheelInput?.('\(input.id.uuidString)', \(delta))"
+          "window.__kmreaderWheelInput?.('\(input.id.uuidString)', \(deltaX), \(deltaY))"
         ) { [weak self] result, _ in
           if result as? Bool == true { self?.scrollInput = input }
         }
@@ -86,7 +87,8 @@
             if (!event.isTrusted || !event.isPrimary || event.button !== 0) return;
             activation = claim(true);
             drag = event.pointerType === 'mouse' ? activation : null;
-            if (drag && event.clientX >= document.documentElement.clientWidth) {
+            const root = document.documentElement;
+            if (drag && (event.clientX >= root.clientWidth || event.clientY >= root.clientHeight)) {
               scroll(drag, 'mouse');
               drag = null;
             }
@@ -94,7 +96,9 @@
           window.addEventListener('pointermove', event => {
             if (!drag || !event.isTrusted || !event.isPrimary || !(event.buttons & 1)) return;
             // Text selection scrolls only when the drag reaches a viewport edge.
-            if (!event.movementY || (event.clientY > 0 && event.clientY < window.innerHeight)) return;
+            const pastEdge = (movement, position, size) => movement && (position <= 0 || position >= size);
+            if (!pastEdge(event.movementY, event.clientY, window.innerHeight)
+              && !pastEdge(event.movementX, event.clientX, window.innerWidth)) return;
             scroll(drag, 'mouse');
             drag = null;
           }, true);
@@ -103,7 +107,7 @@
           window.addEventListener('keydown', event => {
             if (!event.isTrusted || event.repeat) return;
             const id = claim(false);
-            if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+            if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
               scroll(id, event.key);
             }
             activation = event.key === 'Enter' ? id : null;
