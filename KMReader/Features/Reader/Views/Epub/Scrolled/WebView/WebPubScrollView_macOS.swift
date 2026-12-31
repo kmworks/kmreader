@@ -8,8 +8,8 @@
 
     override func scrollWheel(with event: NSEvent) {
       wheel.receive(event)
-      if let input = wheel.action, event.scrollingDeltaY != 0 {
-        scrollWheel(input, delta: event.scrollingDeltaY)
+      if let input = wheel.action, event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 {
+        scrollWheel(input, deltaX: -event.scrollingDeltaX, deltaY: -event.scrollingDeltaY)
       }
       super.scrollWheel(with: event)
     }
