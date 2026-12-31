@@ -4,7 +4,9 @@
   @MainActor
   enum PdfPagePositioning {
     case displaying(anchor: PDFPage?)
-    case pending(page: Int, origin: Origin)
+    /// `point` is the place on the page, in page space, to put at the viewport's
+    /// leading corner; nil starts at the top of the page.
+    case pending(page: Int, point: CGPoint? = nil, origin: Origin)
     case applying
 
     enum Origin: Equatable {
@@ -225,12 +227,34 @@
       return union
     }
 
-    static func apply(page: Int, to view: PDFView) -> PDFPage? {
+    /// The page a continuous layout is showing: a confirmed anchor while it is visible,
+    /// otherwise the page in the middle of the viewport, which PDFKit may announce late.
+    static func shownPage(anchor: PDFPage?, in view: PDFView) -> PDFPage? {
+      if let anchor, visiblePageNumber(anchor, in: view) != nil { return anchor }
+      if centeredSpreadContains(view.currentPage, in: view) { return view.currentPage }
+      return centeredSpread(in: view).flatMap { view.document?.page(at: $0.lowerBound) }
+    }
+
+    /// The point of `page` nearest to the viewport's leading corner, in page space.
+    static func leadingPoint(of page: PDFPage, in view: PDFView) -> CGPoint? {
+      guard let frame = continuousFrame(of: page, in: view) else { return nil }
+      #if os(iOS)
+        let top = view.bounds.minY
+      #else
+        let top = view.isFlipped ? view.bounds.minY : view.bounds.maxY
+      #endif
+      let corner = CGPoint(
+        x: min(max(view.bounds.minX, frame.minX), frame.maxX),
+        y: min(max(top, frame.minY), frame.maxY))
+      return view.convert(corner, to: page)
+    }
+
+    static func apply(page: Int, point: CGPoint?, to view: PDFView) -> PDFPage? {
       guard let document = view.document, document.pageCount > 0,
         let target = document.page(at: min(max(0, page - 1), document.pageCount - 1))
       else { return nil }
       let bounds = target.bounds(for: view.displayBox)
-      let destination = PDFDestination(page: target, at: CGPoint(x: bounds.minX, y: bounds.maxY))
+      let destination = PDFDestination(page: target, at: point ?? CGPoint(x: bounds.minX, y: bounds.maxY))
       destination.zoom = kPDFDestinationUnspecifiedValue
       view.go(to: destination)
       return target
@@ -238,13 +262,27 @@
   }
 
   extension PdfDocumentView.Coordinator {
+    /// PDFKit shifts a continuous layout every time its viewport changes size, before the
+    /// view lays out. Take the shown place first, so `position(in:)` can put it back.
+    func viewportWillResize(in view: PDFView) {
+      guard case .displaying(let anchor) = positioning, let document = view.document,
+        let page = PdfPagePositioning.shownPage(anchor: anchor, in: view),
+        let point = PdfPagePositioning.leadingPoint(of: page, in: view)
+      else { return }
+      // A scroll PDFKit has not announced yet ends here, on the page it reached.
+      let origin = pendingScroll?.origin ?? .presentation
+      positioning = .pending(page: document.index(for: page) + 1, point: point, origin: origin)
+      clearScrollTracking()
+    }
+
     func position(in view: PDFView) {
-      guard case .pending(let target, let origin) = positioning, !view.bounds.isEmpty, view.document != nil else {
+      guard case .pending(let target, let point, let origin) = positioning, !view.bounds.isEmpty, view.document != nil
+      else {
         return
       }
       positioning = .applying
       clearScrollTracking()
-      let page = PdfPagePositioning.apply(page: target, to: view)
+      let page = PdfPagePositioning.apply(page: target, point: point, to: view)
       positioning = .displaying(anchor: nil)
       land(in: view, target: page, origin: origin)
     }
