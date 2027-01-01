@@ -150,7 +150,16 @@
       weak var doubleTapGesture: UITapGestureRecognizer?
       private var deferredReloadWorkItem: DispatchWorkItem?
       private var deferredCleanupWorkItem: DispatchWorkItem?
-      private var sizeProbeTasks: [ReaderPageID: Task<Void, Never>] = [:]
+      /// Shared probe/load task per page, reference-counted by the cells that
+      /// currently demand it so a departing cell never cancels another's work.
+      private struct CellBoundTask {
+        let id: UUID
+        var cellTokens: Set<UUID>
+        let task: Task<Void, Never>
+      }
+      private var sizeProbeTasks: [ReaderPageID: CellBoundTask] = [:]
+      private var pageLoadTasks: [ReaderPageID: CellBoundTask] = [:]
+      private var preheatTask: Task<Void, Never>?
       private var pendingMeasuredPageIDs: Set<ReaderPageID> = []
       private var pagePresentationObserverToken: UUID?
 
@@ -249,7 +258,7 @@
 
         let stalePageIDs = sizeProbeTasks.keys.filter { !validPageIDs.contains($0) }
         for pageID in stalePageIDs {
-          sizeProbeTasks[pageID]?.cancel()
+          sizeProbeTasks[pageID]?.task.cancel()
           sizeProbeTasks.removeValue(forKey: pageID)
         }
       }
@@ -319,17 +328,53 @@
         }
       }
 
-      private func ensureMeasuredHeightProbe(for pageID: ReaderPageID, page: BookPage?) {
+      private func ensureMeasuredHeightProbe(
+        for pageID: ReaderPageID,
+        page: BookPage?,
+        cell: WebtoonPageCell?
+      ) {
         guard !hasKnownHeight(for: pageID, page: page) else { return }
-        guard sizeProbeTasks[pageID] == nil else { return }
+        if sizeProbeTasks[pageID] != nil {
+          if let cell { sizeProbeTasks[pageID]?.cellTokens.insert(cell.demandToken) }
+          return
+        }
         guard let viewModel else { return }
 
-        sizeProbeTasks[pageID] = Task { @MainActor [weak self, weak viewModel] in
-          defer { self?.sizeProbeTasks[pageID] = nil }
+        let id = UUID()
+        let task = Task { @MainActor [weak self, weak viewModel] in
+          defer {
+            if self?.sizeProbeTasks[pageID]?.id == id {
+              self?.sizeProbeTasks[pageID] = nil
+            }
+          }
           guard let self, let viewModel else { return }
-          guard let fileURL = await viewModel.getPageImageFileURL(pageID: pageID) else { return }
+          guard let fileURL = await viewModel.getPageImageFileURL(pageID: pageID),
+            !Task.isCancelled
+          else { return }
           guard let pixelSize = ImageDecodeHelper.displayPixelSize(at: fileURL) else { return }
           self.applyMeasuredHeightIfNeeded(for: pageID, pixelSize: pixelSize)
+        }
+        sizeProbeTasks[pageID] = CellBoundTask(
+          id: id,
+          cellTokens: cell.map { [$0.demandToken] } ?? [],
+          task: task
+        )
+      }
+
+      /// Ties probe and image demand to the concrete cell so a departing cell
+      /// only ever withdraws its own demand, never a replacement's.
+      private func bindDemand(for cell: WebtoonPageCell, pageID: ReaderPageID) {
+        let page = viewModel?.page(for: pageID)
+        cell.representedPageID = pageID
+        ensureMeasuredHeightProbe(for: pageID, page: page, cell: cell)
+        let hasImage =
+          displayImageIfReady(
+            viewModel?.preloadedImage(for: pageID),
+            for: pageID,
+            page: page
+          ) != nil
+        if !hasImage, hasKnownHeight(for: pageID, page: page) {
+          startPageLoad(for: pageID, cell: cell)
         }
       }
 
@@ -604,8 +649,12 @@
         unregisterViewModelObservation()
         scrollController?.clearTarget(self)
         cancelDeferredMaintenance()
-        sizeProbeTasks.values.forEach { $0.cancel() }
+        sizeProbeTasks.values.forEach { $0.task.cancel() }
         sizeProbeTasks.removeAll()
+        pageLoadTasks.values.forEach { $0.task.cancel() }
+        pageLoadTasks.removeAll()
+        preheatTask?.cancel()
+        preheatTask = nil
         pendingMeasuredPageIDs.removeAll()
       }
 
@@ -774,7 +823,6 @@
           return cell
         case .page(let pageID):
           let page = viewModel?.page(for: pageID)
-          ensureMeasuredHeightProbe(for: pageID, page: page)
 
           let item = collectionView.dequeueReusableCell(
             withReuseIdentifier: "WebtoonPageCell",
@@ -801,18 +849,12 @@
             viewModel?.displayPageNumber(for: pageID).map(String.init)
             ?? String(pageID.pageNumber)
 
-          if displayImage == nil, hasKnownHeight(for: pageID, page: page) {
-            Task { @MainActor [weak self] in
-              guard let self = self else { return }
-              await self.loadImage(for: pageID)
-            }
-          }
-
           cell.configure(
             pageLabel: pageLabel,
             image: displayImage,
             showPageNumber: showPageNumber
           )
+          bindDemand(for: cell, pageID: pageID)
 
           return cell
         }
@@ -850,7 +892,77 @@
         }
       }
 
+      private func startPageLoad(for pageID: ReaderPageID, cell: WebtoonPageCell?) {
+        if pageLoadTasks[pageID] != nil {
+          if let cell { pageLoadTasks[pageID]?.cellTokens.insert(cell.demandToken) }
+          return
+        }
+        let id = UUID()
+        let task = Task { @MainActor [weak self] in
+          guard let self else { return }
+          await self.loadImage(for: pageID)
+          if self.pageLoadTasks[pageID]?.id == id {
+            self.pageLoadTasks.removeValue(forKey: pageID)
+          }
+        }
+        pageLoadTasks[pageID] = CellBoundTask(
+          id: id,
+          cellTokens: cell.map { [$0.demandToken] } ?? [],
+          task: task
+        )
+      }
+
       // MARK: - UICollectionViewDelegate
+
+      func collectionView(
+        _ collectionView: UICollectionView,
+        willDisplay cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+      ) {
+        guard let pageCell = cell as? WebtoonPageCell,
+          let pageID = pageCell.representedPageID
+        else { return }
+        if let image = displayImageIfReady(
+          viewModel?.preloadedImage(for: pageID),
+          for: pageID,
+          page: viewModel?.page(for: pageID)
+        ) {
+          if let pixelSize = webtoonPixelSize(from: image) {
+            applyMeasuredHeightIfNeeded(for: pageID, pixelSize: pixelSize)
+          }
+          pageCell.setImage(image)
+        }
+        // Restart any probe or load that was cancelled while the cell was away.
+        bindDemand(for: pageCell, pageID: pageID)
+      }
+
+      func collectionView(
+        _ collectionView: UICollectionView,
+        didEndDisplaying cell: UICollectionViewCell,
+        forItemAt indexPath: IndexPath
+      ) {
+        // Identify the departing page from the cell itself, never from the
+        // mutable contentItems index, which a prepend can shift.
+        guard let pageCell = cell as? WebtoonPageCell,
+          let pageID = pageCell.representedPageID
+        else { return }
+        releaseCellDemand(token: pageCell.demandToken, for: pageID, in: &pageLoadTasks)
+        releaseCellDemand(token: pageCell.demandToken, for: pageID, in: &sizeProbeTasks)
+      }
+
+      private func releaseCellDemand(
+        token: UUID,
+        for pageID: ReaderPageID,
+        in tasks: inout [ReaderPageID: CellBoundTask]
+      ) {
+        guard var entry = tasks[pageID], entry.cellTokens.remove(token) != nil else { return }
+        if entry.cellTokens.isEmpty {
+          entry.task.cancel()
+          tasks.removeValue(forKey: pageID)
+        } else {
+          tasks[pageID] = entry
+        }
+      }
 
       func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         cancelDeferredMaintenance()
@@ -932,7 +1044,9 @@
           return
         }
 
-        if let image = await viewModel.preloadImage(for: pageID) {
+        let loadedImage = await viewModel.preloadImage(for: pageID)
+        guard !Task.isCancelled else { return }
+        if let image = loadedImage {
           if let pixelSize = webtoonPixelSize(from: image) {
             applyMeasuredHeightIfNeeded(for: pageID, pixelSize: pixelSize)
           }
@@ -1147,9 +1261,11 @@
           ),
           !pageIDs.isEmpty
         else { return }
-        Task(priority: .utility) { @MainActor [weak self] in
+        preheatTask?.cancel()
+        preheatTask = Task(priority: .utility) { @MainActor [weak self] in
           guard let viewModel = self?.viewModel else { return }
           for pageID in pageIDs {
+            guard !Task.isCancelled else { return }
             await viewModel.preloadSpeculativeImage(for: pageID)
           }
         }

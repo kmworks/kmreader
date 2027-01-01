@@ -100,6 +100,10 @@ actor BookContentStore {
     guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
       return nil
     }
+    return pdfURL(for: source)
+  }
+
+  private func pdfURL(for source: BookContentSource) -> URL? {
     if let localFile = source.localOriginalFileURL {
       return localFile.pathExtension.lowercased() == "pdf" ? localFile : nil
     }
@@ -108,6 +112,23 @@ actor BookContentStore {
   }
 
   // MARK: - Page Images
+
+  /// Resolves a page from locally readable content with one source lookup.
+  /// Local PDFs return `.pdf` even when a rendered page file exists, so the
+  /// caller routes through `DivinaPdfRenderService` for stamp validation.
+  func localPageContent(
+    instanceId: String, bookId: String, page: BookPage
+  ) async throws -> LocalPageContent? {
+    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
+      return nil
+    }
+    if let documentURL = pdfURL(for: source) {
+      return .pdf(documentURL: documentURL)
+    }
+    guard let imageURL = try await pageImageURL(for: source, instanceId: instanceId, bookId: bookId, page: page)
+    else { return nil }
+    return .image(imageURL)
+  }
 
   func pageImageURL(
     instanceId: String, bookId: String, pageNumber: Int, fileExtension: String
@@ -137,6 +158,12 @@ actor BookContentStore {
     guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
       return nil
     }
+    return try await pageImageURL(for: source, instanceId: instanceId, bookId: bookId, page: page)
+  }
+
+  private func pageImageURL(
+    for source: BookContentSource, instanceId: String, bookId: String, page: BookPage
+  ) async throws -> URL? {
     let dir = source.derivedDirectory
 
     for file in BookStorageLayout.offlinePageImageFileURLs(bookDir: dir, page: page) {
@@ -280,12 +307,12 @@ actor BookContentStore {
 
   // MARK: - Derived Artifacts
 
-  func readPDFPreparationStamp(instanceId: String, bookId: String) async -> String? {
+  func readPDFRenderStamp(instanceId: String, bookId: String) async -> String? {
     guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
       return nil
     }
     let file = source.derivedDirectory.appendingPathComponent(
-      BookStorageLayout.pdfPreparationStampFileName
+      BookStorageLayout.pdfRenderStampFileName
     )
     guard FileManager.default.fileExists(atPath: file.path) else { return nil }
     guard let data = try? Data(contentsOf: file) else { return nil }
@@ -293,17 +320,47 @@ actor BookContentStore {
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  func writePDFPreparationStamp(instanceId: String, bookId: String, stamp: String) async {
+  func writePDFRenderStamp(instanceId: String, bookId: String, stamp: String) async throws {
+    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
+      throw CocoaError(.fileNoSuchFile)
+    }
+    let dir = source.derivedDirectory
+    BookStorageLayout.ensureDirectoryExists(at: dir)
+    let file = dir.appendingPathComponent(BookStorageLayout.pdfRenderStampFileName)
+    guard let data = stamp.data(using: .utf8) else {
+      throw CocoaError(.fileWriteInapplicableStringEncoding)
+    }
+    try data.write(to: file, options: .atomic)
+    BookStorageLayout.excludeFromBackupIfNeeded(at: file)
+  }
+
+  /// Generation stamp whose page dimensions and TOC were persisted to GRDB.
+  /// Written only after metadata persistence succeeds, so a failure or kill
+  /// leaves the next open retrying.
+  func readPDFMetadataStamp(instanceId: String, bookId: String) async -> String? {
+    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
+      return nil
+    }
+    let file = source.derivedDirectory.appendingPathComponent(
+      BookStorageLayout.pdfMetadataStampFileName
+    )
+    guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+    guard let data = try? Data(contentsOf: file) else { return nil }
+    return String(data: data, encoding: .utf8)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  func writePDFMetadataStamp(instanceId: String, bookId: String, stamp: String) async {
     guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else { return }
     let dir = source.derivedDirectory
     BookStorageLayout.ensureDirectoryExists(at: dir)
-    let file = dir.appendingPathComponent(BookStorageLayout.pdfPreparationStampFileName)
+    let file = dir.appendingPathComponent(BookStorageLayout.pdfMetadataStampFileName)
     guard let data = stamp.data(using: .utf8) else { return }
     do {
       try data.write(to: file)
       BookStorageLayout.excludeFromBackupIfNeeded(at: file)
     } catch {
-      logger.error("❌ Failed to write PDF preparation stamp for book \(bookId): \(error)")
+      logger.error("❌ Failed to write PDF metadata stamp for book \(bookId): \(error)")
     }
   }
 

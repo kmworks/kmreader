@@ -14,16 +14,30 @@ nonisolated enum BookStorageLayout {
   static let pdfFileName = "book.pdf"
   static let archivePagesFileName = ".archive-pages.json"
   static let webPubManifestFileName = ".webpub-manifest.json"
-  static let pdfPreparationStampFileName = ".pdf-prepared.stamp"
-  private static let pdfPreparationStampVersion = "prepared-v4"
+  static let pdfRenderStampFileName = ".pdf-render.stamp"
+  static let pdfMetadataStampFileName = ".pdf-metadata.stamp"
+  static let pdfRenderStagingPrefix = ".pdf-render-"
+  /// Written by versions that pre-rendered whole PDFs in the background;
+  /// removed when a book's rendered pages are swept.
+  private static let legacyPDFPreparationStampFileName = ".pdf-prepared.stamp"
+  private static let pdfRenderStampVersion = "render-v2"
+  /// Identifies staging files created by this process so a later launch sweeps
+  /// files abandoned by a kill without touching active renders.
+  private static let pdfRenderSessionToken = UUID().uuidString
 
-  static func pdfPreparationCompletionFlag(
+  static func pdfRenderStamp(
     renderQuality: PdfOfflineRenderQuality,
     sourceStamp: String? = nil
   ) -> String {
-    let base = "\(pdfPreparationStampVersion)-\(renderQuality.rawValue)"
-    guard let sourceStamp, !sourceStamp.isEmpty else { return base }
-    return "\(base)-\(sourceStamp)"
+    "\(pdfRenderStampVersion)|\(renderQuality.rawValue)|\(sourceStamp ?? "")"
+  }
+
+  /// Source fingerprint recorded in a persisted render stamp, if present.
+  static func sourceStamp(fromPDFRenderStamp stamp: String?) -> String? {
+    guard let stamp else { return nil }
+    let parts = stamp.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+    guard parts.count == 3, parts[0] == pdfRenderStampVersion, !parts[2].isEmpty else { return nil }
+    return String(parts[2])
   }
 
   /// APFS inode for detecting same-volume `mv` swaps where size and mtime stay identical.
@@ -294,45 +308,80 @@ nonisolated enum BookStorageLayout {
     bookDir.appendingPathComponent("page-\(pageNumber).\(fileExtension)")
   }
 
-  private static func pageDerivativeFileURLs(bookDir: URL, pageNumber: Int) -> [URL] {
-    ["png", "jpg", "jpeg"].map {
-      bookDir.appendingPathComponent("page-\(pageNumber)@2x.\($0)")
+  static func renderedPDFStagingURL(bookDir: URL) -> URL {
+    bookDir.appendingPathComponent(
+      "\(pdfRenderStagingPrefix)\(pdfRenderSessionToken)-\(UUID().uuidString).tmp")
+  }
+
+  /// Removes staging files left behind by earlier processes, keeping this
+  /// process's in-flight renders intact.
+  static func clearAbandonedPDFRenderStagingFiles(bookDir: URL) {
+    guard
+      let entries = try? FileManager.default.contentsOfDirectory(
+        at: bookDir,
+        includingPropertiesForKeys: nil
+      )
+    else { return }
+    let activePrefix = "\(pdfRenderStagingPrefix)\(pdfRenderSessionToken)-"
+    for fileURL in entries {
+      let name = fileURL.lastPathComponent
+      guard name.hasPrefix(pdfRenderStagingPrefix), name.hasSuffix(".tmp"),
+        !name.hasPrefix(activePrefix)
+      else { continue }
+      try? FileManager.default.removeItem(at: fileURL)
     }
   }
 
+  /// Removes on-demand PDF page renders (`page-<n>.png`), their upscale
+  /// derivatives (`page-<n>@2x.*`), and staging files abandoned by a killed
+  /// process, leaving source files untouched. `didRemoveAll` is false when any
+  /// matching page file survived, so callers must not stamp the directory.
   @discardableResult
-  static func storeRenderedPageImage(
-    data: Data,
-    bookDir: URL,
-    pageNumber: Int,
-    replaceExisting: Bool
-  ) -> URL? {
-    ensureDirectoryExists(at: bookDir)
-    let file = renderedPageFileURL(bookDir: bookDir, pageNumber: pageNumber)
-    if FileManager.default.fileExists(atPath: file.path), !replaceExisting {
-      return file
+  static func clearRenderedPDFPages(bookDir: URL) -> (removedCount: Int, didRemoveAll: Bool) {
+    let legacyStamp = bookDir.appendingPathComponent(legacyPDFPreparationStampFileName)
+    if FileManager.default.fileExists(atPath: legacyStamp.path) {
+      try? FileManager.default.removeItem(at: legacyStamp)
     }
-    do {
-      try data.write(to: file, options: .atomic)
-      excludeFromBackupIfNeeded(at: file)
-      return file
-    } catch {
-      AppLogger(.offline).error(
-        "❌ Failed to store rendered page image \(file.lastPathComponent): \(error)")
-      return nil
-    }
-  }
+    clearAbandonedPDFRenderStagingFiles(bookDir: bookDir)
 
-  static func clearPageDerivatives(bookDir: URL, pageNumber: Int) {
-    for fileURL in pageDerivativeFileURLs(bookDir: bookDir, pageNumber: pageNumber)
-    where FileManager.default.fileExists(atPath: fileURL.path) {
+    guard
+      let entries = try? FileManager.default.contentsOfDirectory(
+        at: bookDir,
+        includingPropertiesForKeys: nil
+      )
+    else { return (0, !FileManager.default.fileExists(atPath: bookDir.path)) }
+
+    var removedCount = 0
+    var didRemoveAll = true
+    for fileURL in entries {
+      let name = fileURL.lastPathComponent
+      if name.hasPrefix(pdfRenderStagingPrefix), name.hasSuffix(".tmp") {
+        try? FileManager.default.removeItem(at: fileURL)
+        continue
+      }
+      guard isRenderedPDFPageFileName(name) else { continue }
       do {
         try FileManager.default.removeItem(at: fileURL)
+        removedCount += 1
       } catch {
+        didRemoveAll = false
         AppLogger(.offline).error(
-          "❌ Failed to remove page derivative \(fileURL.lastPathComponent): \(error)")
+          "❌ Failed to remove rendered PDF page \(name): \(error)")
       }
     }
+    return (removedCount, didRemoveAll)
+  }
+
+  private static func isRenderedPDFPageFileName(_ name: String) -> Bool {
+    guard name.hasPrefix("page-") else { return false }
+    let ext = (name as NSString).pathExtension.lowercased()
+    guard !ext.isEmpty else { return false }
+    let stem = String(name.dropFirst("page-".count).dropLast(ext.count + 1))
+    if stem.hasSuffix("@2x") {
+      guard ext == "png" || ext == "jpg" || ext == "jpeg" else { return false }
+      return Int(stem.dropLast(3)) != nil
+    }
+    return ext == "png" && Int(stem) != nil
   }
 
   // MARK: - Inspection & Sidecars

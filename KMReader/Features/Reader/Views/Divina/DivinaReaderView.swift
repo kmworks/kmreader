@@ -93,6 +93,7 @@ struct DivinaReaderView: View {
   @State private var panelModelLocation: PanelModelLocation? = .installed
   @State private var isPreparingPanelModel = false
   @State private var panelModelPreparationTask: Task<Void, Never>?
+  @State private var panelPageUpdateTask: Task<Void, Never>?
   @State private var panelExitTask: Task<Void, Never>?
   @State private var isExitingPanelMode = false
   @State private var savedPageLayoutBeforePanelMode: PageLayout?
@@ -272,7 +273,9 @@ struct DivinaReaderView: View {
     // Adopt the page synchronously so no tap can reach the previous page's walk; the
     // detection itself resolves asynchronously.
     panelModeController.beginPage(bookId: bookId, page: bookPage, presentation: presentation)
-    Task {
+    panelPageUpdateTask?.cancel()
+    panelPageUpdateTask = Task {
+      guard !Task.isCancelled else { return }
       await panelModeController.updateCurrentPage(
         bookId: bookId, page: bookPage, presentation: presentation, adjacentPages: adjacentPages)
     }
@@ -1025,6 +1028,9 @@ struct DivinaReaderView: View {
       inFlightPreviousSegmentPreloads.values.forEach { $0.cancel() }
       inFlightNextSegmentPreloads.removeAll()
       inFlightPreviousSegmentPreloads.removeAll()
+      panelPageUpdateTask?.cancel()
+      panelPageUpdateTask = nil
+      panelModeController.cancelDetection()
       viewModel.clearPreloadedImages()
       // Session-owned handlers are cleared on real teardown in ReaderPresentationManager.
       // This view-level disappear can fire during macOS fullscreen/remount setup.

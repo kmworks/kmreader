@@ -753,6 +753,27 @@ extension DatabaseOperator {
     }
   }
 
+  /// Persists rendered-PDF page dimensions and TOC in one transaction,
+  /// rethrowing on failure so callers only stamp metadata valid after commit.
+  func persistBookPDFMetadata(
+    bookId: String,
+    instanceId: String,
+    pages: [BookPage]?,
+    toc: [ReaderTOCEntry]?
+  ) throws {
+    guard !instanceId.isEmpty else {
+      throw AppErrorType.missingRequiredData(message: "Missing instance for PDF metadata write.")
+    }
+    try write { db in
+      guard var book = try fetchBookRecord(db: db, id: bookId, instanceId: instanceId) else {
+        throw AppErrorType.missingRequiredData(message: "Book record not found for PDF metadata write.")
+      }
+      if let pages { book.pages = pages }
+      if let toc { book.tableOfContents = toc }
+      try save(book, db: db)
+    }
+  }
+
   func updateBookWebPubManifest(
     bookId: String, instanceId: String = AppConfig.current.instanceId, manifest: WebPubPublication
   ) {

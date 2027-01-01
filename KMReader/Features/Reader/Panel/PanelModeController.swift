@@ -111,6 +111,8 @@ final class PanelModeController {
     presentation: PanelPagePresentation,
     adjacentPages: [BookPage] = []
   ) async {
+    // A queued update cancelled by teardown must not start fresh prewarm work.
+    guard !Task.isCancelled else { return }
     beginPage(bookId: bookId, page: page, presentation: presentation)
     let generation = pageGeneration
 
@@ -201,6 +203,15 @@ final class PanelModeController {
     pageGeneration += 1
     orchestrator.cancelAll()
     await zoomController.resetToFitAndWait(animated: true)
+  }
+
+  /// Reader teardown: cancel in-flight detection (and its PDF render waiters)
+  /// without disturbing engagement state, so a remount keeps its mode.
+  func cancelDetection() {
+    pageGeneration += 1
+    engagementTask?.cancel()
+    engagementTask = nil
+    orchestrator.cancelAll()
   }
 
   /// Panel mode fully turned off (not merely disengaged): exit engaged and cancel all

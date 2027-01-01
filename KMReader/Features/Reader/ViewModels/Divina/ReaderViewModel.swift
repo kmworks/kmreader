@@ -111,8 +111,6 @@ class ReaderViewModel: ReaderProgressOwner {
   typealias PagePresentationInvalidationHandler = @MainActor (ReaderPagePresentationInvalidation) -> Void
   @ObservationIgnored
   private var pagePresentationInvalidationHandlers: [UUID: PagePresentationInvalidationHandler] = [:]
-  @ObservationIgnored
-  private var pdfPreparationTasks: [String: Task<Void, Never>] = [:]
   /// Progress belongs to the login the book was opened from, even after a switch.
   private let instanceId: String
   @ObservationIgnored
@@ -142,11 +140,6 @@ class ReaderViewModel: ReaderProgressOwner {
   private let logger = AppLogger(.reader)
   private let contentService: ReaderContentService
   private let pageLoadScheduler: ReaderPageLoadScheduler
-  private var bookMediaProfile: MediaProfile = .unknown
-
-  private static func pdfPreparationTaskKey(instanceId: String, bookId: String) -> String {
-    CompositeID.generate(instanceId: instanceId, id: bookId)
-  }
 
   private var readerPageIndexByID: [ReaderPageID: Int] = [:]
   private var segmentPageRangeByBookId: [String: Range<Int>] = [:]
@@ -741,12 +734,16 @@ class ReaderViewModel: ReaderProgressOwner {
       capabilities: AppConfig.capabilities,
       preferOfflineFirst: AppConfig.offlineFirstReading
     )
+    if !shouldEnsureOfflineReady {
+      await ensureOfflinePDFMetadataForDivina(book: book, updatesLoadingState: false)
+    }
     guard
       let fetchedPages = await contentService.fetchSegmentPages(
         for: book,
         shouldEnsureOfflineReady: shouldEnsureOfflineReady,
         ensureOfflineReady: {
           try await self.ensureOfflineReady(book: book, updatesLoadingState: false)
+          await self.ensureOfflinePDFMetadataForDivina(book: book, updatesLoadingState: false)
         }
       )
     else { return nil }
@@ -892,7 +889,6 @@ class ReaderViewModel: ReaderProgressOwner {
     previousBook: Book? = nil,
     nextBook: Book? = nil
   ) async {
-    self.bookMediaProfile = book.media.mediaProfileValue ?? .unknown
     isLoading = true
     loadingTitle = String(localized: "Loading book...")
     loadingDetail = String(localized: "Resolving page metadata")
@@ -938,7 +934,6 @@ class ReaderViewModel: ReaderProgressOwner {
       regenerateViewState()
       if let currentPageID { progressSessions[book.id]?.establishStart(currentPageID.pageNumber) }
       await ensureTableOfContentsLoaded(for: book)
-      startBackgroundOfflinePDFPreparationIfNeeded(book: book)
     } catch {
       if !ErrorManager.shared.isCancellation(error) {
         loadErrorMessage = ErrorManager.shared.handleError(error)
@@ -1076,8 +1071,11 @@ class ReaderViewModel: ReaderProgressOwner {
     notifyPagePresentationInvalidation(.all)
   }
 
-  private func ensureOfflinePDFMetadataForDivina(book: Book) async {
-    guard bookMediaProfile == .pdf else {
+  private func ensureOfflinePDFMetadataForDivina(
+    book: Book,
+    updatesLoadingState: Bool = true
+  ) async {
+    guard book.media.mediaProfileValue == .pdf else {
       return
     }
 
@@ -1087,98 +1085,70 @@ class ReaderViewModel: ReaderProgressOwner {
         bookId: book.id
       )
     else {
-      logger.debug("⏭️ Skip offline PDF preparation because offline PDF file is missing for book \(book.id)")
+      logger.debug("⏭️ Skip offline PDF metadata because offline PDF file is missing for book \(book.id)")
       return
-    }
-
-    let database = await DatabaseOperator.databaseIfConfigured()
-    let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId)
-    let localTOC = await database?.fetchTOC(id: book.id, instanceId: instanceId)
-    let hasLocalPages = !(localPages ?? []).isEmpty
-    let hasLocalTOC = localTOC != nil
-    guard !hasLocalPages || !hasLocalTOC else { return }
-
-    updateLoadingTitle(String(localized: "Preparing PDF..."))
-    updateLoadingDetail(String(localized: "Checking PDF download information"))
-
-    logger.debug(
-      "🧪 Loading PDF metadata for DIVINA reader, book \(book.id), hasPages=\(hasLocalPages), hasTOC=\(hasLocalTOC)"
-    )
-
-    guard
-      let metadata = await PdfOfflinePreparationService.shared.loadMetadata(
-        documentURL: offlinePDFURL
-      )
-    else {
-      logger.debug("⏭️ Skip PDF metadata load because local PDF cannot be opened for book \(book.id)")
-      return
-    }
-
-    if !hasLocalPages {
-      await database?.updateBookPages(bookId: book.id, instanceId: instanceId, pages: metadata.pages)
-    }
-    if !hasLocalTOC {
-      await database?.updateBookTOC(bookId: book.id, instanceId: instanceId, toc: metadata.tableOfContents)
-    }
-  }
-
-  private func startBackgroundOfflinePDFPreparationIfNeeded(book: Book) {
-    guard bookMediaProfile == .pdf else {
-      return
-    }
-
-    let taskKey = Self.pdfPreparationTaskKey(instanceId: instanceId, bookId: book.id)
-    guard pdfPreparationTasks[taskKey] == nil else { return }
-
-    pdfPreparationTasks[taskKey] = Task { [weak self] in
-      guard let self else { return }
-      await self.prepareOfflinePDFForDivinaInBackground(book: book, instanceId: instanceId)
-      self.pdfPreparationTasks[taskKey] = nil
-    }
-  }
-
-  private func prepareOfflinePDFForDivinaInBackground(book: Book, instanceId: String) async {
-    guard bookMediaProfile == .pdf else {
-      return
-    }
-
-    logger.debug("🧪 Preparing offline PDF assets for DIVINA reader, book \(book.id)")
-
-    guard
-      let offlinePDFURL = await BookContentStore.shared.pdfURL(
-        instanceId: instanceId,
-        bookId: book.id
-      )
-    else {
-      logger.debug("⏭️ Skip offline PDF preparation because offline PDF file is missing for book \(book.id)")
-      return
-    }
-
-    let database = await DatabaseOperator.databaseIfConfigured()
-    let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId)
-    let localTOC = await database?.fetchTOC(id: book.id, instanceId: instanceId)
-    let hasLocalPages = !(localPages ?? []).isEmpty
-    let hasLocalTOC = localTOC != nil
-    let forceRebuildMetadata = !hasLocalPages || !hasLocalTOC
-    if forceRebuildMetadata {
-      logger.debug(
-        "🛠️ Force PDF metadata rebuild for book \(book.id), hasPages=\(hasLocalPages), hasTOC=\(hasLocalTOC)"
-      )
     }
 
     guard
-      let result = await PdfOfflinePreparationService.shared.prepare(
+      let outcome = await DivinaPdfRenderService.shared.prepareForReading(
         instanceId: instanceId,
         bookId: book.id,
+        documentURL: offlinePDFURL
+      )
+    else { return }
+
+    let database = await DatabaseOperator.databaseIfConfigured()
+    let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId)
+    let localTOC = await database?.fetchTOC(id: book.id, instanceId: instanceId)
+    let metadataStamp = await BookContentStore.shared.readPDFMetadataStamp(
+      instanceId: instanceId,
+      bookId: book.id
+    )
+    // Both checks derive from the persisted metadata stamp, so a PDF replaced
+    // between launches (or an interrupted refresh) cannot keep the old TOC.
+    let needsPages = (localPages ?? []).isEmpty || metadataStamp != outcome.generationStamp
+    let needsTOC =
+      localTOC == nil
+      || BookStorageLayout.sourceStamp(fromPDFRenderStamp: metadataStamp) != outcome.sourceStamp
+    guard needsPages || needsTOC else { return }
+
+    if updatesLoadingState {
+      updateLoadingTitle(String(localized: "Preparing PDF..."))
+      updateLoadingDetail(String(localized: "Checking PDF download information"))
+    }
+
+    logger.debug(
+      "🧪 Loading PDF metadata for DIVINA reader, book \(book.id), needsPages=\(needsPages), needsTOC=\(needsTOC)"
+    )
+
+    // Leaving the metadata stamp unwritten on failure makes the next open retry.
+    guard
+      let metadata = await DivinaPdfRenderService.shared.loadMetadata(
         documentURL: offlinePDFURL,
-        forceRebuildMetadata: forceRebuildMetadata
+        renderQuality: outcome.renderQuality
       )
     else {
-      logger.debug("⏭️ Skip offline PDF preparation because assets are already valid for book \(book.id)")
+      logger.debug("⏭️ PDF metadata load failed for book \(book.id); next open will retry")
       return
     }
 
-    await applyPreparedPDFMetadata(bookId: book.id, instanceId: instanceId, result: result)
+    guard let database else { return }
+    do {
+      try await database.persistBookPDFMetadata(
+        bookId: book.id,
+        instanceId: instanceId,
+        pages: needsPages ? metadata.pages : nil,
+        toc: needsTOC ? metadata.tableOfContents : nil
+      )
+    } catch {
+      logger.error("❌ Failed to persist PDF metadata for book \(book.id): \(error)")
+      return
+    }
+    await BookContentStore.shared.writePDFMetadataStamp(
+      instanceId: instanceId,
+      bookId: book.id,
+      stamp: outcome.generationStamp
+    )
   }
 
   private func updateLoadingTitle(_ title: String) {
@@ -1229,74 +1199,6 @@ class ReaderViewModel: ReaderProgressOwner {
     loadingProgress = nil
   }
 
-  private func applyPreparedPDFMetadata(
-    bookId: String,
-    instanceId: String,
-    result: PdfOfflinePreparationService.PreparationResult
-  ) async {
-    logger.debug(
-      "💾 Applying prepared PDF metadata to database for book \(bookId), pages=\(result.pages.count), toc=\(result.tableOfContents.count)"
-    )
-
-    if let database = await DatabaseOperator.databaseIfConfigured() {
-      await database.updateBookPages(bookId: bookId, instanceId: instanceId, pages: result.pages)
-      await database.updateBookTOC(bookId: bookId, instanceId: instanceId, toc: result.tableOfContents)
-    }
-    if result.renderedImageCount > 0 {
-      await OfflineManager.shared.refreshDownloadedBookSize(
-        instanceId: instanceId,
-        bookId: bookId
-      )
-    } else {
-      logger.debug("⏭️ Skip downloaded size refresh for book \(bookId) because no new PDF page was rendered")
-    }
-
-    guard AppConfig.current.instanceId == instanceId else {
-      logger.debug(
-        "⏭️ Skip applying prepared PDF metadata to visible reader because active instance changed for book \(bookId)"
-      )
-      return
-    }
-
-    if result.rerenderedImages {
-      pageLoadScheduler.discardPreloadedImages(forBookId: bookId)
-    }
-
-    replaceLoadedSegmentPages(bookId: bookId, pages: result.pages)
-    updateLoadedTableOfContents(bookId: bookId, tableOfContents: result.tableOfContents)
-
-    logger.debug(
-      "✅ Applied prepared PDF metadata for book \(bookId), rendered=\(result.renderedImageCount), reused=\(result.reusedImageCount), skipped=\(result.skippedImageCount)"
-    )
-  }
-
-  private func replaceLoadedSegmentPages(bookId: String, pages: [BookPage]) {
-    guard !pages.isEmpty else { return }
-    guard let segmentIndex = segmentIndex(forSegmentBookId: bookId) else { return }
-
-    let segment = segments[segmentIndex]
-    let positionAnchor = captureCurrentPositionAnchor()
-    segments[segmentIndex] = ReaderSegment(
-      previousBook: segment.previousBook,
-      currentBook: segment.currentBook,
-      nextBook: segment.nextBook,
-      pages: pages
-    )
-    rebuildReaderPages()
-    regenerateViewState(preserving: positionAnchor)
-    notifyPagePresentationInvalidation(.all)
-  }
-
-  private func updateLoadedTableOfContents(
-    bookId: String,
-    tableOfContents: [ReaderTOCEntry]
-  ) {
-    tableOfContentsByBookId[bookId] = tableOfContents
-    if activeBookId == bookId || tableOfContentsBookId == bookId {
-      setTableOfContents(tableOfContents, for: bookId)
-    }
-  }
-
   func preloadPages(bypassThrottle: Bool = false) async {
     syncPageLoadSchedulerCurrentPage()
     await pageLoadScheduler.preloadPages(bypassThrottle: bypassThrottle)
@@ -1333,6 +1235,22 @@ class ReaderViewModel: ReaderProgressOwner {
 
   func clearPreloadedImages() {
     pageLoadScheduler.clearPreloadedImages()
+    reconcileRenderedPDFStorage()
+  }
+
+  private func reconcileRenderedPDFStorage() {
+    let instanceId = instanceId
+    Task {
+      let dirtyBookIDs = await DivinaPdfRenderService.shared.consumeStorageDirtyBookIDs(
+        instanceId: instanceId
+      )
+      for bookId in dirtyBookIDs {
+        await OfflineManager.shared.refreshDownloadedBookSize(
+          instanceId: instanceId,
+          bookId: bookId
+        )
+      }
+    }
   }
 
   private func prepareProgressSession(for book: Book) async -> Bool {
@@ -1371,6 +1289,7 @@ class ReaderViewModel: ReaderProgressOwner {
 
   func closeProgress() {
     progressSessions.values.forEach { $0.close() }
+    reconcileRenderedPDFStorage()
   }
 
   @discardableResult

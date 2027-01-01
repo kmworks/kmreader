@@ -211,8 +211,15 @@
       retryButton.isHidden = false
     }
 
+    var representedPageID: ReaderPageID?
+    /// Identifies this cell's own demand on shared probe/load tasks so a
+    /// departing cell never cancels work another visible cell still needs.
+    var demandToken = UUID()
+
     override func prepareForReuse() {
       super.prepareForReuse()
+      representedPageID = nil
+      demandToken = UUID()
       pageImageView.image = nil
       pageImageView.alphaValue = 0.0
       loadingIndicator.stopAnimation(nil)

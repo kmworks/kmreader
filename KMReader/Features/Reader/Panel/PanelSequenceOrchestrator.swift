@@ -54,6 +54,9 @@ final class PanelSequenceOrchestrator {
   func sequence(bookId: String, page: BookPage, presentation: PanelPagePresentation) async -> PanelSequence {
     let key = makeKey(bookId: bookId, page: page, presentation: presentation)
     if let cached = await cache.sequence(for: key.fingerprint) { return cached }
+    // Teardown may have cancelled us during the cache lookup; never register
+    // fresh detection (and its PDF renders) afterwards.
+    guard !Task.isCancelled else { return .empty }
     return await task(for: bookId, page: page, presentation: presentation, priority: .userInitiated).value
   }
 
@@ -104,7 +107,12 @@ final class PanelSequenceOrchestrator {
     let id = nextRequestId
     let work = Task(priority: priority) { [weak self] () -> PanelSequence in
       guard let self else { return .empty }
-      let result = await self.compute(bookId: bookId, page: page, presentation: presentation)
+      let result = await self.compute(
+        bookId: bookId,
+        page: page,
+        presentation: presentation,
+        renderPriority: priority == .utility ? .lookahead : .visible
+      )
       self.clearSlot(token: token, id: id)
       return result
     }
@@ -117,11 +125,17 @@ final class PanelSequenceOrchestrator {
     if inFlight[token]?.id == id { inFlight[token] = nil }
   }
 
-  private func compute(bookId: String, page: BookPage, presentation: PanelPagePresentation) async -> PanelSequence {
+  private func compute(
+    bookId: String,
+    page: BookPage,
+    presentation: PanelPagePresentation,
+    renderPriority: DivinaPdfRenderService.Priority
+  ) async -> PanelSequence {
     let key = makeKey(bookId: bookId, page: page, presentation: presentation)
     if let cached = await cache.sequence(for: key.fingerprint) { return cached }
 
-    guard let image = await loader.pageImage(bookId: bookId, page: page) else {
+    guard let image = await loader.pageImage(bookId: bookId, page: page, priority: renderPriority)
+    else {
       // Transient load failure → show whole, but do NOT cache (retry next time).
       return .empty
     }

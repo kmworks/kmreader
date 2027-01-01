@@ -107,7 +107,7 @@ actor ThumbnailCache {
 
     // For page thumbnails, try to generate from offline downloaded pages first
     if case .page = type, let pageNum = page {
-      if let offlineURL = await generateThumbnailFromOfflinePage(
+      if let offlineURL = try await generateThumbnailFromOfflinePage(
         bookId: id, pageNumber: pageNum, thumbnailURL: fileURL)
       {
         return offlineURL
@@ -513,7 +513,7 @@ actor ThumbnailCache {
   /// - Returns: URL of the generated thumbnail, or nil if generation failed
   private func generateThumbnailFromOfflinePage(
     bookId: String, pageNumber: Int, thumbnailURL: URL
-  ) async -> URL? {
+  ) async throws -> URL? {
     let cacheNamespaceId = Self.currentCacheNamespaceId()
 
     // Check if book is readable on device (downloaded or local)
@@ -530,27 +530,39 @@ actor ThumbnailCache {
     // joins in-flight loads per key and renders via `LocalCoverLoader`.
     guard instanceId != LocalInstance.instanceId else { return nil }
 
-    // Try common image extensions
-    let extensions = ["jpg", "jpeg", "png", "webp", "avif", "gif"]
-    var offlinePageURL: URL?
-
-    for ext in extensions {
-      if let url = try? await BookContentStore.shared.pageImageURL(
-        instanceId: instanceId, bookId: bookId, pageNumber: pageNumber, fileExtension: ext)
-      {
-        offlinePageURL = url
-        break
+    // Downloaded PDFs render pages on demand, so resolve them before probing
+    // image extensions and rasterize just the thumbnail through the shared
+    // render slot instead of trusting an unvalidated page file.
+    let thumbnailData: Data?
+    if let pdfURL = await BookContentStore.shared.pdfURL(instanceId: instanceId, bookId: bookId) {
+      thumbnailData = try await DivinaPdfRenderService.shared.thumbnailPNGData(
+        instanceId: instanceId,
+        bookId: bookId,
+        documentURL: pdfURL,
+        pageNumber: pageNumber,
+        maxDimension: 300
+      )
+    } else {
+      let extensions = ["jpg", "jpeg", "png", "webp", "avif", "gif"]
+      var offlinePageURL: URL?
+      for ext in extensions {
+        if let url = try? await BookContentStore.shared.pageImageURL(
+          instanceId: instanceId, bookId: bookId, pageNumber: pageNumber, fileExtension: ext)
+        {
+          offlinePageURL = url
+          break
+        }
       }
+      guard let sourceURL = offlinePageURL else {
+        logger.debug("⚠️ Offline page not found for book \(bookId) page \(pageNumber)")
+        return nil
+      }
+      // Downsample the image to thumbnail size (300px max dimension, matching Komga API)
+      thumbnailData = downsampleImage(at: sourceURL, maxDimension: 300)
     }
 
-    guard let sourceURL = offlinePageURL else {
-      logger.debug("⚠️ Offline page not found for book \(bookId) page \(pageNumber)")
-      return nil
-    }
-
-    // Downsample the image to thumbnail size (300px max dimension, matching Komga API)
-    guard let thumbnailData = downsampleImage(at: sourceURL, maxDimension: 300) else {
-      logger.warning("⚠️ Failed to downsample offline page for book \(bookId) page \(pageNumber)")
+    guard let thumbnailData else {
+      logger.warning("⚠️ Failed to build offline page thumbnail for book \(bookId) page \(pageNumber)")
       return nil
     }
 
