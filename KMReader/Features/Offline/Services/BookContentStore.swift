@@ -320,18 +320,18 @@ actor BookContentStore {
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  func writePDFRenderStamp(instanceId: String, bookId: String, stamp: String) async {
-    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else { return }
+  func writePDFRenderStamp(instanceId: String, bookId: String, stamp: String) async throws {
+    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
+      throw CocoaError(.fileNoSuchFile)
+    }
     let dir = source.derivedDirectory
     BookStorageLayout.ensureDirectoryExists(at: dir)
     let file = dir.appendingPathComponent(BookStorageLayout.pdfRenderStampFileName)
-    guard let data = stamp.data(using: .utf8) else { return }
-    do {
-      try data.write(to: file)
-      BookStorageLayout.excludeFromBackupIfNeeded(at: file)
-    } catch {
-      logger.error("❌ Failed to write PDF render stamp for book \(bookId): \(error)")
+    guard let data = stamp.data(using: .utf8) else {
+      throw CocoaError(.fileWriteInapplicableStringEncoding)
     }
+    try data.write(to: file, options: .atomic)
+    BookStorageLayout.excludeFromBackupIfNeeded(at: file)
   }
 
   /// Generation stamp whose page dimensions and TOC were persisted to GRDB.

@@ -1025,6 +1025,7 @@ struct DivinaReaderView: View {
       inFlightPreviousSegmentPreloads.values.forEach { $0.cancel() }
       inFlightNextSegmentPreloads.removeAll()
       inFlightPreviousSegmentPreloads.removeAll()
+      panelModeController.cancelDetection()
       viewModel.clearPreloadedImages()
       // Session-owned handlers are cleared on real teardown in ReaderPresentationManager.
       // This view-level disappear can fire during macOS fullscreen/remount setup.

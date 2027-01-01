@@ -151,7 +151,7 @@
       private var deferredReloadWorkItem: DispatchWorkItem?
       private var deferredCleanupWorkItem: DispatchWorkItem?
       weak var pressGesture: NSPressGestureRecognizer?
-      private var sizeProbeTasks: [ReaderPageID: Task<Void, Never>] = [:]
+      private var sizeProbeTasks: [ReaderPageID: (token: UUID, task: Task<Void, Never>)] = [:]
       private var pageLoadTasks: [ReaderPageID: (token: UUID, task: Task<Void, Never>)] = [:]
       private var preheatTask: Task<Void, Never>?
       private var pendingMeasuredPageIDs: Set<ReaderPageID> = []
@@ -195,7 +195,7 @@
         unregisterViewModelObservation()
         scrollController?.clearTarget(self)
         cancelDeferredMaintenance()
-        sizeProbeTasks.values.forEach { $0.cancel() }
+        sizeProbeTasks.values.forEach { $0.task.cancel() }
         sizeProbeTasks.removeAll()
         pageLoadTasks.values.forEach { $0.task.cancel() }
         pageLoadTasks.removeAll()
@@ -284,7 +284,7 @@
 
         let stalePageIDs = sizeProbeTasks.keys.filter { !validPageIDs.contains($0) }
         for pageID in stalePageIDs {
-          sizeProbeTasks[pageID]?.cancel()
+          sizeProbeTasks[pageID]?.task.cancel()
           sizeProbeTasks.removeValue(forKey: pageID)
         }
       }
@@ -356,13 +356,21 @@
         guard sizeProbeTasks[pageID] == nil else { return }
         guard let viewModel else { return }
 
-        sizeProbeTasks[pageID] = Task { @MainActor [weak self, weak viewModel] in
-          defer { self?.sizeProbeTasks[pageID] = nil }
+        let token = UUID()
+        let task = Task { @MainActor [weak self, weak viewModel] in
+          defer {
+            if self?.sizeProbeTasks[pageID]?.token == token {
+              self?.sizeProbeTasks[pageID] = nil
+            }
+          }
           guard let self, let viewModel else { return }
-          guard let fileURL = await viewModel.getPageImageFileURL(pageID: pageID) else { return }
+          guard let fileURL = await viewModel.getPageImageFileURL(pageID: pageID),
+            !Task.isCancelled
+          else { return }
           guard let pixelSize = ImageDecodeHelper.displayPixelSize(at: fileURL) else { return }
           self.applyMeasuredHeightIfNeeded(for: pageID, pixelSize: pixelSize)
         }
+        sizeProbeTasks[pageID] = (token, task)
       }
 
       private func displayImageIfReady(
@@ -796,6 +804,7 @@
           case .page(let pageID) = scrollEngine.contentItems[indexPath.item]
         else { return }
         pageLoadTasks.removeValue(forKey: pageID)?.task.cancel()
+        sizeProbeTasks.removeValue(forKey: pageID)?.task.cancel()
       }
 
       func collectionView(

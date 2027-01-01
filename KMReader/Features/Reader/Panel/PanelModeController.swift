@@ -203,6 +203,13 @@ final class PanelModeController {
     await zoomController.resetToFitAndWait(animated: true)
   }
 
+  /// Reader teardown: cancel in-flight detection (and its PDF render waiters)
+  /// without disturbing engagement state, so a remount keeps its mode.
+  func cancelDetection() {
+    pageGeneration += 1
+    orchestrator.cancelAll()
+  }
+
   /// Panel mode fully turned off (not merely disengaged): exit engaged and cancel all
   /// in-flight detection so lazy-lookahead tasks do not outlive the mode.
   func deactivate() {

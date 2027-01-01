@@ -157,20 +157,30 @@ final class ReaderPageLoadScheduler {
     }
   }
 
+  /// Explicit URL consumers (Webtoon size probes, Share, page-jump preview,
+  /// manga translation) hold direct demand just like `preloadImage`, so
+  /// reconciliation never cancels them while they are still awaiting.
   func getPageImageFileURL(pageID: ReaderPageID) async -> URL? {
-    guard let pageIndex = pageIndex(for: pageID) else { return nil }
-    // Only retain priority on a tracked image preload, which owns its cleanup;
-    // URL-only callers still promote an already-queued render directly.
+    guard let readerPage = readerPage(for: pageID) else { return nil }
+    let token = UUID()
+    directLoadTokens[pageID, default: []].insert(token)
+    defer { withdrawDirectLoad(token: token, for: pageID) }
     if preloadingImageTasks[pageID] != nil {
       promoteLoadPriority(for: pageID, to: .visible)
-    } else if let readerPage = readerPage(at: pageIndex) {
+    } else {
       await DivinaPdfRenderService.shared.prioritizeVisiblePage(
         instanceId: boundSession.instanceId,
         bookId: readerPage.bookId,
         pageNumber: readerPage.page.number
       )
     }
-    return await getPageImageFileURL(pageIndex: pageIndex, priority: .visible).url
+    return await withTaskCancellationHandler {
+      await getPageImageFileURL(for: readerPage, priority: .visible).url
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        self?.withdrawDirectLoad(token: token, for: pageID)
+      }
+    }
   }
 
   func preloadedImage(for pageID: ReaderPageID) -> PlatformImage? {
@@ -619,6 +629,11 @@ final class ReaderPageLoadScheduler {
     return readerPages[pageIndex]
   }
 
+  private func readerPage(for pageID: ReaderPageID) -> ReaderPage? {
+    guard let pageIndex = pageIndex(for: pageID) else { return nil }
+    return readerPage(at: pageIndex)
+  }
+
   private func readerPageID(forPageIndex pageIndex: Int) -> ReaderPageID? {
     guard pageIndex >= 0 && pageIndex < readerPages.count else { return nil }
     return readerPages[pageIndex].id
@@ -696,15 +711,13 @@ final class ReaderPageLoadScheduler {
     return AnimatedImageSupport.isAnimatedImageFile(at: fileURL)
   }
 
+  /// Takes the resolved immutable `ReaderPage` rather than an index so a
+  /// segment prepend during a suspension cannot shift the lookup onto another
+  /// book's page.
   private func getPageImageFileURL(
-    pageIndex: Int,
+    for readerPage: ReaderPage,
     priority: DivinaPdfRenderService.Priority
   ) async -> (url: URL?, failure: ReaderPageLoadFailure?) {
-    guard let readerPage = readerPage(at: pageIndex) else {
-      logger.warning("⚠️ Invalid page index \(pageIndex), cannot load page image")
-      return (nil, nil)
-    }
-
     let pageID = readerPage.id
     let page = readerPage.page
     let currentBookId = readerPage.bookId
@@ -923,7 +936,7 @@ final class ReaderPageLoadScheduler {
     let page = readerPage.page
 
     let (sourceFileURL, failure) = await getPageImageFileURL(
-      pageIndex: pageIndex, priority: priority)
+      for: readerPage, priority: priority)
     guard let sourceFileURL else {
       return (nil, nil, failure)
     }
@@ -1034,6 +1047,13 @@ final class ReaderPageLoadScheduler {
     }
 
     let pageNumber = page.number
+    // For local PDFs, capture the render generation so an upscale finishing
+    // after a sweep cannot repopulate `@2x` into the new generation.
+    let instanceId = boundSession.instanceId
+    let pdfGenerationStamp = await DivinaPdfRenderService.shared.currentGenerationStamp(
+      instanceId: instanceId,
+      bookId: pageID.bookId
+    )
     logger.debug(
       String(
         format: "🚀 [Upscale] Queue page %d: mode=%@ requiredScale=%.2f source=%dx%d",
@@ -1068,6 +1088,14 @@ final class ReaderPageLoadScheduler {
         return nil
       }
       guard !Task.isCancelled else { return nil }
+      let latestGenerationStamp = await DivinaPdfRenderService.shared.currentGenerationStamp(
+        instanceId: instanceId,
+        bookId: pageID.bookId
+      )
+      guard latestGenerationStamp == pdfGenerationStamp else {
+        logger.debug("⏭️ [Upscale] Drop @2x page \(pageNumber + 1): PDF generation changed")
+        return nil
+      }
 
       guard
         let persistedURL = Self.persistUpscaledCGImage(
@@ -1273,7 +1301,7 @@ final class ReaderPageLoadScheduler {
       return
     }
 
-    guard let fileURL = await getPageImageFileURL(pageIndex: pageIndex, priority: .visible).url
+    guard let fileURL = await getPageImageFileURL(for: readerPages[pageIndex], priority: .visible).url
     else { return }
     let isAnimated = Self.detectAnimatedState(for: page, fileURL: fileURL)
     updateAnimatedPresentation(

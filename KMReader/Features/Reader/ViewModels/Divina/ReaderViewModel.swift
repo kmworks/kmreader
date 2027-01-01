@@ -1104,8 +1104,12 @@ class ReaderViewModel: ReaderProgressOwner {
       instanceId: instanceId,
       bookId: book.id
     )
+    // Both checks derive from the persisted metadata stamp, so a PDF replaced
+    // between launches (or an interrupted refresh) cannot keep the old TOC.
     let needsPages = (localPages ?? []).isEmpty || metadataStamp != outcome.generationStamp
-    let needsTOC = localTOC == nil || outcome.didChangeSource
+    let needsTOC =
+      localTOC == nil
+      || BookStorageLayout.sourceStamp(fromPDFRenderStamp: metadataStamp) != outcome.sourceStamp
     guard needsPages || needsTOC else { return }
 
     if updatesLoadingState {
@@ -1128,11 +1132,17 @@ class ReaderViewModel: ReaderProgressOwner {
       return
     }
 
-    if needsPages {
-      await database?.updateBookPages(bookId: book.id, instanceId: instanceId, pages: metadata.pages)
-    }
-    if needsTOC {
-      await database?.updateBookTOC(bookId: book.id, instanceId: instanceId, toc: metadata.tableOfContents)
+    guard let database else { return }
+    do {
+      try await database.persistBookPDFMetadata(
+        bookId: book.id,
+        instanceId: instanceId,
+        pages: needsPages ? metadata.pages : nil,
+        toc: needsTOC ? metadata.tableOfContents : nil
+      )
+    } catch {
+      logger.error("❌ Failed to persist PDF metadata for book \(book.id): \(error)")
+      return
     }
     await BookContentStore.shared.writePDFMetadataStamp(
       instanceId: instanceId,
