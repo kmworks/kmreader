@@ -59,60 +59,20 @@ nonisolated enum ReadListService {
     ordered: Bool = true,
     session: InstanceSession = .current
   ) async throws -> Page<Book> {
-    // Komga's read list endpoint ignores `sort`; unordered read lists query
-    // the book search API scoped to the read list so sorting works.
-    if !ordered {
-      var remoteOpts = browseOpts
-      if remoteOpts.sortField == .downloadDate {
-        remoteOpts.sortField = .dateAdded
-      }
-      var filters = remoteOpts.toSearchFilters()
-      filters.libraryIds = libraryIds
-      filters.readListId = readListId
-      return try await BookService.getBooksList(
-        search: BookSearch(condition: BookSearch.buildCondition(filters: filters)),
-        page: page,
-        size: size,
-        sort: remoteOpts.sortQueryValues,
-        session: session
-      )
+    // The read list's own book endpoint ignores `sort` and supports only some of
+    // the filters, so every query goes through the book search API.
+    var remoteOpts = browseOpts
+    if remoteOpts.sortField == .downloadDate {
+      remoteOpts.sortField = .dateAdded
     }
-
-    var queryItems = [
-      URLQueryItem(name: "page", value: "\(page)"),
-      URLQueryItem(name: "size", value: "\(size)"),
-    ]
-
-    if let libraryIds = libraryIds, !libraryIds.isEmpty {
-      for id in libraryIds where !id.isEmpty {
-        queryItems.append(URLQueryItem(name: "library_id", value: id))
-      }
-    }
-
-    for status in browseOpts.includeReadStatuses {
-      queryItems.append(URLQueryItem(name: "read_status", value: status.rawValue))
-    }
-
-    if let deleted = browseOpts.deletedFilter.effectiveBool {
-      queryItems.append(URLQueryItem(name: "deleted", value: String(deleted)))
-    }
-
-    // Metadata filters
-    if let authors = browseOpts.metadataFilter.authors, !authors.isEmpty {
-      for author in authors {
-        queryItems.append(URLQueryItem(name: "author", value: "\(author),"))
-      }
-    }
-
-    if let tags = browseOpts.metadataFilter.tags, !tags.isEmpty {
-      for tag in tags {
-        queryItems.append(URLQueryItem(name: "tag", value: tag))
-      }
-    }
-
-    return try await apiClient.request(
-      path: "/api/v1/readlists/\(readListId)/books",
-      queryItems: queryItems,
+    var filters = remoteOpts.toSearchFilters()
+    filters.libraryIds = libraryIds
+    filters.readListId = readListId
+    return try await BookService.getBooksList(
+      search: BookSearch(condition: BookSearch.buildCondition(filters: filters)),
+      page: page,
+      size: size,
+      sort: ordered ? ["readList.number,asc"] : remoteOpts.sortQueryValues,
       session: session
     )
   }
