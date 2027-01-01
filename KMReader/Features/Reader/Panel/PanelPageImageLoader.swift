@@ -19,13 +19,28 @@ actor PanelPageImageLoader {
   // MARK: - Private
 
   private func resolvedFileURL(bookId: String, page: BookPage) async -> URL? {
-    // 1. Offline downloaded content
-    if let offlineURL = try? await BookContentStore.shared.pageImageURL(
-      instanceId: AppConfig.current.instanceId,
+    // 1. Offline downloaded or local content; local PDFs render on demand
+    //    through the shared renderer so detection joins the reader's render.
+    let instanceId = AppConfig.current.instanceId
+    switch try? await BookContentStore.shared.localPageContent(
+      instanceId: instanceId,
       bookId: bookId,
       page: page
     ) {
+    case .image(let offlineURL):
       return offlineURL
+    case .pdf(let documentURL):
+      if let renderedURL = await DivinaPdfRenderService.shared.renderedPageURL(
+        instanceId: instanceId,
+        bookId: bookId,
+        documentURL: documentURL,
+        pageNumber: page.number,
+        priority: .visible
+      ) {
+        return renderedURL
+      }
+    case nil:
+      break
     }
 
     // 2. Disk cache hit (shares namespace with reader's own ImageCache)

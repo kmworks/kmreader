@@ -48,10 +48,15 @@ final class ReaderPageLoadScheduler {
   /// Set under memory pressure so pruning is not immediately undone by queued
   /// lookahead; cleared once the reader moves to another page.
   private var speculativePreloadSuppressed = false
-  /// Active on-screen `preloadImage(for:)` callers per page. Tracked separately
-  /// from `visiblePageIDs` because Webtoon never reports its full visible set,
-  /// so memory-pressure cancellation must not abort an on-screen load.
-  private var directLoadCounts: [ReaderPageID: Int] = [:]
+  /// Active on-screen `preloadImage(for:)` callers per page, keyed by per-call
+  /// token so cancellation and normal return can both withdraw idempotently.
+  /// Tracked separately from `visiblePageIDs` because Webtoon never reports its
+  /// full visible set, so memory-pressure cancellation must not abort an
+  /// on-screen load.
+  private var directLoadTokens: [ReaderPageID: Set<UUID>] = [:]
+  /// Highest priority requested for an in-flight load, so a visible request
+  /// arriving before the render is registered still promotes it.
+  private var loadPriorities: [ReaderPageID: DivinaPdfRenderService.Priority] = [:]
   private var visiblePageIDs: [ReaderPageID] = []
 
   /// Minimum spacing between preload passes. Requests arriving inside the
@@ -127,6 +132,7 @@ final class ReaderPageLoadScheduler {
 
   func getPageImageFileURL(pageID: ReaderPageID) async -> URL? {
     guard let pageIndex = pageIndex(for: pageID) else { return nil }
+    promoteLoadPriority(for: pageID, to: .visible)
     return await getPageImageFileURL(pageIndex: pageIndex, priority: .visible).url
   }
 
@@ -375,7 +381,7 @@ final class ReaderPageLoadScheduler {
     cancelPreloadWorker()
     speculativePreloadSuppressed = true
     var protectedPageIDs = keepPageIDs
-    protectedPageIDs.formUnion(directLoadCounts.keys)
+    protectedPageIDs.formUnion(directLoadTokens.keys)
     cancelTrackedTasksOutsideWindow(&downloadingTasks, keeping: protectedPageIDs)
     cancelTrackedTasksOutsideWindow(&upscalingTasks, keeping: protectedPageIDs)
     cancelTrackedTasksOutsideWindow(&preloadingImageTasks, keeping: protectedPageIDs)
@@ -422,16 +428,62 @@ final class ReaderPageLoadScheduler {
   /// pressure never cancels it, even in Webtoon where `visiblePageIDs` is
   /// incomplete.
   func preloadImage(for pageID: ReaderPageID) async -> PlatformImage? {
-    directLoadCounts[pageID, default: 0] += 1
-    defer {
-      let remaining = (directLoadCounts[pageID] ?? 1) - 1
-      if remaining > 0 {
-        directLoadCounts[pageID] = remaining
-      } else {
-        directLoadCounts.removeValue(forKey: pageID)
+    let token = UUID()
+    directLoadTokens[pageID, default: []].insert(token)
+    defer { withdrawDirectLoad(token: token, for: pageID) }
+    return await withTaskCancellationHandler {
+      await loadImage(for: pageID, priority: .visible)
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        self?.withdrawDirectLoad(token: token, for: pageID)
       }
     }
-    return await loadImage(for: pageID, priority: .visible)
+  }
+
+  /// Drops one on-screen waiter. Once the last waiter for a page withdraws and
+  /// neither the visible set nor the keep window still wants it, cancel the
+  /// underlying load so scrolled-past Webtoon cells cannot queue renders.
+  private func withdrawDirectLoad(token: UUID, for pageID: ReaderPageID) {
+    guard var tokens = directLoadTokens[pageID], tokens.remove(token) != nil else { return }
+    if !tokens.isEmpty {
+      directLoadTokens[pageID] = tokens
+      return
+    }
+    directLoadTokens.removeValue(forKey: pageID)
+
+    guard preloadedImagesByID[pageID] == nil, !visiblePageIDs.contains(pageID) else { return }
+    let keepPageIDs = Set(
+      pageWindowEntries(
+        around: currentPageID,
+        before: preloadWindow.keepRangeBefore,
+        after: preloadWindow.keepRangeAfter
+      ).map(\.pageID)
+    )
+    guard !keepPageIDs.contains(pageID) else { return }
+
+    logger.debug("🚫 Cancelling withdrawn direct load for \(pageID)")
+    downloadingTasks.removeValue(forKey: pageID)?.task.cancel()
+    upscalingTasks.removeValue(forKey: pageID)?.task.cancel()
+    preloadingImageTasks.removeValue(forKey: pageID)?.task.cancel()
+    loadPriorities.removeValue(forKey: pageID)
+  }
+
+  private func promoteLoadPriority(
+    for pageID: ReaderPageID,
+    to priority: DivinaPdfRenderService.Priority
+  ) {
+    let effective = min(loadPriorities[pageID] ?? priority, priority)
+    loadPriorities[pageID] = effective
+    guard effective == .visible, let pageIndex = pageIndex(for: pageID),
+      let readerPage = readerPage(at: pageIndex)
+    else { return }
+    Task {
+      await DivinaPdfRenderService.shared.prioritizeVisiblePage(
+        instanceId: boundSession.instanceId,
+        bookId: readerPage.bookId,
+        pageNumber: readerPage.page.number
+      )
+    }
   }
 
   /// Lookahead load for a page that is not on screen yet. Checked on the main
@@ -460,20 +512,15 @@ final class ReaderPageLoadScheduler {
       return nil
     }
 
+    promoteLoadPriority(for: pageID, to: priority)
+
     if let existingTask = preloadingImageTasks[pageID] {
-      if priority == .visible, let readerPage = readerPage(at: pageIndex) {
-        await DivinaPdfRenderService.shared.prioritizeVisiblePage(
-          instanceId: boundSession.instanceId,
-          bookId: readerPage.bookId,
-          pageNumber: readerPage.page.number
-        )
-      }
       return await existingTask.task.value
     }
 
     let taskToken = UUID()
     let preloadTask = Task<PlatformImage?, Never> { [weak self] in
-      guard let self else { return nil }
+      guard let self, !Task.isCancelled else { return nil }
       let (image, animatedSourceFileURL, failure) = await self.preloadDecodedPageImage(
         pageIndex: pageIndex,
         priority: priority
@@ -501,6 +548,9 @@ final class ReaderPageLoadScheduler {
     preloadingImageTasks[pageID] = TrackedTaskRecord(token: taskToken, task: preloadTask)
     let image = await preloadTask.value
     removeTrackedTaskIfCurrent(for: pageID, token: taskToken, from: &preloadingImageTasks)
+    if preloadingImageTasks[pageID] == nil {
+      loadPriorities.removeValue(forKey: pageID)
+    }
     return image
   }
 
@@ -528,6 +578,7 @@ final class ReaderPageLoadScheduler {
     animatedPageStates.removeAll()
     animatedPageSourceFileURLs.removeAll()
     failedImageLoadsByID.removeAll()
+    loadPriorities.removeAll()
     invalidatePresentation(.all)
     logger.debug("🗑️ Cleared all preloaded images and cancelled tasks")
   }
@@ -639,17 +690,22 @@ final class ReaderPageLoadScheduler {
     let page = readerPage.page
     let currentBookId = readerPage.bookId
 
+    let effectivePriority = min(priority, loadPriorities[pageID] ?? priority)
+
     if let existingTask = downloadingTasks[pageID] {
       logger.debug("⏳ Waiting for existing download task for page \(page.number) for book \(currentBookId)")
       let result = await existingTask.task.value
       if result.url != nil {
         return result
       }
+      guard !Task.isCancelled else { return (nil, nil) }
       if let cachedFileURL = await getCachedImageFileURL(for: readerPage) {
         return (cachedFileURL, nil)
       }
       return (nil, result.failure)
     }
+
+    guard !Task.isCancelled else { return (nil, nil) }
 
     let taskToken = UUID()
     let loadTask = Task<(url: URL?, failure: ReaderPageLoadFailure?), Never> {
@@ -658,37 +714,39 @@ final class ReaderPageLoadScheduler {
       var failure: ReaderPageLoadFailure?
 
       do {
-        if let offlineURL = try await BookContentStore.shared.pageImageURL(
+        switch try await BookContentStore.shared.localPageContent(
           instanceId: boundSession.instanceId,
           bookId: currentBookId,
           page: page
         ) {
+        case .image(let offlineURL):
           self.logger.debug("✅ Using offline downloaded image for page \(page.number) for book \(currentBookId)")
           return (offlineURL, nil)
+        case .pdf(let documentURL):
+          let renderedURL = await DivinaPdfRenderService.shared.renderedPageURL(
+            instanceId: boundSession.instanceId,
+            bookId: currentBookId,
+            documentURL: documentURL,
+            pageNumber: page.number,
+            priority: effectivePriority
+          )
+          guard !Task.isCancelled else { return (nil, nil) }
+          if let renderedURL {
+            self.logger.debug("✅ Rendered PDF page \(page.number) on demand for book \(currentBookId)")
+            return (renderedURL, nil)
+          }
+        case nil:
+          break
         }
       } catch {
         failure = .readDownloadFailed
       }
 
+      guard !Task.isCancelled else { return (nil, nil) }
+
       if let cachedFileURL = await self.getCachedImageFileURL(for: readerPage) {
         self.logger.debug("✅ Using cached image for page \(page.number) for book \(currentBookId)")
         return (cachedFileURL, nil)
-      }
-
-      if let offlinePDFURL = await BookContentStore.shared.pdfURL(
-        instanceId: boundSession.instanceId,
-        bookId: currentBookId
-      ) {
-        if let renderedURL = await DivinaPdfRenderService.shared.renderedPageURL(
-          instanceId: boundSession.instanceId,
-          bookId: currentBookId,
-          documentURL: offlinePDFURL,
-          pageNumber: page.number,
-          priority: priority
-        ) {
-          self.logger.debug("✅ Rendered PDF page \(page.number) on demand for book \(currentBookId)")
-          return (renderedURL, nil)
-        }
       }
 
       if AppConfig.isOffline {

@@ -100,6 +100,10 @@ actor BookContentStore {
     guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
       return nil
     }
+    return pdfURL(for: source)
+  }
+
+  private func pdfURL(for source: BookContentSource) -> URL? {
     if let localFile = source.localOriginalFileURL {
       return localFile.pathExtension.lowercased() == "pdf" ? localFile : nil
     }
@@ -108,6 +112,23 @@ actor BookContentStore {
   }
 
   // MARK: - Page Images
+
+  /// Resolves a page from locally readable content with one source lookup.
+  /// Local PDFs return `.pdf` even when a rendered page file exists, so the
+  /// caller routes through `DivinaPdfRenderService` for stamp validation.
+  func localPageContent(
+    instanceId: String, bookId: String, page: BookPage
+  ) async throws -> LocalPageContent? {
+    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
+      return nil
+    }
+    if let documentURL = pdfURL(for: source) {
+      return .pdf(documentURL: documentURL)
+    }
+    guard let imageURL = try await pageImageURL(for: source, instanceId: instanceId, bookId: bookId, page: page)
+    else { return nil }
+    return .image(imageURL)
+  }
 
   func pageImageURL(
     instanceId: String, bookId: String, pageNumber: Int, fileExtension: String
@@ -137,6 +158,12 @@ actor BookContentStore {
     guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
       return nil
     }
+    return try await pageImageURL(for: source, instanceId: instanceId, bookId: bookId, page: page)
+  }
+
+  private func pageImageURL(
+    for source: BookContentSource, instanceId: String, bookId: String, page: BookPage
+  ) async throws -> URL? {
     let dir = source.derivedDirectory
 
     for file in BookStorageLayout.offlinePageImageFileURLs(bookDir: dir, page: page) {
@@ -305,6 +332,15 @@ actor BookContentStore {
     } catch {
       logger.error("❌ Failed to write PDF render stamp for book \(bookId): \(error)")
     }
+  }
+
+  func clearPDFRenderStamp(instanceId: String, bookId: String) async {
+    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else { return }
+    let file = source.derivedDirectory.appendingPathComponent(
+      BookStorageLayout.pdfRenderStampFileName
+    )
+    guard FileManager.default.fileExists(atPath: file.path) else { return }
+    try? FileManager.default.removeItem(at: file)
   }
 
   // MARK: - EPUB WebPub Preparation

@@ -543,14 +543,29 @@ actor ThumbnailCache {
       }
     }
 
-    guard let sourceURL = offlinePageURL else {
+    // Downloaded PDFs render pages on demand, so unread pages have no file yet;
+    // rasterize just the thumbnail instead of a full-resolution page.
+    let thumbnailData: Data?
+    if let sourceURL = offlinePageURL {
+      // Downsample the image to thumbnail size (300px max dimension, matching Komga API)
+      thumbnailData = downsampleImage(at: sourceURL, maxDimension: 300)
+    } else if let pdfURL = await BookContentStore.shared.pdfURL(
+      instanceId: instanceId, bookId: bookId)
+    {
+      thumbnailData = await DivinaPdfRenderService.shared.thumbnailPNGData(
+        instanceId: instanceId,
+        bookId: bookId,
+        documentURL: pdfURL,
+        pageNumber: pageNumber,
+        maxDimension: 300
+      )
+    } else {
       logger.debug("⚠️ Offline page not found for book \(bookId) page \(pageNumber)")
       return nil
     }
 
-    // Downsample the image to thumbnail size (300px max dimension, matching Komga API)
-    guard let thumbnailData = downsampleImage(at: sourceURL, maxDimension: 300) else {
-      logger.warning("⚠️ Failed to downsample offline page for book \(bookId) page \(pageNumber)")
+    guard let thumbnailData else {
+      logger.warning("⚠️ Failed to build offline page thumbnail for book \(bookId) page \(pageNumber)")
       return nil
     }
 

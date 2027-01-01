@@ -152,6 +152,7 @@
       private var deferredCleanupWorkItem: DispatchWorkItem?
       weak var pressGesture: NSPressGestureRecognizer?
       private var sizeProbeTasks: [ReaderPageID: Task<Void, Never>] = [:]
+      private var pageLoadTasks: [ReaderPageID: Task<Void, Never>] = [:]
       private var pendingMeasuredPageIDs: Set<ReaderPageID> = []
       private var pagePresentationObserverToken: UUID?
 
@@ -195,6 +196,8 @@
         cancelDeferredMaintenance()
         sizeProbeTasks.values.forEach { $0.cancel() }
         sizeProbeTasks.removeAll()
+        pageLoadTasks.values.forEach { $0.cancel() }
+        pageLoadTasks.removeAll()
         pendingMeasuredPageIDs.removeAll()
         NotificationCenter.default.removeObserver(self)
       }
@@ -761,13 +764,31 @@
           )
 
           if displayImage == nil, hasKnownHeight(for: pageID, page: page) {
-            Task { @MainActor [weak self] in
-              await self?.loadImage(for: pageID)
-            }
+            startPageLoad(for: pageID)
           }
 
           return cell
         }
+      }
+
+      private func startPageLoad(for pageID: ReaderPageID) {
+        guard pageLoadTasks[pageID] == nil else { return }
+        pageLoadTasks[pageID] = Task { @MainActor [weak self] in
+          guard let self else { return }
+          await self.loadImage(for: pageID)
+          self.pageLoadTasks.removeValue(forKey: pageID)
+        }
+      }
+
+      func collectionView(
+        _ collectionView: NSCollectionView,
+        didEndDisplaying item: NSCollectionViewItem,
+        forRepresentedObjectAt indexPath: IndexPath
+      ) {
+        guard indexPath.item < scrollEngine.contentItems.count,
+          case .page(let pageID) = scrollEngine.contentItems[indexPath.item]
+        else { return }
+        pageLoadTasks.removeValue(forKey: pageID)?.cancel()
       }
 
       func collectionView(
@@ -857,7 +878,9 @@
           return
         }
 
-        if let image = await vm.preloadImage(for: pageID) {
+        let loadedImage = await vm.preloadImage(for: pageID)
+        guard !Task.isCancelled else { return }
+        if let image = loadedImage {
           if let pixelSize = webtoonPixelSize(from: image) {
             applyMeasuredHeightIfNeeded(for: pageID, pixelSize: pixelSize)
           }

@@ -140,7 +140,6 @@ class ReaderViewModel: ReaderProgressOwner {
   private let logger = AppLogger(.reader)
   private let contentService: ReaderContentService
   private let pageLoadScheduler: ReaderPageLoadScheduler
-  private var bookMediaProfile: MediaProfile = .unknown
 
   private var readerPageIndexByID: [ReaderPageID: Int] = [:]
   private var segmentPageRangeByBookId: [String: Range<Int>] = [:]
@@ -735,12 +734,16 @@ class ReaderViewModel: ReaderProgressOwner {
       capabilities: AppConfig.capabilities,
       preferOfflineFirst: AppConfig.offlineFirstReading
     )
+    if !shouldEnsureOfflineReady {
+      await ensureOfflinePDFMetadataForDivina(book: book, updatesLoadingState: false)
+    }
     guard
       let fetchedPages = await contentService.fetchSegmentPages(
         for: book,
         shouldEnsureOfflineReady: shouldEnsureOfflineReady,
         ensureOfflineReady: {
           try await self.ensureOfflineReady(book: book, updatesLoadingState: false)
+          await self.ensureOfflinePDFMetadataForDivina(book: book, updatesLoadingState: false)
         }
       )
     else { return nil }
@@ -886,7 +889,6 @@ class ReaderViewModel: ReaderProgressOwner {
     previousBook: Book? = nil,
     nextBook: Book? = nil
   ) async {
-    self.bookMediaProfile = book.media.mediaProfileValue ?? .unknown
     isLoading = true
     loadingTitle = String(localized: "Loading book...")
     loadingDetail = String(localized: "Resolving page metadata")
@@ -1069,8 +1071,11 @@ class ReaderViewModel: ReaderProgressOwner {
     notifyPagePresentationInvalidation(.all)
   }
 
-  private func ensureOfflinePDFMetadataForDivina(book: Book) async {
-    guard bookMediaProfile == .pdf else {
+  private func ensureOfflinePDFMetadataForDivina(
+    book: Book,
+    updatesLoadingState: Bool = true
+  ) async {
+    guard book.media.mediaProfileValue == .pdf else {
       return
     }
 
@@ -1084,7 +1089,7 @@ class ReaderViewModel: ReaderProgressOwner {
       return
     }
 
-    let didInvalidateRenderedPages = await DivinaPdfRenderService.shared.prepareForReading(
+    let outcome = await DivinaPdfRenderService.shared.prepareForReading(
       instanceId: instanceId,
       bookId: book.id,
       documentURL: offlinePDFURL
@@ -1093,16 +1098,17 @@ class ReaderViewModel: ReaderProgressOwner {
     let database = await DatabaseOperator.databaseIfConfigured()
     let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId)
     let localTOC = await database?.fetchTOC(id: book.id, instanceId: instanceId)
-    let hasLocalPages = !(localPages ?? []).isEmpty
-    let hasLocalTOC = localTOC != nil
-    let needsPages = !hasLocalPages || didInvalidateRenderedPages
-    guard needsPages || !hasLocalTOC else { return }
+    let needsPages = (localPages ?? []).isEmpty || outcome.didInvalidateRenders
+    let needsTOC = localTOC == nil || outcome.didChangeSource
+    guard needsPages || needsTOC else { return }
 
-    updateLoadingTitle(String(localized: "Preparing PDF..."))
-    updateLoadingDetail(String(localized: "Checking PDF download information"))
+    if updatesLoadingState {
+      updateLoadingTitle(String(localized: "Preparing PDF..."))
+      updateLoadingDetail(String(localized: "Checking PDF download information"))
+    }
 
     logger.debug(
-      "🧪 Loading PDF metadata for DIVINA reader, book \(book.id), needsPages=\(needsPages), hasTOC=\(hasLocalTOC)"
+      "🧪 Loading PDF metadata for DIVINA reader, book \(book.id), needsPages=\(needsPages), needsTOC=\(needsTOC)"
     )
 
     guard
@@ -1110,14 +1116,18 @@ class ReaderViewModel: ReaderProgressOwner {
         documentURL: offlinePDFURL
       )
     else {
-      logger.debug("⏭️ Skip PDF metadata load because local PDF cannot be opened for book \(book.id)")
+      logger.debug("⏭️ PDF metadata load failed for book \(book.id); clearing stamp so next open retries")
+      await DivinaPdfRenderService.shared.invalidateRenderStamp(
+        instanceId: instanceId,
+        bookId: book.id
+      )
       return
     }
 
     if needsPages {
       await database?.updateBookPages(bookId: book.id, instanceId: instanceId, pages: metadata.pages)
     }
-    if !hasLocalTOC {
+    if needsTOC {
       await database?.updateBookTOC(bookId: book.id, instanceId: instanceId, toc: metadata.tableOfContents)
     }
   }
@@ -1244,6 +1254,18 @@ class ReaderViewModel: ReaderProgressOwner {
 
   func closeProgress() {
     progressSessions.values.forEach { $0.close() }
+    let instanceId = instanceId
+    Task {
+      let dirtyBookIDs = await DivinaPdfRenderService.shared.consumeStorageDirtyBookIDs(
+        instanceId: instanceId
+      )
+      for bookId in dirtyBookIDs {
+        await OfflineManager.shared.refreshDownloadedBookSize(
+          instanceId: instanceId,
+          bookId: bookId
+        )
+      }
+    }
   }
 
   @discardableResult

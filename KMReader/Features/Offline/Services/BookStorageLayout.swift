@@ -15,6 +15,7 @@ nonisolated enum BookStorageLayout {
   static let archivePagesFileName = ".archive-pages.json"
   static let webPubManifestFileName = ".webpub-manifest.json"
   static let pdfRenderStampFileName = ".pdf-render.stamp"
+  static let pdfRenderStagingPrefix = ".pdf-render-"
   /// Written by versions that pre-rendered whole PDFs in the background;
   /// removed when a book's rendered pages are swept.
   private static let legacyPDFPreparationStampFileName = ".pdf-prepared.stamp"
@@ -297,9 +298,14 @@ nonisolated enum BookStorageLayout {
     bookDir.appendingPathComponent("page-\(pageNumber).\(fileExtension)")
   }
 
-  /// Removes on-demand PDF page renders (`page-<n>.png`) and their upscale
-  /// derivatives (`page-<n>@2x.*`), leaving source files untouched. Returns the
-  /// number of page images removed.
+  static func renderedPDFStagingURL(bookDir: URL) -> URL {
+    bookDir.appendingPathComponent("\(pdfRenderStagingPrefix)\(UUID().uuidString).tmp")
+  }
+
+  /// Removes on-demand PDF page renders (`page-<n>.png`), their upscale
+  /// derivatives (`page-<n>@2x.*`), and staging files abandoned by a killed
+  /// process, leaving source files untouched. Returns the number of page
+  /// images removed.
   @discardableResult
   static func clearRenderedPDFPages(bookDir: URL) -> Int {
     let legacyStamp = bookDir.appendingPathComponent(legacyPDFPreparationStampFileName)
@@ -315,13 +321,19 @@ nonisolated enum BookStorageLayout {
     else { return 0 }
 
     var removedCount = 0
-    for fileURL in entries where isRenderedPDFPageFileName(fileURL.lastPathComponent) {
+    for fileURL in entries {
+      let name = fileURL.lastPathComponent
+      if name.hasPrefix(pdfRenderStagingPrefix), name.hasSuffix(".tmp") {
+        try? FileManager.default.removeItem(at: fileURL)
+        continue
+      }
+      guard isRenderedPDFPageFileName(name) else { continue }
       do {
         try FileManager.default.removeItem(at: fileURL)
         removedCount += 1
       } catch {
         AppLogger(.offline).error(
-          "❌ Failed to remove rendered PDF page \(fileURL.lastPathComponent): \(error)")
+          "❌ Failed to remove rendered PDF page \(name): \(error)")
       }
     }
     return removedCount
