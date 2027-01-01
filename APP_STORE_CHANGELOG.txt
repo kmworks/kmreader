@@ -1,21 +1,36 @@
-New
-- Search across Series, Books, Collections, and Read Lists together, with category previews and full paginated results for each type.
-- Add multiple addresses to a server (such as public URL, LAN, or Tailscale), see live reachability and latency, switch in place, and fail over automatically when a route is unreachable.
-- Expanded batch actions let you mark items read or unread, add them to lists, edit shared or per-item metadata, match series with komf, and delete files as an admin.
+On My Device (New)
+- Read comics, PDFs, and EPUBs without a server. Import CBZ, CBR, ZIP, RAR, PDF, and EPUB files from Files, the Share Sheet, or Open In, or link an existing folder in place without copying anything.
+- Linked folders support Komga-style series grouping, a configurable Oneshots directory, and library editing.
+- Organize local books with collections and read lists, including ComicInfo list mappings, drag-to-reorder, and Start or Resume Reading on series.
 
 EPUB Reader
-- Redesigned iOS reading controls sit in dedicated top and bottom bars that show and hide without resizing or re-paginating the page.
-- Long-press the progress bar to scrub with chapter markers and a live destination preview, and use Return to jump back after seeking, opening a chapter or bookmark, or following a link.
-- Search inside a book across both WebView and CoreText engines, with highlighted matches and chapter-labelled snippets.
-- Save local bookmarks, and preview footnotes and endnotes without leaving the page, including list-style endnotes.
-- On iOS, long-press an image to view, save, or share it, and select text in the CoreText engine to copy, share, or look up words.
-- Page Curl now spans the full screen, with running headers and footers that turn with the page.
-- Reopening a book resumes this device's last reading position first and offers a newer server position in a compact banner instead of jumping automatically.
-- Faster startup for large books, plus fixes for link taps turning pages, dark-theme styling, and previous/next book continuation.
+- The CoreText engine is now the default on iPhone, iPad, and Mac, with a one-tap Read with WebView option whenever a book needs it.
+- Wide screens show two-column spreads automatically, and books with MathML formulas or vector SVG artwork now render in CoreText.
+- Dark themes adapt publisher text colors and line art for comfortable contrast instead of flattening everything to one color.
+- Select text to Look Up, Translate, or have it spoken aloud, on both iOS and macOS.
+- Vertical writing is detected from each chapter's own styling, improving Japanese and Chinese books.
+- Bookmarks sync across devices on supported servers, and you can import font families from your server straight into Custom Fonts.
+- A clearer Reading Progress card tells you which device read further and lets you Jump or Ignore.
 
-Comics, Sync & Browse
-- Added a Fade page transition for DIVINA on iOS, macOS, and tvOS, and eliminated the page-turn flash in Cover mode.
-- Restored Book Navigation in the reader controls and Mac Reader menu to switch books in the current series or Read List.
-- Replaced files on the server now refresh stale cached page lists and images automatically.
-- Fixed live server updates so dashboards refresh reliably and reconnect cleanly after a drop.
-- Fixed series sorting by Date Read and Folder Name on Komga, and made library scope consistent across tabs and pushed pages.
+Comics & PDF
+- New Refresh page transition on iOS sweeps the next page in, Kindle-style, in both DIVINA and EPUB.
+- Apple Pencil squeeze and double-tap can turn pages or open the contents list on iPad.
+- Fixed a crash when reading downloaded PDFs in the comic reader; pages now render only as needed, using far less memory and storage.
+- Rotated PDF pages display upright and full-frame, right-to-left PDFs lay out correctly in continuous mode, and continuous PDFs keep your place and zoom when you rotate the device.
+- Faster page preloading, plus new Hayai OCR and Koharu layout models for manga translation.
+
+Downloads & Offline
+- Filter series and books by download status, and use new bulk download actions.
+- A new Download Latest Books action in Shortcuts lets automations queue recent books without opening the app.
+- The download queue resumes reliably after relaunching or switching servers, and books whose files went missing reset cleanly.
+
+Servers & Privacy
+- Protected servers can lock automatically when you leave the app, and optionally switch straight to another server or On My Device when you come back.
+- Add custom HTTP headers per server address to reach Komga behind an authenticating proxy such as Cloudflare Access.
+- Each server now remembers the library scope you last browsed, and switching servers recovers cleanly if the new one refuses the sign-in.
+
+Browse & Lists
+- Unordered collections and read lists can now be sorted, and lists support drag-to-reorder.
+- Dozens of fixes across syncing, sign-in, offline reading, and all three readers.
+
+Requires iOS 17.5 or later, or macOS 14.4 or later.

@@ -1,28 +1,32 @@
 KMReader - Native Komga Client for iPhone, iPad, Mac, and Apple TV
 
-Read, browse, download, and manage your Komga library with native Apple-platform readers, responsive local storage, and reliable offline workflows.
+Read, browse, download, and manage your Komga library with native Apple-platform readers, responsive local storage, and reliable offline workflows. No server yet? Import comics, PDFs, and EPUBs straight into On My Device and start reading.
 
 IMPORTANT FEATURES
 
 - Native readers
-Read DIVINA comics on iOS, macOS, and tvOS, plus EPUB and PDF on iOS and macOS. Enjoy LTR, RTL, vertical and Webtoon modes, spreads, zoom, page curl, cover, or fade transitions, custom EPUB typography, full-text EPUB search, bookmarks, footnote previews, PDF search, keyboard shortcuts, per-book preferences, animated pages, AI upscaling, and progress-free Peek reading.
-On iPhone and iPad, Panel Mode walks through paged comics panel by panel with an explicitly downloadable detection model. Optional volume-button page turns work across DIVINA, EPUB, and PDF. Rotate pages, crop empty borders, tune preloading, and keep lightweight progress visible.
-Translate manga with downloadable on-device OCR model packs and your choice of system translation or a custom AI provider. Per-page controls render translations over the original bubbles, including vertical typesetting.
+Read DIVINA comics on iOS, macOS, and tvOS, plus EPUB and PDF on iOS and macOS. Enjoy LTR, RTL, vertical and Webtoon modes, spreads, zoom, page curl, cover, fade, or refresh transitions, custom typography, full-text search, bookmarks, footnote previews, keyboard shortcuts, per-book preferences, animated pages, AI upscaling, and progress-free Peek reading.
+The CoreText EPUB engine adds two-column spreads, MathML, vector SVG, dark-theme color adaptation, and Look Up, Translate, and Speak on selected text.
+On iPhone and iPad, Panel Mode walks through paged comics panel by panel. Apple Pencil squeeze and double-tap turn pages on iPad, and optional volume-button turns work across all readers. Rotate pages, crop empty borders, and tune preloading.
+Translate manga with downloadable on-device OCR model packs and system translation or your own AI provider, typeset back over the original bubbles including vertical text.
+
+- On My Device
+Read without a server. Import CBZ, CBR, ZIP, RAR, PDF, and EPUB files from Files, the Share Sheet, or Open In, or link an existing folder in place without copying. Organize local books with series grouping, a configurable Oneshots directory, collections, and read lists.
 
 - Browse and discover
-Keep Reading, On Deck, Recently Added, Recently Updated, Read Lists in Progress, reading history, a pages-read heatmap, saved filters, and rich metadata filters help you find what to read next. Continue ordered read lists like series, create live smart lists on supported servers, and view reading streaks and stats.
-Search across series, books, collections, and read lists together, and filter by characters, teams, locations, and other notable entities. Select multiple items to update reading status, edit metadata, or add them to lists. Use widgets, Spotlight, Home Screen quick actions, and dedicated iPhone Library, Lists, and Search tabs.
+Keep Reading, On Deck, Recently Added, Recently Updated, Read Lists in Progress, reading history, a pages-read heatmap, saved filters, and rich metadata filters help you find what to read next. Continue ordered read lists like series, sort or reorder lists, create live smart lists on supported servers, and view streaks and stats.
+Search across series, books, collections, and read lists together, and filter by characters, teams, locations, and more. Select multiple items to update status, edit metadata, or add them to lists. Use widgets, Spotlight, quick actions, and dedicated iPhone Library, Lists, and Search tabs.
 
 - Offline and sync
-Download DIVINA, EPUB, and PDF books, set per-series and per-read-list policies, and browse downloads with count and storage summaries. Offline-first reading prepares local content before opening; large downloads stream to disk and missing covers sync for offline browsing.
-Progress and offline changes sync when you reconnect. iOS background downloads and Live Activities keep long transfers visible.
+Download DIVINA, EPUB, and PDF books, filter by download status, set per-series and per-read-list policies, and browse downloads with count and storage summaries. Offline-first reading prepares local content before opening; large downloads stream to disk and missing covers sync for offline browsing.
+Progress, EPUB bookmarks, and offline changes sync when you reconnect. iOS background downloads and Live Activities keep long transfers visible, and a Shortcuts action can download the latest books automatically.
 
 - Multi-server, trackers, and admin tools
-Save multiple Komga servers with multiple addresses per server, live health checks, and automatic failover. Protect private servers with device authentication and switch instantly. Sign in with password or API key, create a key or a new Komga server from the login screen, and manage API keys in the app.
+Save multiple Komga servers with multiple addresses per server, custom HTTP headers for authenticating proxies, live health checks, and automatic failover. Protect private servers with device authentication, lock them when you leave the app, and switch instantly. Sign in with password or API key, create a key or a new Komga server from the login screen, and manage API keys in the app.
 On supported servers, manage AniList, MyAnimeList, Bangumi, and MangaBaka tracker accounts and series links, review sessions and server updates, and use smart lists, server-side stats, and komf metadata fetching.
 Edit metadata, manage libraries and media, find missing posters or duplicates, and browse, export, or clear logs. Server Info reports version, uptime, resources, content totals, tasks, and sessions.
 
-KMReader targets Komga 1.20.0+ and supports API v1/v2.
+Connects to Komga 1.20.0+ (API v1/v2), or use On My Device with no server at all.
 Localized in English, German, French, Japanese, Korean, Simplified Chinese, Traditional Chinese, Italian, Russian, and Spanish.
 
 Privacy Policy: https://kmworks.date/reader/privacy/
