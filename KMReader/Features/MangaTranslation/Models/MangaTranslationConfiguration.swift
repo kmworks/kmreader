@@ -55,7 +55,7 @@ struct MangaTranslationConfiguration: Hashable, Sendable {
       detectorArchive: detectorArchive,
       recognizerArchive: recognizerArchive,
       provider: try await MangaProviderLibrary.current(database: database),
-      isOffline: AppConfig.isOffline,
+      isOffline: !AppConfig.connectionState.allowsExternalServices,
       sourceLanguage: languages.sourceLanguage,
       targetLanguage: languages.targetLanguage,
       metadata: preferences.includeMetadata ? metadata : nil
