@@ -152,7 +152,7 @@
       private var deferredCleanupWorkItem: DispatchWorkItem?
       weak var pressGesture: NSPressGestureRecognizer?
       private var sizeProbeTasks: [ReaderPageID: Task<Void, Never>] = [:]
-      private var pageLoadTasks: [ReaderPageID: Task<Void, Never>] = [:]
+      private var pageLoadTasks: [ReaderPageID: (token: UUID, task: Task<Void, Never>)] = [:]
       private var pendingMeasuredPageIDs: Set<ReaderPageID> = []
       private var pagePresentationObserverToken: UUID?
 
@@ -196,7 +196,7 @@
         cancelDeferredMaintenance()
         sizeProbeTasks.values.forEach { $0.cancel() }
         sizeProbeTasks.removeAll()
-        pageLoadTasks.values.forEach { $0.cancel() }
+        pageLoadTasks.values.forEach { $0.task.cancel() }
         pageLoadTasks.removeAll()
         pendingMeasuredPageIDs.removeAll()
         NotificationCenter.default.removeObserver(self)
@@ -773,11 +773,15 @@
 
       private func startPageLoad(for pageID: ReaderPageID) {
         guard pageLoadTasks[pageID] == nil else { return }
-        pageLoadTasks[pageID] = Task { @MainActor [weak self] in
+        let token = UUID()
+        let task = Task { @MainActor [weak self] in
           guard let self else { return }
           await self.loadImage(for: pageID)
-          self.pageLoadTasks.removeValue(forKey: pageID)
+          if self.pageLoadTasks[pageID]?.token == token {
+            self.pageLoadTasks.removeValue(forKey: pageID)
+          }
         }
+        pageLoadTasks[pageID] = (token, task)
       }
 
       func collectionView(
@@ -788,7 +792,7 @@
         guard indexPath.item < scrollEngine.contentItems.count,
           case .page(let pageID) = scrollEngine.contentItems[indexPath.item]
         else { return }
-        pageLoadTasks.removeValue(forKey: pageID)?.cancel()
+        pageLoadTasks.removeValue(forKey: pageID)?.task.cancel()
       }
 
       func collectionView(
