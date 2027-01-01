@@ -127,7 +127,7 @@ final class ReaderPageLoadScheduler {
 
   func getPageImageFileURL(pageID: ReaderPageID) async -> URL? {
     guard let pageIndex = pageIndex(for: pageID) else { return nil }
-    return await getPageImageFileURL(pageIndex: pageIndex).url
+    return await getPageImageFileURL(pageIndex: pageIndex, priority: .visible).url
   }
 
   func preloadedImage(for pageID: ReaderPageID) -> PlatformImage? {
@@ -431,7 +431,7 @@ final class ReaderPageLoadScheduler {
         directLoadCounts.removeValue(forKey: pageID)
       }
     }
-    return await loadImage(for: pageID)
+    return await loadImage(for: pageID, priority: .visible)
   }
 
   /// Lookahead load for a page that is not on screen yet. Checked on the main
@@ -442,10 +442,13 @@ final class ReaderPageLoadScheduler {
       !speculativePreloadSuppressed,
       isSpeculativePreloadCandidate(pageID)
     else { return }
-    _ = await loadImage(for: pageID)
+    _ = await loadImage(for: pageID, priority: .lookahead)
   }
 
-  private func loadImage(for pageID: ReaderPageID) async -> PlatformImage? {
+  private func loadImage(
+    for pageID: ReaderPageID,
+    priority: DivinaPdfRenderService.Priority
+  ) async -> PlatformImage? {
     if let cached = preloadedImagesByID[pageID] {
       return cached
     }
@@ -458,13 +461,23 @@ final class ReaderPageLoadScheduler {
     }
 
     if let existingTask = preloadingImageTasks[pageID] {
+      if priority == .visible, let readerPage = readerPage(at: pageIndex) {
+        await DivinaPdfRenderService.shared.prioritizeVisiblePage(
+          instanceId: boundSession.instanceId,
+          bookId: readerPage.bookId,
+          pageNumber: readerPage.page.number
+        )
+      }
       return await existingTask.task.value
     }
 
     let taskToken = UUID()
     let preloadTask = Task<PlatformImage?, Never> { [weak self] in
       guard let self else { return nil }
-      let (image, animatedSourceFileURL, failure) = await self.preloadDecodedPageImage(pageIndex: pageIndex)
+      let (image, animatedSourceFileURL, failure) = await self.preloadDecodedPageImage(
+        pageIndex: pageIndex,
+        priority: priority
+      )
       guard !Task.isCancelled else { return nil }
 
       self.updateAnimatedPresentation(
@@ -517,28 +530,6 @@ final class ReaderPageLoadScheduler {
     failedImageLoadsByID.removeAll()
     invalidatePresentation(.all)
     logger.debug("🗑️ Cleared all preloaded images and cancelled tasks")
-  }
-
-  func discardPreloadedImages(forBookId bookId: String) {
-    let pageIDs = Set(readerPages.lazy.filter { $0.bookId == bookId }.map(\.id))
-    guard !pageIDs.isEmpty else { return }
-
-    cancelTrackedTasks(&upscalingTasks, matching: pageIDs)
-    cancelTrackedTasks(&preloadingImageTasks, matching: pageIDs)
-
-    var removedImageCount = 0
-    for pageID in pageIDs {
-      if preloadedImagesByID.removeValue(forKey: pageID) != nil {
-        removedImageCount += 1
-      }
-      animatedPageStates.removeValue(forKey: pageID)
-      animatedPageSourceFileURLs.removeValue(forKey: pageID)
-      failedImageLoadsByID.removeValue(forKey: pageID)
-    }
-
-    logger.debug(
-      "🗑️ Discarded preloaded images for book \(bookId): pages=\(pageIDs.count), removed=\(removedImageCount)"
-    )
   }
 
   func resetForBookLoad() {
@@ -630,23 +621,15 @@ final class ReaderPageLoadScheduler {
     }
   }
 
-  private func cancelTrackedTasks<Success: Sendable>(
-    _ tasks: inout [ReaderPageID: TrackedTaskRecord<Success>],
-    matching pageIDs: Set<ReaderPageID>
-  ) {
-    let matchedPageIDs = tasks.keys.filter { pageIDs.contains($0) }
-    for pageID in matchedPageIDs {
-      tasks[pageID]?.task.cancel()
-      tasks.removeValue(forKey: pageID)
-    }
-  }
-
   nonisolated private static func detectAnimatedState(for page: BookPage, fileURL: URL) -> Bool {
     guard page.isAnimatedImageCandidate else { return false }
     return AnimatedImageSupport.isAnimatedImageFile(at: fileURL)
   }
 
-  private func getPageImageFileURL(pageIndex: Int) async -> (url: URL?, failure: ReaderPageLoadFailure?) {
+  private func getPageImageFileURL(
+    pageIndex: Int,
+    priority: DivinaPdfRenderService.Priority
+  ) async -> (url: URL?, failure: ReaderPageLoadFailure?) {
     guard let readerPage = readerPage(at: pageIndex) else {
       logger.warning("⚠️ Invalid page index \(pageIndex), cannot load page image")
       return (nil, nil)
@@ -696,11 +679,12 @@ final class ReaderPageLoadScheduler {
         instanceId: boundSession.instanceId,
         bookId: currentBookId
       ) {
-        if let renderedURL = await PdfOfflinePreparationService.shared.renderPageIfNeeded(
+        if let renderedURL = await DivinaPdfRenderService.shared.renderedPageURL(
           instanceId: boundSession.instanceId,
           bookId: currentBookId,
           documentURL: offlinePDFURL,
-          pageNumber: page.number
+          pageNumber: page.number,
+          priority: priority
         ) {
           self.logger.debug("✅ Rendered PDF page \(page.number) on demand for book \(currentBookId)")
           return (renderedURL, nil)
@@ -842,7 +826,10 @@ final class ReaderPageLoadScheduler {
     return await ImageDecodeHelper.decodeForDisplay(image)
   }
 
-  private func preloadDecodedPageImage(pageIndex: Int) async -> (
+  private func preloadDecodedPageImage(
+    pageIndex: Int,
+    priority: DivinaPdfRenderService.Priority
+  ) async -> (
     image: PlatformImage?, animatedSourceFileURL: URL?, failure: ReaderPageLoadFailure?
   ) {
     guard let readerPage = readerPage(at: pageIndex) else {
@@ -850,7 +837,8 @@ final class ReaderPageLoadScheduler {
     }
     let page = readerPage.page
 
-    let (sourceFileURL, failure) = await getPageImageFileURL(pageIndex: pageIndex)
+    let (sourceFileURL, failure) = await getPageImageFileURL(
+      pageIndex: pageIndex, priority: priority)
     guard let sourceFileURL else {
       return (nil, nil, failure)
     }
@@ -1200,7 +1188,8 @@ final class ReaderPageLoadScheduler {
       return
     }
 
-    guard let fileURL = await getPageImageFileURL(pageIndex: pageIndex).url else { return }
+    guard let fileURL = await getPageImageFileURL(pageIndex: pageIndex, priority: .visible).url
+    else { return }
     let isAnimated = Self.detectAnimatedState(for: page, fileURL: fileURL)
     updateAnimatedPresentation(
       knownAnimatedState: isAnimated,

@@ -14,14 +14,17 @@ nonisolated enum BookStorageLayout {
   static let pdfFileName = "book.pdf"
   static let archivePagesFileName = ".archive-pages.json"
   static let webPubManifestFileName = ".webpub-manifest.json"
-  static let pdfPreparationStampFileName = ".pdf-prepared.stamp"
-  private static let pdfPreparationStampVersion = "prepared-v4"
+  static let pdfRenderStampFileName = ".pdf-render.stamp"
+  /// Written by versions that pre-rendered whole PDFs in the background;
+  /// removed when a book's rendered pages are swept.
+  private static let legacyPDFPreparationStampFileName = ".pdf-prepared.stamp"
+  private static let pdfRenderStampVersion = "render-v1"
 
-  static func pdfPreparationCompletionFlag(
+  static func pdfRenderStamp(
     renderQuality: PdfOfflineRenderQuality,
     sourceStamp: String? = nil
   ) -> String {
-    let base = "\(pdfPreparationStampVersion)-\(renderQuality.rawValue)"
+    let base = "\(pdfRenderStampVersion)-\(renderQuality.rawValue)"
     guard let sourceStamp, !sourceStamp.isEmpty else { return base }
     return "\(base)-\(sourceStamp)"
   }
@@ -294,45 +297,46 @@ nonisolated enum BookStorageLayout {
     bookDir.appendingPathComponent("page-\(pageNumber).\(fileExtension)")
   }
 
-  private static func pageDerivativeFileURLs(bookDir: URL, pageNumber: Int) -> [URL] {
-    ["png", "jpg", "jpeg"].map {
-      bookDir.appendingPathComponent("page-\(pageNumber)@2x.\($0)")
-    }
-  }
-
+  /// Removes on-demand PDF page renders (`page-<n>.png`) and their upscale
+  /// derivatives (`page-<n>@2x.*`), leaving source files untouched. Returns the
+  /// number of page images removed.
   @discardableResult
-  static func storeRenderedPageImage(
-    data: Data,
-    bookDir: URL,
-    pageNumber: Int,
-    replaceExisting: Bool
-  ) -> URL? {
-    ensureDirectoryExists(at: bookDir)
-    let file = renderedPageFileURL(bookDir: bookDir, pageNumber: pageNumber)
-    if FileManager.default.fileExists(atPath: file.path), !replaceExisting {
-      return file
+  static func clearRenderedPDFPages(bookDir: URL) -> Int {
+    let legacyStamp = bookDir.appendingPathComponent(legacyPDFPreparationStampFileName)
+    if FileManager.default.fileExists(atPath: legacyStamp.path) {
+      try? FileManager.default.removeItem(at: legacyStamp)
     }
-    do {
-      try data.write(to: file, options: .atomic)
-      excludeFromBackupIfNeeded(at: file)
-      return file
-    } catch {
-      AppLogger(.offline).error(
-        "❌ Failed to store rendered page image \(file.lastPathComponent): \(error)")
-      return nil
-    }
-  }
 
-  static func clearPageDerivatives(bookDir: URL, pageNumber: Int) {
-    for fileURL in pageDerivativeFileURLs(bookDir: bookDir, pageNumber: pageNumber)
-    where FileManager.default.fileExists(atPath: fileURL.path) {
+    guard
+      let entries = try? FileManager.default.contentsOfDirectory(
+        at: bookDir,
+        includingPropertiesForKeys: nil
+      )
+    else { return 0 }
+
+    var removedCount = 0
+    for fileURL in entries where isRenderedPDFPageFileName(fileURL.lastPathComponent) {
       do {
         try FileManager.default.removeItem(at: fileURL)
+        removedCount += 1
       } catch {
         AppLogger(.offline).error(
-          "❌ Failed to remove page derivative \(fileURL.lastPathComponent): \(error)")
+          "❌ Failed to remove rendered PDF page \(fileURL.lastPathComponent): \(error)")
       }
     }
+    return removedCount
+  }
+
+  private static func isRenderedPDFPageFileName(_ name: String) -> Bool {
+    guard name.hasPrefix("page-") else { return false }
+    let ext = (name as NSString).pathExtension.lowercased()
+    guard !ext.isEmpty else { return false }
+    let stem = String(name.dropFirst("page-".count).dropLast(ext.count + 1))
+    if stem.hasSuffix("@2x") {
+      guard ext == "png" || ext == "jpg" || ext == "jpeg" else { return false }
+      return Int(stem.dropLast(3)) != nil
+    }
+    return ext == "png" && Int(stem) != nil
   }
 
   // MARK: - Inspection & Sidecars

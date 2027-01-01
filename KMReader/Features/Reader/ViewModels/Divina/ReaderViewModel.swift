@@ -111,8 +111,6 @@ class ReaderViewModel: ReaderProgressOwner {
   typealias PagePresentationInvalidationHandler = @MainActor (ReaderPagePresentationInvalidation) -> Void
   @ObservationIgnored
   private var pagePresentationInvalidationHandlers: [UUID: PagePresentationInvalidationHandler] = [:]
-  @ObservationIgnored
-  private var pdfPreparationTasks: [String: Task<Void, Never>] = [:]
   /// Progress belongs to the login the book was opened from, even after a switch.
   private let instanceId: String
   @ObservationIgnored
@@ -143,10 +141,6 @@ class ReaderViewModel: ReaderProgressOwner {
   private let contentService: ReaderContentService
   private let pageLoadScheduler: ReaderPageLoadScheduler
   private var bookMediaProfile: MediaProfile = .unknown
-
-  private static func pdfPreparationTaskKey(instanceId: String, bookId: String) -> String {
-    CompositeID.generate(instanceId: instanceId, id: bookId)
-  }
 
   private var readerPageIndexByID: [ReaderPageID: Int] = [:]
   private var segmentPageRangeByBookId: [String: Range<Int>] = [:]
@@ -938,7 +932,6 @@ class ReaderViewModel: ReaderProgressOwner {
       regenerateViewState()
       if let currentPageID { progressSessions[book.id]?.establishStart(currentPageID.pageNumber) }
       await ensureTableOfContentsLoaded(for: book)
-      startBackgroundOfflinePDFPreparationIfNeeded(book: book)
     } catch {
       if !ErrorManager.shared.isCancellation(error) {
         loadErrorMessage = ErrorManager.shared.handleError(error)
@@ -1087,26 +1080,33 @@ class ReaderViewModel: ReaderProgressOwner {
         bookId: book.id
       )
     else {
-      logger.debug("⏭️ Skip offline PDF preparation because offline PDF file is missing for book \(book.id)")
+      logger.debug("⏭️ Skip offline PDF metadata because offline PDF file is missing for book \(book.id)")
       return
     }
+
+    let didInvalidateRenderedPages = await DivinaPdfRenderService.shared.prepareForReading(
+      instanceId: instanceId,
+      bookId: book.id,
+      documentURL: offlinePDFURL
+    )
 
     let database = await DatabaseOperator.databaseIfConfigured()
     let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId)
     let localTOC = await database?.fetchTOC(id: book.id, instanceId: instanceId)
     let hasLocalPages = !(localPages ?? []).isEmpty
     let hasLocalTOC = localTOC != nil
-    guard !hasLocalPages || !hasLocalTOC else { return }
+    let needsPages = !hasLocalPages || didInvalidateRenderedPages
+    guard needsPages || !hasLocalTOC else { return }
 
     updateLoadingTitle(String(localized: "Preparing PDF..."))
     updateLoadingDetail(String(localized: "Checking PDF download information"))
 
     logger.debug(
-      "🧪 Loading PDF metadata for DIVINA reader, book \(book.id), hasPages=\(hasLocalPages), hasTOC=\(hasLocalTOC)"
+      "🧪 Loading PDF metadata for DIVINA reader, book \(book.id), needsPages=\(needsPages), hasTOC=\(hasLocalTOC)"
     )
 
     guard
-      let metadata = await PdfOfflinePreparationService.shared.loadMetadata(
+      let metadata = await DivinaPdfRenderService.shared.loadMetadata(
         documentURL: offlinePDFURL
       )
     else {
@@ -1114,71 +1114,12 @@ class ReaderViewModel: ReaderProgressOwner {
       return
     }
 
-    if !hasLocalPages {
+    if needsPages {
       await database?.updateBookPages(bookId: book.id, instanceId: instanceId, pages: metadata.pages)
     }
     if !hasLocalTOC {
       await database?.updateBookTOC(bookId: book.id, instanceId: instanceId, toc: metadata.tableOfContents)
     }
-  }
-
-  private func startBackgroundOfflinePDFPreparationIfNeeded(book: Book) {
-    guard bookMediaProfile == .pdf else {
-      return
-    }
-
-    let taskKey = Self.pdfPreparationTaskKey(instanceId: instanceId, bookId: book.id)
-    guard pdfPreparationTasks[taskKey] == nil else { return }
-
-    pdfPreparationTasks[taskKey] = Task { [weak self] in
-      guard let self else { return }
-      await self.prepareOfflinePDFForDivinaInBackground(book: book, instanceId: instanceId)
-      self.pdfPreparationTasks[taskKey] = nil
-    }
-  }
-
-  private func prepareOfflinePDFForDivinaInBackground(book: Book, instanceId: String) async {
-    guard bookMediaProfile == .pdf else {
-      return
-    }
-
-    logger.debug("🧪 Preparing offline PDF assets for DIVINA reader, book \(book.id)")
-
-    guard
-      let offlinePDFURL = await BookContentStore.shared.pdfURL(
-        instanceId: instanceId,
-        bookId: book.id
-      )
-    else {
-      logger.debug("⏭️ Skip offline PDF preparation because offline PDF file is missing for book \(book.id)")
-      return
-    }
-
-    let database = await DatabaseOperator.databaseIfConfigured()
-    let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId)
-    let localTOC = await database?.fetchTOC(id: book.id, instanceId: instanceId)
-    let hasLocalPages = !(localPages ?? []).isEmpty
-    let hasLocalTOC = localTOC != nil
-    let forceRebuildMetadata = !hasLocalPages || !hasLocalTOC
-    if forceRebuildMetadata {
-      logger.debug(
-        "🛠️ Force PDF metadata rebuild for book \(book.id), hasPages=\(hasLocalPages), hasTOC=\(hasLocalTOC)"
-      )
-    }
-
-    guard
-      let result = await PdfOfflinePreparationService.shared.prepare(
-        instanceId: instanceId,
-        bookId: book.id,
-        documentURL: offlinePDFURL,
-        forceRebuildMetadata: forceRebuildMetadata
-      )
-    else {
-      logger.debug("⏭️ Skip offline PDF preparation because assets are already valid for book \(book.id)")
-      return
-    }
-
-    await applyPreparedPDFMetadata(bookId: book.id, instanceId: instanceId, result: result)
   }
 
   private func updateLoadingTitle(_ title: String) {
@@ -1227,74 +1168,6 @@ class ReaderViewModel: ReaderProgressOwner {
   private func clearLoadingProgress() {
     guard loadingProgress != nil else { return }
     loadingProgress = nil
-  }
-
-  private func applyPreparedPDFMetadata(
-    bookId: String,
-    instanceId: String,
-    result: PdfOfflinePreparationService.PreparationResult
-  ) async {
-    logger.debug(
-      "💾 Applying prepared PDF metadata to database for book \(bookId), pages=\(result.pages.count), toc=\(result.tableOfContents.count)"
-    )
-
-    if let database = await DatabaseOperator.databaseIfConfigured() {
-      await database.updateBookPages(bookId: bookId, instanceId: instanceId, pages: result.pages)
-      await database.updateBookTOC(bookId: bookId, instanceId: instanceId, toc: result.tableOfContents)
-    }
-    if result.renderedImageCount > 0 {
-      await OfflineManager.shared.refreshDownloadedBookSize(
-        instanceId: instanceId,
-        bookId: bookId
-      )
-    } else {
-      logger.debug("⏭️ Skip downloaded size refresh for book \(bookId) because no new PDF page was rendered")
-    }
-
-    guard AppConfig.current.instanceId == instanceId else {
-      logger.debug(
-        "⏭️ Skip applying prepared PDF metadata to visible reader because active instance changed for book \(bookId)"
-      )
-      return
-    }
-
-    if result.rerenderedImages {
-      pageLoadScheduler.discardPreloadedImages(forBookId: bookId)
-    }
-
-    replaceLoadedSegmentPages(bookId: bookId, pages: result.pages)
-    updateLoadedTableOfContents(bookId: bookId, tableOfContents: result.tableOfContents)
-
-    logger.debug(
-      "✅ Applied prepared PDF metadata for book \(bookId), rendered=\(result.renderedImageCount), reused=\(result.reusedImageCount), skipped=\(result.skippedImageCount)"
-    )
-  }
-
-  private func replaceLoadedSegmentPages(bookId: String, pages: [BookPage]) {
-    guard !pages.isEmpty else { return }
-    guard let segmentIndex = segmentIndex(forSegmentBookId: bookId) else { return }
-
-    let segment = segments[segmentIndex]
-    let positionAnchor = captureCurrentPositionAnchor()
-    segments[segmentIndex] = ReaderSegment(
-      previousBook: segment.previousBook,
-      currentBook: segment.currentBook,
-      nextBook: segment.nextBook,
-      pages: pages
-    )
-    rebuildReaderPages()
-    regenerateViewState(preserving: positionAnchor)
-    notifyPagePresentationInvalidation(.all)
-  }
-
-  private func updateLoadedTableOfContents(
-    bookId: String,
-    tableOfContents: [ReaderTOCEntry]
-  ) {
-    tableOfContentsByBookId[bookId] = tableOfContents
-    if activeBookId == bookId || tableOfContentsBookId == bookId {
-      setTableOfContents(tableOfContents, for: bookId)
-    }
   }
 
   func preloadPages(bypassThrottle: Bool = false) async {

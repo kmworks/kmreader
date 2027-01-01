@@ -280,12 +280,12 @@ actor BookContentStore {
 
   // MARK: - Derived Artifacts
 
-  func readPDFPreparationStamp(instanceId: String, bookId: String) async -> String? {
+  func readPDFRenderStamp(instanceId: String, bookId: String) async -> String? {
     guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
       return nil
     }
     let file = source.derivedDirectory.appendingPathComponent(
-      BookStorageLayout.pdfPreparationStampFileName
+      BookStorageLayout.pdfRenderStampFileName
     )
     guard FileManager.default.fileExists(atPath: file.path) else { return nil }
     guard let data = try? Data(contentsOf: file) else { return nil }
@@ -293,17 +293,17 @@ actor BookContentStore {
       .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  func writePDFPreparationStamp(instanceId: String, bookId: String, stamp: String) async {
+  func writePDFRenderStamp(instanceId: String, bookId: String, stamp: String) async {
     guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else { return }
     let dir = source.derivedDirectory
     BookStorageLayout.ensureDirectoryExists(at: dir)
-    let file = dir.appendingPathComponent(BookStorageLayout.pdfPreparationStampFileName)
+    let file = dir.appendingPathComponent(BookStorageLayout.pdfRenderStampFileName)
     guard let data = stamp.data(using: .utf8) else { return }
     do {
       try data.write(to: file)
       BookStorageLayout.excludeFromBackupIfNeeded(at: file)
     } catch {
-      logger.error("❌ Failed to write PDF preparation stamp for book \(bookId): \(error)")
+      logger.error("❌ Failed to write PDF render stamp for book \(bookId): \(error)")
     }
   }
 
