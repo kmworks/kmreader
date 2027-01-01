@@ -537,7 +537,7 @@ final class ReaderPageLoadScheduler {
     // visible nor speculative callers may restart the load implicitly.
     guard failedImageLoadsByID[pageID] == nil else { return nil }
 
-    guard let pageIndex = pageIndex(for: pageID) else {
+    guard let readerPage = readerPage(for: pageID) else {
       return nil
     }
 
@@ -551,7 +551,7 @@ final class ReaderPageLoadScheduler {
     let preloadTask = Task<PlatformImage?, Never> { [weak self] in
       guard let self, !Task.isCancelled else { return nil }
       let (image, animatedSourceFileURL, failure) = await self.preloadDecodedPageImage(
-        pageIndex: pageIndex,
+        for: readerPage,
         priority: priority
       )
       guard !Task.isCancelled else { return nil }
@@ -925,14 +925,11 @@ final class ReaderPageLoadScheduler {
   }
 
   private func preloadDecodedPageImage(
-    pageIndex: Int,
+    for readerPage: ReaderPage,
     priority: DivinaPdfRenderService.Priority
   ) async -> (
     image: PlatformImage?, animatedSourceFileURL: URL?, failure: ReaderPageLoadFailure?
   ) {
-    guard let readerPage = readerPage(at: pageIndex) else {
-      return (nil, nil, nil)
-    }
     let page = readerPage.page
 
     let (sourceFileURL, failure) = await getPageImageFileURL(
@@ -1054,6 +1051,7 @@ final class ReaderPageLoadScheduler {
       instanceId: instanceId,
       bookId: pageID.bookId
     )
+    guard !Task.isCancelled else { return sourceFileURL }
     logger.debug(
       String(
         format: "🚀 [Upscale] Queue page %d: mode=%@ requiredScale=%.2f source=%dx%d",
@@ -1088,17 +1086,9 @@ final class ReaderPageLoadScheduler {
         return nil
       }
       guard !Task.isCancelled else { return nil }
-      let latestGenerationStamp = await DivinaPdfRenderService.shared.currentGenerationStamp(
-        instanceId: instanceId,
-        bookId: pageID.bookId
-      )
-      guard latestGenerationStamp == pdfGenerationStamp else {
-        logger.debug("⏭️ [Upscale] Drop @2x page \(pageNumber + 1): PDF generation changed")
-        return nil
-      }
 
       guard
-        let persistedURL = Self.persistUpscaledCGImage(
+        let staged = Self.stageUpscaledCGImage(
           output,
           sourceFileURL: sourceFileURL,
           targetFileURLs: upscaledFileURLs,
@@ -1106,8 +1096,22 @@ final class ReaderPageLoadScheduler {
         )
       else {
         logger.error(
-          "❌ [Upscale] Failed to save @2x page \(pageNumber + 1): source=\(sourceFileURL.lastPathComponent)"
+          "❌ [Upscale] Failed to stage @2x page \(pageNumber + 1): source=\(sourceFileURL.lastPathComponent)"
         )
+        return nil
+      }
+      defer { try? FileManager.default.removeItem(at: staged.stagingURL) }
+
+      guard
+        let persistedURL = await DivinaPdfRenderService.shared.publishDerivedPageFile(
+          stagingURL: staged.stagingURL,
+          targetURL: staged.targetURL,
+          instanceId: instanceId,
+          bookId: pageID.bookId,
+          expectedGenerationStamp: pdfGenerationStamp
+        )
+      else {
+        logger.debug("⏭️ [Upscale] Drop @2x page \(pageNumber + 1): generation changed or cancelled")
         return nil
       }
 
@@ -1208,12 +1212,14 @@ final class ReaderPageLoadScheduler {
     }
   }
 
-  nonisolated private static func persistUpscaledCGImage(
+  /// Encodes the upscaled image to a staging file beside its final path so
+  /// publication can happen atomically on `DivinaPdfRenderService`.
+  nonisolated private static func stageUpscaledCGImage(
     _ image: CGImage,
     sourceFileURL: URL,
     targetFileURLs: [URL],
     logger: AppLogger
-  ) -> URL? {
+  ) -> (stagingURL: URL, targetURL: URL)? {
     let fileManager = FileManager.default
     guard let targetDirectory = targetFileURLs.first?.deletingLastPathComponent() else {
       logger.error("❌ [Upscale] No target path candidates for \(sourceFileURL.lastPathComponent)")
@@ -1235,9 +1241,10 @@ final class ReaderPageLoadScheduler {
         continue
       }
 
+      let stagingURL = BookStorageLayout.renderedPDFStagingURL(bookDir: targetDirectory)
       guard
         let destination = CGImageDestinationCreateWithURL(
-          targetFileURL as CFURL,
+          stagingURL as CFURL,
           destinationType.identifier as CFString,
           1,
           nil
@@ -1251,9 +1258,10 @@ final class ReaderPageLoadScheduler {
 
       CGImageDestinationAddImage(destination, image, nil)
       if CGImageDestinationFinalize(destination) {
-        return targetFileURL
+        return (stagingURL, targetFileURL)
       }
 
+      try? fileManager.removeItem(at: stagingURL)
       logger.error(
         "❌ [Upscale] CGImageDestinationFinalize failed: file=\(targetFileURL.lastPathComponent), type=\(destinationType.identifier)"
       )

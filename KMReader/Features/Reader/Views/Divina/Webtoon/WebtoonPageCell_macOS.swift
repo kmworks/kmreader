@@ -211,8 +211,15 @@
       retryButton.isHidden = false
     }
 
+    var representedPageID: ReaderPageID?
+    var loadToken: UUID?
+    var probeToken: UUID?
+
     override func prepareForReuse() {
       super.prepareForReuse()
+      representedPageID = nil
+      loadToken = nil
+      probeToken = nil
       pageImageView.image = nil
       pageImageView.alphaValue = 0.0
       loadingIndicator.stopAnimation(nil)

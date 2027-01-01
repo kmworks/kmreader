@@ -126,11 +126,42 @@ actor DivinaPdfRenderService {
     )
   }
 
-  /// Current generation stamp for a book, or nil when none is committed.
-  /// Used to keep derived artifacts (such as `@2x` upscales) from publishing
-  /// into a swept generation.
+  /// Current generation stamp for a book, or nil when none is committed (and
+  /// always nil for non-PDF books).
   func currentGenerationStamp(instanceId: String, bookId: String) -> String? {
     generations[BookKey(instanceId: instanceId, bookId: bookId)]?.stamp
+  }
+
+  /// Publishes a staged derived page file (`@2x` upscale) only while the book's
+  /// render generation still matches `expectedGenerationStamp`. The check and
+  /// rename both run on this actor, so a concurrent validation cannot sweep and
+  /// restamp between them.
+  func publishDerivedPageFile(
+    stagingURL: URL,
+    targetURL: URL,
+    instanceId: String,
+    bookId: String,
+    expectedGenerationStamp: String?
+  ) -> URL? {
+    let bookKey = BookKey(instanceId: instanceId, bookId: bookId)
+    guard !Task.isCancelled, generations[bookKey]?.stamp == expectedGenerationStamp else {
+      return nil
+    }
+    do {
+      if FileManager.default.fileExists(atPath: targetURL.path) {
+        _ = try FileManager.default.replaceItemAt(targetURL, withItemAt: stagingURL)
+      } else {
+        try FileManager.default.moveItem(at: stagingURL, to: targetURL)
+      }
+    } catch {
+      logger.error("❌ Failed to publish derived page \(targetURL.lastPathComponent): \(error)")
+      return nil
+    }
+    BookStorageLayout.excludeFromBackupIfNeeded(at: targetURL)
+    if expectedGenerationStamp != nil {
+      storageDirtyBooks.insert(bookKey)
+    }
+    return targetURL
   }
 
   /// Promotes a queued render to visible priority when the reader lands on a

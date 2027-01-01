@@ -210,9 +210,17 @@ nonisolated enum LocalCoverLoader {
       try KomgaBook.fetchOne(
         db, key: CompositeID.generate(instanceId: instanceId, id: bookId))
     }
+    // Page previews share the global PDF render slot with the reader so
+    // jump-sheet scrubbing cannot rasterize alongside visible page renders.
     if record?.mediaProfile == MediaProfile.pdf.rawValue,
       let pdfURL = await BookContentStore.shared.pdfURL(instanceId: instanceId, bookId: bookId),
-      let data = await renderPDFPage(at: pdfURL, pageIndex: page - 1)
+      let data = try await DivinaPdfRenderService.shared.thumbnailPNGData(
+        instanceId: instanceId,
+        bookId: bookId,
+        documentURL: pdfURL,
+        pageNumber: page,
+        maxDimension: maxCoverDimension
+      )
     {
       return data
     }

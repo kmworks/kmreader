@@ -54,6 +54,9 @@ final class PanelSequenceOrchestrator {
   func sequence(bookId: String, page: BookPage, presentation: PanelPagePresentation) async -> PanelSequence {
     let key = makeKey(bookId: bookId, page: page, presentation: presentation)
     if let cached = await cache.sequence(for: key.fingerprint) { return cached }
+    // Teardown may have cancelled us during the cache lookup; never register
+    // fresh detection (and its PDF renders) afterwards.
+    guard !Task.isCancelled else { return .empty }
     return await task(for: bookId, page: page, presentation: presentation, priority: .userInitiated).value
   }
 

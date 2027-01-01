@@ -351,12 +351,20 @@
         }
       }
 
-      private func ensureMeasuredHeightProbe(for pageID: ReaderPageID, page: BookPage?) {
+      private func ensureMeasuredHeightProbe(
+        for pageID: ReaderPageID,
+        page: BookPage?,
+        cell: WebtoonPageCell?
+      ) {
         guard !hasKnownHeight(for: pageID, page: page) else { return }
-        guard sizeProbeTasks[pageID] == nil else { return }
+        if let existing = sizeProbeTasks[pageID] {
+          cell?.probeToken = existing.token
+          return
+        }
         guard let viewModel else { return }
 
         let token = UUID()
+        cell?.probeToken = token
         let task = Task { @MainActor [weak self, weak viewModel] in
           defer {
             if self?.sizeProbeTasks[pageID]?.token == token {
@@ -371,6 +379,23 @@
           self.applyMeasuredHeightIfNeeded(for: pageID, pixelSize: pixelSize)
         }
         sizeProbeTasks[pageID] = (token, task)
+      }
+
+      /// Ties probe and image demand to the concrete cell so a departing cell
+      /// only ever withdraws its own demand, never a replacement's.
+      private func bindDemand(for cell: WebtoonPageCell, pageID: ReaderPageID) {
+        let page = viewModel?.page(for: pageID)
+        cell.representedPageID = pageID
+        ensureMeasuredHeightProbe(for: pageID, page: page, cell: cell)
+        let hasImage =
+          displayImageIfReady(
+            viewModel?.preloadedImage(for: pageID),
+            for: pageID,
+            page: page
+          ) != nil
+        if !hasImage, hasKnownHeight(for: pageID, page: page) {
+          startPageLoad(for: pageID, cell: cell)
+        }
       }
 
       private func displayImageIfReady(
@@ -742,7 +767,6 @@
           return cell
         case .page(let pageID):
           let page = viewModel?.page(for: pageID)
-          ensureMeasuredHeightProbe(for: pageID, page: page)
 
           let item = collectionView.makeItem(
             withIdentifier: NSUserInterfaceItemIdentifier("WebtoonPageCell"),
@@ -774,17 +798,19 @@
             showPageNumber: showPageNumber
           )
 
-          if displayImage == nil, hasKnownHeight(for: pageID, page: page) {
-            startPageLoad(for: pageID)
-          }
+          bindDemand(for: cell, pageID: pageID)
 
           return cell
         }
       }
 
-      private func startPageLoad(for pageID: ReaderPageID) {
-        guard pageLoadTasks[pageID] == nil else { return }
+      private func startPageLoad(for pageID: ReaderPageID, cell: WebtoonPageCell?) {
+        if let existing = pageLoadTasks[pageID] {
+          cell?.loadToken = existing.token
+          return
+        }
         let token = UUID()
+        cell?.loadToken = token
         let task = Task { @MainActor [weak self] in
           guard let self else { return }
           await self.loadImage(for: pageID)
@@ -797,14 +823,34 @@
 
       func collectionView(
         _ collectionView: NSCollectionView,
+        willDisplay item: NSCollectionViewItem,
+        forRepresentedObjectAt indexPath: IndexPath
+      ) {
+        guard let pageCell = item as? WebtoonPageCell,
+          let pageID = pageCell.representedPageID
+        else { return }
+        // Restart any probe or load that was cancelled while the cell was away.
+        bindDemand(for: pageCell, pageID: pageID)
+      }
+
+      func collectionView(
+        _ collectionView: NSCollectionView,
         didEndDisplaying item: NSCollectionViewItem,
         forRepresentedObjectAt indexPath: IndexPath
       ) {
-        guard indexPath.item < scrollEngine.contentItems.count,
-          case .page(let pageID) = scrollEngine.contentItems[indexPath.item]
+        // Identify the departing page from the cell itself, never from the
+        // mutable contentItems index, which a prepend can shift.
+        guard let pageCell = item as? WebtoonPageCell,
+          let pageID = pageCell.representedPageID
         else { return }
-        pageLoadTasks.removeValue(forKey: pageID)?.task.cancel()
-        sizeProbeTasks.removeValue(forKey: pageID)?.task.cancel()
+        if let loadToken = pageCell.loadToken, pageLoadTasks[pageID]?.token == loadToken {
+          pageLoadTasks.removeValue(forKey: pageID)?.task.cancel()
+        }
+        if let probeToken = pageCell.probeToken, sizeProbeTasks[pageID]?.token == probeToken {
+          sizeProbeTasks.removeValue(forKey: pageID)?.task.cancel()
+        }
+        pageCell.loadToken = nil
+        pageCell.probeToken = nil
       }
 
       func collectionView(
