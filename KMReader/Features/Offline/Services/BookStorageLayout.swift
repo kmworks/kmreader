@@ -15,19 +15,29 @@ nonisolated enum BookStorageLayout {
   static let archivePagesFileName = ".archive-pages.json"
   static let webPubManifestFileName = ".webpub-manifest.json"
   static let pdfRenderStampFileName = ".pdf-render.stamp"
+  static let pdfMetadataStampFileName = ".pdf-metadata.stamp"
   static let pdfRenderStagingPrefix = ".pdf-render-"
   /// Written by versions that pre-rendered whole PDFs in the background;
   /// removed when a book's rendered pages are swept.
   private static let legacyPDFPreparationStampFileName = ".pdf-prepared.stamp"
-  private static let pdfRenderStampVersion = "render-v1"
+  private static let pdfRenderStampVersion = "render-v2"
+  /// Identifies staging files created by this process so a later launch sweeps
+  /// files abandoned by a kill without touching active renders.
+  private static let pdfRenderSessionToken = UUID().uuidString
 
   static func pdfRenderStamp(
     renderQuality: PdfOfflineRenderQuality,
     sourceStamp: String? = nil
   ) -> String {
-    let base = "\(pdfRenderStampVersion)-\(renderQuality.rawValue)"
-    guard let sourceStamp, !sourceStamp.isEmpty else { return base }
-    return "\(base)-\(sourceStamp)"
+    "\(pdfRenderStampVersion)|\(renderQuality.rawValue)|\(sourceStamp ?? "")"
+  }
+
+  /// Source fingerprint recorded in a persisted render stamp, if present.
+  static func sourceStamp(fromPDFRenderStamp stamp: String?) -> String? {
+    guard let stamp else { return nil }
+    let parts = stamp.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+    guard parts.count == 3, parts[0] == pdfRenderStampVersion, !parts[2].isEmpty else { return nil }
+    return String(parts[2])
   }
 
   /// APFS inode for detecting same-volume `mv` swaps where size and mtime stay identical.
@@ -299,28 +309,50 @@ nonisolated enum BookStorageLayout {
   }
 
   static func renderedPDFStagingURL(bookDir: URL) -> URL {
-    bookDir.appendingPathComponent("\(pdfRenderStagingPrefix)\(UUID().uuidString).tmp")
+    bookDir.appendingPathComponent(
+      "\(pdfRenderStagingPrefix)\(pdfRenderSessionToken)-\(UUID().uuidString).tmp")
+  }
+
+  /// Removes staging files left behind by earlier processes, keeping this
+  /// process's in-flight renders intact.
+  static func clearAbandonedPDFRenderStagingFiles(bookDir: URL) {
+    guard
+      let entries = try? FileManager.default.contentsOfDirectory(
+        at: bookDir,
+        includingPropertiesForKeys: nil
+      )
+    else { return }
+    let activePrefix = "\(pdfRenderStagingPrefix)\(pdfRenderSessionToken)-"
+    for fileURL in entries {
+      let name = fileURL.lastPathComponent
+      guard name.hasPrefix(pdfRenderStagingPrefix), name.hasSuffix(".tmp"),
+        !name.hasPrefix(activePrefix)
+      else { continue }
+      try? FileManager.default.removeItem(at: fileURL)
+    }
   }
 
   /// Removes on-demand PDF page renders (`page-<n>.png`), their upscale
   /// derivatives (`page-<n>@2x.*`), and staging files abandoned by a killed
-  /// process, leaving source files untouched. Returns the number of page
-  /// images removed.
+  /// process, leaving source files untouched. `didRemoveAll` is false when any
+  /// matching page file survived, so callers must not stamp the directory.
   @discardableResult
-  static func clearRenderedPDFPages(bookDir: URL) -> Int {
+  static func clearRenderedPDFPages(bookDir: URL) -> (removedCount: Int, didRemoveAll: Bool) {
     let legacyStamp = bookDir.appendingPathComponent(legacyPDFPreparationStampFileName)
     if FileManager.default.fileExists(atPath: legacyStamp.path) {
       try? FileManager.default.removeItem(at: legacyStamp)
     }
+    clearAbandonedPDFRenderStagingFiles(bookDir: bookDir)
 
     guard
       let entries = try? FileManager.default.contentsOfDirectory(
         at: bookDir,
         includingPropertiesForKeys: nil
       )
-    else { return 0 }
+    else { return (0, !FileManager.default.fileExists(atPath: bookDir.path)) }
 
     var removedCount = 0
+    var didRemoveAll = true
     for fileURL in entries {
       let name = fileURL.lastPathComponent
       if name.hasPrefix(pdfRenderStagingPrefix), name.hasSuffix(".tmp") {
@@ -332,11 +364,12 @@ nonisolated enum BookStorageLayout {
         try FileManager.default.removeItem(at: fileURL)
         removedCount += 1
       } catch {
+        didRemoveAll = false
         AppLogger(.offline).error(
           "❌ Failed to remove rendered PDF page \(name): \(error)")
       }
     }
-    return removedCount
+    return (removedCount, didRemoveAll)
   }
 
   private static func isRenderedPDFPageFileName(_ name: String) -> Bool {

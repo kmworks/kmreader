@@ -334,13 +334,34 @@ actor BookContentStore {
     }
   }
 
-  func clearPDFRenderStamp(instanceId: String, bookId: String) async {
-    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else { return }
+  /// Generation stamp whose page dimensions and TOC were persisted to GRDB.
+  /// Written only after metadata persistence succeeds, so a failure or kill
+  /// leaves the next open retrying.
+  func readPDFMetadataStamp(instanceId: String, bookId: String) async -> String? {
+    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else {
+      return nil
+    }
     let file = source.derivedDirectory.appendingPathComponent(
-      BookStorageLayout.pdfRenderStampFileName
+      BookStorageLayout.pdfMetadataStampFileName
     )
-    guard FileManager.default.fileExists(atPath: file.path) else { return }
-    try? FileManager.default.removeItem(at: file)
+    guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+    guard let data = try? Data(contentsOf: file) else { return nil }
+    return String(data: data, encoding: .utf8)?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  func writePDFMetadataStamp(instanceId: String, bookId: String, stamp: String) async {
+    guard let source = await resolveSource(instanceId: instanceId, bookId: bookId) else { return }
+    let dir = source.derivedDirectory
+    BookStorageLayout.ensureDirectoryExists(at: dir)
+    let file = dir.appendingPathComponent(BookStorageLayout.pdfMetadataStampFileName)
+    guard let data = stamp.data(using: .utf8) else { return }
+    do {
+      try data.write(to: file)
+      BookStorageLayout.excludeFromBackupIfNeeded(at: file)
+    } catch {
+      logger.error("❌ Failed to write PDF metadata stamp for book \(bookId): \(error)")
+    }
   }
 
   // MARK: - EPUB WebPub Preparation

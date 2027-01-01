@@ -1089,16 +1089,22 @@ class ReaderViewModel: ReaderProgressOwner {
       return
     }
 
-    let outcome = await DivinaPdfRenderService.shared.prepareForReading(
-      instanceId: instanceId,
-      bookId: book.id,
-      documentURL: offlinePDFURL
-    )
+    guard
+      let outcome = await DivinaPdfRenderService.shared.prepareForReading(
+        instanceId: instanceId,
+        bookId: book.id,
+        documentURL: offlinePDFURL
+      )
+    else { return }
 
     let database = await DatabaseOperator.databaseIfConfigured()
     let localPages = await database?.fetchPages(id: book.id, instanceId: instanceId)
     let localTOC = await database?.fetchTOC(id: book.id, instanceId: instanceId)
-    let needsPages = (localPages ?? []).isEmpty || outcome.didInvalidateRenders
+    let metadataStamp = await BookContentStore.shared.readPDFMetadataStamp(
+      instanceId: instanceId,
+      bookId: book.id
+    )
+    let needsPages = (localPages ?? []).isEmpty || metadataStamp != outcome.generationStamp
     let needsTOC = localTOC == nil || outcome.didChangeSource
     guard needsPages || needsTOC else { return }
 
@@ -1111,16 +1117,14 @@ class ReaderViewModel: ReaderProgressOwner {
       "🧪 Loading PDF metadata for DIVINA reader, book \(book.id), needsPages=\(needsPages), needsTOC=\(needsTOC)"
     )
 
+    // Leaving the metadata stamp unwritten on failure makes the next open retry.
     guard
       let metadata = await DivinaPdfRenderService.shared.loadMetadata(
-        documentURL: offlinePDFURL
+        documentURL: offlinePDFURL,
+        renderQuality: outcome.renderQuality
       )
     else {
-      logger.debug("⏭️ PDF metadata load failed for book \(book.id); clearing stamp so next open retries")
-      await DivinaPdfRenderService.shared.invalidateRenderStamp(
-        instanceId: instanceId,
-        bookId: book.id
-      )
+      logger.debug("⏭️ PDF metadata load failed for book \(book.id); next open will retry")
       return
     }
 
@@ -1130,6 +1134,11 @@ class ReaderViewModel: ReaderProgressOwner {
     if needsTOC {
       await database?.updateBookTOC(bookId: book.id, instanceId: instanceId, toc: metadata.tableOfContents)
     }
+    await BookContentStore.shared.writePDFMetadataStamp(
+      instanceId: instanceId,
+      bookId: book.id,
+      stamp: outcome.generationStamp
+    )
   }
 
   private func updateLoadingTitle(_ title: String) {
@@ -1216,6 +1225,22 @@ class ReaderViewModel: ReaderProgressOwner {
 
   func clearPreloadedImages() {
     pageLoadScheduler.clearPreloadedImages()
+    reconcileRenderedPDFStorage()
+  }
+
+  private func reconcileRenderedPDFStorage() {
+    let instanceId = instanceId
+    Task {
+      let dirtyBookIDs = await DivinaPdfRenderService.shared.consumeStorageDirtyBookIDs(
+        instanceId: instanceId
+      )
+      for bookId in dirtyBookIDs {
+        await OfflineManager.shared.refreshDownloadedBookSize(
+          instanceId: instanceId,
+          bookId: bookId
+        )
+      }
+    }
   }
 
   private func prepareProgressSession(for book: Book) async -> Bool {
@@ -1254,18 +1279,7 @@ class ReaderViewModel: ReaderProgressOwner {
 
   func closeProgress() {
     progressSessions.values.forEach { $0.close() }
-    let instanceId = instanceId
-    Task {
-      let dirtyBookIDs = await DivinaPdfRenderService.shared.consumeStorageDirtyBookIDs(
-        instanceId: instanceId
-      )
-      for bookId in dirtyBookIDs {
-        await OfflineManager.shared.refreshDownloadedBookSize(
-          instanceId: instanceId,
-          bookId: bookId
-        )
-      }
-    }
+    reconcileRenderedPDFStorage()
   }
 
   @discardableResult

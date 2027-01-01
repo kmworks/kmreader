@@ -153,6 +153,7 @@
       weak var pressGesture: NSPressGestureRecognizer?
       private var sizeProbeTasks: [ReaderPageID: Task<Void, Never>] = [:]
       private var pageLoadTasks: [ReaderPageID: (token: UUID, task: Task<Void, Never>)] = [:]
+      private var preheatTask: Task<Void, Never>?
       private var pendingMeasuredPageIDs: Set<ReaderPageID> = []
       private var pagePresentationObserverToken: UUID?
 
@@ -198,6 +199,8 @@
         sizeProbeTasks.removeAll()
         pageLoadTasks.values.forEach { $0.task.cancel() }
         pageLoadTasks.removeAll()
+        preheatTask?.cancel()
+        preheatTask = nil
         pendingMeasuredPageIDs.removeAll()
         NotificationCenter.default.removeObserver(self)
       }
@@ -1034,9 +1037,11 @@
           ),
           !pageIDs.isEmpty
         else { return }
-        Task(priority: .utility) { @MainActor [weak self] in
+        preheatTask?.cancel()
+        preheatTask = Task(priority: .utility) { @MainActor [weak self] in
           guard let viewModel = self?.viewModel else { return }
           for pageID in pageIDs {
+            guard !Task.isCancelled else { return }
             await viewModel.preloadSpeculativeImage(for: pageID)
           }
         }

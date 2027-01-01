@@ -29,11 +29,18 @@ actor DivinaPdfRenderService {
   }
 
   struct PreparationOutcome: Sendable {
-    /// Render quality or source changed (or no stamp existed yet), so stored
-    /// page pixel dimensions may not match what will be rendered.
-    let didInvalidateRenders: Bool
-    /// The underlying PDF file changed, so the table of contents is stale too.
-    let didChangeSource: Bool
+    /// Stamp of the validated render generation.
+    let generationStamp: String
+    /// Render quality the generation was validated for.
+    let renderQuality: PdfOfflineRenderQuality
+    /// Source fingerprint recorded before this validation (persisted or in
+    /// memory), so callers can tell whether the underlying PDF changed.
+    let previousSourceStamp: String?
+    let sourceStamp: String?
+
+    var didChangeSource: Bool {
+      previousSourceStamp != nil && previousSourceStamp != sourceStamp
+    }
   }
 
   private struct BookKey: Hashable, Sendable {
@@ -55,8 +62,12 @@ actor DivinaPdfRenderService {
     let stamp: String
     let renderQuality: PdfOfflineRenderQuality
     let sourceStamp: String?
-    let didInvalidateRenders: Bool
-    let didChangeSource: Bool
+    let previousSourceStamp: String?
+  }
+
+  private struct ValidationState {
+    let id: UUID
+    let task: Task<BookGeneration?, Never>
   }
 
   private struct RenderEntry {
@@ -78,7 +89,7 @@ actor DivinaPdfRenderService {
 
   private let logger = AppLogger(.reader)
   private var generations: [BookKey: BookGeneration] = [:]
-  private var validationTasks: [BookKey: Task<BookGeneration, Never>] = [:]
+  private var validations: [BookKey: ValidationState] = [:]
   private var inFlightRenders: [PageKey: RenderEntry] = [:]
   private var storageDirtyBooks: Set<BookKey> = []
   private var isRenderSlotHeld = false
@@ -88,9 +99,8 @@ actor DivinaPdfRenderService {
 
   private init() {}
 
-  func loadMetadata(documentURL: URL) async -> MetadataResult? {
-    let renderQuality = AppConfig.pdfOfflineRenderQuality
-    return await Self.loadDocumentMetadata(
+  func loadMetadata(documentURL: URL, renderQuality: PdfOfflineRenderQuality) async -> MetadataResult? {
+    await Self.loadDocumentMetadata(
       documentURL: documentURL,
       renderQuality: renderQuality
     )
@@ -98,29 +108,26 @@ actor DivinaPdfRenderService {
 
   /// Validates the book's render generation against the current render quality
   /// and source file, sweeping stale renders. Forces a source-file check so a
-  /// replaced local file is noticed on every book open.
+  /// replaced local file is noticed on every book open. Returns nil when stale
+  /// files could not be swept.
   func prepareForReading(
     instanceId: String,
     bookId: String,
     documentURL: URL
-  ) async -> PreparationOutcome {
-    let generation = await resolveGeneration(
-      bookKey: BookKey(instanceId: instanceId, bookId: bookId),
-      documentURL: documentURL,
-      forceSourceCheck: true
-    )
+  ) async -> PreparationOutcome? {
+    guard
+      let generation = await resolveGeneration(
+        bookKey: BookKey(instanceId: instanceId, bookId: bookId),
+        documentURL: documentURL,
+        forceSourceCheck: true
+      )
+    else { return nil }
     return PreparationOutcome(
-      didInvalidateRenders: generation.didInvalidateRenders,
-      didChangeSource: generation.didChangeSource
+      generationStamp: generation.stamp,
+      renderQuality: generation.renderQuality,
+      previousSourceStamp: generation.previousSourceStamp,
+      sourceStamp: generation.sourceStamp
     )
-  }
-
-  /// Clears the stored render stamp so the next open revalidates and retries
-  /// metadata extraction after a failure.
-  func invalidateRenderStamp(instanceId: String, bookId: String) async {
-    let bookKey = BookKey(instanceId: instanceId, bookId: bookId)
-    generations.removeValue(forKey: bookKey)
-    await BookContentStore.shared.clearPDFRenderStamp(instanceId: instanceId, bookId: bookId)
   }
 
   /// Promotes a queued render to visible priority when the reader lands on a
@@ -128,9 +135,7 @@ actor DivinaPdfRenderService {
   func prioritizeVisiblePage(instanceId: String, bookId: String, pageNumber: Int) {
     let pageKey = PageKey(instanceId: instanceId, bookId: bookId, pageNumber: pageNumber)
     inFlightRenders[pageKey]?.priority = .visible
-    for index in slotWaiters.indices where slotWaiters[index].pageKey == pageKey {
-      slotWaiters[index].priority = .visible
-    }
+    promoteSlotWaiters(for: pageKey)
   }
 
   /// Returns book IDs whose rendered PDF files changed since the last drain, so
@@ -151,57 +156,70 @@ actor DivinaPdfRenderService {
     guard pageNumber > 0 else { return nil }
 
     let bookKey = BookKey(instanceId: instanceId, bookId: bookId)
-    let generation = await resolveGeneration(
-      bookKey: bookKey,
-      documentURL: documentURL,
-      forceSourceCheck: false
-    )
-
     let pageKey = PageKey(instanceId: instanceId, bookId: bookId, pageNumber: pageNumber)
     let bookDir = BookStorageLayout.bookDirectoryURL(instanceId: instanceId, bookId: bookId)
     let outputURL = BookStorageLayout.renderedPageFileURL(bookDir: bookDir, pageNumber: pageNumber)
-    if FileManager.default.fileExists(atPath: outputURL.path) {
-      return outputURL
-    }
 
-    let entry: RenderEntry
-    if var existing = inFlightRenders[pageKey], existing.generationStamp == generation.stamp {
-      existing.waiterCount += 1
-      if priority == .visible {
-        existing.priority = .visible
-        for index in slotWaiters.indices where slotWaiters[index].pageKey == pageKey {
-          slotWaiters[index].priority = .visible
-        }
-      }
-      inFlightRenders[pageKey] = existing
-      entry = existing
-    } else {
-      let entryID = UUID()
-      let task = Task<URL?, Never> {
-        let result = await self.performRender(
-          pageKey: pageKey,
+    // A render superseded by a quality or source change retries once under the
+    // new generation while the caller still wants the page.
+    for _ in 0..<2 {
+      guard !Task.isCancelled else { return nil }
+      guard
+        let generation = await resolveGeneration(
+          bookKey: bookKey,
           documentURL: documentURL,
-          generation: generation,
-          priority: priority
+          forceSourceCheck: false
         )
-        self.finishRender(for: pageKey, entryID: entryID)
+      else { return nil }
+
+      if FileManager.default.fileExists(atPath: outputURL.path) {
+        return outputURL
+      }
+
+      let entry: RenderEntry
+      if var existing = inFlightRenders[pageKey], existing.generationStamp == generation.stamp {
+        existing.waiterCount += 1
+        if priority == .visible {
+          existing.priority = .visible
+          promoteSlotWaiters(for: pageKey)
+        }
+        inFlightRenders[pageKey] = existing
+        entry = existing
+      } else {
+        let entryID = UUID()
+        let task = Task<URL?, Never> {
+          let result = await self.performRender(
+            pageKey: pageKey,
+            documentURL: documentURL,
+            generation: generation
+          )
+          self.finishRender(for: pageKey, entryID: entryID)
+          return result
+        }
+        entry = RenderEntry(
+          id: entryID,
+          generationStamp: generation.stamp,
+          waiterCount: 1,
+          priority: priority,
+          task: task
+        )
+        inFlightRenders[pageKey] = entry
+      }
+
+      let result = await withTaskCancellationHandler {
+        await entry.task.value
+      } onCancel: {
+        Task { await self.releaseWaiter(for: pageKey, entryID: entry.id) }
+      }
+
+      if let result {
         return result
       }
-      entry = RenderEntry(
-        id: entryID,
-        generationStamp: generation.stamp,
-        waiterCount: 1,
-        priority: priority,
-        task: task
-      )
-      inFlightRenders[pageKey] = entry
+      guard !Task.isCancelled, generations[bookKey]?.stamp != generation.stamp else {
+        return nil
+      }
     }
-
-    return await withTaskCancellationHandler {
-      await entry.task.value
-    } onCancel: {
-      Task { await self.releaseWaiter(for: pageKey, entryID: entry.id) }
-    }
+    return nil
   }
 
   /// Renders a small thumbnail straight from the PDF through the shared render
@@ -212,21 +230,17 @@ actor DivinaPdfRenderService {
     documentURL: URL,
     pageNumber: Int,
     maxDimension: CGFloat
-  ) async -> Data? {
+  ) async throws -> Data? {
     guard pageNumber > 0 else { return nil }
     let slotID = UUID()
-    do {
-      try await acquireRenderSlot(id: slotID, pageKey: nil, priority: .lookahead)
-    } catch {
-      return nil
-    }
+    try await acquireRenderSlot(id: slotID, pageKey: nil, priority: .lookahead)
     defer { releaseRenderSlot() }
 
-    guard !Task.isCancelled else { return nil }
+    try Task.checkCancellation()
     guard
       await BookContentStore.shared.isLocallyReadable(instanceId: instanceId, bookId: bookId)
     else { return nil }
-    guard !Task.isCancelled else { return nil }
+    try Task.checkCancellation()
 
     let renderTask = Task.detached(priority: .utility) {
       Self.renderThumbnailPNGData(
@@ -235,20 +249,29 @@ actor DivinaPdfRenderService {
         maxDimension: maxDimension
       )
     }
-    return await withTaskCancellationHandler {
+    let data = await withTaskCancellationHandler {
       await renderTask.value
     } onCancel: {
       renderTask.cancel()
     }
+    try Task.checkCancellation()
+    return data
   }
 
   // MARK: - Render Generation
 
+  /// One identity-checked validation per book. Joining callers always wait for
+  /// the committed result, and cached files are never accepted while a
+  /// validation is pending.
   private func resolveGeneration(
     bookKey: BookKey,
     documentURL: URL,
     forceSourceCheck: Bool
-  ) async -> BookGeneration {
+  ) async -> BookGeneration? {
+    if let existing = validations[bookKey] {
+      return await existing.task.value
+    }
+
     let renderQuality = AppConfig.pdfOfflineRenderQuality
     if !forceSourceCheck,
       let cached = generations[bookKey],
@@ -257,32 +280,41 @@ actor DivinaPdfRenderService {
       return cached
     }
 
-    if let existingTask = validationTasks[bookKey] {
-      let generation = await existingTask.value
-      if !forceSourceCheck, generation.renderQuality == renderQuality {
-        return generation
-      }
-    }
-
-    let task = Task<BookGeneration, Never> {
-      await self.computeGeneration(
+    let validationID = UUID()
+    let task = Task<BookGeneration?, Never> {
+      let generation = await self.performValidation(
         bookKey: bookKey,
         documentURL: documentURL,
         renderQuality: renderQuality
       )
+      if self.validations[bookKey]?.id == validationID {
+        self.validations.removeValue(forKey: bookKey)
+      }
+      return generation
     }
-    validationTasks[bookKey] = task
-    let generation = await task.value
-    validationTasks.removeValue(forKey: bookKey)
-    applyGeneration(generation, for: bookKey)
-    return generation
+    validations[bookKey] = ValidationState(id: validationID, task: task)
+    return await task.value
   }
 
-  private func computeGeneration(
+  private func performValidation(
     bookKey: BookKey,
     documentURL: URL,
     renderQuality: PdfOfflineRenderQuality
-  ) async -> BookGeneration {
+  ) async -> BookGeneration? {
+    // Revoke the previous generation and cancel its renders before any
+    // suspension, so an in-flight render can never publish after the sweep.
+    let inMemorySourceStamp = generations[bookKey]?.sourceStamp
+    generations.removeValue(forKey: bookKey)
+    let superseded = inFlightRenders.filter { $0.key.bookKey == bookKey }
+    for (pageKey, entry) in superseded {
+      entry.task.cancel()
+      inFlightRenders.removeValue(forKey: pageKey)
+    }
+
+    let bookDir = BookStorageLayout.bookDirectoryURL(
+      instanceId: bookKey.instanceId, bookId: bookKey.bookId)
+    BookStorageLayout.clearAbandonedPDFRenderStagingFiles(bookDir: bookDir)
+
     let sourceStamp = BookStorageLayout.sourceModificationStamp(for: documentURL)
     let expectedStamp = BookStorageLayout.pdfRenderStamp(
       renderQuality: renderQuality,
@@ -292,49 +324,37 @@ actor DivinaPdfRenderService {
       instanceId: bookKey.instanceId,
       bookId: bookKey.bookId
     )
-    if storedStamp == expectedStamp {
-      return BookGeneration(
-        stamp: expectedStamp,
-        renderQuality: renderQuality,
-        sourceStamp: sourceStamp,
-        didInvalidateRenders: false,
-        didChangeSource: false
+    let previousSourceStamp =
+      BookStorageLayout.sourceStamp(fromPDFRenderStamp: storedStamp) ?? inMemorySourceStamp
+
+    if storedStamp != expectedStamp {
+      let sweep = BookStorageLayout.clearRenderedPDFPages(bookDir: bookDir)
+      guard sweep.didRemoveAll else {
+        logger.error(
+          "❌ Failed to sweep stale offline PDF pages for book \(bookKey.bookId); refusing cached pages"
+        )
+        return nil
+      }
+      await BookContentStore.shared.writePDFRenderStamp(
+        instanceId: bookKey.instanceId,
+        bookId: bookKey.bookId,
+        stamp: expectedStamp
       )
+      if sweep.removedCount > 0 {
+        storageDirtyBooks.insert(bookKey)
+        logger.debug(
+          "🧹 Cleared \(sweep.removedCount) stale offline PDF page(s) for book \(bookKey.bookId)")
+      }
     }
 
-    let previousSourceStamp = generations[bookKey]?.sourceStamp
-    let bookDir = BookStorageLayout.bookDirectoryURL(
-      instanceId: bookKey.instanceId, bookId: bookKey.bookId)
-    let removedCount = BookStorageLayout.clearRenderedPDFPages(bookDir: bookDir)
-    await BookContentStore.shared.writePDFRenderStamp(
-      instanceId: bookKey.instanceId,
-      bookId: bookKey.bookId,
-      stamp: expectedStamp
-    )
-    if removedCount > 0 {
-      storageDirtyBooks.insert(bookKey)
-      logger.debug(
-        "🧹 Cleared \(removedCount) stale offline PDF page(s) for book \(bookKey.bookId)")
-    }
-    let didChangeSource = previousSourceStamp != nil && previousSourceStamp != sourceStamp
-    return BookGeneration(
+    let generation = BookGeneration(
       stamp: expectedStamp,
       renderQuality: renderQuality,
       sourceStamp: sourceStamp,
-      didInvalidateRenders: true,
-      didChangeSource: didChangeSource
+      previousSourceStamp: previousSourceStamp
     )
-  }
-
-  private func applyGeneration(_ generation: BookGeneration, for bookKey: BookKey) {
     generations[bookKey] = generation
-    let superseded = inFlightRenders.filter {
-      $0.key.bookKey == bookKey && $0.value.generationStamp != generation.stamp
-    }
-    for (pageKey, entry) in superseded {
-      entry.task.cancel()
-      inFlightRenders.removeValue(forKey: pageKey)
-    }
+    return generation
   }
 
   // MARK: - Rendering
@@ -355,13 +375,21 @@ actor DivinaPdfRenderService {
     inFlightRenders.removeValue(forKey: pageKey)
   }
 
+  private func promoteSlotWaiters(for pageKey: PageKey) {
+    for index in slotWaiters.indices where slotWaiters[index].pageKey == pageKey {
+      slotWaiters[index].priority = .visible
+    }
+  }
+
   private func performRender(
     pageKey: PageKey,
     documentURL: URL,
-    generation: BookGeneration,
-    priority: Priority
+    generation: BookGeneration
   ) async -> URL? {
     let slotID = UUID()
+    // Read the entry's current priority at enqueue time so a promotion that
+    // arrived before this point is honored.
+    let priority = inFlightRenders[pageKey]?.priority ?? .lookahead
     do {
       try await acquireRenderSlot(id: slotID, pageKey: pageKey, priority: priority)
     } catch {
