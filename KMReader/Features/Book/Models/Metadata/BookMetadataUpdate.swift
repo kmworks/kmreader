@@ -14,8 +14,8 @@ struct BookMetadataUpdate: Codable {
   var numberLock: Bool
   var numberSort: String
   var numberSortLock: Bool
-  var releaseDate: Date?
-  var releaseDateString: String
+  /// `yyyy-MM-dd`, or empty when the book has no release date.
+  var releaseDate: String
   var releaseDateLock: Bool
   var isbn: String
   var isbnLock: Bool
@@ -28,17 +28,14 @@ struct BookMetadataUpdate: Codable {
   var links: [WebLink]
   var linksLock: Bool
 
-  static func from(_ book: Book) -> BookMetadataUpdate {
-    var releaseDate: Date? = nil
-    var releaseDateString: String = ""
-    if let dateString = book.metadata.releaseDate, !dateString.isEmpty {
-      let formatter = ISO8601DateFormatter()
-      formatter.formatOptions = [.withFullDate]
-      releaseDate = formatter.date(from: dateString)
-      releaseDateString = dateString
-    }
+  /// The day a date picker shows and edits.
+  var releaseDay: Date {
+    get { ReleaseDay.date(from: releaseDate) ?? Date(timeIntervalSince1970: 0) }
+    set { releaseDate = ReleaseDay.string(from: newValue) }
+  }
 
-    return BookMetadataUpdate(
+  static func from(_ book: Book) -> BookMetadataUpdate {
+    BookMetadataUpdate(
       title: book.metadata.title,
       titleLock: book.metadata.titleLock ?? false,
       summary: book.metadata.summary ?? "",
@@ -47,8 +44,7 @@ struct BookMetadataUpdate: Codable {
       numberLock: book.metadata.numberLock ?? false,
       numberSort: String(book.metadata.numberSort),
       numberSortLock: book.metadata.numberSortLock ?? false,
-      releaseDate: releaseDate,
-      releaseDateString: releaseDateString,
+      releaseDate: book.metadata.releaseDate ?? "",
       releaseDateLock: book.metadata.releaseDateLock ?? false,
       isbn: book.metadata.isbn ?? "",
       isbnLock: book.metadata.isbnLock ?? false,
@@ -86,13 +82,8 @@ struct BookMetadataUpdate: Codable {
     }
     dict["numberSortLock"] = numberSortLock
 
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withFullDate]
-    let currentReleaseDateString = original.metadata.releaseDate ?? ""
-    let newReleaseDateString = releaseDate.map { formatter.string(from: $0) } ?? ""
-
-    if newReleaseDateString != currentReleaseDateString {
-      dict["releaseDate"] = newReleaseDateString.isEmpty ? NSNull() : newReleaseDateString
+    if releaseDate != (original.metadata.releaseDate ?? "") {
+      dict["releaseDate"] = releaseDate.isEmpty ? NSNull() : releaseDate
     }
     dict["releaseDateLock"] = releaseDateLock
 

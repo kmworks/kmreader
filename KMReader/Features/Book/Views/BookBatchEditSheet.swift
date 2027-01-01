@@ -370,7 +370,7 @@ struct BookBatchEditSheet: View {
       {
         return reportValidationFailure()
       }
-      if row.dirtyFields.contains(.releaseDate), !isValidDateOrEmpty(row.values.releaseDateString) {
+      if row.dirtyFields.contains(.releaseDate), !isValidDateOrEmpty(row.values.releaseDate) {
         return reportValidationFailure()
       }
       if row.dirtyFields.contains(.isbn), !isValidISBNOrEmpty(row.values.isbn) {
@@ -481,7 +481,7 @@ struct BookBatchEditSheet: View {
         body["numberSortLock"] = row.values.numberSortLock
       case .releaseDate:
         if row.dirtyFields.contains(field) {
-          body["releaseDate"] = nullableString(row.values.releaseDateString)
+          body["releaseDate"] = nullableString(row.values.releaseDate)
         }
         body["releaseDateLock"] = row.values.releaseDateLock
       case .isbn:
