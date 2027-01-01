@@ -212,14 +212,14 @@
     }
 
     var representedPageID: ReaderPageID?
-    var loadToken: UUID?
-    var probeToken: UUID?
+    /// Identifies this cell's own demand on shared probe/load tasks so a
+    /// departing cell never cancels work another visible cell still needs.
+    var demandToken = UUID()
 
     override func prepareForReuse() {
       super.prepareForReuse()
       representedPageID = nil
-      loadToken = nil
-      probeToken = nil
+      demandToken = UUID()
       pageImageView.image = nil
       pageImageView.alphaValue = 0.0
       loadingIndicator.stopAnimation(nil)

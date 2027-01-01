@@ -675,7 +675,7 @@ actor DivinaPdfRenderService {
       page: PDFPage,
       maxLongEdge: CGFloat
     ) -> CGImage? {
-      let pageBounds = page.bounds(for: .mediaBox).standardized
+      let displaySize = displayPageSize(for: page)
       guard let targetPixelSize = targetPixelSize(for: page, maxLongEdge: maxLongEdge) else {
         return nil
       }
@@ -705,24 +705,33 @@ actor DivinaPdfRenderService {
       context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
       context.fill(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
 
-      let scaleX = CGFloat(pixelWidth) / max(pageBounds.width, 1)
-      let scaleY = CGFloat(pixelHeight) / max(pageBounds.height, 1)
+      // PDFKit applies the page's /Rotate when drawing, so scale against the
+      // post-rotation display size or rotated pages render half blank.
+      let scaleX = CGFloat(pixelWidth) / max(displaySize.width, 1)
+      let scaleY = CGFloat(pixelHeight) / max(displaySize.height, 1)
       context.saveGState()
       context.scaleBy(x: scaleX, y: scaleY)
-      context.translateBy(x: -pageBounds.minX, y: -pageBounds.minY)
       page.draw(with: .mediaBox, to: context)
       context.restoreGState()
 
       return context.makeImage()
     }
 
+    nonisolated private static func displayPageSize(for page: PDFPage) -> CGSize {
+      let bounds = page.bounds(for: .mediaBox).standardized
+      if page.rotation % 180 != 0 {
+        return CGSize(width: bounds.height, height: bounds.width)
+      }
+      return CGSize(width: bounds.width, height: bounds.height)
+    }
+
     nonisolated private static func targetPixelSize(
       for page: PDFPage,
       maxLongEdge: CGFloat
     ) -> CGSize? {
-      let pageBounds = page.bounds(for: .mediaBox).standardized
-      let width = max(pageBounds.width, 1)
-      let height = max(pageBounds.height, 1)
+      let size = displayPageSize(for: page)
+      let width = max(size.width, 1)
+      let height = max(size.height, 1)
       let maxDimension = max(width, height)
       guard maxDimension > 0 else {
         return nil

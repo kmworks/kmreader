@@ -275,6 +275,7 @@ struct DivinaReaderView: View {
     panelModeController.beginPage(bookId: bookId, page: bookPage, presentation: presentation)
     panelPageUpdateTask?.cancel()
     panelPageUpdateTask = Task {
+      guard !Task.isCancelled else { return }
       await panelModeController.updateCurrentPage(
         bookId: bookId, page: bookPage, presentation: presentation, adjacentPages: adjacentPages)
     }

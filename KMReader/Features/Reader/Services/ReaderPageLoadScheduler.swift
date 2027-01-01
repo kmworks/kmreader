@@ -969,6 +969,20 @@ final class ReaderPageLoadScheduler {
       return (image, animatedSourceFileURL, nil)
     }
 
+    // A PDF generation change during upscaling sweeps the original page file
+    // too; re-resolve once under the new generation instead of failing.
+    if !Task.isCancelled, !FileManager.default.fileExists(atPath: sourceFileURL.path) {
+      let (refreshedURL, refreshFailure) = await getPageImageFileURL(
+        for: readerPage, priority: priority)
+      guard !Task.isCancelled else { return (nil, nil, nil) }
+      if let refreshedURL, let image = await loadImageFromFile(fileURL: refreshedURL) {
+        return (image, animatedSourceFileURL, nil)
+      }
+      if let refreshFailure {
+        return (nil, animatedSourceFileURL, refreshFailure)
+      }
+    }
+
     if preferredFileURL != sourceFileURL {
       logger.debug(
         "⏭️ [Upscale] Fallback to original file for page \(page.number + 1) because @2x decode failed"

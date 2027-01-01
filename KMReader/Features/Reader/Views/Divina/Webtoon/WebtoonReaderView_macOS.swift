@@ -151,8 +151,15 @@
       private var deferredReloadWorkItem: DispatchWorkItem?
       private var deferredCleanupWorkItem: DispatchWorkItem?
       weak var pressGesture: NSPressGestureRecognizer?
-      private var sizeProbeTasks: [ReaderPageID: (token: UUID, task: Task<Void, Never>)] = [:]
-      private var pageLoadTasks: [ReaderPageID: (token: UUID, task: Task<Void, Never>)] = [:]
+      /// Shared probe/load task per page, reference-counted by the cells that
+      /// currently demand it so a departing cell never cancels another's work.
+      private struct CellBoundTask {
+        let id: UUID
+        var cellTokens: Set<UUID>
+        let task: Task<Void, Never>
+      }
+      private var sizeProbeTasks: [ReaderPageID: CellBoundTask] = [:]
+      private var pageLoadTasks: [ReaderPageID: CellBoundTask] = [:]
       private var preheatTask: Task<Void, Never>?
       private var pendingMeasuredPageIDs: Set<ReaderPageID> = []
       private var pagePresentationObserverToken: UUID?
@@ -357,17 +364,16 @@
         cell: WebtoonPageCell?
       ) {
         guard !hasKnownHeight(for: pageID, page: page) else { return }
-        if let existing = sizeProbeTasks[pageID] {
-          cell?.probeToken = existing.token
+        if sizeProbeTasks[pageID] != nil {
+          if let cell { sizeProbeTasks[pageID]?.cellTokens.insert(cell.demandToken) }
           return
         }
         guard let viewModel else { return }
 
-        let token = UUID()
-        cell?.probeToken = token
+        let id = UUID()
         let task = Task { @MainActor [weak self, weak viewModel] in
           defer {
-            if self?.sizeProbeTasks[pageID]?.token == token {
+            if self?.sizeProbeTasks[pageID]?.id == id {
               self?.sizeProbeTasks[pageID] = nil
             }
           }
@@ -378,7 +384,11 @@
           guard let pixelSize = ImageDecodeHelper.displayPixelSize(at: fileURL) else { return }
           self.applyMeasuredHeightIfNeeded(for: pageID, pixelSize: pixelSize)
         }
-        sizeProbeTasks[pageID] = (token, task)
+        sizeProbeTasks[pageID] = CellBoundTask(
+          id: id,
+          cellTokens: cell.map { [$0.demandToken] } ?? [],
+          task: task
+        )
       }
 
       /// Ties probe and image demand to the concrete cell so a departing cell
@@ -805,20 +815,23 @@
       }
 
       private func startPageLoad(for pageID: ReaderPageID, cell: WebtoonPageCell?) {
-        if let existing = pageLoadTasks[pageID] {
-          cell?.loadToken = existing.token
+        if pageLoadTasks[pageID] != nil {
+          if let cell { pageLoadTasks[pageID]?.cellTokens.insert(cell.demandToken) }
           return
         }
-        let token = UUID()
-        cell?.loadToken = token
+        let id = UUID()
         let task = Task { @MainActor [weak self] in
           guard let self else { return }
           await self.loadImage(for: pageID)
-          if self.pageLoadTasks[pageID]?.token == token {
+          if self.pageLoadTasks[pageID]?.id == id {
             self.pageLoadTasks.removeValue(forKey: pageID)
           }
         }
-        pageLoadTasks[pageID] = (token, task)
+        pageLoadTasks[pageID] = CellBoundTask(
+          id: id,
+          cellTokens: cell.map { [$0.demandToken] } ?? [],
+          task: task
+        )
       }
 
       func collectionView(
@@ -829,6 +842,16 @@
         guard let pageCell = item as? WebtoonPageCell,
           let pageID = pageCell.representedPageID
         else { return }
+        if let image = displayImageIfReady(
+          viewModel?.preloadedImage(for: pageID),
+          for: pageID,
+          page: viewModel?.page(for: pageID)
+        ) {
+          if let pixelSize = webtoonPixelSize(from: image) {
+            applyMeasuredHeightIfNeeded(for: pageID, pixelSize: pixelSize)
+          }
+          pageCell.setImage(image)
+        }
         // Restart any probe or load that was cancelled while the cell was away.
         bindDemand(for: pageCell, pageID: pageID)
       }
@@ -843,14 +866,22 @@
         guard let pageCell = item as? WebtoonPageCell,
           let pageID = pageCell.representedPageID
         else { return }
-        if let loadToken = pageCell.loadToken, pageLoadTasks[pageID]?.token == loadToken {
-          pageLoadTasks.removeValue(forKey: pageID)?.task.cancel()
+        releaseCellDemand(token: pageCell.demandToken, for: pageID, in: &pageLoadTasks)
+        releaseCellDemand(token: pageCell.demandToken, for: pageID, in: &sizeProbeTasks)
+      }
+
+      private func releaseCellDemand(
+        token: UUID,
+        for pageID: ReaderPageID,
+        in tasks: inout [ReaderPageID: CellBoundTask]
+      ) {
+        guard var entry = tasks[pageID], entry.cellTokens.remove(token) != nil else { return }
+        if entry.cellTokens.isEmpty {
+          entry.task.cancel()
+          tasks.removeValue(forKey: pageID)
+        } else {
+          tasks[pageID] = entry
         }
-        if let probeToken = pageCell.probeToken, sizeProbeTasks[pageID]?.token == probeToken {
-          sizeProbeTasks.removeValue(forKey: pageID)?.task.cancel()
-        }
-        pageCell.loadToken = nil
-        pageCell.probeToken = nil
       }
 
       func collectionView(
