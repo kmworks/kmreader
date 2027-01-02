@@ -16,6 +16,8 @@
     let theme: ReaderTheme
     let flowStyle: EpubFlowStyle
     let topInset: CGFloat
+    let leadingInset: CGFloat
+    let trailingInset: CGFloat
     let showsControls: Bool
     @Binding var isScrubbing: Bool
     let onClose: () -> Void
@@ -64,7 +66,8 @@
           .allowsHitTesting(showsReaderControls && !isScrubbing)
           .accessibilityHidden(!(showsReaderControls && !isScrubbing))
       }
-      .padding(.horizontal, 16)
+      .padding(.leading, 16 + leadingInset)
+      .padding(.trailing, 16 + trailingInset)
       .padding(.top, max(8, topInset - 4))
       .background(showsControls ? theme.backgroundColor : Color.clear)
       .opacity(showsControls ? 1 : 0)

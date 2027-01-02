@@ -58,10 +58,11 @@
     @State private var showingDetailSheet = false
     @State private var showingEndPage = false
     @State private var isScrubbing = false
-    // Frozen per container size so toggling the status bar with the controls
-    // never changes bar heights and re-paginates the chapter.
-    @State private var barTopInset: CGFloat = 0
-    @State private var barBottomInset: CGFloat = 0
+    // Top inset is frozen per container size so toggling the status bar with
+    // the controls never changes bar heights and re-paginates the chapter.
+    // Leading/trailing insets keep bar content clear of a side status column
+    // (iPhone Duo) without affecting bar height.
+    @State private var barInsets = EdgeInsets()
     // Measured iOS overlay bar heights (always 0 on macOS), reserved inside
     // the full-bleed page surface so the text viewport matches the bars.
     @State private var topBarHeight: CGFloat = 0
@@ -498,10 +499,10 @@
           #if os(iOS)
             Color.clear
               .onAppear {
-                updateBarInsets(for: geometry)
+                updateBarInsets(for: geometry.safeAreaInsets)
               }
-              .onChange(of: geometry.size) { _, _ in
-                updateBarInsets(for: geometry)
+              .onChange(of: geometry.safeAreaInsets) { _, newInsets in
+                updateBarInsets(for: newInsets)
               }
           #endif
 
@@ -517,7 +518,9 @@
                   incognito: incognito,
                   theme: readerTheme,
                   flowStyle: epubFlowStyle,
-                  topInset: barTopInset,
+                  topInset: barInsets.top,
+                  leadingInset: barInsets.leading,
+                  trailingInset: barInsets.trailing,
                   showsControls: shouldShowControls,
                   isScrubbing: $isScrubbing,
                   onClose: closeReader
@@ -534,7 +537,9 @@
                 EpubReaderBottomBar(
                   viewModel: viewModel,
                   theme: readerTheme,
-                  bottomInset: barBottomInset,
+                  bottomInset: barInsets.bottom,
+                  leadingInset: barInsets.leading,
+                  trailingInset: barInsets.trailing,
                   showsControls: showsReaderControls,
                   showingSearchSheet: $showingSearchSheet,
                   showingChapterSheet: $showingChapterSheet,
@@ -651,23 +656,22 @@
     }
 
     #if os(iOS)
-      private func updateBarInsets(for geometry: GeometryProxy) {
-        let top = geometry.safeAreaInsets.top
-        let bottom = geometry.safeAreaInsets.bottom
-        let effectiveTop: CGFloat
+      private func updateBarInsets(for insets: EdgeInsets) {
+        var effective = insets
         if PlatformHelper.isPad {
           // iPad reports top == 0 while the status bar is hidden in reading
           // mode; keep the last visible top inset so revealing the controls
           // neither overlaps the status bar nor changes bar height.
-          effectiveTop = !shouldShowStatusBar && top == 0 ? barTopInset : top
-        } else {
+          if !shouldShowStatusBar && insets.top == 0 {
+            effective.top = barInsets.top
+          }
+        } else if insets.bottom == 0 {
           // Touch-ID phones report top == 0 while the status bar is hidden in
           // reading mode; keep a status-bar floor so revealing it with the
           // controls neither overlaps the clock nor changes bar height.
-          effectiveTop = bottom == 0 ? max(top, 20) : top
+          effective.top = max(insets.top, 20)
         }
-        if barTopInset != effectiveTop { barTopInset = effectiveTop }
-        if barBottomInset != bottom { barBottomInset = bottom }
+        if barInsets != effective { barInsets = effective }
         syncChromeInsets()
       }
 
@@ -675,8 +679,8 @@
         viewModel.updateChromeInsets(
           top: topBarHeight,
           bottom: bottomBarHeight,
-          labelTopPadding: max(8, barTopInset - 4),
-          labelBottomPadding: max(8, barBottomInset - 4)
+          labelTopPadding: max(8, barInsets.top - 4),
+          labelBottomPadding: max(8, barInsets.bottom - 4)
         )
       }
     #endif
