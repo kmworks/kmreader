@@ -11,7 +11,8 @@ extension Array where Element: Hashable {
   /// `order` keep their relative order at the end.
   nonisolated func reordered(following order: [Element]) -> [Element] {
     let members = Set(self)
-    let placed = Set(order)
-    return order.filter(members.contains) + filter { !placed.contains($0) }
+    var placed = Set<Element>()
+    let orderedMembers = order.filter { members.contains($0) && placed.insert($0).inserted }
+    return orderedMembers + filter { !placed.contains($0) }
   }
 }

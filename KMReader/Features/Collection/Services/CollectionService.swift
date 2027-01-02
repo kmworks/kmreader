@@ -285,10 +285,8 @@ nonisolated enum CollectionService {
   static func reorderCollection(collectionId: String, seriesIds: [String]) async throws {
     if AppConfig.current.isLocal {
       let instanceId = AppConfig.current.instanceId
-      let currentIds = try await localCollectionSeriesIds(collectionId: collectionId, instanceId: instanceId)
-      _ = try await DatabaseOperator.database().updateLocalCollection(
-        instanceId: instanceId, collectionId: collectionId, ordered: true,
-        seriesIds: currentIds.reordered(following: seriesIds))
+      try await DatabaseOperator.database().reorderLocalCollection(
+        instanceId: instanceId, collectionId: collectionId, following: seriesIds)
       await notifyCollectionChanges(
         collectionId: collectionId, seriesIds: [], instanceId: instanceId, refreshCover: true)
       return

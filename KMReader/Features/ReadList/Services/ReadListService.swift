@@ -245,10 +245,8 @@ nonisolated enum ReadListService {
   static func reorderReadList(readListId: String, bookIds: [String]) async throws {
     if AppConfig.current.isLocal {
       let instanceId = AppConfig.current.instanceId
-      let currentIds = try await localReadListBookIds(readListId: readListId, instanceId: instanceId)
-      _ = try await DatabaseOperator.database().updateLocalReadList(
-        instanceId: instanceId, readListId: readListId, ordered: true,
-        bookIds: currentIds.reordered(following: bookIds))
+      try await DatabaseOperator.database().reorderLocalReadList(
+        instanceId: instanceId, readListId: readListId, following: bookIds)
       await notifyReadListChanges(
         readListId: readListId, bookIds: [], instanceId: instanceId, refreshCover: true)
       return
