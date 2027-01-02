@@ -349,8 +349,8 @@ extension ReaderViewModel {
         )
         return
       }
-      guard configuration.canTranslate else {
-        throw configuration.isOffline ? MangaTranslationFailure.offline : .notConfigured
+      if let failure = configuration.unavailableFailure {
+        throw failure
       }
       guard let pageImage = await originalPageImage(for: pageID) else {
         throw MangaTranslationFailure.inference

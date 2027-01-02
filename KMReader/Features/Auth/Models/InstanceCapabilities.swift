@@ -93,6 +93,13 @@ nonisolated struct InstanceCapabilities: Equatable, Sendable {
     !isLocal && isOnline
   }
 
+  /// Whether custom (remote) manga translation providers may be called:
+  /// online on a Komga server, or in Local Mode, which has no Komga server to
+  /// be offline from. Komga offline mode suppresses remote provider requests.
+  var canUseCustomTranslationProvider: Bool {
+    isLocal || isOnline
+  }
+
   var canManageLocalLibrary: Bool {
     isLocal
   }
