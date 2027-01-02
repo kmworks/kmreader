@@ -76,6 +76,24 @@ extension DatabaseOperator {
     }
   }
 
+  /// Reorders the current members inside one write transaction so concurrent
+  /// imports or pruning cannot be overwritten by a stale sheet snapshot.
+  func reorderLocalCollection(
+    instanceId: String,
+    collectionId: String,
+    following seriesIds: [String]
+  ) throws {
+    try write { db in
+      guard var collection = try fetchCollectionRecord(db: db, id: collectionId, instanceId: instanceId) else {
+        throw AppErrorType.resourceNotFound(message: "Collection not found.")
+      }
+      collection.ordered = true
+      collection.seriesIds = collection.seriesIds.reordered(following: seriesIds)
+      collection.lastModifiedDate = Date()
+      try save(collection, db: db)
+    }
+  }
+
   @discardableResult
   func deleteLocalCollection(instanceId: String, collectionId: String) throws -> [String] {
     try write { db in
@@ -163,6 +181,26 @@ extension DatabaseOperator {
       try save(readList, db: db)
       try refreshLocalBookReadListIds(db: db, instanceId: instanceId, bookIds: Array(affectedBookIds))
       return Array(affectedBookIds)
+    }
+  }
+
+  /// Reorders the current members inside one write transaction so concurrent
+  /// imports or pruning cannot be overwritten by a stale sheet snapshot.
+  func reorderLocalReadList(
+    instanceId: String,
+    readListId: String,
+    following bookIds: [String]
+  ) throws {
+    try write { db in
+      guard var readList = try fetchReadListRecord(db: db, id: readListId, instanceId: instanceId) else {
+        throw AppErrorType.resourceNotFound(message: "Read list not found.")
+      }
+      let declaredNumbers = try fetchDeclaredNumbers(db: db, readList: readList)
+      readList.ordered = true
+      readList.bookIds = readList.bookIds.reordered(following: bookIds)
+      readList.lastModifiedDate = Date()
+      try replaceReadListBookMemberships(db: db, readList: readList, declaredNumbers: declaredNumbers)
+      try save(readList, db: db)
     }
   }
 

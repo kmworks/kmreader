@@ -280,24 +280,31 @@ nonisolated enum CollectionService {
     await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
   }
 
+  /// Saves a new order for the current members. The caller's ids can be out of
+  /// date, so they only decide the order, never the membership.
   static func reorderCollection(collectionId: String, seriesIds: [String]) async throws {
     if AppConfig.current.isLocal {
       let instanceId = AppConfig.current.instanceId
-      _ = try await DatabaseOperator.database().updateLocalCollection(
-        instanceId: instanceId, collectionId: collectionId, ordered: true, seriesIds: seriesIds)
+      try await DatabaseOperator.database().reorderLocalCollection(
+        instanceId: instanceId, collectionId: collectionId, following: seriesIds)
       await notifyCollectionChanges(
         collectionId: collectionId, seriesIds: [], instanceId: instanceId, refreshCover: true)
       return
     }
 
-    let body = ["ordered": true, "seriesIds": seriesIds] as [String: Any]
+    let session = InstanceSession.current
+    let collection = try await getCollection(id: collectionId, session: session)
+    let body =
+      ["ordered": true, "seriesIds": collection.seriesIds.reordered(following: seriesIds)] as [String: Any]
     let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/collections/\(collectionId)",
       method: "PATCH",
-      body: jsonData
+      body: jsonData,
+      session: session
     )
-    _ = try? await SyncService.syncCollection(id: collectionId)
+    _ = try? await SyncService.syncCollection(id: collectionId, session: session)
+    try session.requireActive()
     await ContentProjectionNotifier.postCollectionDidChange(collectionId: collectionId, refreshDelay: 0)
   }
 

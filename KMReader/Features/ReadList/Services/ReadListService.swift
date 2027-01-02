@@ -240,24 +240,31 @@ nonisolated enum ReadListService {
     await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
   }
 
+  /// Saves a new order for the current members. The caller's ids can be out of
+  /// date, so they only decide the order, never the membership.
   static func reorderReadList(readListId: String, bookIds: [String]) async throws {
     if AppConfig.current.isLocal {
       let instanceId = AppConfig.current.instanceId
-      _ = try await DatabaseOperator.database().updateLocalReadList(
-        instanceId: instanceId, readListId: readListId, ordered: true, bookIds: bookIds)
+      try await DatabaseOperator.database().reorderLocalReadList(
+        instanceId: instanceId, readListId: readListId, following: bookIds)
       await notifyReadListChanges(
         readListId: readListId, bookIds: [], instanceId: instanceId, refreshCover: true)
       return
     }
 
-    let body = ["ordered": true, "bookIds": bookIds] as [String: Any]
+    let session = InstanceSession.current
+    let readList = try await getReadList(id: readListId, session: session)
+    let body =
+      ["ordered": true, "bookIds": readList.bookIds.reordered(following: bookIds)] as [String: Any]
     let jsonData = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     let _: EmptyResponse = try await apiClient.request(
       path: "/api/v1/readlists/\(readListId)",
       method: "PATCH",
-      body: jsonData
+      body: jsonData,
+      session: session
     )
-    _ = try? await SyncService.syncReadList(id: readListId)
+    _ = try? await SyncService.syncReadList(id: readListId, session: session)
+    try session.requireActive()
     await ContentProjectionNotifier.postReadListDidChange(readListId: readListId, refreshDelay: 0)
   }
 
