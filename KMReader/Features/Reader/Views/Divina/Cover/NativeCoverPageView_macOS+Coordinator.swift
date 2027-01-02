@@ -78,6 +78,13 @@
         }
       }
 
+      /// Ends a drag or cancelled transition and immediately runs any command
+      /// that arrived while the gesture or animation was in flight.
+      private func settleDragAndProcessNavigation() {
+        resetDragStateImmediately()
+        processNavigationTarget()
+      }
+
       func teardown() {
         // Invalidate any in-flight transition so a pending animation completion
         // cannot commit into the shared view model after the rebuild.
@@ -155,12 +162,12 @@
           handlePanChanged(translation: translation)
         case .ended:
           guard let input = recognizer.input else {
-            resetDragStateImmediately()
+            settleDragAndProcessNavigation()
             return
           }
           handlePanEnded(translation: translation, velocity: recognizer.velocity(in: containerView), input: input)
         case .cancelled, .failed:
-          resetDragStateImmediately()
+          settleDragAndProcessNavigation()
         default:
           break
         }
@@ -344,8 +351,8 @@
           deckState.rebuild(around: targetItem, viewModel: parent.viewModel)
           syncSlotContent()
           updateSlotLayout()
-          applyCurrentPosition(targetAnchor)
           clearNavigationTargetIfMatching(target)
+          applyCurrentPosition(targetAnchor)
           return
         }
 
@@ -357,8 +364,8 @@
         }
 
         guard targetIndex != currentIndex else {
-          applyCurrentPosition(targetAnchor)
           clearNavigationTargetIfMatching(target)
+          applyCurrentPosition(targetAnchor)
           return
         }
 
@@ -378,8 +385,8 @@
           fadeProgress = 0
           syncSlotContent()
           updateSlotLayout()
-          applyCurrentPosition(targetAnchor)
           clearNavigationTargetIfMatching(target)
+          applyCurrentPosition(targetAnchor)
         }
       }
 
@@ -423,12 +430,12 @@
 
       private func handlePanEnded(translation: NSPoint, velocity: NSPoint, input: ReaderNavigationAction) {
         guard !parent.viewModel.isZoomed else {
-          resetDragStateImmediately()
+          settleDragAndProcessNavigation()
           return
         }
         guard !isAnimatingTransition else { return }
         guard isPrimaryDirectionalDrag(translation) else {
-          resetDragStateImmediately()
+          settleDragAndProcessNavigation()
           return
         }
 
@@ -436,7 +443,7 @@
           if abs(dragOffset) > TransitionMetrics.cancelThreshold {
             cancelDragWithAnimation()
           } else {
-            resetDragStateImmediately()
+            settleDragAndProcessNavigation()
           }
           return
         }
@@ -486,6 +493,7 @@
           }
           resetDragStateImmediately()
           syncCurrentItemFromViewModel(force: true)
+          processNavigationTarget()
           return
         }
 
@@ -570,8 +578,7 @@
 
         if isFadeTransition, transitionDirection != nil {
           animateFadeProgress(to: 0, duration: gestureTransitionDuration, token: token) {
-            self.resetDragStateImmediately()
-            self.processNavigationTarget()
+            self.settleDragAndProcessNavigation()
           }
           return
         }
@@ -590,8 +597,7 @@
         }()
 
         animateDragOffset(to: cancelTargetOffset, duration: gestureTransitionDuration, token: token) {
-          self.resetDragStateImmediately()
-          self.processNavigationTarget()
+          self.settleDragAndProcessNavigation()
         }
       }
 
