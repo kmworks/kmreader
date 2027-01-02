@@ -288,7 +288,7 @@
     var body: some View {
       readerBody
         #if os(iOS)
-          .statusBarHidden(!shouldShowStatusBar)
+          .showsStatusBar(shouldShowStatusBar)
         #endif
         .task(id: book.id) {
           guard readerPresentation.registerProgressOwner(viewModel, for: sessionID) else { return }

@@ -66,6 +66,7 @@ Additional patterns:
 
 - Pass shared object dependencies explicitly at split/tab roots, `NavigationStack` roots, sheets, full-screen covers, scene boundaries, and any `UIHostingController`/`NSHostingController` boundary; do not assume environment inheritance survives snapshot/rotation/scene transitions.
 - New API endpoints belong in the appropriate service; keep request-building out of views.
+- Status bar visibility goes through `showsStatusBar(_:)` (`Shared/Extensions/View+StatusBar.swift`: iOS 27+ `toolbarVisibility(_:for: .statusBar)`, earlier `statusBarHidden(_:)`); never call `.statusBarHidden` directly.
 - **No N+1 network patterns**: never add an extra request per item or per failure inside a loop, batch, or retry path (e.g. fetching shared metadata once per book, or re-checking server state on every item failure). Establish the shared fact once per session or scope and reuse it.
 - All logging goes through `AppLogger` (OSLog subsystems/categories); user-visible errors through `ErrorManager.shared` (`notify` for transient success).
 - The Xcode project uses folder references (not groups); adding/removing files does not require editing `project.pbxproj`.
