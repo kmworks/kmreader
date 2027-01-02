@@ -61,98 +61,20 @@ nonisolated enum CollectionService {
     ordered: Bool = true,
     session: InstanceSession = .current
   ) async throws -> Page<Series> {
-    // Komga's collection endpoint ignores `sort`; unordered collections query
-    // the series search API scoped to the collection so sorting works.
-    if !ordered {
-      var remoteOpts = browseOpts
-      if remoteOpts.sortField == .downloadDate {
-        remoteOpts.sortField = .dateAdded
-      }
-      var filters = remoteOpts.toSearchFilters()
-      filters.libraryIds = libraryIds
-      filters.collectionId = collectionId
-      return try await SeriesService.getSeriesList(
-        search: SeriesSearch(condition: SeriesSearch.buildCondition(filters: filters)),
-        page: page,
-        size: size,
-        sort: remoteOpts.sortString,
-        session: session
-      )
+    // The collection's own series endpoint ignores `sort` and supports only some
+    // of the filters, so every query goes through the series search API.
+    var remoteOpts = browseOpts
+    if remoteOpts.sortField == .downloadDate {
+      remoteOpts.sortField = .dateAdded
     }
-
-    var queryItems = [
-      URLQueryItem(name: "page", value: "\(page)"),
-      URLQueryItem(name: "size", value: "\(size)"),
-    ]
-
-    if let libraryIds = libraryIds, !libraryIds.isEmpty {
-      for id in libraryIds where !id.isEmpty {
-        queryItems.append(URLQueryItem(name: "library_id", value: id))
-      }
-    }
-
-    for status in browseOpts.includeSeriesStatuses {
-      queryItems.append(URLQueryItem(name: "status", value: status.apiValue))
-    }
-
-    for status in browseOpts.includeReadStatuses {
-      queryItems.append(URLQueryItem(name: "read_status", value: status.rawValue))
-    }
-
-    if let deleted = browseOpts.deletedFilter.effectiveBool {
-      queryItems.append(URLQueryItem(name: "deleted", value: String(deleted)))
-    }
-
-    if let complete = browseOpts.completeFilter.effectiveBool {
-      queryItems.append(URLQueryItem(name: "complete", value: String(complete)))
-    }
-
-    // Metadata filters
-    if let publishers = browseOpts.metadataFilter.publishers, !publishers.isEmpty {
-      for publisher in publishers {
-        queryItems.append(URLQueryItem(name: "publisher", value: publisher))
-      }
-    }
-
-    if let authors = browseOpts.metadataFilter.authors, !authors.isEmpty {
-      for author in authors {
-        queryItems.append(URLQueryItem(name: "author", value: "\(author),"))
-      }
-    }
-
-    if let genres = browseOpts.metadataFilter.genres, !genres.isEmpty {
-      for genre in genres {
-        queryItems.append(URLQueryItem(name: "genre", value: genre))
-      }
-    }
-
-    if let tags = browseOpts.metadataFilter.tags, !tags.isEmpty {
-      for tag in tags {
-        queryItems.append(URLQueryItem(name: "tag", value: tag))
-      }
-    }
-
-    if let languages = browseOpts.metadataFilter.languages, !languages.isEmpty {
-      for language in languages {
-        queryItems.append(URLQueryItem(name: "language", value: language))
-      }
-    }
-
-    if let ageRatings = browseOpts.metadataFilter.ageRatings, !ageRatings.isEmpty {
-      for ageRating in ageRatings {
-        queryItems.append(URLQueryItem(name: "age_rating", value: ageRating))
-      }
-    }
-
-    if let releaseYears = browseOpts.metadataFilter.releaseYears, !releaseYears.isEmpty {
-      for releaseYear in releaseYears {
-        queryItems.append(URLQueryItem(name: "release_year", value: releaseYear))
-      }
-    }
-
-    return try await apiClient.request(
-      path: "/api/v1/collections/\(collectionId)/series",
-      queryItems: queryItems,
+    var filters = remoteOpts.toSearchFilters()
+    filters.libraryIds = libraryIds
+    filters.collectionId = collectionId
+    return try await SeriesService.getSeriesList(
+      search: SeriesSearch(condition: SeriesSearch.buildCondition(filters: filters)),
+      page: page,
+      size: size,
+      sort: ordered ? "collection.number,asc" : remoteOpts.sortString,
       session: session
     )
   }
