@@ -30,7 +30,7 @@ struct BookMetadataUpdate: Codable {
 
   /// The day a date picker shows and edits.
   var releaseDay: Date {
-    get { ReleaseDay.date(from: releaseDate) ?? Date(timeIntervalSince1970: 0) }
+    get { ReleaseDay.date(from: releaseDate) ?? ReleaseDay.placeholder }
     set { releaseDate = ReleaseDay.string(from: newValue) }
   }
 

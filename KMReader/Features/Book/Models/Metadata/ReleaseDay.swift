@@ -9,11 +9,18 @@ import Foundation
 /// date picker edits. A release date is a calendar day without a time zone, so
 /// both directions use the device's time zone, like the picker does.
 enum ReleaseDay {
+  /// Shown by the date picker when the book has no release date.
+  static var placeholder: Date {
+    date(from: "1970-01-01") ?? Date(timeIntervalSince1970: 0)
+  }
+
   static func date(from value: String) -> Date? {
-    let parts = value.split(separator: "-").compactMap { Int($0) }
-    guard parts.count == 3 else { return nil }
+    let parts = value.split(separator: "-", omittingEmptySubsequences: false)
+    guard parts.count == 3,
+      let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2])
+    else { return nil }
     // Noon exists on every day in every time zone; midnight does not.
-    let components = DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)
+    let components = DateComponents(year: year, month: month, day: day, hour: 12)
     let calendar = Calendar(identifier: .gregorian)
     guard components.isValidDate(in: calendar) else { return nil }
     return calendar.date(from: components)

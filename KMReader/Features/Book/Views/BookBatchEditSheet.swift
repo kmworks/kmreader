@@ -386,10 +386,7 @@ struct BookBatchEditSheet: View {
   }
 
   private func isValidDateOrEmpty(_ value: String) -> Bool {
-    guard !value.isEmpty else { return true }
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withFullDate]
-    return formatter.date(from: value) != nil
+    value.isEmpty || ReleaseDay.date(from: value) != nil
   }
 
   private func isValidISBNOrEmpty(_ value: String) -> Bool {
