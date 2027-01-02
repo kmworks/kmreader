@@ -6,7 +6,7 @@ struct MangaTranslationConfiguration: Hashable, Sendable {
   let detectorArchive: ModelArchive
   let recognizerArchive: ModelArchive
   let provider: MangaProviderConfig?
-  let isOffline: Bool
+  let allowsCustomProvider: Bool
   let sourceLanguage: String
   let targetLanguage: String
   let metadata: MangaTranslationMetadata?
@@ -19,8 +19,18 @@ struct MangaTranslationConfiguration: Hashable, Sendable {
     !hasConfiguredProvider && SystemTranslationProvider.isAvailable
   }
 
+  /// Why translation cannot run right now, or `nil` when a provider is ready.
+  /// A missing provider reports `notConfigured` even in offline mode, because
+  /// going online would not make translation available.
+  nonisolated var unavailableFailure: MangaTranslationFailure? {
+    if hasConfiguredProvider {
+      return allowsCustomProvider ? nil : .offline
+    }
+    return usesSystemProvider ? nil : .notConfigured
+  }
+
   nonisolated var canTranslate: Bool {
-    (hasConfiguredProvider && !isOffline) || usesSystemProvider
+    unavailableFailure == nil
   }
 
   nonisolated var providerSignature: String {
@@ -55,7 +65,7 @@ struct MangaTranslationConfiguration: Hashable, Sendable {
       detectorArchive: detectorArchive,
       recognizerArchive: recognizerArchive,
       provider: try await MangaProviderLibrary.current(database: database),
-      isOffline: !AppConfig.connectionState.allowsExternalServices,
+      allowsCustomProvider: AppConfig.capabilities.canUseCustomTranslationProvider,
       sourceLanguage: languages.sourceLanguage,
       targetLanguage: languages.targetLanguage,
       metadata: preferences.includeMetadata ? metadata : nil

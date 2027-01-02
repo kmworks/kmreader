@@ -20,16 +20,6 @@ nonisolated enum ServerConnectionState: String, Sendable {
     self != .online
   }
 
-  /// Whether services other than the Komga server may be reached. The local
-  /// library has no server to lose, so only a Komga server's offline mode
-  /// forbids them.
-  var allowsExternalServices: Bool {
-    switch self {
-    case .online, .localOnly: return true
-    case .offlineManual, .offlineAuto: return false
-    }
-  }
-
   var allowsAutomaticRecovery: Bool {
     self == .offlineAuto
   }

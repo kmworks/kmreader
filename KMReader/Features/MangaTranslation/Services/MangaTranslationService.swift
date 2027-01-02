@@ -141,8 +141,8 @@ actor MangaTranslationService {
         return cached
       }
     }
-    if !configuration.canTranslate {
-      throw configuration.isOffline ? MangaTranslationFailure.offline : MangaTranslationFailure.notConfigured
+    if let failure = configuration.unavailableFailure {
+      throw failure
     }
 
     let regions: [MangaTextRegion]
