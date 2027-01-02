@@ -122,7 +122,7 @@
         keyboardHelpOverlay
       }
       #if os(iOS)
-        .statusBarHidden(!shouldShowControls)
+        .showsStatusBar(shouldShowControls)
       #endif
       .sheet(isPresented: $showingPageJumpSheet) {
         if let documentURL = viewModel.documentURL {

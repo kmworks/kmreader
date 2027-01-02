@@ -874,7 +874,7 @@ struct DivinaReaderView: View {
     }
     .iPadIgnoresSafeArea()
     #if os(iOS)
-      .statusBarHidden(!shouldShowControls)
+      .showsStatusBar(shouldShowControls)
     #endif
     .sheet(isPresented: $showingPageJumpSheet) {
       PageJumpSheetView(
