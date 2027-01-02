@@ -78,6 +78,7 @@ KMReader UI is localized in English, German, French, Japanese, Korean, Simplifie
 Learn how to use KMReader beyond the feature list:
 
 - [Reading](https://kmworks.date/reader/reading/): choose and configure DIVINA, EPUB, and PDF readers.
+- [On My Device](https://kmworks.date/reader/local/): read your own comics and ebooks without a server by importing files or linking a folder.
 - [Offline reading and sync](https://kmworks.date/reader/offline/): download strategically, manage storage, and sync progress.
 - [Browse and discover](https://kmworks.date/reader/library/): customize the dashboard, filters, lists, and Apple integrations.
 - [Manga translation](https://kmworks.date/reader/translation/): set up on-device OCR and translation providers.
