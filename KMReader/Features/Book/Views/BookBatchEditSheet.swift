@@ -370,7 +370,7 @@ struct BookBatchEditSheet: View {
       {
         return reportValidationFailure()
       }
-      if row.dirtyFields.contains(.releaseDate), !isValidDateOrEmpty(row.values.releaseDateString) {
+      if row.dirtyFields.contains(.releaseDate), !isValidDateOrEmpty(row.values.releaseDate) {
         return reportValidationFailure()
       }
       if row.dirtyFields.contains(.isbn), !isValidISBNOrEmpty(row.values.isbn) {
@@ -386,10 +386,7 @@ struct BookBatchEditSheet: View {
   }
 
   private func isValidDateOrEmpty(_ value: String) -> Bool {
-    guard !value.isEmpty else { return true }
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withFullDate]
-    return formatter.date(from: value) != nil
+    value.isEmpty || ReleaseDay.date(from: value) != nil
   }
 
   private func isValidISBNOrEmpty(_ value: String) -> Bool {
@@ -481,7 +478,7 @@ struct BookBatchEditSheet: View {
         body["numberSortLock"] = row.values.numberSortLock
       case .releaseDate:
         if row.dirtyFields.contains(field) {
-          body["releaseDate"] = nullableString(row.values.releaseDateString)
+          body["releaseDate"] = nullableString(row.values.releaseDate)
         }
         body["releaseDateLock"] = row.values.releaseDateLock
       case .isbn:

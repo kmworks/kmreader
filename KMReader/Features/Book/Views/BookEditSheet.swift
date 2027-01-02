@@ -78,61 +78,7 @@ struct BookEditSheet: View {
             .onChange(of: bookMetadataUpdate.numberSort) { bookMetadataUpdate.numberSortLock = true }
         }
 
-        #if os(tvOS)
-          HStack {
-            TextField("Release Date (YYYY-MM-DD)", text: $bookMetadataUpdate.releaseDateString)
-              .onChange(of: bookMetadataUpdate.releaseDateString) { _, newValue in
-                let formatter = ISO8601DateFormatter()
-                formatter.formatOptions = [.withFullDate]
-                bookMetadataUpdate.releaseDate = formatter.date(from: newValue)
-                bookMetadataUpdate.releaseDateLock = true
-              }
-
-            if !bookMetadataUpdate.releaseDateString.isEmpty {
-              Button(action: {
-                withAnimation {
-                  bookMetadataUpdate.releaseDateString = ""
-                  bookMetadataUpdate.releaseDate = nil
-                  bookMetadataUpdate.releaseDateLock = true
-                }
-              }) {
-                Image(systemName: "xmark.circle.fill")
-                  .foregroundColor(.secondary)
-              }
-              .adaptiveButtonStyle(.plain)
-            }
-          }
-          .lockToggle(isLocked: $bookMetadataUpdate.releaseDateLock)
-        #else
-          HStack {
-            DatePicker(
-              "Release Date",
-              selection: Binding(
-                get: { bookMetadataUpdate.releaseDate ?? Date(timeIntervalSince1970: 0) },
-                set: {
-                  bookMetadataUpdate.releaseDate = $0
-                  bookMetadataUpdate.releaseDateLock = true
-                }
-              ),
-              displayedComponents: .date
-            )
-            .datePickerStyle(.compact)
-
-            if bookMetadataUpdate.releaseDate != nil {
-              Button(action: {
-                withAnimation {
-                  bookMetadataUpdate.releaseDate = nil
-                  bookMetadataUpdate.releaseDateLock = true
-                }
-              }) {
-                Image(systemName: "xmark.circle.fill")
-                  .foregroundColor(.secondary)
-              }
-              .adaptiveButtonStyle(.plain)
-            }
-          }
-          .lockToggle(isLocked: $bookMetadataUpdate.releaseDateLock)
-        #endif
+        BookReleaseDateField(metadata: $bookMetadataUpdate)
 
         TextField("ISBN", text: $bookMetadataUpdate.isbn)
           #if os(iOS) || os(tvOS)

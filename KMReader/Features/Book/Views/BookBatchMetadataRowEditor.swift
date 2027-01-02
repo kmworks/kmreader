@@ -33,7 +33,7 @@ struct BookBatchMetadataRowEditor: View {
 
       TextField(
         String(localized: "Release Date (YYYY-MM-DD)"),
-        text: textBinding(for: .releaseDate, keyPath: \.releaseDateString)
+        text: textBinding(for: .releaseDate, keyPath: \.releaseDate)
       )
       .lockToggle(isLocked: lockBinding(for: .releaseDate, keyPath: \.releaseDateLock))
 
