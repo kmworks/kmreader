@@ -51,16 +51,8 @@
           syncCurrentItemFromViewModel(force: true)
         } else if !isAnimatingTransition {
           syncCurrentItemFromViewModel()
-          if let navigationTarget = parent.viewModel.navigationTarget {
-            // While the user is actively panning, discard tap-initiated navigation.
-            // `isAnimatingTransition` only covers the post-pan commit/cancel animation;
-            // during the pan itself it is false, so an unguarded tap would call
-            // `commitTransition` mid-drag and override the user's gesture.
-            if isUserPanning {
-              clearNavigationTargetIfMatching(navigationTarget)
-            } else {
-              handleNavigationTarget(navigationTarget)
-            }
+          if parent.viewModel.navigationTarget != nil {
+            processNavigationTarget()
           } else {
             syncSlotContent()
             updateSlotLayout()
@@ -68,6 +60,29 @@
         }
 
         pagePresentationCoordinator.flushIfPossible()
+      }
+
+      /// Runs the pending navigation command. Commands that arrive during a
+      /// transition wait in the view model, so every transition ends by calling
+      /// this: nothing else is guaranteed to trigger another `update`.
+      private func processNavigationTarget() {
+        guard !isAnimatingTransition, let navigationTarget = parent.viewModel.navigationTarget else { return }
+        // While the user is actively panning, discard tap-initiated navigation.
+        // `isAnimatingTransition` only covers the post-pan commit/cancel animation;
+        // during the pan itself it is false, so an unguarded tap would call
+        // `commitTransition` mid-drag and override the user's gesture.
+        if isUserPanning {
+          clearNavigationTargetIfMatching(navigationTarget)
+        } else {
+          handleNavigationTarget(navigationTarget)
+        }
+      }
+
+      /// Ends a drag or cancelled transition and immediately runs any command
+      /// that arrived while the gesture or animation was in flight.
+      private func settleDragAndProcessNavigation() {
+        resetDragStateImmediately()
+        processNavigationTarget()
       }
 
       func teardown() {
@@ -147,12 +162,12 @@
           handlePanChanged(translation: translation)
         case .ended:
           guard let input = recognizer.input else {
-            resetDragStateImmediately()
+            settleDragAndProcessNavigation()
             return
           }
           handlePanEnded(translation: translation, velocity: recognizer.velocity(in: containerView), input: input)
         case .cancelled, .failed:
-          resetDragStateImmediately()
+          settleDragAndProcessNavigation()
         default:
           break
         }
@@ -336,8 +351,8 @@
           deckState.rebuild(around: targetItem, viewModel: parent.viewModel)
           syncSlotContent()
           updateSlotLayout()
-          applyCurrentPosition(targetAnchor)
           clearNavigationTargetIfMatching(target)
+          applyCurrentPosition(targetAnchor)
           return
         }
 
@@ -349,8 +364,8 @@
         }
 
         guard targetIndex != currentIndex else {
-          applyCurrentPosition(targetAnchor)
           clearNavigationTargetIfMatching(target)
+          applyCurrentPosition(targetAnchor)
           return
         }
 
@@ -370,8 +385,8 @@
           fadeProgress = 0
           syncSlotContent()
           updateSlotLayout()
-          applyCurrentPosition(targetAnchor)
           clearNavigationTargetIfMatching(target)
+          applyCurrentPosition(targetAnchor)
         }
       }
 
@@ -415,12 +430,12 @@
 
       private func handlePanEnded(translation: NSPoint, velocity: NSPoint, input: ReaderNavigationAction) {
         guard !parent.viewModel.isZoomed else {
-          resetDragStateImmediately()
+          settleDragAndProcessNavigation()
           return
         }
         guard !isAnimatingTransition else { return }
         guard isPrimaryDirectionalDrag(translation) else {
-          resetDragStateImmediately()
+          settleDragAndProcessNavigation()
           return
         }
 
@@ -428,7 +443,7 @@
           if abs(dragOffset) > TransitionMetrics.cancelThreshold {
             cancelDragWithAnimation()
           } else {
-            resetDragStateImmediately()
+            settleDragAndProcessNavigation()
           }
           return
         }
@@ -478,6 +493,7 @@
           }
           resetDragStateImmediately()
           syncCurrentItemFromViewModel(force: true)
+          processNavigationTarget()
           return
         }
 
@@ -552,6 +568,7 @@
           clearNavigationTargetIfMatching(navigationTarget)
         }
         applyPanRecognizerState()
+        processNavigationTarget()
       }
 
       private func cancelDragWithAnimation() {
@@ -561,7 +578,7 @@
 
         if isFadeTransition, transitionDirection != nil {
           animateFadeProgress(to: 0, duration: gestureTransitionDuration, token: token) {
-            self.resetDragStateImmediately()
+            self.settleDragAndProcessNavigation()
           }
           return
         }
@@ -580,7 +597,7 @@
         }()
 
         animateDragOffset(to: cancelTargetOffset, duration: gestureTransitionDuration, token: token) {
-          self.resetDragStateImmediately()
+          self.settleDragAndProcessNavigation()
         }
       }
 
