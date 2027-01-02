@@ -14,6 +14,8 @@
     let viewModel: EpubReaderViewModel
     let theme: ReaderTheme
     let bottomInset: CGFloat
+    let leadingInset: CGFloat
+    let trailingInset: CGFloat
     let showsControls: Bool
 
     @Binding var showingSearchSheet: Bool
@@ -54,7 +56,8 @@
         .allowsHitTesting(showsControls && !isScrubbing)
         .accessibilityHidden(!(showsControls && !isScrubbing))
       }
-      .padding(.horizontal, Self.horizontalPadding)
+      .padding(.leading, Self.horizontalPadding + leadingInset)
+      .padding(.trailing, Self.horizontalPadding + trailingInset)
       .padding(.bottom, max(8, bottomInset - 4))
       .background(showsControls ? theme.backgroundColor : Color.clear)
       .animation(.appCurve(0.24), value: showsControls)

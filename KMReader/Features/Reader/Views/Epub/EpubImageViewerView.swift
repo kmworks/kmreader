@@ -69,6 +69,8 @@
             Spacer()
           }
           .padding(.top, proxy.safeAreaInsets.top)
+          .padding(.leading, proxy.safeAreaInsets.leading)
+          .padding(.trailing, proxy.safeAreaInsets.trailing)
           .offset(y: showControls ? 0 : hiddenTopOffset)
           .opacity(showControls ? controlsDragOpacity : 0)
           .allowsHitTesting(showControls)
